@@ -217,6 +217,19 @@ private:
                 }
             }
             QVERIFY(!m_rowEventId.isEmpty());
+            QTRY_VERIFY_WITH_TIMEOUT(
+                [this] {
+                    auto *model = m_controller->timeline();
+                    for (int row = 0; row < model->rowCount(); ++row) {
+                        if (model->index(row, 0)
+                                .data(TimelineModel::EventIdRole)
+                                .toString()
+                            == m_rowEventId)
+                            return true;
+                    }
+                    return false;
+                }(),
+                5000);
         } else {
             m_controller->setCurrentRoomId(kRoomId);
         }
@@ -436,8 +449,9 @@ private Q_SLOTS:
                                 m_threadRoot)
                 .value(QStringLiteral("state")).toString(),
             QStringLiteral("done"), 20000);
-        QCOMPARE(ai()->resultForView(m_rowEventId, QStringLiteral("transcription"),
-                                     QString())
+        QCOMPARE(ai()->resultForPane(
+                     m_controller->focusedPane()->paneId(), m_rowEventId,
+                     QStringLiteral("transcription"), QString())
                      .value(QStringLiteral("state")).toString(),
                  QStringLiteral("none"));
 #else

@@ -769,7 +769,8 @@ QString AiController::pendingKeyFor(const QString &eventId,
     for (auto it = m_pending.constBegin(); it != m_pending.constEnd(); ++it) {
         if (it->eventId != eventId || it->capability != capability)
             continue;
-        if (!viewRootId.isEmpty() && it->scope.threadRootId != viewRootId)
+        if ((!viewRootId.isEmpty() || !paneId.isEmpty())
+            && it->scope.threadRootId != viewRootId)
             continue;
         if (!paneId.isEmpty() && it->scope.paneId != paneId)
             continue;
