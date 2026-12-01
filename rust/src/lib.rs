@@ -832,6 +832,11 @@ impl RustClient {
             Some((guard, key, family)) => {
                 drop(guard);
                 if !spawned {
+                    if track_media {
+                        if let Ok(mut keys) = self.media_fetch_keys.lock() {
+                            keys.remove(&key.op_id);
+                        }
+                    }
                     report_terminal(
                         &failed_terminal, key, family, opoutcome::Terminal::Panicked,
                     );
@@ -10893,6 +10898,17 @@ pub unsafe extern "C" fn mx_rust_media_cancel(ptr: *mut c_void, op_id: u64) {
             .lock()
             .ok()
             .and_then(|mut keys| keys.remove(&op_id));
+        // Settle before abort can drop the task's guard and claim a panic.
+        if let Some((key, family)) = admitted {
+            if bridge
+                .completions
+                .settle_event(key, family, opoutcome::Terminal::Cancelled)
+                == opoutcome::Settlement::Won
+            {
+                let _ = bridge.completions.take_terminal(&key);
+            }
+            release_reserved_terminal(&bridge.command_events, op_id);
+        }
         if let Some(handle) = bridge
             .media_fetch_aborts
             .lock()
@@ -10903,16 +10919,6 @@ pub unsafe extern "C" fn mx_rust_media_cancel(ptr: *mut c_void, op_id: u64) {
         }
         if let Ok(mut guard) = bridge.media_results.lock() {
             guard.remove(&op_id);
-        }
-        if let Some((key, family)) = admitted {
-            if bridge
-                .completions
-                .settle_event(key, family, opoutcome::Terminal::Cancelled)
-                == opoutcome::Settlement::Won
-            {
-                let _ = bridge.completions.take_terminal(&key);
-            }
-            release_reserved_terminal(&bridge.command_events, op_id);
         }
     }));
 }
@@ -20139,25 +20145,45 @@ mod media_family_outcome_tests {
         }
     }
 
-    /// Returns whether the match came from the reserved terminal lane.
+    fn join_actions(bridge: &super::RustClient) {
+        let tasks = std::mem::take(&mut *bridge.room_action_tasks.lock().expect("tasks"));
+        bridge.runtime.block_on(async {
+            for task in tasks {
+                tokio::time::timeout(Duration::from_secs(20), task)
+                    .await.expect("action timeout").expect("action task");
+            }
+        });
+    }
+
     unsafe fn wait_any(
         handle: *mut c_void,
         what: &str,
         mut pred: impl FnMut(&Value) -> bool,
     ) -> (bool, Value) {
         let deadline = Instant::now() + Duration::from_secs(20);
+        let mut observed = Vec::new();
         loop {
-            if let Some(found) = unsafe { drain(handle, true) }
-                .into_iter()
-                .find(|value| pred(value))
-            {
-                return (true, found);
+            for command in [true, false] {
+                observed.extend(unsafe { drain(handle, command) }
+                    .into_iter().map(|value| (command, value)));
             }
-            if let Some(found) = unsafe { drain(handle, false) }
-                .into_iter()
-                .find(|value| pred(value))
+            if let Some((command, found)) = observed.iter()
+                .find(|(_, value)| pred(value)).cloned()
             {
-                return (false, found);
+                join_actions(state(handle));
+                for command in [true, false] {
+                    observed.extend(unsafe { drain(handle, command) }
+                        .into_iter().map(|value| (command, value)));
+                }
+                let op_id = found["op_id"].as_u64().expect("operation id");
+                let terminals = observed.iter().filter(|(_, value)| {
+                    value["op_id"].as_u64() == Some(op_id)
+                        && matches!(value["type"].as_str(), Some(
+                            "media_ready" | "media_failed" | "gif_response"
+                            | "gif_download_result" | "url_preview_result" | "op_outcome"))
+                }).count();
+                assert_eq!(terminals, 1, "duplicate terminal for {what}: {observed:?}");
+                return (command, found);
             }
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(20));
@@ -20311,7 +20337,6 @@ mod media_family_outcome_tests {
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["key"], "$ok");
             assert_eq!(found["size"].as_u64(), Some(3));
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9201, lifecycle);
             let downloads = bridge.runtime.block_on(server.server().received_requests())
                 .unwrap_or_default()
@@ -20343,7 +20368,6 @@ mod media_family_outcome_tests {
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["key"], "$fail");
             assert_eq!(found["category"], "server_error");
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9301, lifecycle);
             let downloads = bridge.runtime.block_on(server.server().received_requests())
                 .unwrap_or_default()
@@ -20373,7 +20397,6 @@ mod media_family_outcome_tests {
             assert!(command, "the typed failure did not use the reserved terminal lane");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["category"], "blocked");
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9401, lifecycle);
             finish(handle, dir);
         }
@@ -20396,7 +20419,6 @@ mod media_family_outcome_tests {
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], false);
             assert_eq!(found["category"], "blocked");
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9501, lifecycle);
             finish(handle, dir);
         }
@@ -20419,7 +20441,6 @@ mod media_family_outcome_tests {
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], false);
             assert_eq!(found["category"], "network");
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9601, lifecycle);
             finish(handle, dir);
         }
@@ -20442,7 +20463,6 @@ mod media_family_outcome_tests {
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], false);
             assert_eq!(found["category"], "blocked_destination");
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9701, lifecycle);
             finish(handle, dir);
         }
@@ -20508,6 +20528,61 @@ mod media_family_outcome_tests {
         assert!(!ran.load(Ordering::SeqCst), "the aborted fetch kept running");
         unsafe {
             assert!(drain(handle, true).is_empty(), "a cancelled fetch queued a terminal");
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn cancelling_settles_before_abort_drops_the_completion_guard() {
+        let (handle, dir) = bridge("ffi-media-cancel-order");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let key = opoutcome::OperationKey::new(bridge.bridge_id, lifecycle, 9802);
+        assert!(bridge.spawn_correlated_media_fetch(
+            "media_fetch", opoutcome::Family::Media, 9802, async {
+                std::future::pending::<()>().await;
+            }));
+        let task = bridge.room_action_tasks.lock().expect("tasks")
+            .pop().expect("media task");
+        let results = bridge.media_results.lock().expect("media results");
+        let address = handle as usize;
+        let cancellation = std::thread::spawn(move || unsafe {
+            super::mx_rust_media_cancel(address as *mut c_void, 9802);
+        });
+        let joined = bridge.runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), task).await
+        }).expect("cancel did not abort the task");
+        assert!(joined.expect_err("task must be aborted").is_cancelled());
+        let settled_before_cleanup = bridge.completions.state(&key).is_none();
+        drop(results);
+        cancellation.join().expect("cancel thread");
+        assert!(settled_before_cleanup, "abort claimed a panic before cancellation settled");
+        wait_settled(bridge, 9802, lifecycle);
+        unsafe {
+            assert!(drain(handle, true).is_empty());
+            assert!(drain(handle, false).is_empty());
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn a_failed_media_spawn_releases_its_cancellation_key() {
+        let (handle, dir) = bridge("ffi-media-spawn-failure");
+        let bridge = state(handle);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _tasks = bridge.room_action_tasks.lock().expect("tasks");
+            panic!("poison test task pool");
+        }));
+        assert!(bridge.spawn_correlated_media_fetch(
+            "media_fetch", opoutcome::Family::Media, 9803, async {}));
+        assert!(bridge.media_fetch_keys.lock().expect("media keys").is_empty());
+        unsafe {
+            let terminals = drain(handle, true);
+            assert_eq!(terminals.len(), 1);
+            assert_eq!(terminals[0]["op_id"], 9803);
+            assert_eq!(terminals[0]["outcome"], "panicked");
+            assert!(drain(handle, false).is_empty());
+            wait_settled(bridge, 9803, bridge.timelines.lifecycle());
             finish(handle, dir);
         }
     }
