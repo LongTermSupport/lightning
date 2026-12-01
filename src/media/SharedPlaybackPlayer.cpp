@@ -37,15 +37,14 @@ SharedPlaybackPlayer::SharedPlaybackPlayer(QObject *parent)
 
 SharedPlaybackPlayer::~SharedPlaybackPlayer()
 {
-    ++m_playTag;
-    if (m_audioGate)
-        m_audioGate->cancel(this);
+    dropWaitingStart();
     if (m_player) {
         m_player->stop();
         m_player->setSource(QUrl());
     }
     cancelFetch();
     unpin();
+    releaseOwnership();
 }
 
 void SharedPlaybackPlayer::setMediaBridge(MediaBridge *bridge)
@@ -231,6 +230,8 @@ void SharedPlaybackPlayer::handlePlayableReady(const QString &mediaKey,
     }
     m_fetching = false;
     const QString url = resolveSource(mediaKey);
+    if (generation != m_loadGeneration || mediaKey != m_mediaKey)
+        return;
     if (url.isEmpty()) {
         failLoad(QStringLiteral("fetch"));
         return;
@@ -290,12 +291,17 @@ void SharedPlaybackPlayer::cancelSource(const QString &mediaKey)
 
 void SharedPlaybackPlayer::requestSource()
 {
-    const QString url = resolveSource(m_mediaKey);
+    const quint64 generation = m_loadGeneration;
+    const QString key = m_mediaKey;
+    m_fetching = true;
+    const QString url = resolveSource(key);
+    if (generation != m_loadGeneration || key != m_mediaKey || !m_fetching)
+        return;
     if (url.isEmpty()) {
-        m_fetching = true;
         setFetchState(kFetching);
         return;
     }
+    m_fetching = false;
     if (!startSource(url))
         failLoad(QStringLiteral("unsupported"));
 }
