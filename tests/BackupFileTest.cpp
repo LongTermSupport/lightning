@@ -91,6 +91,7 @@ WriteRequest requestFor(const QString &target)
     request.createdAt = QStringLiteral("2026-11-29T12:00:00Z");
     request.appVersion = QStringLiteral("0.10.7");
     request.scope = Scope::AllRooms;
+    request.expectedTargetSet = snapshotTarget(target, &request.expectedTarget);
     request.writeKeys = [](const QString &path, QString *) { return writeKeyFile(path, kKeys); };
     return request;
 }
@@ -640,6 +641,38 @@ private Q_SLOTS:
                  QByteArrayLiteral("decoy key"));
     }
 
+    void anExchangeAfterConsentButBeforeStartIsNotReplaced()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString target = dir.filePath(QStringLiteral("bundle.zip"));
+        QVERIFY(writeKeyFile(target, QByteArrayLiteral("previous bundle")));
+        WriteRequest request = requestFor(target);
+        const QString moved = target + QStringLiteral(".moved");
+        const QByteArray replacement = QByteArrayLiteral("replacement bytes");
+        QVERIFY(QDir().rename(target, moved));
+        QVERIFY(writeKeyFile(target, replacement));
+
+        const WriteResult result = writeBundle(request);
+        QCOMPARE(result.status, WriteStatus::TargetChanged);
+        QCOMPARE(result.error, QStringLiteral("target_changed"));
+        QCOMPARE(readAll(target), replacement);
+        QCOMPARE(readAll(moved), QByteArrayLiteral("previous bundle"));
+    }
+
+    void aLateDestinationAfterConsentButBeforeStartIsNotReplaced()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString target = dir.filePath(QStringLiteral("bundle.zip"));
+        WriteRequest request = requestFor(target);
+        QVERIFY(writeKeyFile(target, QByteArrayLiteral("late arrival")));
+
+        const WriteResult result = writeBundle(request);
+        QCOMPARE(result.status, WriteStatus::TargetExists);
+        QCOMPARE(readAll(target), QByteArrayLiteral("late arrival"));
+    }
+
     void anExchangedConfirmedDestinationIsNotReplaced()
     {
         QTemporaryDir dir;
@@ -754,7 +787,7 @@ private Q_SLOTS:
     }
 
 #ifdef Q_OS_WIN
-    void windowsLateSourceSubstitutionIsRefused()
+    void windowsLateSourceSubstitutionDoesNotEnterBundle()
     {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -787,9 +820,16 @@ private Q_SLOTS:
         };
         const WriteResult result = writeBundle(request);
         QVERIFY(!substitutePath.isEmpty());
-        QCOMPARE(result.status, WriteStatus::TemporaryChanged);
-        QVERIFY(!QFileInfo::exists(target));
+        QCOMPARE(result.status, WriteStatus::Ok);
+        QVERIFY(result.cleanupFailed);
         QCOMPARE(readAll(substitutePath), decoy);
+        QVERIFY(!readAll(target).contains(decoy));
+        bool ok = false;
+        const auto entries = readBundle(readAll(target), &ok);
+        QVERIFY(ok);
+        const auto *keys = findEntry(entries, QString::fromLatin1(kRoomKeysEntryName));
+        QVERIFY(keys);
+        QCOMPARE(keys->data, kKeys);
     }
 
     void windowsExchangedConfirmedDestinationIsPreserved()

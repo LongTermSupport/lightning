@@ -30,8 +30,21 @@ enum class WriteStatus {
     RenameFailed,
 };
 
+struct TargetSnapshot
+{
+    bool exists = false;
+    QByteArray identity;
+};
+
+// Capture the destination when the user confirms overwrite (or confirms it is
+// absent). writeBundle never turns a later file into overwrite consent.
+bool snapshotTarget(const QString &path, TargetSnapshot *snapshot,
+                    QString *error = nullptr);
+
 struct WriteRequest {
     QString targetPath;
+    TargetSnapshot expectedTarget;
+    bool expectedTargetSet = false;
     QString createdAt;
     QString appVersion;
     Scope scope = Scope::AllRooms;
