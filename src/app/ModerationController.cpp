@@ -207,7 +207,9 @@ void ModerationController::beginMessageReport(const QString &roomId,
         draft.evidence.prepend(item);
     }
     draft.selectedIds = QStringList{eventId};
-    beginDraft(std::move(draft));
+    m_draft = std::move(draft);
+    applyRedactions();
+    beginDraft(std::move(m_draft));
 }
 
 void ModerationController::beginRoomReport(const QString &roomId,
@@ -327,6 +329,14 @@ void ModerationController::reportMessageInstead()
     beginMessageReport(m_draft.fallbackRoomId, m_draft.fallbackEventId);
 }
 
+void ModerationController::clearForLock()
+{
+    if (m_draft.kind.isEmpty())
+        return;
+    m_reportOp = 0;
+    clearDraft();
+}
+
 void ModerationController::cancelReport()
 {
     if (m_draft.kind.isEmpty())
@@ -386,7 +396,7 @@ QString ModerationController::composeCurrentReason() const
         report::Evidence entry;
         entry.permalink = item.permalink;
         entry.text = item.includable
-                         && !m_draft.redactedIds.contains(item.eventId)
+                         && !m_redactedEvents.contains(item.eventId)
                      ? item.text : QString();
         entry.reported = item.eventId == m_draft.eventId;
         evidence.append(entry);
@@ -404,7 +414,7 @@ void ModerationController::applyRedactions()
     for (ReportEvidenceItem &item : m_draft.evidence) {
         if (item.eventId == reported)
             reportedPresent = true;
-        if (!m_draft.redactedIds.contains(item.eventId))
+        if (!m_redactedEvents.contains(item.eventId))
             continue;
         item.text.clear();
         item.includable = false;
@@ -473,7 +483,7 @@ bool ModerationController::revalidateEvidence()
         ReportEvidenceItem now = it.value();
         if (now.eventId == reported)
             reportedKept = true;
-        if (m_draft.redactedIds.contains(now.eventId)) {
+        if (m_redactedEvents.contains(now.eventId)) {
             now.text.clear();
             now.includable = false;
             now.reason = QStringLiteral("removed");
@@ -650,6 +660,11 @@ void ModerationController::finishDraft(bool ok, const QString &category)
             : QCoreApplication::translate(
                   "ModerationController",
                   "Report sent to the administrators of %1.").arg(server);
+    } else if (category == QLatin1String("uncertain")) {
+        // The POST may have been accepted; offering it again could duplicate it.
+        m_draft.state = QStringLiteral("uncertain");
+        m_draft.error = describeCategory(category);
+        message = m_draft.error;
     } else {
         m_draft.state = QStringLiteral("failed");
         m_draft.failCategory = category;
@@ -752,6 +767,8 @@ void ModerationController::onReportUserFinished(quint64 opId, const QString &,
 void ModerationController::onEventRedacted(const QString &,
                                            const QString &eventId)
 {
+    if (!eventId.isEmpty())
+        m_redactedEvents.insert(eventId);
     if (m_draft.kind != QLatin1String("message"))
         return;
     bool referenced = eventId == m_draft.eventId;
@@ -765,7 +782,6 @@ void ModerationController::onEventRedacted(const QString &,
     }
     if (!referenced)
         return;
-    m_draft.redactedIds.insert(eventId);
     applyRedactions();
     if (m_evidenceSource)
         revalidateEvidence();
@@ -788,6 +804,7 @@ void ModerationController::onLoggedOut()
     m_listOp = 0;
     m_reportOp = 0;
     m_initialListLoaded = false;
+    m_redactedEvents.clear();
     ++m_revision;
     m_draft = Draft();
     Q_EMIT reportPromptChanged();
@@ -827,6 +844,12 @@ QString ModerationController::describeCategory(const QString &category)
         return QCoreApplication::translate(
             "ModerationController",
             "This server does not support this kind of report.");
+    }
+    if (category == QLatin1String("uncertain")) {
+        return QCoreApplication::translate(
+            "ModerationController",
+            "The server did not answer, so this report may already have "
+            "been sent. It will not be sent again.");
     }
     return QCoreApplication::translate(
         "ModerationController", "Could not reach the server. Try again.");

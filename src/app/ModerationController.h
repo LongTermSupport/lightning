@@ -65,6 +65,7 @@ public:
     Q_INVOKABLE void submitReportDraft();
     Q_INVOKABLE void submitReport(const QString &reason);
     Q_INVOKABLE void reportMessageInstead();
+    Q_INVOKABLE void clearForLock();
     Q_INVOKABLE void cancelReport();
 
     /// Forget everything account-scoped without a sign-out. Needed by the
@@ -115,7 +116,6 @@ private:
         bool encrypted = false;
         QList<ReportEvidenceItem> evidence;
         QStringList selectedIds;
-        QSet<QString> redactedIds;
     };
 
     void applyIgnoredList(const QStringList &users);
@@ -137,6 +137,8 @@ private:
     MatrixClient *m_client = nullptr;
     ReportEvidenceSource m_evidenceSource;
     QSet<QString> m_ignored;
+    // Redactions are session state: a new draft must not resurrect old text.
+    QSet<QString> m_redactedEvents;
     QStringList m_ignoredOrdered;
     int m_revision = 0;
     quint64 m_ignoreOp = 0;

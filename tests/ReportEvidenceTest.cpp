@@ -217,6 +217,39 @@ private Q_SLOTS:
                  "a locally revealed spoiler reached the outgoing reason");
     }
 
+    void anEmptyIdLocalEchoIsListedButNeverQuoted()
+    {
+        FakeClient client;
+        TimelineEvent reported = textEvent(kRoot, kRoom,
+                                           QStringLiteral("reported words"));
+        TimelineEvent local = textEvent(QString(), kRoom,
+                                        QStringLiteral("unsent words"));
+        local.itemId = QStringLiteral("local-echo-1");
+        local.isLocalEcho = true;
+        local.status = TimelineEvent::Sending;
+        client.timelines.insert(kRoom, { reported, local });
+        TimelineModel model;
+        model.setClient(&client);
+        model.setRoomId(kRoom);
+
+        const QList<ReportEvidenceItem> items =
+            report::collectEvidence({ &model }, kRoom, kRoot);
+        QCOMPARE(items.size(), 2);
+        const auto found = std::find_if(
+            items.cbegin(), items.cend(), [](const ReportEvidenceItem &item) {
+                return item.eventId == QStringLiteral("local-echo-1");
+            });
+        QVERIFY2(found != items.cend(),
+                 "an empty-id local echo vanished from the checklist");
+        QVERIFY(!found->includable);
+        QCOMPARE(found->reason, QStringLiteral("not_sent"));
+        QVERIFY2(found->text.isEmpty(),
+                 "an excluded empty-id row still carries a quote");
+        QVERIFY2(found->permalink.isEmpty(),
+                 "an excluded empty-id row still carries an outgoing link");
+        QVERIFY(!found->preview.isEmpty());
+    }
+
     void anExcludedRowKeepsNoQuotableText()
     {
         FakeClient client;

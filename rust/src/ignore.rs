@@ -117,8 +117,16 @@ pub(crate) fn list_ignored_users(bridge: &RustClient, op_id: u64) -> Result<(), 
 }
 
 fn report_error_category(message: &str) -> &'static str {
+    let lower = message.to_lowercase();
+    if lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("concurrent request failed")
+    {
+        return "uncertain";
+    }
     match classify_room_error(message) {
         "unrecognized" | "not_found" => "unsupported",
+        "network" => "uncertain",
         other => other,
     }
 }
@@ -173,7 +181,7 @@ pub(crate) fn report_room(
         let (ok, category) = match result {
             Ok(Ok(_)) => (true, ""),
             Ok(Err(err)) => (false, report_error_category(&err.to_string())),
-            Err(_) => (false, "network"),
+            Err(_) => (false, "uncertain"),
         };
         enqueue(&events, report_result_payload(
             "report_room_result", op_id, lifecycle, "room_id",
@@ -212,7 +220,7 @@ pub(crate) fn report_user(
         let (ok, category) = match result {
             Ok(Ok(_)) => (true, ""),
             Ok(Err(err)) => (false, report_error_category(&err.to_string())),
-            Err(_) => (false, "network"),
+            Err(_) => (false, "uncertain"),
         };
         enqueue(&events, report_result_payload(
             "report_user_result", op_id, lifecycle, "user_id",
@@ -251,8 +259,8 @@ pub(crate) fn report_message(
         }
         let (ok, category) = match result {
             Ok(Ok(_)) => (true, ""),
-            Ok(Err(err)) => (false, classify_room_error(&err.to_string())),
-            Err(_) => (false, "network"),
+            Ok(Err(err)) => (false, report_error_category(&err.to_string())),
+            Err(_) => (false, "uncertain"),
         };
         enqueue(&events, json!({
             "type": "report_message_result",
@@ -279,7 +287,8 @@ mod tests {
             "unsupported");
         assert_eq!(report_error_category("M_NOT_FOUND"), "unsupported");
         assert_eq!(report_error_category("M_FORBIDDEN: no"), "forbidden");
-        assert_eq!(report_error_category("request timed out"), "network");
+        assert_eq!(report_error_category("request timed out"), "uncertain");
+        assert_eq!(report_error_category("connection reset by peer"), "uncertain");
     }
 
     #[test]
@@ -301,5 +310,12 @@ mod tests {
         assert_eq!(user["ok"].as_bool(), Some(false));
         assert_eq!(user["category"].as_str(), Some("unsupported"));
         assert!(user.get("reason").is_none());
+
+        let uncertain = report_result_payload(
+            "report_message_result", 9, 5, "event_id", "$e:hs".to_owned(), false,
+            "uncertain".to_owned());
+        assert_eq!(uncertain["ok"].as_bool(), Some(false));
+        assert_eq!(uncertain["category"].as_str(), Some("uncertain"));
+        assert!(uncertain.get("reason").is_none());
     }
 }

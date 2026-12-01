@@ -342,6 +342,62 @@ private Q_SLOTS:
         eval(QStringLiteral("AppTheme.textScale = 1.0"));
     }
 
+    void anUncertainOutcomeOffersDoneButNoRetry()
+    {
+        auto *mock = m_app->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        mock->mockReportFailCategory = QStringLiteral("uncertain");
+        m_app->moderation()->beginMessageReport(
+            QStringLiteral("!room:mock.local"),
+            QStringLiteral("$event:mock.local"));
+        m_app->moderation()->setCategory(QStringLiteral("spam"));
+        setStep(4);
+        m_app->moderation()->submitReportDraft();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            m_app->moderation()->reportDraft()
+                .value(QStringLiteral("state")).toString(),
+            QStringLiteral("uncertain"), 2000);
+        const int calls = mock->mockReportCallCount;
+
+        auto *send = findVisual(content(),
+                                QStringLiteral("reportSendButton"));
+        QVERIFY(send);
+        QVERIFY2(!send->isVisible(),
+                 "an uncertain report still offers a duplicate POST");
+        auto *done = findVisual(content(),
+                                QStringLiteral("reportDoneButton"));
+        QVERIFY(done);
+        QVERIFY2(done->isVisible(), "an uncertain outcome cannot be closed");
+
+        QMetaObject::invokeMethod(done, "clicked");
+        settle();
+        QCOMPARE(mock->mockReportCallCount, calls);
+        QVERIFY(m_app->moderation()->reportDraft().isEmpty());
+        QVERIFY(!eval(QStringLiteral("opened")).toBool());
+    }
+
+    void clearingTheDraftClosesTheDiscardPrompt()
+    {
+        auto *mock = m_app->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const int calls = mock->mockReportCallCount;
+        setStep(3);
+        QMetaObject::invokeMethod(m_dialog, "close");
+        settle();
+        auto *discard = m_windowObject->findChild<QObject *>(
+            QStringLiteral("reportDiscardDialog"));
+        QVERIFY(discard);
+        QTRY_VERIFY_WITH_TIMEOUT(discard->property("opened").toBool(), 2000);
+
+        m_app->moderation()->clearForLock();
+        settle();
+        QVERIFY2(!discard->property("opened").toBool(),
+                 "the discard prompt survived the lock clear");
+        QVERIFY(!eval(QStringLiteral("opened")).toBool());
+        QVERIFY(m_app->moderation()->reportDraft().isEmpty());
+        QCOMPARE(mock->mockReportCallCount, calls);
+    }
+
     void aThreadOnlyReplyReachesTheReportDraft()
     {
         auto *mock = m_app->findChild<MockMatrixClient *>();

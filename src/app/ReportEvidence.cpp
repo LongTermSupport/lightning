@@ -21,6 +21,25 @@ QString mediaPlaceholder(const QString &type)
     return QString();
 }
 
+ReportEvidenceItem itemFromUnidentifiedRow(TimelineModel *model, int row)
+{
+    ReportEvidenceItem item;
+    item.eventId = model->stableIdAt(row);
+    item.sender = model->data(model->index(row, 0),
+                              TimelineModel::SenderRole).toString();
+    const QString senderName =
+        model->data(model->index(row, 0),
+                    TimelineModel::SenderDisplayNameRole).toString();
+    const bool localEcho =
+        model->data(model->index(row, 0),
+                    TimelineModel::IsLocalEchoRole).toBool();
+    item.includable = false;
+    item.reason = localEcho ? QStringLiteral("not_sent")
+                            : QStringLiteral("state");
+    item.preview = senderName.isEmpty() ? item.eventId : senderName;
+    return item;
+}
+
 ReportEvidenceItem itemFromModel(TimelineModel *model, const QString &eventId)
 {
     const QVariantMap details = model->messageDetails(eventId);
@@ -97,6 +116,8 @@ QList<ReportEvidenceItem> collectEvidence(const QList<TimelineModel *> &models,
             const QString id = model->eventIdAt(row);
             if (!id.isEmpty())
                 items.append(itemFromModel(model, id));
+            else if (!model->stableIdAt(row).isEmpty())
+                items.append(itemFromUnidentifiedRow(model, row));
         }
         return items;
     }

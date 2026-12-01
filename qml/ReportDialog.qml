@@ -103,7 +103,7 @@ Dialog {
     function requestClose() {
         if (state === "sending")
             return
-        if (state === "sent") {
+        if (state === "sent" || state === "uncertain") {
             closeAccepted = true
             app.moderation.cancelReport()
             return
@@ -119,6 +119,7 @@ Dialog {
                 open()
         } else {
             closeAccepted = true
+            discardDialog.close()
             if (opened)
                 close()
         }
@@ -132,7 +133,7 @@ Dialog {
             })
             return
         }
-        if (root.state === "sent") {
+        if (root.state === "sent" || root.state === "uncertain") {
             closeAccepted = false
             app.moderation.cancelReport()
             return
@@ -416,11 +417,13 @@ Dialog {
             Layout.fillWidth: true
             visible: root.state === "sending" || root.state === "sent"
                               || root.state === "failed"
+                              || root.state === "uncertain"
             spacing: AppTheme.spacing8
             Label {
                 objectName: "reportErrorLabel"
                 Layout.fillWidth: true
                 visible: root.state === "failed"
+                         || root.state === "uncertain"
                 text: root.active ? root.draft.error : ""
                 color: AppTheme.stormDanger
                 font.pixelSize: AppTheme.textBody
@@ -512,7 +515,7 @@ Dialog {
                 storm: true
                 kind: "primary"
                 text: qsTr("Done")
-                visible: root.state === "sent"
+                visible: root.state === "sent" || root.state === "uncertain"
                 onClicked: root.requestClose()
             }
         }
