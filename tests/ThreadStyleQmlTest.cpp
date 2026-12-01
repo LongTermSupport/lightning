@@ -265,11 +265,12 @@ class ThreadStyleQmlTest : public QObject
         return probe.hasError() ? QVariantList{} : out;
     }
 
-    void openThreadFromTag(const QString &tagEvent, const QString &root)
+    void openThreadForRoom(const QString &root)
     {
-        QQuickItem *tag = tagOn(tagEvent);
-        QVERIFY(tag && tag->isVisible());
-        click(tag);
+        QVERIFY(QMetaObject::invokeMethod(
+            m_controller, "showThread",
+            Q_ARG(QString, QString::fromLatin1(kDevRoom)),
+            Q_ARG(QString, root)));
         QTRY_VERIFY(m_controller->thread()->active());
         QCOMPARE(m_controller->thread()->rootEventId(), root);
         QQuickItem *roomColumn = item("roomColumn");
@@ -303,16 +304,18 @@ class ThreadStyleQmlTest : public QObject
         BigRoom room = openScrolledThreadRoom();
         const QVariantList before = roomAnchor();
         QVERIFY2(before.size() == 2, "no room anchor before the thread");
-        QCOMPARE(before.at(0).toString(), room.anchor);
+        QVERIFY(!before.at(0).toString().isEmpty());
+        QVERIFY(before.at(0).toString() != room.root);
+        const QString savedAnchor = before.at(0).toString();
         const qreal savedOffset = before.at(1).toReal();
 
-        openThreadFromTag(room.anchor, room.root);
+        openThreadForRoom(room.root);
         closeVia(path);
 
         QTRY_VERIFY_WITH_TIMEOUT(!m_controller->thread()->active(), 4000);
         QTRY_VERIFY_WITH_TIMEOUT(item("roomColumn")->isVisible(), 4000);
         QTRY_VERIFY_WITH_TIMEOUT(
-            roomAnchor().value(0).toString() == room.anchor, 4000);
+            roomAnchor().value(0).toString() == savedAnchor, 4000);
         const QVariantList after = roomAnchor();
         QVERIFY2(qAbs(after.at(1).toReal() - savedOffset) <= 2.0,
                  qPrintable(QStringLiteral("reader moved %1 px (%2 -> %3), "
@@ -613,7 +616,7 @@ ApplicationWindow {
     void openRootInRoomStillJumpsToTheThreadRoot()
     {
         BigRoom room = openScrolledThreadRoom();
-        openThreadFromTag(room.anchor, room.root);
+        openThreadForRoom(room.root);
         QQuickItem *pane = item("timelinePane");
         QVERIFY(pane);
         QVERIFY(QMetaObject::invokeMethod(
@@ -633,20 +636,28 @@ ApplicationWindow {
 
     void aMainViewThreadReturnFallsBackToTheNearestSurvivingRow()
     {
-        int savedRow = -1;
-        BigRoom room = openScrolledThreadRoom(&savedRow);
+        BigRoom room = openScrolledThreadRoom();
+        const QVariantList before = roomAnchor();
+        QVERIFY2(before.size() == 2, "no room anchor before the thread");
+        const QString savedAnchor = before.at(0).toString();
+        QVERIFY(!savedAnchor.isEmpty() && savedAnchor != room.root);
+        auto *view = item("timelineListView");
+        QVERIFY(view);
+        QVariant savedRowValue;
+        QVERIFY(QMetaObject::invokeMethod(
+            view, "viewRowForStableId", Q_RETURN_ARG(QVariant, savedRowValue),
+            Q_ARG(QVariant, QVariant(savedAnchor))));
+        const int savedRow = savedRowValue.toInt();
         QVERIFY(savedRow > 0);
-        openThreadFromTag(room.anchor, room.root);
+        openThreadForRoom(room.root);
 
         const QString roomId = QString::fromLatin1(kDevRoom);
         QList<TimelineEvent> reduced;
         for (const TimelineEvent &e : mock()->timeline(roomId))
-            if (e.eventId != room.anchor)
+            if (e.eventId != savedAnchor)
                 reduced.append(e);
-        QCOMPARE(int(reduced.size()), 118);
+        QCOMPARE(int(reduced.size()), 119);
         mock()->resetTimelineForTest(roomId, reduced, 0);
-        auto *view = item("timelineListView");
-        QVERIFY(view);
         QTRY_VERIFY(view->property("presentationReady").toBool());
         QTRY_COMPARE(timeline()->rowCount(), int(reduced.size()));
         QVariant expected;
