@@ -8349,7 +8349,7 @@ mod tests {
         let after_import = &after[..cut];
         assert!(
             after_import.contains("thread_views")
-                && after_import.contains("thread.retry_decryption("),
+                && after_import.contains("timeline.retry_decryption("),
             "retry_decryption_after_import no longer retries the open thread",
         );
     }
