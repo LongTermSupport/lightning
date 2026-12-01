@@ -4,7 +4,6 @@
 #include "matrix/MatrixClient.h"
 
 #include <QDateTime>
-#include <QDebug>
 #include <QSet>
 #include <QUuid>
 
@@ -242,9 +241,6 @@ void DraftStore::saveInternal(const QString &draftKey,
                               const QString &realRoomId,
                               const QVariantMap &draft)
 {
-    qDebug() << "enter" << draftKey << m_client
-             << (m_client && m_client->isLoggedIn()) << draftIsEmpty(draft)
-             << draft.value(QStringLiteral("text")).toString();
     if (draftKey.isEmpty())
         return;
     if (!m_client || !m_client->isLoggedIn())
@@ -272,8 +268,6 @@ void DraftStore::saveInternal(const QString &draftKey,
     current.insert(QStringLiteral("draftKey"), draftKey);
     if (!realRoomId.isEmpty())
         current.insert(QStringLiteral("roomId"), realRoomId);
-    qDebug() << "store" << draftKey << persist
-             << (m_settings ? m_settings->activeAccountUserId() : QString());
     if (persist) {
         m_memory.remove(draftKey);
         m_settings->setRoomDraft(draftKey, current);
@@ -282,8 +276,6 @@ void DraftStore::saveInternal(const QString &draftKey,
         if (m_settings)
             m_settings->setRoomDraft(draftKey, {});
     }
-    qDebug() << "stored mem" << m_memory.contains(draftKey)
-             << (m_settings ? m_settings->roomDraft(draftKey) : QVariantMap{});
     saveHistory(draftKey, realRoomId, history);
     Q_EMIT changed();
 }
@@ -295,8 +287,6 @@ QVariantMap DraftStore::load(const QString &draftKey)
     const auto it = m_memory.constFind(draftKey);
     if (it != m_memory.constEnd())
         return it.value();
-    qDebug() << "miss" << draftKey << m_memory.keys()
-             << (m_settings ? m_settings->roomDraft(draftKey) : QVariantMap{});
     if (!m_settings)
         return {};
     QVariantMap stored = m_settings->roomDraft(draftKey);
@@ -417,10 +407,10 @@ QVariantList DraftStore::shelf()
     QVariantList rows;
     QSet<QString> seen;
     const auto add = [&](const QVariantMap &draft, const QString &key,
-                         const QString &roomId) {
+                         const QString &roomId, bool persisted) {
         if (key.isEmpty() || seen.contains(key) || draftIsEmpty(draft))
             return;
-        if (roomKnownEncrypted(roomId)) {
+        if (persisted && roomKnownEncrypted(roomId)) {
             purgeKey(key);
             return;
         }
@@ -441,7 +431,7 @@ QVariantList DraftStore::shelf()
     for (auto it = m_memory.constBegin(); it != m_memory.constEnd(); ++it) {
         const QVariantMap draft = it.value();
         const QString key = draft.value(QStringLiteral("draftKey")).toString();
-        add(draft, key, roomIdForKey(key, draft));
+        add(draft, key, roomIdForKey(key, draft), false);
     }
     if (m_settings) {
         const QVariantList persisted = m_settings->roomDraftEntries();
@@ -467,7 +457,7 @@ QVariantList DraftStore::shelf()
                 draft.insert(QStringLiteral("roomId"), roomId);
                 m_settings->setRoomDraft(key, draft);
             }
-            add(draft, key, roomId);
+            add(draft, key, roomId, true);
         }
     }
     std::sort(rows.begin(), rows.end(), [](const QVariant &a, const QVariant &b) {
