@@ -427,6 +427,19 @@ pub(crate) fn report_compaction(
     );
 }
 
+pub(crate) fn report_current_compaction(
+    events: &crate::EventQueueRef,
+    timelines: &crate::timeline::TimelineRegistry,
+    lifecycle: u64,
+    op_id: u64,
+    store: &str,
+    result: Compaction,
+) {
+    if timelines.lifecycle_current(lifecycle) {
+        report_compaction(events, op_id, store, result);
+    }
+}
+
 pub(crate) fn clear_event_cache(bridge: &RustClient, op_id: u64) -> Result<(), String> {
     let client = require_client(bridge)?;
     let events = Arc::clone(&bridge.events);
@@ -453,7 +466,7 @@ pub(crate) fn clear_event_cache(bridge: &RustClient, op_id: u64) -> Result<(), S
         // holds live data and a rewrite buys nothing.
         if ok {
             let result = compact_event_cache(&client, &store_path, before).await;
-            report_compaction(&events, op_id, "event_cache", result);
+            report_current_compaction(&events, &timelines, lifecycle, op_id, "event_cache", result);
         }
     };
     if !bridge.spawn_correlated_action(

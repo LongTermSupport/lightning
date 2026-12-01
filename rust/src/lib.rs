@@ -11407,7 +11407,8 @@ pub unsafe extern "C" fn mx_rust_media_cache_clear(
             if ok {
                 let result =
                     aboutinfo::compact_media_store(&client, &store_path, store_before).await;
-                aboutinfo::report_compaction(&events, op_id, "media_store", result);
+                aboutinfo::report_current_compaction(
+                    &events, &timelines, lifecycle, op_id, "media_store", result);
             }
         };
         if !bridge.spawn_correlated_action(
@@ -21115,29 +21116,88 @@ mod group3_outcome_tests {
         }
     }
 
-    /// Returns whether the match came from the reserved terminal lane.
     unsafe fn wait_any(
         handle: *mut c_void,
         what: &str,
+        op_id: u64,
         mut pred: impl FnMut(&Value) -> bool,
-    ) -> (bool, Value) {
+    ) -> (bool, Value, Vec<(bool, Value)>) {
         let deadline = Instant::now() + Duration::from_secs(20);
+        let mut observed = Vec::new();
         loop {
-            if let Some(found) = unsafe { drain(handle, true) }
-                .into_iter()
-                .find(|value| pred(value))
-            {
-                return (true, found);
+            for command in [true, false] {
+                observed.extend(unsafe { drain(handle, command) }
+                    .into_iter().map(|value| (command, value)));
             }
-            if let Some(found) = unsafe { drain(handle, false) }
-                .into_iter()
-                .find(|value| pred(value))
-            {
-                return (false, found);
+            let finished = state(handle).room_action_tasks.lock().expect("action tasks")
+                .iter().all(|task| task.is_finished());
+            if finished && observed.iter().any(|(_, value)| pred(value)) {
+                for command in [true, false] {
+                    observed.extend(unsafe { drain(handle, command) }
+                        .into_iter().map(|value| (command, value)));
+                }
+                let mut terminals = observed.iter().filter(|(_, value)| {
+                    value["op_id"].as_u64() == Some(op_id)
+                        && value["type"] != "push_rules_snapshot"
+                        && value["type"] != "cache_compacted"
+                });
+                let found = terminals.next().expect("operation terminal");
+                assert!(terminals.next().is_none(), "duplicate operation terminal for {what}");
+                assert!(pred(&found.1), "unexpected terminal for {what}");
+                return (found.0, found.1.clone(), observed);
             }
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn group3_collector_rejects_duplicate_terminals_in_either_lane() {
+        for (index, duplicate_command) in [true, false].into_iter().enumerate() {
+            let (handle, dir) = bridge(&format!("ffi-group3-duplicate-{index}"));
+            let bridge = state(handle);
+            bridge.command_events.lock().expect("command events").push_back(
+                serde_json::json!({"type": "push_rules_write", "op_id": 13601}).to_string());
+            let duplicate_lane = if duplicate_command {
+                &bridge.command_events
+            } else {
+                &bridge.events
+            };
+            duplicate_lane.lock().expect("duplicate events").push_back(
+                serde_json::json!({"type": "op_outcome", "op_id": 13601}).to_string());
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+                wait_any(handle, "duplicate", 13601, |value| {
+                    value["type"] == "push_rules_write" && value["op_id"] == 13601
+                })
+            }));
+            unsafe { finish(handle, dir) };
+            assert!(result.is_err(), "duplicate terminal was discarded");
+        }
+    }
+
+    #[test]
+    fn cache_compaction_reports_are_dropped_after_a_lifecycle_change() {
+        let (handle, dir) = bridge("ffi-group3-compaction-stale");
+        let bridge = state(handle);
+        let result = super::aboutinfo::Compaction {
+            outcome: super::aboutinfo::Outcome::Unchanged, before: 10, after: 10,
+        };
+        for store in ["event_cache", "media_store"] {
+            let lifecycle = bridge.timelines.lifecycle();
+            super::aboutinfo::report_current_compaction(
+                &bridge.events, &bridge.timelines, lifecycle, 13701, store, result);
+            let current = unsafe { drain(handle, false) };
+            assert_eq!(current.len(), 1);
+            assert_eq!(current[0]["type"], "cache_compacted");
+            assert_eq!(current[0]["store"], store);
+            assert_eq!(current[0]["outcome"], "unchanged");
+            bridge.timelines.advance_lifecycle();
+            super::aboutinfo::report_current_compaction(
+                &bridge.events, &bridge.timelines, lifecycle, 13701, store, result);
+            assert!(unsafe { drain(handle, false) }.is_empty(), "stale compaction report");
+            assert!(unsafe { drain(handle, true) }.is_empty());
+        }
+        unsafe { finish(handle, dir) };
     }
 
     fn wait_settled(bridge: &super::RustClient, op_id: u64, lifecycle: u64) {
@@ -21284,22 +21344,21 @@ mod group3_outcome_tests {
             let err = take(super::mx_rust_push_rules_write(
                 handle, kind.as_ptr(), key.as_ptr(), value.as_ptr(), 13101));
             assert!(err.is_empty(), "push-rule write refused: {err}");
-            let (command, found) = wait_any(handle, "push-rule write", |value| {
+            let (command, found, observed) = wait_any(handle, "push-rule write", 13101, |value| {
                 value["type"] == "push_rules_write" && value["op_id"] == 13101
             });
             assert!(command, "the typed result did not use the reserved terminal lane");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["kind"], "master_mute");
             assert_eq!(found["ok"], true);
-            let refresh = drain(handle, false)
-                .into_iter()
-                .find(|value| {
-                    value["type"] == "push_rules_snapshot" && value["op_id"] == 13101
-                })
-                .expect("a successful write must still refresh the snapshot");
+            let refreshes: Vec<_> = observed.iter().filter(|(_, value)| {
+                value["type"] == "push_rules_snapshot" && value["op_id"] == 13101
+            }).collect();
+            assert_eq!(refreshes.len(), 1, "a successful write must refresh exactly once");
+            assert!(!refreshes[0].0, "snapshot refresh consumed a terminal reservation");
+            let refresh = &refreshes[0].1;
             assert_eq!(refresh["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(refresh["ok"], true);
-            assert!(drain(handle, true).iter().all(|value| value["type"] != "op_outcome"));
             wait_settled(bridge, 13101, lifecycle);
             assert_eq!(
                 request_count(
@@ -21325,14 +21384,13 @@ mod group3_outcome_tests {
             let err = take(super::mx_rust_push_rules_write(
                 handle, kind.as_ptr(), key.as_ptr(), value.as_ptr(), 13201));
             assert!(err.is_empty(), "push-rule write refused: {err}");
-            let (command, found) = wait_any(handle, "push-rule failure", |value| {
+            let (command, found, _) = wait_any(handle, "push-rule failure", 13201, |value| {
                 value["type"] == "push_rules_write" && value["op_id"] == 13201
             });
             assert!(command, "the typed failure did not use the reserved terminal lane");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], false);
             assert_eq!(found["category"], "invalid");
-            assert!(drain(handle, true).iter().all(|value| value["type"] != "op_outcome"));
             wait_settled(bridge, 13201, lifecycle);
             assert_eq!(
                 request_count(bridge, &server, "PUT", "/pushrules/global/"), 0,
@@ -21355,7 +21413,7 @@ mod group3_outcome_tests {
             let err = take(super::mx_rust_report_message(
                 handle, room.as_ptr(), event.as_ptr(), reason.as_ptr(), 13301));
             assert!(err.is_empty(), "report refused: {err}");
-            let (command, found) = wait_any(handle, "report result", |value| {
+            let (command, found, _) = wait_any(handle, "report result", 13301, |value| {
                 value["type"] == "report_message_result" && value["op_id"] == 13301
             });
             assert!(command, "the typed failure did not use the reserved terminal lane");
@@ -21364,7 +21422,6 @@ mod group3_outcome_tests {
             assert_eq!(found["event_id"], "$event:localhost");
             assert_eq!(found["ok"], false);
             assert!(!found["category"].as_str().unwrap_or_default().is_empty());
-            assert!(drain(handle, true).iter().all(|value| value["type"] != "op_outcome"));
             wait_settled(bridge, 13301, lifecycle);
             assert_eq!(
                 request_count(bridge, &server, "POST", "/report/"), 1,
@@ -21383,7 +21440,7 @@ mod group3_outcome_tests {
         unsafe {
             let err = take(super::aboutinfo::mx_rust_event_cache_clear(handle, 13401));
             assert!(err.is_empty(), "event-cache clear refused: {err}");
-            let (command, found) = wait_any(handle, "event-cache result", |value| {
+            let (command, found, _) = wait_any(handle, "event-cache result", 13401, |value| {
                 value["type"] == "event_cache_cleared" && value["op_id"] == 13401
             });
             assert!(command, "the typed result did not use the reserved terminal lane");
@@ -21392,13 +21449,12 @@ mod group3_outcome_tests {
 
             let err = take(super::mx_rust_media_cache_clear(handle, 13402));
             assert!(err.is_empty(), "media-cache clear refused: {err}");
-            let (command, found) = wait_any(handle, "media-cache result", |value| {
+            let (command, found, _) = wait_any(handle, "media-cache result", 13402, |value| {
                 value["type"] == "media_cache_cleared" && value["op_id"] == 13402
             });
             assert!(command, "the typed result did not use the reserved terminal lane");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], true);
-            assert!(drain(handle, true).iter().all(|value| value["type"] != "op_outcome"));
             finish(handle, dir);
         }
     }
