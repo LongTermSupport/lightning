@@ -188,6 +188,19 @@ public:
         pumpNow();
     }
 
+    void rememberSaved(const QStringList &userIds)
+    {
+        for (const QString &userId : userIds) {
+            if (!userId.isEmpty())
+                m_knownSaved.insert(userId);
+        }
+    }
+
+    bool wasSaved(const QString &userId) const
+    {
+        return m_knownSaved.contains(userId);
+    }
+
     void pumpNow()
     {
         if (m_pumping) {
@@ -237,6 +250,7 @@ private:
     QTimer m_timeout;
     std::function<void()> m_pump;
     std::function<void(const NotificationAction &)> m_fail;
+    QSet<QString> m_knownSaved;
     bool m_pumping = false;
     bool m_pumpAgain = false;
 };
@@ -1229,6 +1243,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     });
     auto *actionQueue = new NotificationActionQueue(this);
     actionQueue->setObjectName(QStringLiteral("notificationActionQueue"));
+    actionQueue->rememberSaved(m_settings->savedAccountUserIds());
     const auto tellActionFailed = [this](const QString &accountUserId) {
         notificationActionIsForCurrentAccount(accountUserId);
     };
@@ -1270,16 +1285,29 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             const NotificationAction action = actionQueue->actions().first();
             const QVariantMap record =
                 m_settings->accountRecord(action.accountUserId);
-            if (record.isEmpty()
-                || record.value(QStringLiteral("deviceId")).toString()
+            const bool savedNow = !record.isEmpty();
+            const bool wasSaved = actionQueue->wasSaved(action.accountUserId);
+            if (savedNow
+                && record.value(QStringLiteral("deviceId")).toString()
                        != action.deviceId) {
                 actionQueue->drop(0);
                 failAction(action);
                 continue;
             }
+            if (!savedNow && (wasSaved
+                              || action.accountUserId != m_client->currentUserId())) {
+                actionQueue->drop(0);
+                failAction(action);
+                continue;
+            }
+            // A backend that never persisted a record (the mock, a legacy
+            // session) still owns the live current account.
+            const bool legacyCurrent = !savedNow && !wasSaved;
             if (action.accountUserId == m_client->currentUserId()) {
                 if (m_accountSwitching || !m_client->isLoggedIn()
-                    || m_settings->activeAccountUserId() != action.accountUserId
+                    || (!legacyCurrent
+                        && m_settings->activeAccountUserId()
+                               != action.accountUserId)
                     || m_client->roomInfo(action.roomId).id.isEmpty())
                     return;
                 actionQueue->drop(0);
@@ -1316,7 +1344,10 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     connect(m_auth.get(), &AuthManager::loginSucceeded, actionQueue,
             [actionQueue] { actionQueue->pumpNow(); });
     connect(m_settings.get(), &SettingsManager::accountsChanged, actionQueue,
-            [actionQueue] { actionQueue->pumpNow(); });
+            [this, actionQueue] {
+                actionQueue->rememberSaved(m_settings->savedAccountUserIds());
+                actionQueue->pumpNow();
+            });
     connect(m_client.get(), &MatrixClient::roomsChanged, actionQueue,
             [actionQueue] { actionQueue->pumpNow(); });
     connect(this, &AppController::liveAccountsActiveChanged, actionQueue,
@@ -1360,6 +1391,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
         action.deviceId =
             m_settings->accountRecord(accountUserId)
                 .value(QStringLiteral("deviceId")).toString();
+        if (m_settings->hasSavedAccount(accountUserId))
+            actionQueue->rememberSaved(QStringList{ accountUserId });
         actionQueue->add(action, m_parkedOpenTimeoutMs);
     });
     connect(m_notifications.get(), &NotificationManager::replyRequested, this,
@@ -1381,6 +1414,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
         action.deviceId =
             m_settings->accountRecord(accountUserId)
                 .value(QStringLiteral("deviceId")).toString();
+        if (m_settings->hasSavedAccount(accountUserId))
+            actionQueue->rememberSaved(QStringList{ accountUserId });
         actionQueue->add(action, m_parkedOpenTimeoutMs);
     });
     connect(m_client.get(), &MatrixClient::roomNotificationModeChanged, this,
