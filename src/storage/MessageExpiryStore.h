@@ -60,6 +60,8 @@ public:
 
     MessageExpiryStore() = default;
     ~MessageExpiryStore();
+    MessageExpiryStore(const MessageExpiryStore &) = delete;
+    MessageExpiryStore &operator=(const MessageExpiryStore &) = delete;
 
     bool open(const QString &filePath);
     void close();
@@ -98,6 +100,18 @@ public:
     {
         m_beforeWriteForTest = std::move(hook);
     }
+    // Runs before the first directory-chain bind.
+    void setBeforeBindForTest(std::function<void()> hook)
+    {
+        m_beforeBindForTest = std::move(hook);
+    }
+    // Runs after the directory chain is bound and before the startup read.
+    void setBeforeReadForTest(std::function<void()> hook)
+    {
+        m_beforeReadForTest = std::move(hook);
+    }
+    // Static removal has no store instance; the test sets and clears this.
+    static void setBeforeRemovalForTest(std::function<void()> hook);
 
 private:
     bool pathAllowed(const QString &cleanPath) const;
@@ -120,4 +134,7 @@ private:
     int m_dirFd = -1;
     quint64 m_tempCounter = 0;
     std::function<void()> m_beforeWriteForTest;
+    std::function<void()> m_beforeBindForTest;
+    std::function<void()> m_beforeReadForTest;
+    static std::function<void()> s_beforeRemovalForTest;
 };

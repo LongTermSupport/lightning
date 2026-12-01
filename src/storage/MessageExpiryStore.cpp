@@ -23,8 +23,6 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#else
-#include <QSaveFile>
 #endif
 
 namespace {
@@ -105,11 +103,57 @@ bool resolveBoundary(const QString &root, QString *resolved)
     *resolved = QDir::cleanPath(root);
     return true;
 }
+
+#ifdef Q_OS_UNIX
+// Opens the whole account-root chain from the filesystem root with O_NOFOLLOW
+// at every component, creating missing components only when asked.
+bool openDirectoryChain(const QString &root, bool create, int *outFd)
+{
+    const QString clean = QDir::cleanPath(root);
+    if (clean.isEmpty() || !QDir::isAbsolutePath(clean) || hasTraversal(root))
+        return false;
+    const QStringList parts =
+        clean.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (parts.isEmpty())
+        return false;
+    int fd = ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    for (const QString &part : parts) {
+        const QByteArray name = QFile::encodeName(part);
+        int next = ::openat(fd, name.constData(),
+                            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (next < 0 && errno == ENOENT && create) {
+            if (::mkdirat(fd, name.constData(), 0700) != 0 && errno != EEXIST) {
+                ::close(fd);
+                return false;
+            }
+            next = ::openat(fd, name.constData(),
+                            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        }
+        if (next < 0) {
+            ::close(fd);
+            return false;
+        }
+        ::close(fd);
+        fd = next;
+    }
+    *outFd = fd;
+    return true;
 }
+#endif
+}
+
+std::function<void()> MessageExpiryStore::s_beforeRemovalForTest;
 
 MessageExpiryStore::~MessageExpiryStore()
 {
     close();
+}
+
+void MessageExpiryStore::setBeforeRemovalForTest(std::function<void()> hook)
+{
+    s_beforeRemovalForTest = std::move(hook);
 }
 
 QStringList MessageExpiryStore::boundaryPrefixes(const QString &path)
@@ -154,21 +198,16 @@ bool MessageExpiryStore::bindDirectory(bool create)
 #ifdef Q_OS_UNIX
     if (m_dirFd >= 0)
         return true;
-    if (create && !QDir().mkpath(m_accountRoot))
-        return false;
-    const QFileInfo rootInfo(m_accountRoot);
-    if (!rootInfo.exists())
-        return !create;
-    const QByteArray path = QFile::encodeName(m_accountRoot);
-    const int fd = ::open(path.constData(),
-                          O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0)
+    if (m_beforeBindForTest)
+        m_beforeBindForTest();
+    int fd = -1;
+    if (!openDirectoryChain(m_accountRoot, create, &fd))
         return false;
     m_dirFd = fd;
     return true;
 #else
     Q_UNUSED(create);
-    return true;
+    return false;
 #endif
 }
 
@@ -210,6 +249,62 @@ bool MessageExpiryStore::open(const QString &filePath)
         m_openStatus = ExpiryOpenStatus::PathRejected;
         return false;
     }
+    QByteArray bytes;
+#ifdef Q_OS_UNIX
+    if (QFileInfo(m_accountRoot).exists()) {
+        if (!bindDirectory()) {
+            m_openStatus = ExpiryOpenStatus::PathRejected;
+            return false;
+        }
+    }
+    if (m_beforeReadForTest)
+        m_beforeReadForTest();
+    if (m_dirFd < 0) {
+        m_path = clean;
+        m_resolvedRoot = resolved;
+        m_openStatus = ExpiryOpenStatus::NotFound;
+        return true;
+    }
+    const QByteArray name = kStoreFile.toUtf8();
+    const int fd = ::openat(m_dirFd, name.constData(),
+                            O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        if (errno == ENOENT) {
+            m_path = clean;
+            m_resolvedRoot = resolved;
+            m_openStatus = ExpiryOpenStatus::NotFound;
+            return true;
+        }
+        m_openStatus = errno == ELOOP ? ExpiryOpenStatus::PathRejected
+                                      : ExpiryOpenStatus::Corrupt;
+        return false;
+    }
+    struct stat fileStat {};
+    const bool regular =
+        ::fstat(fd, &fileStat) == 0 && S_ISREG(fileStat.st_mode);
+    if (!regular || fileStat.st_size > kMaxStoreBytes) {
+        ::close(fd);
+        m_openStatus = ExpiryOpenStatus::Corrupt;
+        return false;
+    }
+    char buffer[64 * 1024];
+    while (bytes.size() <= kMaxStoreBytes) {
+        const ssize_t count = ::read(fd, buffer, sizeof(buffer));
+        if (count < 0) {
+            ::close(fd);
+            m_openStatus = ExpiryOpenStatus::Corrupt;
+            return false;
+        }
+        if (count == 0)
+            break;
+        bytes.append(buffer, int(count));
+    }
+    ::close(fd);
+    if (bytes.size() > kMaxStoreBytes) {
+        m_openStatus = ExpiryOpenStatus::Corrupt;
+        return false;
+    }
+#else
     const QFileInfo info(clean);
     if (info.isSymLink()) {
         m_openStatus = ExpiryOpenStatus::PathRejected;
@@ -219,17 +314,12 @@ bool MessageExpiryStore::open(const QString &filePath)
         m_openStatus = ExpiryOpenStatus::Corrupt;
         return false;
     }
-    if (!bindDirectory()) {
-        m_openStatus = ExpiryOpenStatus::PathRejected;
-        return false;
-    }
     if (!info.exists()) {
         m_path = clean;
         m_resolvedRoot = resolved;
         m_openStatus = ExpiryOpenStatus::NotFound;
         return true;
     }
-
     QFile file(clean);
     if (!file.open(QIODevice::ReadOnly)) {
         m_openStatus = ExpiryOpenStatus::Corrupt;
@@ -240,12 +330,13 @@ bool MessageExpiryStore::open(const QString &filePath)
         m_openStatus = ExpiryOpenStatus::Corrupt;
         return false;
     }
-    const QByteArray bytes = file.read(kMaxStoreBytes + 1);
+    bytes = file.read(kMaxStoreBytes + 1);
     file.close();
     if (bytes.size() > kMaxStoreBytes) {
         m_openStatus = ExpiryOpenStatus::Corrupt;
         return false;
     }
+#endif
     QJsonParseError error{};
     const QJsonDocument document = QJsonDocument::fromJson(bytes, &error);
     if (error.error != QJsonParseError::NoError || !document.isObject()) {
@@ -616,22 +707,13 @@ bool MessageExpiryStore::write()
     ::fsync(m_dirFd);
     return true;
 #else
-    if (!QDir().mkpath(QFileInfo(m_path).absolutePath()))
-        return false;
+    // Windows has no directory-relative replace primitive in the Qt API used
+    // here; a path check before QSaveFile is racy, so fail closed until a
+    // handle-bound writer exists.
+    Q_UNUSED(bytes);
     if (m_beforeWriteForTest)
         m_beforeWriteForTest();
-    QSaveFile file(m_path);
-    if (!file.open(QIODevice::WriteOnly))
-        return false;
-    if (file.write(bytes) != bytes.size()) {
-        file.cancelWriting();
-        return false;
-    }
-    if (m_commitFailureForTest) {
-        file.cancelWriting();
-        return false;
-    }
-    return file.commit();
+    return false;
 #endif
 }
 
@@ -645,12 +727,12 @@ StoreRemoval MessageExpiryStore::removeStore(const QString &accountRootDir,
         || !resolveBoundary(accountRootDir, &resolved))
         return StoreRemoval::Refused;
 #ifdef Q_OS_UNIX
+    if (!QFileInfo(accountRootDir).exists())
+        return StoreRemoval::Absent;
     const QByteArray dirPath = QFile::encodeName(accountRootDir);
-    const int fd = ::open(dirPath.constData(),
-                          O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0)
-        return errno == ENOENT ? StoreRemoval::Absent
-                               : StoreRemoval::Refused;
+    int fd = -1;
+    if (!openDirectoryChain(accountRootDir, false, &fd))
+        return StoreRemoval::Refused;
     struct stat fdStat {};
     struct stat pathStat {};
     const bool sameDirectory =
@@ -681,6 +763,8 @@ StoreRemoval MessageExpiryStore::removeStore(const QString &accountRootDir,
         return StoreRemoval::Refused;
     }
 #endif
+    if (s_beforeRemovalForTest)
+        s_beforeRemovalForTest();
     const QByteArray name = kStoreFile.toUtf8();
     struct stat fileStat {};
     if (::fstatat(fd, name.constData(), &fileStat, AT_SYMLINK_NOFOLLOW) != 0) {
@@ -700,13 +784,10 @@ StoreRemoval MessageExpiryStore::removeStore(const QString &accountRootDir,
         return StoreRemoval::Deleted;
     return error == ENOENT ? StoreRemoval::Absent : StoreRemoval::Failed;
 #else
-    const QFileInfo info(expected);
-    if (info.isSymLink() || (info.exists() && !info.isFile()))
-        return StoreRemoval::Refused;
-    if (!info.exists())
-        return StoreRemoval::Absent;
-    return QFile::remove(expected) ? StoreRemoval::Deleted
-                                   : StoreRemoval::Failed;
+    // No directory-handle-bound unlink on Windows in this path: refuse rather
+    // than race a path-based removal.
+    Q_UNUSED(expected);
+    return StoreRemoval::Refused;
 #endif
 }
 
