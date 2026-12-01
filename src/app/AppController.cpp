@@ -568,13 +568,43 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             [rust] {
                 return rust->isLoggedIn() && !rust->roomKeyImportActive();
             },
-            [rust](const QString &path, const QString &passphrase) {
+            [rust](quint64 opId, const QString &path,
+                   const QString &passphrase, bool authenticateOnly) {
                 if (!rust->isLoggedIn() || rust->roomKeyImportActive())
                     return false;
-                rust->importRoomKeys(path, passphrase);
+                if (authenticateOnly)
+                    rust->authenticateRoomKeys(path, passphrase, opId);
+                else
+                    rust->importRoomKeys(path, passphrase, opId);
                 return true;
+            },
+            [rust] { return rust->roomKeyImportActive(); },
+            [rust](quint64 opId) {
+                PortableBackupImportTerminal terminal;
+                const QVariantMap record = rust->roomKeyImportTerminal(opId);
+                if (record.isEmpty())
+                    return terminal;
+                terminal.valid = true;
+                terminal.ok = record.value(QStringLiteral("ok")).toBool();
+                terminal.authentication =
+                    record.value(QStringLiteral("kind")).toString()
+                    == QLatin1String("authenticate");
+                terminal.imported =
+                    record.value(QStringLiteral("imported")).toInt();
+                terminal.total = record.value(QStringLiteral("total")).toInt();
+                terminal.affectedRooms =
+                    record.value(QStringLiteral("affected_rooms")).toInt();
+                terminal.category =
+                    record.value(QStringLiteral("category")).toString();
+                for (const QVariant &id :
+                     record.value(QStringLiteral("room_ids")).toList())
+                    terminal.roomIds.append(id.toString());
+                return terminal;
             });
         connect(rust, &RustSdkMatrixClient::roomKeyImportStarted,
+                m_portableKeyImporter.get(),
+                &PortableBackupImportAdapter::backendStarted);
+        connect(rust, &RustSdkMatrixClient::roomKeyAuthStarted,
                 m_portableKeyImporter.get(),
                 &PortableBackupImportAdapter::backendStarted);
         connect(rust, &RustSdkMatrixClient::roomKeyImportProgress,
@@ -585,9 +615,20 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 &PortableBackupImportAdapter::backendFinished);
         connect(rust, &RustSdkMatrixClient::roomKeyImportFailed,
                 m_portableKeyImporter.get(),
-                [this](const QString &category, const QString &message) {
+                [this](quint64 opId, const QString &category,
+                       const QString &message) {
                     Q_UNUSED(message);
-                    m_portableKeyImporter->backendFailed(category);
+                    m_portableKeyImporter->backendFailed(opId, category);
+                });
+        connect(rust, &RustSdkMatrixClient::roomKeyAuthDone,
+                m_portableKeyImporter.get(),
+                &PortableBackupImportAdapter::backendAuthFinished);
+        connect(rust, &RustSdkMatrixClient::roomKeyAuthFailed,
+                m_portableKeyImporter.get(),
+                [this](quint64 opId, const QString &category,
+                       const QString &message) {
+                    Q_UNUSED(message);
+                    m_portableKeyImporter->backendAuthFailed(opId, category);
                 });
     }
 #endif
@@ -596,6 +637,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_recoveryBundleExport->setSettings(m_settings.get());
     connect(m_accounts.get(), &AccountManager::activeUserIdChanged, this,
             [this] {
+                if (m_portableKeyImporter)
+                    m_portableKeyImporter->retire();
                 if (m_portableBackup)
                     m_portableBackup->setAccountId(m_accounts->activeUserId());
                 if (m_recoveryBundleExport)
@@ -3054,6 +3097,8 @@ true, ringSeconds, acceptOffered,
             m_ownDeviceKeyWatch.reset();
             if (wasBroken)
                 Q_EMIT encryptionIdentityBrokenChanged();
+            if (m_portableKeyImporter)
+                m_portableKeyImporter->retire();
             if (m_portableBackup)
                 m_portableBackup->setAccountId(QString());
             if (m_recoveryBundleExport)
@@ -3242,7 +3287,7 @@ true, ringSeconds, acceptOffered,
                               : matrix::crypto::KeyAgreement::Mismatch);
         });
         connect(rust, &RustSdkMatrixClient::roomKeyImportStarted,
-                this, [this] {
+                this, [this](quint64) {
             m_roomKeyImportState = QStringLiteral("importing");
             m_roomKeyImportImported = 0;
             m_roomKeyImportTotal = 0;
@@ -3253,13 +3298,13 @@ true, ringSeconds, acceptOffered,
             Q_EMIT roomKeyImportStateChanged();
         });
         connect(rust, &RustSdkMatrixClient::roomKeyImportProgress,
-                this, [this](int imported, int total) {
+                this, [this](quint64, int imported, int total) {
             m_roomKeyImportImported = imported;
             m_roomKeyImportTotal = total;
             Q_EMIT roomKeyImportStateChanged();
         });
         connect(rust, &RustSdkMatrixClient::roomKeyImportDone,
-                this, [this, rust](int imported, int total, int affected,
+                this, [this, rust](quint64, int imported, int total, int affected,
                                    const QStringList &roomIds) {
             m_roomKeyImportImported = imported;
             m_roomKeyImportTotal = total;
@@ -3282,7 +3327,8 @@ true, ringSeconds, acceptOffered,
             Q_EMIT roomKeyImportStateChanged();
         });
         connect(rust, &RustSdkMatrixClient::roomKeyImportFailed,
-                this, [this](const QString &category, const QString &message) {
+                this, [this](quint64, const QString &category,
+                             const QString &message) {
             m_roomKeyImportRunning = false;
             m_roomKeyImportState = QStringLiteral("failed");
             if (category == QLatin1String("bad_passphrase")) {
