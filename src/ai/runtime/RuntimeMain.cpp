@@ -13,6 +13,7 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -76,23 +77,42 @@ QJsonObject resultHeader(const JobResult &result, qint64 job)
     return header;
 }
 
+constexpr qsizetype kMaxQueuedRuns = 4;
+constexpr qsizetype kMaxQueuedBytes = 256 * 1024 * 1024;
+
 struct RunTask {
+    enum class Kind { Run, Load, Probe, Unload };
+
+    Kind kind = Kind::Run;
     qint64 job = 0;
+    QJsonValue requestId;
     Capability capability = Capability::Transcription;
+    QString modelPath;
+    QStringList models;
+    int threads = 0;
     QJsonObject params;
     QJsonObject payloadInfo;
     QByteArray payload;
 };
 
-// A single worker runs jobs in arrival order: the native context is not
-// re-entered while a previous job is still decoding.
+// A single worker runs admitted work in arrival order: inference, then model
+// transitions, so a later load or unload cannot overtake a decode.
 struct RunQueue {
     std::mutex mutex;
     std::condition_variable changed;
     std::deque<RunTask> tasks;
     std::unordered_map<qint64, std::shared_ptr<std::atomic_bool>> cancellations;
+    qsizetype queuedBytes = 0;
+    bool busy = false;
     bool stopping = false;
 };
+
+QJsonObject replyHeader(const QJsonValue &requestId, QJsonObject object)
+{
+    if (!requestId.isUndefined())
+        object.insert(QStringLiteral("re"), requestId);
+    return object;
+}
 
 void startRunWorker(const std::shared_ptr<EngineBackend> &backend,
                     const OutputPtr &output, const std::shared_ptr<RunQueue> &queue)
@@ -107,37 +127,87 @@ void startRunWorker(const std::shared_ptr<EngineBackend> &backend,
                 return;
             RunTask task = std::move(queue->tasks.front());
             queue->tasks.pop_front();
-            const auto flag = queue->cancellations.find(task.job);
-            if (flag == queue->cancellations.end())
-                continue;
-            const std::shared_ptr<std::atomic_bool> cancelled = flag->second;
+            queue->busy = true;
+            std::shared_ptr<std::atomic_bool> cancelled;
+            if (task.kind == RunTask::Kind::Run) {
+                queue->queuedBytes -= task.payload.size();
+                const auto flag = queue->cancellations.find(task.job);
+                if (flag != queue->cancellations.end())
+                    cancelled = flag->second;
+            }
             lock.unlock();
 
-            const qint64 job = task.job;
-            auto lastProgress = std::make_shared<std::chrono::steady_clock::time_point>(
-                std::chrono::steady_clock::now() - std::chrono::milliseconds(1000));
-            auto progress = [output, job, lastProgress](double fraction) {
-                const auto now = std::chrono::steady_clock::now();
-                if (fraction < 1.0
-                    && now - *lastProgress < std::chrono::milliseconds(100))
-                    return;
-                *lastProgress = now;
-                writeFrame(output,
-                           QJsonObject{{QStringLiteral("job"), QJsonValue(double(job))},
-                            {QStringLiteral("fraction"), fraction}});
-            };
-            auto partial = [output, job](const QString &text) {
-                writeFrame(output,
-                           QJsonObject{{QStringLiteral("job"), QJsonValue(double(job))},
-                            {QStringLiteral("text"), text}});
-            };
-            RunContext context{*cancelled, std::move(progress), std::move(partial)};
-            const JobResult result = backend->run(
-                task.capability, task.params, task.payloadInfo, task.payload, context);
-            writeFrame(output, resultHeader(result, job));
-
+            if (task.kind == RunTask::Kind::Load) {
+                QString error;
+                bool ok = true;
+                for (const QString &model : std::as_const(task.models)) {
+                    if (!backend->load(model, task.capability, task.threads, &error)) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (task.models.isEmpty())
+                    ok = backend->load(task.modelPath, task.capability,
+                                       task.threads, &error);
+                QJsonObject object{{QStringLiteral("ok"), ok}};
+                if (!ok) {
+                    object.insert(QStringLiteral("error"),
+                                  error.isEmpty() ? QStringLiteral("engine_failed")
+                                                  : error);
+                }
+                writeFrame(output, replyHeader(task.requestId, object));
+            } else if (task.kind == RunTask::Kind::Probe) {
+                writeFrame(output, replyHeader(
+                    task.requestId,
+                    backend->probe(task.modelPath, task.capability)));
+            } else if (task.kind == RunTask::Kind::Unload) {
+                backend->unload();
+                writeFrame(output, replyHeader(
+                    task.requestId, QJsonObject{{QStringLiteral("ok"), true}}));
+            } else {
+                if (!cancelled) {
+                    lock.lock();
+                    queue->busy = false;
+                    queue->changed.notify_all();
+                    continue;
+                }
+                const qint64 job = task.job;
+                auto lastProgress =
+                    std::make_shared<std::chrono::steady_clock::time_point>(
+                        std::chrono::steady_clock::now()
+                        - std::chrono::milliseconds(1000));
+                auto progress = [output, job, lastProgress](double fraction) {
+                    const auto now = std::chrono::steady_clock::now();
+                    if (fraction < 1.0
+                        && now - *lastProgress < std::chrono::milliseconds(100))
+                        return;
+                    *lastProgress = now;
+                    writeFrame(output,
+                               QJsonObject{
+                                   {QStringLiteral("job"), QJsonValue(double(job))},
+                                   {QStringLiteral("fraction"), fraction}});
+                };
+                auto partial = [output, job](const QString &text) {
+                    writeFrame(output,
+                               QJsonObject{
+                                   {QStringLiteral("job"), QJsonValue(double(job))},
+                                   {QStringLiteral("text"), text}});
+                };
+                RunContext context{*cancelled, std::move(progress),
+                                   std::move(partial)};
+                const JobResult result = backend->run(
+                    task.capability, task.params, task.payloadInfo, task.payload,
+                    context);
+                writeFrame(output, resultHeader(result, job));
+                lock.lock();
+                queue->cancellations.erase(job);
+                queue->busy = false;
+                queue->changed.notify_all();
+                continue;
+            }
             lock.lock();
-            queue->cancellations.erase(job);
+            queue->busy = false;
+            queue->changed.notify_all();
         }
     }).detach();
 }
@@ -198,8 +268,16 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                            {QStringLiteral("error"), QStringLiteral("unsupported_format")}});
                     continue;
                 }
-                reply(backendPtr->probe(
-                    header.value(QStringLiteral("modelPath")).toString(), *capability));
+                RunTask task;
+                task.kind = RunTask::Kind::Probe;
+                task.requestId = requestId;
+                task.capability = *capability;
+                task.modelPath = header.value(QStringLiteral("modelPath")).toString();
+                {
+                    std::lock_guard<std::mutex> lock(runs->mutex);
+                    runs->tasks.push_back(std::move(task));
+                }
+                runs->changed.notify_one();
                 continue;
             }
             if (op == QLatin1String("load")) {
@@ -210,33 +288,31 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                            {QStringLiteral("error"), QStringLiteral("unsupported_format")}});
                     continue;
                 }
-                const int threads = header.value(QStringLiteral("threads")).toInt(0);
-                const QJsonArray models = header.value(QStringLiteral("models")).toArray();
-                QString error;
-                bool ok = true;
-                if (!models.isEmpty()) {
-                    for (const QJsonValue &model : models) {
-                        if (!backendPtr->load(model.toString(), *capability, threads, &error)) {
-                            ok = false;
-                            break;
-                        }
-                    }
-                } else {
-                    ok = backendPtr->load(
-                        header.value(QStringLiteral("modelPath")).toString(), *capability,
-                        threads, &error);
+                RunTask task;
+                task.kind = RunTask::Kind::Load;
+                task.requestId = requestId;
+                task.capability = *capability;
+                task.threads = header.value(QStringLiteral("threads")).toInt(0);
+                task.modelPath = header.value(QStringLiteral("modelPath")).toString();
+                for (const QJsonValue &model :
+                     header.value(QStringLiteral("models")).toArray())
+                    task.models.append(model.toString());
+                {
+                    std::lock_guard<std::mutex> lock(runs->mutex);
+                    runs->tasks.push_back(std::move(task));
                 }
-                QJsonObject object{{QStringLiteral("ok"), ok}};
-                if (!ok) {
-                    object.insert(QStringLiteral("error"),
-                                  error.isEmpty() ? QStringLiteral("engine_failed") : error);
-                }
-                reply(object);
+                runs->changed.notify_one();
                 continue;
             }
             if (op == QLatin1String("unload")) {
-                backendPtr->unload();
-                reply(QJsonObject{{QStringLiteral("ok"), true}});
+                RunTask task;
+                task.kind = RunTask::Kind::Unload;
+                task.requestId = requestId;
+                {
+                    std::lock_guard<std::mutex> lock(runs->mutex);
+                    runs->tasks.push_back(std::move(task));
+                }
+                runs->changed.notify_one();
                 continue;
             }
             if (op == QLatin1String("cancel")) {
@@ -248,13 +324,16 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                 continue;
             }
             if (op == QLatin1String("shutdown")) {
+                {
+                    std::unique_lock<std::mutex> lock(runs->mutex);
+                    runs->stopping = true;
+                    runs->changed.notify_all();
+                    runs->changed.wait(lock, [&runs] {
+                        return runs->tasks.empty() && !runs->busy;
+                    });
+                }
                 reply(QJsonObject{{QStringLiteral("ok"), true}});
                 std::fflush(stdout);
-                {
-                    std::lock_guard<std::mutex> lock(runs->mutex);
-                    runs->stopping = true;
-                }
-                runs->changed.notify_all();
                 return 0;
             }
             if (op == QLatin1String("run")) {
@@ -267,17 +346,37 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                     continue;
                 }
                 RunTask task;
+                task.kind = RunTask::Kind::Run;
                 task.job = header.value(QStringLiteral("job")).toInteger();
                 task.capability = *capability;
                 task.params = header.value(QStringLiteral("params")).toObject();
                 task.payloadInfo = header.value(QStringLiteral("payloadInfo")).toObject();
                 task.payload = frame->payload;
 
+                QString refusal;
                 {
                     std::lock_guard<std::mutex> lock(runs->mutex);
-                    runs->cancellations[task.job] =
-                        std::make_shared<std::atomic_bool>(false);
-                    runs->tasks.push_back(std::move(task));
+                    if (runs->cancellations.contains(task.job)) {
+                        refusal = QStringLiteral("duplicate_job");
+                    } else if (runs->tasks.size() >= kMaxQueuedRuns
+                               || runs->queuedBytes + task.payload.size()
+                                   > kMaxQueuedBytes) {
+                        refusal = QStringLiteral("queue_full");
+                    } else {
+                        runs->cancellations[task.job] =
+                            std::make_shared<std::atomic_bool>(false);
+                        runs->queuedBytes += task.payload.size();
+                        runs->tasks.push_back(std::move(task));
+                    }
+                }
+                if (!refusal.isEmpty()) {
+                    writeFrame(output,
+                               QJsonObject{
+                                   {QStringLiteral("job"),
+                                    header.value(QStringLiteral("job"))},
+                                   {QStringLiteral("ok"), false},
+                                   {QStringLiteral("error"), refusal}});
+                    continue;
                 }
                 runs->changed.notify_one();
                 continue;

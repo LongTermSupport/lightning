@@ -446,6 +446,7 @@ void AiRuntimeClient::onProcessStopped()
     m_reader = runtime::FrameReader();
     m_outbox.clear();
     m_helloValid = false;
+    emit processReset();
 
     const auto requestIds = m_requests.keys();
     for (const quint64 id : requestIds) {

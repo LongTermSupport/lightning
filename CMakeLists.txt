@@ -2060,6 +2060,7 @@ if(BUILD_TESTING)
             target_compile_definitions(ai-whisper-runtime-test PRIVATE
                 AI_WHISPER_RUNTIME="$<TARGET_FILE:lightning-ai-whisper>"
                 AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>"
+                LIGHTNING_AI_TEST_HELLO_WAV="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/ai/hello-en-16k.wav"
                 LIGHTNING_AI_TEST_CATALOG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/ai/catalog")
             target_link_libraries(ai-whisper-runtime-test
                 PRIVATE lightning-app-testlib Qt6::Test)
