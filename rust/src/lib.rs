@@ -20132,6 +20132,12 @@ mod event_lookup_outcome_tests {
         let server = attach_mock_joined(bridge, room_id!("!avatar-ok:localhost"));
         bridge.runtime.block_on(async {
             server
+                .mock_authenticated_media_config()
+                .ok_default()
+                .expect(1)
+                .mount()
+                .await;
+            server
                 .mock_upload()
                 .ok(mxc_uri!("mxc://localhost/room-avatar"))
                 .expect(1)
