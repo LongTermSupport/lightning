@@ -490,6 +490,19 @@ private:
                    : nullptr;
     }
 
+    int segmentCount(QQuickItem *row)
+    {
+        auto *loader = transcriptLoader(row);
+        if (!loader)
+            return -1;
+        auto *block = loader->property("item").value<QQuickItem *>();
+        if (!block)
+            return -1;
+        auto *repeater = block->findChild<QObject *>(
+            QStringLiteral("localAiSegments"));
+        return repeater ? repeater->property("count").toInt() : -1;
+    }
+
     void loadResultBlock(const QString &capability, const QString &eventId,
                          const QString &mediaKey, const QVariantList &segments)
     {
@@ -785,6 +798,7 @@ private Q_SLOTS:
         auto *loader = transcriptLoader(row);
         QVERIFY(loader);
         QTRY_VERIFY(loader->property("active").toBool());
+        QTRY_COMPARE(segmentCount(row), 2);
         startUnrelatedPlayback();
 
         auto *mock = m_controller->findChild<MockMatrixClient *>();
@@ -811,6 +825,7 @@ private Q_SLOTS:
         QQuickItem *block = nullptr;
         QTRY_VERIFY((block = loader->property("item").value<QQuickItem *>()));
         QTRY_VERIFY(block->property("resultText").toString().length() > 0);
+        QTRY_COMPARE(segmentCount(row), 2);
         startUnrelatedPlayback();
 
         auto *mock = m_controller->findChild<MockMatrixClient *>();
@@ -845,6 +860,7 @@ private Q_SLOTS:
         QQuickItem *block = nullptr;
         QTRY_VERIFY((block = loader->property("item").value<QQuickItem *>()));
         QTRY_VERIFY(block->property("resultText").toString().length() > 0);
+        QTRY_COMPARE(segmentCount(row), 2);
         startUnrelatedPlayback();
 
         auto *mock = m_controller->findChild<MockMatrixClient *>();
