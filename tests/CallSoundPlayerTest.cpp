@@ -357,17 +357,23 @@ false);
                      QStringLiteral(SOUNDS_DIR "/connected.wav"));
         snapshot->replace(paths);
 
+        QSemaphore started;
         QSemaphore release;
         QSemaphore answered;
         QString seen;
         {
             CallSoundPlayer player(CallSoundPlayer::ForTest{}, true, snapshot);
             player.postSourcePathAfterForTest(
-                QStringLiteral("ring"), [&release] { release.acquire(); },
+                QStringLiteral("ring"),
+                [&] {
+                    started.release();
+                    release.acquire();
+                },
                 [&](QString path) {
                     seen = std::move(path);
                     answered.release();
                 });
+            QVERIFY(started.tryAcquire(1, 2000));
         }
         release.release();
         QVERIFY(answered.tryAcquire(1, 5000));
