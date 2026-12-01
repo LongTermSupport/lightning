@@ -373,8 +373,9 @@ private Q_SLOTS:
         // Another device changes the account value again while the lost
         // choice is still on screen: the row must show the verified account
         // value, not the stale one from the moment of the conflict.
+        const int beforeSecond = r.client.reads.size();
         Q_EMIT r.client.syncedSettingsChanged();
-        QTRY_VERIFY(r.client.reads.size() >= 2);
+        QTRY_COMPARE(r.client.reads.size(), beforeSecond + 1);
         const QString second = QStringLiteral(
             "{\"version\":1,\"settings\":{\"textScale\":{\"v\":140,\"t\":%1}},"
             "\"futureField\":{\"keep\":true}}").arg(kT0 + 6000);
