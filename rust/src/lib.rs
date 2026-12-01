@@ -19986,6 +19986,42 @@ mod event_lookup_outcome_tests {
         unsafe { finish(handle, dir) };
     }
 
+    unsafe fn wait_room_policy_terminal(
+        handle: *mut c_void,
+        op_id: u64,
+        event_type: &str,
+    ) -> Value {
+        let bridge = state(handle);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut observed = Vec::new();
+        loop {
+            for command in [true, false] {
+                observed.extend(unsafe { drain(handle, command) }
+                    .into_iter().map(|value| (command, value)));
+            }
+            if bridge.room_action_tasks.lock().expect("room action tasks")
+                .iter().all(|task| task.is_finished())
+            {
+                for command in [true, false] {
+                    observed.extend(unsafe { drain(handle, command) }
+                        .into_iter().map(|value| (command, value)));
+                }
+                break;
+            }
+            assert!(Instant::now() < deadline, "operation {op_id} did not finish");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut terminals: Vec<_> = observed.into_iter().filter(|(_, value)| {
+            value["op_id"] == op_id && matches!(value["type"].as_str(),
+                Some("room_edit_result" | "room_upgrade_result" | "op_outcome"))
+        }).collect();
+        assert_eq!(terminals.len(), 1, "operation {op_id} must have one terminal across both lanes");
+        let (command, value) = terminals.pop().unwrap();
+        assert!(command, "the typed result did not use the reserved terminal lane");
+        assert_eq!(value["type"], event_type);
+        value
+    }
+
     #[test]
     fn room_policy_mutations_use_the_reserved_terminal_lane() {
         let (handle, dir) = bridge("ffi-room-policy-ok");
@@ -20029,10 +20065,8 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_set_room_join_rule(
                 handle, room_c.as_ptr(), rule.as_ptr(), std::ptr::null(), 9101));
             assert!(err.is_empty(), "join rule refused: {err}");
-            let (command, found) = wait_any(handle, "join rule", |value| {
-                value["type"] == "room_edit_result" && value["op_id"] == 9101
-            });
-            assert!(command, "the typed result did not use the reserved terminal lane");
+            let found = wait_room_policy_terminal(
+                handle, 9101, "room_edit_result");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["field"], "join_rule");
             assert_eq!(found["ok"], true);
@@ -20041,10 +20075,8 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_set_room_history_visibility(
                 handle, room_c.as_ptr(), visibility.as_ptr(), 9102));
             assert!(err.is_empty(), "history visibility refused: {err}");
-            let (command, found) = wait_any(handle, "history visibility", |value| {
-                value["type"] == "room_edit_result" && value["op_id"] == 9102
-            });
-            assert!(command, "the typed result did not use the reserved terminal lane");
+            let found = wait_room_policy_terminal(
+                handle, 9102, "room_edit_result");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["field"], "history_visibility");
             assert_eq!(found["ok"], true);
@@ -20053,10 +20085,8 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_set_room_guest_access(
                 handle, room_c.as_ptr(), access.as_ptr(), 9103));
             assert!(err.is_empty(), "guest access refused: {err}");
-            let (command, found) = wait_any(handle, "guest access", |value| {
-                value["type"] == "room_edit_result" && value["op_id"] == 9103
-            });
-            assert!(command, "the typed result did not use the reserved terminal lane");
+            let found = wait_room_policy_terminal(
+                handle, 9103, "room_edit_result");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["field"], "guest_access");
             assert_eq!(found["ok"], true);
@@ -20065,10 +20095,8 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_set_room_directory_visibility(
                 handle, room_c.as_ptr(), true, 9104));
             assert!(err.is_empty(), "directory visibility refused: {err}");
-            let (command, found) = wait_any(handle, "directory visibility", |value| {
-                value["type"] == "room_edit_result" && value["op_id"] == 9104
-            });
-            assert!(command, "the typed result did not use the reserved terminal lane");
+            let found = wait_room_policy_terminal(
+                handle, 9104, "room_edit_result");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["field"], "directory_visibility");
             assert_eq!(found["ok"], true);
@@ -20077,10 +20105,8 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_upgrade_room(
                 handle, room_c.as_ptr(), version.as_ptr(), 9105));
             assert!(err.is_empty(), "room upgrade refused: {err}");
-            let (command, found) = wait_any(handle, "room upgrade", |value| {
-                value["type"] == "room_upgrade_result" && value["op_id"] == 9105
-            });
-            assert!(command, "the typed result did not use the reserved terminal lane");
+            let found = wait_room_policy_terminal(
+                handle, 9105, "room_upgrade_result");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], true);
             assert_eq!(found["replacement_room_id"], "!replacement:localhost");
@@ -20126,10 +20152,7 @@ mod event_lookup_outcome_tests {
                         handle, room_c.as_ptr(), version.as_ptr(), op)),
                 };
                 assert!(err.is_empty(), "op {op} was refused: {err}");
-                let (command, found) = wait_any(handle, "room policy failure", |value| {
-                    value["type"] == event_type && value["op_id"] == op
-                });
-                assert!(command, "op {op} did not use the reserved terminal lane");
+                let found = wait_room_policy_terminal(handle, op, event_type);
                 assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
                 assert_eq!(found["ok"], false);
                 assert!(

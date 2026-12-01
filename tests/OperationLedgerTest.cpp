@@ -1,6 +1,7 @@
 #include "app/SettingsManager.h"
 #include "matrix/OperationLedger.h"
 
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSettings>
@@ -400,6 +401,61 @@ private Q_SLOTS:
         deliver(client, roomUpgradeResult(73, room, true,
                                           QStringLiteral("!new:example.org")));
         QCOMPARE(finished.count(), 1);
+    }
+
+    void ownedRoomTerminalsStayRejectedAfterTombstoneEviction()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy edited(&client, &MatrixClient::roomEditFinished);
+        QSignalSpy upgraded(&client, &MatrixClient::roomUpgradeFinished);
+        const QString room = QStringLiteral("!policy:example.org");
+        QList<QJsonObject> terminals;
+        quint64 op = 80;
+        for (const QString &field : { QStringLiteral("join_rule"),
+                                      QStringLiteral("history_visibility"),
+                                      QStringLiteral("guest_access"),
+                                      QStringLiteral("directory_visibility") }) {
+            QCOMPARE(client.admitOperationForTest(
+                         op, matrix::operations::Family::Rooms, field, room),
+                     op);
+            terminals.append(roomEditResult(op, room, field, true));
+            deliver(client, terminals.last());
+            ++op;
+        }
+        QCOMPARE(client.admitOperationForTest(
+                     op, matrix::operations::Family::Rooms,
+                     QStringLiteral("room_upgrade"), room),
+                 op);
+        terminals.append(roomUpgradeResult(
+            op, room, true, QStringLiteral("!replacement:example.org")));
+        deliver(client, terminals.last());
+        QCOMPARE(edited.count(), 4);
+        QCOMPARE(upgraded.count(), 1);
+
+        QList<quint64> evictionOps;
+        QElapsedTimer admissionBudget;
+        admissionBudget.start();
+        for (quint64 evictionOp = 1000; ; ++evictionOp) {
+            const quint64 admitted = client.admitOperationForTest(
+                evictionOp, matrix::operations::Family::Identity,
+                QStringLiteral("display_name"));
+            if (admitted == 0)
+                break;
+            QCOMPARE(admitted, evictionOp);
+            evictionOps.append(evictionOp);
+            QVERIFY2(admissionBudget.elapsed() < 10000,
+                     "the operation ledger did not reach its admission bound");
+        }
+        QVERIFY(!evictionOps.isEmpty());
+        for (quint64 evictionOp : evictionOps)
+            deliver(client, typedResult(QStringLiteral("own_display_name_result"),
+                                        evictionOp, true));
+        for (const QJsonObject &terminal : terminals)
+            deliver(client, terminal);
+        QCOMPARE(edited.count(), 4);
+        QCOMPARE(upgraded.count(), 1);
     }
 
     void anUnownedRoomEditTerminalStillReachesTheLegacyHandler()

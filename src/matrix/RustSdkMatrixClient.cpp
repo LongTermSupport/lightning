@@ -5978,8 +5978,12 @@ bool RustSdkMatrixClient::operationTerminalAccepted(const QString &type,
     }
     if (!wired && (type == QLatin1String("room_edit_result")
                    || type == QLatin1String("room_upgrade_result"))) {
-        // Room edits are produced by both owned (ledger-admitted) and legacy
-        // wrappers; only an operation this bridge admitted is normalized here.
+        const QString field = event.value(QStringLiteral("field")).toString();
+        const bool owned = type == QLatin1String("room_upgrade_result")
+            || field == QLatin1String("join_rule")
+            || field == QLatin1String("history_visibility")
+            || field == QLatin1String("guest_access")
+            || field == QLatin1String("directory_visibility");
         const quint64 opId = static_cast<quint64>(
             event.value(QStringLiteral("op_id")).toDouble(0));
         const matrix::operations::Outcome outcome =
@@ -5988,8 +5992,10 @@ bool RustSdkMatrixClient::operationTerminalAccepted(const QString &type,
             : matrix::operations::Outcome::Failed;
         const matrix::operations::Settled settled = m_operations.settle(
             opId, eventGeneration, matrix::operations::Family::Rooms, outcome);
+        // Evicted tombstones are Unknown too; only legacy fields may bypass ownership.
         if (settled.verdict == matrix::operations::Settlement::Won
-            || settled.verdict == matrix::operations::Settlement::Unknown)
+            || (!owned
+                && settled.verdict == matrix::operations::Settlement::Unknown))
             return true;
         qCInfo(lcRust) << "rejected operation terminal"
                        << "type=" << type
