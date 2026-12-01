@@ -4985,7 +4985,8 @@ pub(crate) fn send_product_event(
 ) -> Result<(), String> {
     let client = require_client(bridge)?;
     let room = joined_room(&client, &room_id)?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
+    let parked = Arc::clone(&bridge.media_results);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
     let accepted = bridge.spawn_correlated_action(
@@ -4995,7 +4996,7 @@ pub(crate) fn send_product_event(
                 Ok(state) => state.is_encrypted(),
                 Err(_) => {
                     if timelines.lifecycle_current(lifecycle) {
-                        enqueue(&events, json!({
+                        crate::enqueue_terminal(&terminal, &parked, json!({
                             "type": "product_event_result", "lifecycle": lifecycle,
                             "op_id": op_id, "room_id": room_id, "ok": false,
                             "stage": "refused", "category": "encryption_unknown",
@@ -5004,6 +5005,9 @@ pub(crate) fn send_product_event(
                     return;
                 }
             };
+            if !timelines.lifecycle_current(lifecycle) {
+                return;
+            }
             let plan = match crate::productevents::plan(
                 &event_type,
                 &room_id,
@@ -5014,7 +5018,7 @@ pub(crate) fn send_product_event(
                 Ok(plan) => plan,
                 Err(refusal) => {
                     if timelines.lifecycle_current(lifecycle) {
-                        enqueue(&events, json!({
+                        crate::enqueue_terminal(&terminal, &parked, json!({
                             "type": "product_event_result", "lifecycle": lifecycle,
                             "op_id": op_id, "room_id": room_id, "ok": false,
                             "stage": "refused", "category": refusal.label(),
@@ -5023,23 +5027,45 @@ pub(crate) fn send_product_event(
                     return;
                 }
             };
+            if !timelines.lifecycle_current(lifecycle) {
+                return;
+            }
             let event = match plan.mode {
                 crate::productevents::SendMode::DurableQueue => {
+                    let queue = room.send_queue();
+                    let updates = match queue.subscribe().await {
+                        Ok((_, updates)) => Some(updates),
+                        Err(_) => None,
+                    };
                     let raw: Raw<matrix_sdk::ruma::events::AnyMessageLikeEventContent> =
                         Raw::from_json(
                             serde_json::value::to_raw_value(&content)
                                 .expect("validated product content is JSON"),
                         );
-                    match room.send_queue().send_raw(raw, plan.kind.event_type().to_owned()).await {
-                        Ok(_) => json!({
-                            "type": "product_event_result", "lifecycle": lifecycle,
-                            "op_id": op_id, "room_id": room_id, "ok": true, "encrypted": encrypted,
-                            "stage": "queued", "shared": false,
-                        }),
+                    match queue.send_raw(raw, plan.kind.event_type().to_owned()).await {
+                        Ok(_) => {
+                            let transaction_id = updates
+                                .and_then(|mut updates| loop {
+                                    match updates.try_recv() {
+                                        Ok(matrix_sdk::send_queue::RoomSendQueueUpdate::NewLocalEvent(echo)) => {
+                                            break Some(echo.transaction_id.to_string());
+                                        }
+                                        Ok(_) => continue,
+                                        Err(_) => break None,
+                                    }
+                                })
+                                .unwrap_or_default();
+                            json!({
+                                "type": "product_event_result", "lifecycle": lifecycle,
+                                "op_id": op_id, "room_id": room_id, "ok": true,
+                                "encrypted": encrypted, "stage": "queued", "shared": false,
+                                "transaction_id": transaction_id,
+                            })
+                        }
                         Err(_) => json!({
                             "type": "product_event_result", "lifecycle": lifecycle,
-                            "op_id": op_id, "room_id": room_id, "ok": false, "encrypted": encrypted,
-                            "stage": "failed", "category": "rejected",
+                            "op_id": op_id, "room_id": room_id, "ok": false,
+                            "encrypted": encrypted, "stage": "failed", "category": "rejected",
                         }),
                     }
                 }
@@ -5071,7 +5097,7 @@ pub(crate) fn send_product_event(
                 }
             };
             if timelines.lifecycle_current(lifecycle) {
-                enqueue(&events, event);
+                crate::enqueue_terminal(&terminal, &parked, event);
             }
         },
     );
@@ -9284,7 +9310,9 @@ mod member_freshness_tests {
 #[cfg(test)]
 mod product_event_send_tests {
     use super::*;
-    use matrix_sdk::ruma::{api::client::sync::sync_events::v5, device_id, event_id, room_id, user_id};
+    use matrix_sdk::ruma::{
+        api::client::sync::sync_events::v5, device_id, event_id, room_id, user_id,
+    };
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use matrix_sdk_base::RequestedRequiredStates;
     use std::time::{Duration, Instant};
@@ -9314,15 +9342,59 @@ mod product_event_send_tests {
         })
     }
 
-    fn next_product_result(bridge: &crate::RustClient, op_id: u64) -> serde_json::Value {
-        let started = Instant::now();
-        loop {
-            let found = bridge.events.lock().unwrap().iter().find_map(|raw| {
+    fn document() -> serde_json::Value {
+        json!({
+            "v": 1, "format": "automerge-text-v1", "doc_uuid": HEX32,
+            "title": "Meeting notes", "actor_nonce": HEX32, "init": "AAAA",
+        })
+    }
+
+    fn document_change() -> serde_json::Value {
+        json!({
+            "v": 1, "doc_uuid": HEX32, "actor_nonce": HEX32, "changes": ["AAAA"],
+            "m.relates_to": { "rel_type": "m.reference", "event_id": "$document:localhost" },
+        })
+    }
+
+    async fn joined_client(server: &MatrixMockServer, room: &RoomId) -> matrix_sdk::Client {
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let mut response = v5::Response::new("pos-1".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.required_state = vec![
+            raw(json!({
+                "type": "m.room.create", "state_key": "", "sender": me,
+                "event_id": "$create", "origin_server_ts": 1_700_000_000_000u64,
+                "content": { "creator": me, "room_version": "10" },
+            })),
+            member(&me).cast(),
+        ];
+        response.rooms.insert(room.to_owned(), entry);
+        client
+            .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await
+            .expect("sync processed");
+        client
+    }
+
+    fn results_for(bridge: &crate::RustClient, op_id: u64) -> Vec<serde_json::Value> {
+        bridge
+            .command_events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|raw| {
                 let value: serde_json::Value = serde_json::from_str(raw).ok()?;
                 (value["type"] == "product_event_result" && value["op_id"] == json!(op_id))
                     .then_some(value)
-            });
-            if let Some(value) = found {
+            })
+            .collect()
+    }
+
+    fn next_product_result(bridge: &crate::RustClient, op_id: u64) -> serde_json::Value {
+        let started = Instant::now();
+        loop {
+            if let Some(value) = results_for(bridge, op_id).into_iter().next() {
                 return value;
             }
             assert!(
@@ -9330,6 +9402,48 @@ mod product_event_send_tests {
                 "no product event result for op {op_id}"
             );
             std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn assert_refused(
+        bridge: &crate::RustClient,
+        op_id: u64,
+        category: &str,
+    ) -> serde_json::Value {
+        let result = next_product_result(bridge, op_id);
+        assert_eq!(result["ok"], json!(false), "{result}");
+        assert_eq!(result["stage"], json!("refused"), "{result}");
+        assert_eq!(result["category"], json!(category), "{result}");
+        assert_eq!(results_for(bridge, op_id).len(), 1, "duplicate completion: {result}");
+        result
+    }
+
+    fn local_echoes(bridge: &crate::RustClient, room: &RoomId) -> Vec<matrix_sdk::send_queue::LocalEcho> {
+        let room = bridge
+            .client
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|client| client.get_room(room))
+            .expect("joined room");
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async { room.send_queue().subscribe().await.unwrap().0 })
+    }
+
+    fn next_sent_transaction(
+        updates: &mut tokio::sync::broadcast::Receiver<matrix_sdk::send_queue::RoomSendQueueUpdate>,
+    ) -> String {
+        loop {
+            match updates.try_recv() {
+                Ok(matrix_sdk::send_queue::RoomSendQueueUpdate::NewLocalEvent(echo)) => {
+                    return echo.transaction_id.to_string();
+                }
+                Ok(_) => continue,
+                Err(_) => return String::new(),
+            }
         }
     }
 
@@ -9409,59 +9523,176 @@ mod product_event_send_tests {
     }
 
     #[test]
-    fn a_refused_product_event_has_one_correlated_failure() {
+    fn a_queued_result_keeps_its_sdk_transaction_under_command_pressure() {
         let room = room_id!("!product:localhost");
         let rt = tokio::runtime::Runtime::new().expect("runtime");
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             server.mock_room_state_encryption().plain().mount().await;
-            let client = server.client_builder().build().await;
-            let me = client.user_id().unwrap().to_string();
-            let mut response = v5::Response::new("pos-1".to_owned());
-            let mut entry = v5::response::Room::default();
-            entry.required_state = vec![
-                raw(json!({
-                    "type": "m.room.create", "state_key": "", "sender": me,
-                    "event_id": "$create", "origin_server_ts": 1_700_000_000_000u64,
-                    "content": { "creator": me, "room_version": "10" },
-                })),
-                member(&me).cast(),
-            ];
-            response.rooms.insert(room.to_owned(), entry);
-            client
-                .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
-                .await
-                .expect("sync processed");
+            server
+                .mock_room_send()
+                .ok(event_id!("$queued:localhost"))
+                .mount()
+                .await;
+            let client = joined_client(&server, room).await;
+            (server, client)
+        });
+        let room_handle = client.get_room(room).expect("joined room");
+        let mut updates = rt
+            .block_on(room_handle.send_queue().subscribe())
+            .expect("subscribe")
+            .1;
+        let dir = std::env::temp_dir()
+            .join(format!("lightning-product-queue-{}", std::process::id()));
+        let bridge = crate::RustClient::new(dir).expect("bridge");
+        *bridge.client.lock().unwrap() = Some(client);
+        {
+            let mut queue = bridge.command_events.lock().unwrap();
+            queue.clear();
+            for op in 0..crate::COMMAND_QUEUE_CAP as u64 {
+                queue.push_back(
+                    json!({"type": "legacy_noise", "op_id": op}).to_string(),
+                );
+            }
+        }
+        send_product_event(
+            &bridge,
+            "org.lightning.document.change".to_owned(),
+            room.to_string(),
+            document_change(),
+            None,
+            92,
+        )
+        .expect("accepted");
+        let result = next_product_result(&bridge, 92);
+        assert_eq!(result["stage"], json!("queued"), "{result}");
+        assert_eq!(result["shared"], json!(false), "{result}");
+        assert_eq!(result["ok"], json!(true), "{result}");
+        let transaction = result["transaction_id"].as_str().unwrap_or_default();
+        assert!(!transaction.is_empty(), "the SDK handle transaction id was lost: {result}");
+        assert_eq!(
+            transaction,
+            next_sent_transaction(&mut updates),
+            "the queued result does not name the SDK send-queue transaction"
+        );
+        assert!(
+            bridge.command_events.lock().unwrap().len() <= crate::COMMAND_QUEUE_CAP,
+            "the command lane grew past its bound"
+        );
+        drop(bridge);
+        drop(server);
+        drop(rt);
+    }
+
+    #[test]
+    fn a_failed_encryption_state_read_is_one_correlated_failure_without_effects() {
+        let room = room_id!("!product:localhost");
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let (server, client) = rt.block_on(async {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().error500().mount().await;
+            server
+                .mock_room_send()
+                .expect(0)
+                .mount()
+                .await;
+            let client = joined_client(&server, room).await;
             (server, client)
         });
         let dir = std::env::temp_dir()
-            .join(format!("lightning-product-refusal-{}", std::process::id()));
+            .join(format!("lightning-product-encryption-{}", std::process::id()));
         let bridge = crate::RustClient::new(dir).expect("bridge");
         *bridge.client.lock().unwrap() = Some(client);
         send_product_event(
             &bridge,
-            "m.room.encryption".to_owned(),
+            "org.lightning.document.change".to_owned(),
             room.to_string(),
-            control(),
-            Some(HEX32.to_owned()),
-            92,
+            document_change(),
+            None,
+            93,
         )
         .expect("accepted for admission");
-        let result = next_product_result(&bridge, 92);
-        assert_eq!(result["ok"], json!(false), "{result}");
-        assert_eq!(result["stage"], json!("refused"), "{result}");
-        assert_eq!(result["category"], json!("state_event"), "{result}");
-        let count = bridge
-            .events
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|raw| {
-                raw.contains("\"op_id\":92")
-                    && raw.contains("\"type\":\"product_event_result\"")
-            })
-            .count();
-        assert_eq!(count, 1, "a refusal must not duplicate its completion");
+        let result = assert_refused(&bridge, 93, "encryption_unknown");
+        assert_eq!(result["encrypted"], json!(null), "{result}");
+        assert!(
+            local_echoes(&bridge, room).is_empty(),
+            "a refused admission wrote to the SDK send queue"
+        );
+        rt.block_on(server.verify());
+        drop(bridge);
+        drop(server);
+        drop(rt);
+    }
+
+    #[test]
+    fn rejected_inputs_never_reach_the_sdk() {
+        let room = room_id!("!product:localhost");
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let (server, client) = rt.block_on(async {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            server.mock_room_send().expect(0).mount().await;
+            let client = joined_client(&server, room).await;
+            (server, client)
+        });
+        let dir = std::env::temp_dir()
+            .join(format!("lightning-product-rejected-{}", std::process::id()));
+        let bridge = crate::RustClient::new(dir).expect("bridge");
+        *bridge.client.lock().unwrap() = Some(client);
+
+        let mut oversized_change = document_change();
+        oversized_change["pad"] = json!("x".repeat(crate::productevents::MAX_ENVELOPE_BYTES));
+        let mut url_document = document();
+        url_document["url"] = json!("https://example.org/raw");
+        let mut bad_relation = document_change();
+        bad_relation["m.relates_to"]["event_id"] = json!("not-an-event");
+
+        let cases = [
+            ("m.room.encryption", control(), Some("state_event")),
+            ("org.lightning.arbitrary", document(), Some("unknown_type")),
+            ("org.lightning.document.change", bad_relation, Some("invalid_event_id")),
+            ("org.lightning.document.change", oversized_change, Some("oversized")),
+            ("org.lightning.document", url_document, Some("invalid_content")),
+            ("org.lightning.playback", control(), Some("missing_transaction_id")),
+        ];
+        let mut admitted = 0usize;
+        for (index, (event_type, content, category)) in cases.into_iter().enumerate() {
+            let op_id = 100 + index as u64;
+            let txn = (event_type == PLAYBACK).then(|| HEX32.to_owned());
+            send_product_event(
+                &bridge,
+                event_type.to_owned(),
+                room.to_string(),
+                content,
+                txn,
+                op_id,
+            )
+            .expect("accepted for admission");
+            let result = assert_refused(&bridge, op_id, category.expect("category"));
+            if result["stage"] != json!("refused") {
+                admitted += 1;
+            }
+        }
+        let op_id = 120;
+        assert!(
+            send_product_event(
+                &bridge,
+                "org.lightning.document".to_owned(),
+                "!missing:localhost".to_owned(),
+                document(),
+                None,
+                op_id,
+            )
+            .is_err(),
+            "a missing room must be refused before spawn"
+        );
+        assert!(results_for(&bridge, op_id).is_empty());
+        assert_eq!(admitted, 0, "a rejected input reached the send path");
+        assert!(
+            local_echoes(&bridge, room).is_empty(),
+            "a rejected input wrote to the SDK send queue"
+        );
+        rt.block_on(server.verify());
         drop(bridge);
         drop(server);
         drop(rt);
