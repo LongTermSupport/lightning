@@ -88,6 +88,15 @@ struct Settled {
     Context context;
 };
 
+enum class Progress {
+    Accepted,
+    NotPending,
+    Stale,
+    ForeignFamily,
+    ForeignContext,
+    Unknown,
+};
+
 bool isFamilyLabel(const QString &label);
 Family familyForLabel(const QString &label);
 QString familyLabel(Family family);
@@ -118,6 +127,11 @@ public:
 
     Settled settle(quint64 opId, quint64 lifecycle, Family family,
                    Outcome outcome);
+
+    // Read-only: whether progress events still belong to the same admitted,
+    // unsettled operation; progress never settles or retires it.
+    Progress progress(quint64 opId, quint64 lifecycle, Family family,
+                      const Context &context) const;
 
     // Drops every record for one ended generation and refuses it for the rest
     // of the bridge.

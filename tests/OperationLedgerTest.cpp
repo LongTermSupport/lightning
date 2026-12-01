@@ -551,6 +551,8 @@ private Q_SLOTS:
 
         QJsonObject partial = typedResult(
             QStringLiteral("room_members"), 64, true);
+        partial.insert(QStringLiteral("room_id"),
+                       QStringLiteral("!room:example.org"));
         partial.insert(QStringLiteral("partial"), true);
         deliver(client, partial);
         deliver(client, partial);
@@ -558,11 +560,101 @@ private Q_SLOTS:
 
         QJsonObject final = typedResult(
             QStringLiteral("room_members"), 64, true);
+        final.insert(QStringLiteral("room_id"),
+                     QStringLiteral("!room:example.org"));
         final.insert(QStringLiteral("partial"), false);
         deliver(client, final);
         QCOMPARE(roster.count(), 3);
         deliver(client, final);
         QCOMPARE(roster.count(), 3);
+        deliver(client, partial);
+        QCOMPARE(roster.count(), 3);
+    }
+
+    void roomMembersPartialAfterGenericFailureIsDropped()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy roster(&client, &MatrixClient::roomMembersReceived);
+        QCOMPARE(client.admitOperationForTest(
+                     70, matrix::operations::Family::Rooms,
+                     QStringLiteral("room_members"),
+                     QStringLiteral("!room:example.org")),
+                 70ull);
+
+        QJsonObject partial = typedResult(
+            QStringLiteral("room_members"), 70, true);
+        partial.insert(QStringLiteral("room_id"),
+                       QStringLiteral("!room:example.org"));
+        partial.insert(QStringLiteral("partial"), true);
+        deliver(client, partial);
+        QCOMPARE(roster.count(), 1);
+
+        deliver(client, genericOutcome(70, QStringLiteral("rooms"),
+                                       QStringLiteral("failed"),
+                                       QStringLiteral("network")));
+        QCOMPARE(roster.count(), 2);
+        deliver(client, partial);
+        QCOMPARE(roster.count(), 2);
+    }
+
+    void roomMembersPartialAfterRetirementIsDropped()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy roster(&client, &MatrixClient::roomMembersReceived);
+        QCOMPARE(client.admitOperationForTest(
+                     71, matrix::operations::Family::Rooms,
+                     QStringLiteral("room_members"),
+                     QStringLiteral("!room:example.org")),
+                 71ull);
+        client.retireOperationsForTest();
+
+        QJsonObject partial = typedResult(
+            QStringLiteral("room_members"), 71, true);
+        partial.insert(QStringLiteral("room_id"),
+                       QStringLiteral("!room:example.org"));
+        partial.insert(QStringLiteral("partial"), true);
+        deliver(client, partial);
+        QCOMPARE(roster.count(), 0);
+    }
+
+    void roomMembersPartialWithForeignContextIsDropped()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy roster(&client, &MatrixClient::roomMembersReceived);
+        QCOMPARE(client.admitOperationForTest(
+                     72, matrix::operations::Family::Rooms,
+                     QStringLiteral("room_members"),
+                     QStringLiteral("!room:example.org")),
+                 72ull);
+
+        QJsonObject partial = typedResult(
+            QStringLiteral("room_members"), 72, true);
+        partial.insert(QStringLiteral("room_id"),
+                       QStringLiteral("!other:example.org"));
+        partial.insert(QStringLiteral("partial"), true);
+        deliver(client, partial);
+        QCOMPARE(roster.count(), 0);
+
+        partial.insert(QStringLiteral("room_id"),
+                       QStringLiteral("!room:example.org"));
+        deliver(client, partial);
+        QCOMPARE(roster.count(), 1);
+
+        QJsonObject final = typedResult(
+            QStringLiteral("room_members"), 72, true);
+        final.insert(QStringLiteral("room_id"),
+                     QStringLiteral("!room:example.org"));
+        final.insert(QStringLiteral("partial"), false);
+        deliver(client, final);
+        QCOMPARE(roster.count(), 2);
+        deliver(client, partial);
+        QCOMPARE(roster.count(), 2);
     }
 
     void roomReadGenericFailureDispatchesOneFamilySignal()

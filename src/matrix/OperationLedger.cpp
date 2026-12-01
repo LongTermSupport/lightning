@@ -258,6 +258,29 @@ Settled OperationLedger::settle(quint64 opId, quint64 lifecycle, Family family,
     return result;
 }
 
+Progress OperationLedger::progress(quint64 opId, quint64 lifecycle,
+                                   Family family,
+                                   const Context &context) const
+{
+    if (opId == 0)
+        return Progress::Unknown;
+    if (m_retiredLifecycle > 0 && lifecycle <= m_retiredLifecycle)
+        return Progress::Stale;
+    const auto it = m_entries.constFind(opId);
+    if (it == m_entries.cend())
+        return Progress::Unknown;
+    if (it->lifecycle != lifecycle)
+        return Progress::Stale;
+    if (it->family != family)
+        return Progress::ForeignFamily;
+    if (it->context.kind != context.kind
+        || it->context.roomId != context.roomId)
+        return Progress::ForeignContext;
+    if (it->state != State::Pending)
+        return Progress::NotPending;
+    return Progress::Accepted;
+}
+
 int OperationLedger::retireLifecycle(quint64 lifecycle)
 {
     if (lifecycle == 0)

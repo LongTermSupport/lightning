@@ -5997,14 +5997,24 @@ bool RustSdkMatrixClient::operationTerminalAccepted(const QString &type,
     if (!wired)
         return true;
 
-    // A partial member snapshot is progress for the same operation, not its
-    // terminal; the final snapshot settles the ledger.
-    if (type == QLatin1String("room_members")
-        && event.value(QStringLiteral("partial")).toBool(false))
-        return true;
-
     const quint64 opId = static_cast<quint64>(
         event.value(QStringLiteral("op_id")).toDouble(0));
+
+    // A partial member snapshot is progress for the same operation, not its
+    // terminal; it must not revive a settled, retired or foreign operation.
+    if (type == QLatin1String("room_members")
+        && event.value(QStringLiteral("partial")).toBool(false)) {
+        const matrix::operations::Context context{
+            type, event.value(QStringLiteral("room_id")).toString() };
+        const matrix::operations::Progress progress = m_operations.progress(
+            opId, eventGeneration, wired->family, context);
+        if (progress == matrix::operations::Progress::Accepted)
+            return true;
+        qCInfo(lcRust) << "rejected member progress"
+                       << "verdict=" << static_cast<int>(progress);
+        return false;
+    }
+
     const bool carriesOk = event.contains(QStringLiteral("ok"));
     const matrix::operations::Outcome outcome =
         !carriesOk || event.value(QStringLiteral("ok")).toBool(false)
