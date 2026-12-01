@@ -75,6 +75,8 @@ struct FakeCaptureState
     QAudioFormat format;
     std::function<void(const QByteArray &)> data;
     std::function<void()> failed;
+    std::function<void(const QByteArray &)> retainedData;
+    std::function<void()> retainedFailed;
     bool started = false;
     bool released = false;
 
@@ -107,12 +109,16 @@ public:
     {
         m_state->data = std::move(data);
         m_state->failed = std::move(failed);
+        m_state->retainedData = m_state->data;
+        m_state->retainedFailed = m_state->failed;
         m_state->started = true;
     }
 
     void stop() override
     {
         m_state->released = true;
+        m_state->retainedData = m_state->data;
+        m_state->retainedFailed = m_state->failed;
         m_state->data = nullptr;
         m_state->failed = nullptr;
     }
@@ -224,6 +230,60 @@ private Q_SLOTS:
                 <= 3200);
     }
 
+    void steadyBackgroundAboveBootstrapDoesNotStart()
+    {
+        UtteranceSegmenter segmenter;
+        QSignalSpy ready(&segmenter, &UtteranceSegmenter::utteranceReady);
+
+        segmenter.push(noiseS16(3000, 0.05));
+        segmenter.push(silenceS16(1000));
+        QCOMPARE(ready.count(), 0);
+
+        segmenter.push(toneS16(1000, 0.3));
+        segmenter.push(silenceS16(1000));
+        QCOMPARE(ready.count(), 1);
+    }
+
+    void quietBackgroundAfterDigitalSilenceDoesNotStart()
+    {
+        UtteranceSegmenter segmenter;
+        QSignalSpy ready(&segmenter, &UtteranceSegmenter::utteranceReady);
+
+        segmenter.push(silenceS16(1000));
+        for (int i = 0; i < 3; ++i) {
+            segmenter.push(noiseS16(1000, 0.01));
+            segmenter.push(silenceS16(800));
+        }
+        QCOMPARE(ready.count(), 0);
+
+        segmenter.push(toneS16(1000, 0.3));
+        segmenter.push(silenceS16(1000));
+        QCOMPARE(ready.count(), 1);
+    }
+
+    void receiverResetDuringFirstUtteranceStopsOldChunk()
+    {
+        UtteranceSegmenter segmenter;
+        int ready = 0;
+        connect(&segmenter, &UtteranceSegmenter::utteranceReady, &segmenter,
+                [&](const QByteArray &) {
+                    ++ready;
+                    if (ready == 1)
+                        segmenter.reset();
+                });
+
+        QByteArray chunk;
+        chunk += toneS16(1000, 0.3);
+        chunk += silenceS16(1000);
+        chunk += toneS16(1000, 0.3);
+        chunk += silenceS16(1000);
+        segmenter.push(chunk);
+
+        QCOMPARE(ready, 1);
+        QCOMPARE(segmenter.bufferedBytesForTest(), qint64(0));
+        QVERIFY(!segmenter.inUtterance());
+    }
+
     void flushFinishesActiveUtterance()
     {
         UtteranceSegmenter segmenter;
@@ -254,6 +314,90 @@ private Q_SLOTS:
         QCOMPARE(segmenter.bufferedBytesForTest(), qint64(0));
         QCOMPARE(ready.count(), 0);
         QVERIFY(!segmenter.inUtterance());
+    }
+
+    void selectsRequestedCaptureFormatWhenSupported()
+    {
+        QAudioFormat selected;
+        QVERIFY(DictationAudioInput::selectCaptureFormat(
+            QAudioFormat(), [](const QAudioFormat &) { return true; },
+            &selected));
+        QCOMPARE(selected.sampleRate(), 16000);
+        QCOMPARE(selected.channelCount(), 1);
+        QCOMPARE(selected.sampleFormat(), QAudioFormat::Int16);
+    }
+
+    void fallsBackToDevicePreferredCaptureFormat()
+    {
+        const QAudioFormat preferred =
+            audioFormat(48000, 2, QAudioFormat::Float);
+        const auto supports = [](const QAudioFormat &format) {
+            return format.sampleRate() == 48000
+                && format.channelCount() == 2;
+        };
+        QAudioFormat selected;
+        QVERIFY(DictationAudioInput::selectCaptureFormat(preferred, supports,
+                                                         &selected));
+        QCOMPARE(selected.sampleRate(), 48000);
+        QCOMPARE(selected.channelCount(), 2);
+        QCOMPARE(selected.sampleFormat(), QAudioFormat::Float);
+    }
+
+    void reportsNoUsableCaptureFormat()
+    {
+        QAudioFormat selected;
+        QVERIFY(!DictationAudioInput::selectCaptureFormat(
+            QAudioFormat(), [](const QAudioFormat &) { return false; },
+            &selected));
+    }
+
+    void stopIsSynchronousAndRestartRejectsStaleCallbacks()
+    {
+        DictationAudioInput input;
+        auto first = std::make_shared<FakeCaptureState>();
+        first->format = s16Format();
+        auto second = std::make_shared<FakeCaptureState>();
+        second->format = s16Format();
+        int streams = 0;
+        input.setStreamFactoryForTest(
+            [&](const QByteArray &, QString *) {
+                ++streams;
+                return std::make_unique<FakeCaptureStream>(
+                    streams == 1 ? first : second);
+            });
+        QSignalSpy failed(&input, &DictationAudioInput::failed);
+        QByteArray captured;
+        connect(&input, &DictationAudioInput::pcm, this,
+                [&captured](const QByteArray &bytes) { captured += bytes; });
+
+        QVERIFY(input.start());
+        QVERIFY(!input.start());
+        QCOMPARE(streams, 1);
+        QVERIFY(!input.released());
+
+        input.stop();
+        QVERIFY(first->released);
+        QVERIFY(input.released());
+        QVERIFY(!input.active());
+
+        QVERIFY(input.start());
+        QCOMPARE(streams, 2);
+        QVERIFY(second->started);
+        QVERIFY(!input.released());
+
+        const qsizetype before = captured.size();
+        first->retainedData(toneS16(100, 0.3));
+        first->retainedFailed();
+        QCOMPARE(captured.size(), before);
+        QCOMPARE(failed.count(), 0);
+
+        second->deliver(toneS16(100, 0.3));
+        QVERIFY(captured.size() > before);
+
+        input.stop();
+        QVERIFY(second->released);
+        QVERIFY(input.released());
+        drainEvents();
     }
 
     void unsupportedCaptureFormatFailsWithoutLeakingStream()

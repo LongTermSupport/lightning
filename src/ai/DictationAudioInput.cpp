@@ -47,16 +47,13 @@ bool formatSupported(const QAudioFormat &format)
 class QtCaptureStream final : public DictationAudioInput::CaptureStream
 {
 public:
-    explicit QtCaptureStream(const QAudioDevice &device)
+    QtCaptureStream(const QAudioDevice &device, const QAudioFormat &format)
+        : m_format(format)
     {
-        QAudioFormat requested;
-        requested.setSampleRate(DictationAudioInput::kSampleRate);
-        requested.setChannelCount(DictationAudioInput::kChannels);
-        requested.setSampleFormat(QAudioFormat::Int16);
-        m_source = std::make_unique<QAudioSource>(device, requested);
-        m_format = m_source->format();
-        if (!m_format.isValid())
-            m_format = requested;
+        m_source = std::make_unique<QAudioSource>(device, format);
+        const QAudioFormat actual = m_source->format();
+        if (actual.isValid())
+            m_format = actual;
     }
 
     ~QtCaptureStream() override { stop(); }
@@ -107,7 +104,7 @@ public:
         m_io = nullptr;
         if (m_source) {
             m_source->stop();
-            m_source.reset();
+            m_source.release()->deleteLater();
         }
     }
 
@@ -142,6 +139,43 @@ void appendSample(QByteArray *out, float sample)
 }
 
 } // namespace
+
+bool DictationAudioInput::selectCaptureFormat(
+    const QAudioFormat &preferredFormat,
+    const std::function<bool(const QAudioFormat &)> &deviceSupports,
+    QAudioFormat *selected)
+{
+    if (!selected)
+        return false;
+    QAudioFormat requested;
+    requested.setSampleRate(kSampleRate);
+    requested.setChannelCount(kChannels);
+    requested.setSampleFormat(QAudioFormat::Int16);
+
+    const auto usable = [&](const QAudioFormat &format) {
+        return formatSupported(format) && deviceSupports
+            && deviceSupports(format);
+    };
+    if (usable(requested)) {
+        *selected = requested;
+        return true;
+    }
+    if (usable(preferredFormat)) {
+        *selected = preferredFormat;
+        return true;
+    }
+    for (QAudioFormat::SampleFormat sampleFormat :
+         {QAudioFormat::Int16, QAudioFormat::Float, QAudioFormat::Int32,
+          QAudioFormat::UInt8}) {
+        QAudioFormat candidate = preferredFormat;
+        candidate.setSampleFormat(sampleFormat);
+        if (usable(candidate)) {
+            *selected = candidate;
+            return true;
+        }
+    }
+    return false;
+}
 
 DictationAudioInput::DictationAudioInput(QObject *parent)
     : QObject(parent)
@@ -180,8 +214,9 @@ void DictationAudioInput::setStreamFactoryForTest(StreamFactory factory)
 
 bool DictationAudioInput::start(const QByteArray &deviceId)
 {
-    if (m_active)
+    if (m_active || m_stream)
         return false;
+    const quint64 generation = ++m_generation;
     m_deviceId = deviceId;
     m_errorId.clear();
     m_pendingRaw.clear();
@@ -194,40 +229,41 @@ bool DictationAudioInput::start(const QByteArray &deviceId)
     if (gate && !gate->checkNow()) {
         gate->whenReady(
             this,
-            [this] {
-                if (m_active)
-                    startNow();
+            [this, generation] {
+                if (generation == m_generation && m_active)
+                    startNow(generation);
             },
-            [this] {
-                if (m_active)
+            [this, generation] {
+                if (generation == m_generation && m_active)
                     noteFailed(kMicrophoneUnavailable);
             });
         return true;
     }
-    startNow();
+    startNow(generation);
     return m_active;
 }
 
-void DictationAudioInput::startNow()
+void DictationAudioInput::startNow(quint64 generation)
 {
-    if (!m_active)
+    if (generation != m_generation || !m_active)
         return;
     QString error;
     std::unique_ptr<CaptureStream> created =
         m_factory ? m_factory(m_deviceId, &error)
                   : createProductionStream(m_deviceId, &error);
     if (!created) {
-        noteFailed(error.isEmpty() ? kMicrophoneUnavailable : error);
+        if (generation == m_generation)
+            noteFailed(error.isEmpty() ? kMicrophoneUnavailable : error);
         return;
     }
     if (!formatSupported(created->format())) {
         created->stop();
-        noteFailed(kUnsupportedFormat);
+        if (generation == m_generation)
+            noteFailed(kUnsupportedFormat);
         return;
     }
     m_format = created->format();
     m_stream = std::shared_ptr<CaptureStream>(std::move(created));
-    const quint64 generation = ++m_generation;
     m_stream->start(
         [this, generation](const QByteArray &data) {
             if (generation == m_generation && m_stream)
@@ -237,7 +273,7 @@ void DictationAudioInput::startNow()
             if (generation == m_generation && m_stream)
                 noteFailed(kMicrophoneFailed);
         });
-    if (!m_stream)
+    if (generation != m_generation || !m_stream)
         return;
     const QAudioFormat actual = m_stream->format();
     if (!formatSupported(actual)) {
@@ -256,42 +292,40 @@ void DictationAudioInput::stop()
     if (!m_active && !m_stream && m_released)
         return;
     m_active = false;
+    ++m_generation;
+    stopStream();
     m_released = true;
     m_errorId.clear();
-    ++m_generation;
-    releaseStream();
     m_pendingRaw.clear();
     resetConverter();
 }
 
 void DictationAudioInput::noteFailed(const QString &errorId)
 {
+    if (!m_active && !m_stream && m_errorId == errorId)
+        return;
     m_errorId = errorId;
     m_active = false;
-    m_released = true;
     ++m_generation;
-    releaseStream();
+    stopStream();
+    m_released = true;
     m_pendingRaw.clear();
     resetConverter();
     Q_EMIT failed(errorId);
 }
 
-void DictationAudioInput::releaseStream()
+void DictationAudioInput::stopStream()
 {
     if (!m_stream)
         return;
-    // A failure can arrive from inside the stream's own callback; stop and
-    // delete it from the event loop so its stack frame stays valid.
+    // Stop the physical stream now; keep the wrapper alive until the event
+    // loop so a callback already on the stack cannot touch freed memory.
     std::shared_ptr<CaptureStream> retired = std::move(m_stream);
     m_stream.reset();
+    retired->stop();
     QMetaObject::invokeMethod(
         this,
-        [retired]() mutable {
-            if (retired) {
-                retired->stop();
-                retired.reset();
-            }
-        },
+        [retired]() mutable { retired.reset(); },
         Qt::QueuedConnection);
 }
 
@@ -326,7 +360,18 @@ DictationAudioInput::createProductionStream(const QByteArray &deviceId,
             *errorId = kMicrophoneUnavailable;
         return nullptr;
     }
-    return std::make_unique<QtCaptureStream>(chosen);
+    QAudioFormat selected;
+    if (!selectCaptureFormat(
+            chosen.preferredFormat(),
+            [&chosen](const QAudioFormat &format) {
+                return chosen.isFormatSupported(format);
+            },
+            &selected)) {
+        if (errorId)
+            *errorId = kUnsupportedFormat;
+        return nullptr;
+    }
+    return std::make_unique<QtCaptureStream>(chosen, selected);
 }
 
 void DictationAudioInput::onData(const QByteArray &raw)

@@ -42,7 +42,7 @@ Q_SIGNALS:
 private:
     void processFrame(const qint16 *samples);
     void beginCandidate(const qint16 *samples, qint64 now, double level,
-                        bool voiced);
+                        bool voiced, bool speech);
     void finishUtterance();
     void updateFloor(double levelDb);
 
@@ -62,6 +62,7 @@ private:
     qint64 m_lastVoicedMs = 0;
     qint64 m_lastStartMs = -1;
     qint64 m_lastEndMs = -1;
+    quint64 m_generation = 0;
     Clock m_clock;
 };
 

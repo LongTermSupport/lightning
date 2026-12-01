@@ -4,13 +4,16 @@
 #include <QtMath>
 
 #include <algorithm>
+#include <utility>
 
 namespace lightning::ai {
 
 namespace {
 constexpr double kStartMarginDb = 10.0;
 constexpr double kSilenceFloorDb = -120.0;
-// Quiet frames train the floor; a frame 10 dB above it starts speech.
+constexpr double kMinimumFloorDb = -55.0;
+constexpr double kBackgroundExcessDb = 6.0;
+// Speech starts 16 dB above the floor; nearer background trains it.
 constexpr double kInitialFloorDb = -45.0;
 }
 
@@ -27,6 +30,7 @@ void UtteranceSegmenter::push(const QByteArray &pcm16le16kMono)
     if (pcm16le16kMono.isEmpty())
         return;
 
+    const quint64 generation = m_generation;
     qsizetype at = 0;
     if (!m_pending.isEmpty()) {
         const qsizetype take =
@@ -39,7 +43,7 @@ void UtteranceSegmenter::push(const QByteArray &pcm16le16kMono)
                 reinterpret_cast<const qint16 *>(m_pending.constData()));
             m_pending.clear();
         }
-        if (at >= pcm16le16kMono.size())
+        if (generation != m_generation || at >= pcm16le16kMono.size())
             return;
     }
 
@@ -47,21 +51,26 @@ void UtteranceSegmenter::push(const QByteArray &pcm16le16kMono)
         processFrame(reinterpret_cast<const qint16 *>(
             pcm16le16kMono.constData() + at));
         at += kFrameBytes;
+        if (generation != m_generation)
+            return;
     }
-    if (at < pcm16le16kMono.size())
+    if (generation == m_generation && at < pcm16le16kMono.size())
         m_pending.append(pcm16le16kMono.constData() + at,
                          pcm16le16kMono.size() - at);
 }
 
 void UtteranceSegmenter::flush()
 {
+    const quint64 generation = m_generation;
     if (m_inUtterance && !m_utterance.isEmpty())
         finishUtterance();
-    reset();
+    if (generation == m_generation)
+        reset();
 }
 
 void UtteranceSegmenter::reset()
 {
+    ++m_generation;
     m_pending.clear();
     m_utterance.clear();
     m_trailingSilence.clear();
@@ -94,15 +103,17 @@ void UtteranceSegmenter::processFrame(const qint16 *samples)
     }
     double level = 10.0 * std::log10(std::max(energy / kFrameSamples, 1e-12));
     level = std::max(level, kSilenceFloorDb);
-    const bool voiced = level > m_floorDb + kStartMarginDb;
+    const double excess = level - (m_floorDb + kStartMarginDb);
+    const bool voiced = excess > 0.0;
+    const bool speech = excess > kBackgroundExcessDb;
 
     if (!m_inUtterance) {
-        beginCandidate(samples, now, level, voiced);
+        beginCandidate(samples, now, level, voiced, speech);
         return;
     }
     if (m_activeFrames >= m_maxFrames) {
         finishUtterance();
-        beginCandidate(samples, now, level, voiced);
+        beginCandidate(samples, now, level, voiced, speech);
         return;
     }
     if (!voiced) {
@@ -123,7 +134,7 @@ void UtteranceSegmenter::processFrame(const qint16 *samples)
                                    qsizetype(room) * kFrameBytes);
             m_activeFrames += room;
             finishUtterance();
-            beginCandidate(samples, now, level, true);
+            beginCandidate(samples, now, level, true, true);
             return;
         }
         m_utterance.append(m_trailingSilence);
@@ -140,9 +151,9 @@ void UtteranceSegmenter::processFrame(const qint16 *samples)
 }
 
 void UtteranceSegmenter::beginCandidate(const qint16 *samples, qint64 now,
-                                        double level, bool voiced)
+                                        double level, bool voiced, bool speech)
 {
-    if (!voiced) {
+    if (!voiced || !speech) {
         m_onsetFrames = 0;
         m_utterance.clear();
         updateFloor(level);
@@ -163,24 +174,27 @@ void UtteranceSegmenter::beginCandidate(const qint16 *samples, qint64 now,
 
 void UtteranceSegmenter::finishUtterance()
 {
-    if (!m_utterance.isEmpty()) {
+    QByteArray utterance;
+    std::swap(utterance, m_utterance);
+    const bool hasUtterance = !utterance.isEmpty();
+    if (hasUtterance) {
         m_lastStartMs = m_onsetStartMs;
         m_lastEndMs = m_lastVoicedMs;
-        Q_EMIT utteranceReady(m_utterance);
     }
-    m_utterance.clear();
     m_trailingSilence.clear();
     m_onsetFrames = 0;
     m_activeFrames = 0;
     m_silenceFrames = 0;
     m_inUtterance = false;
+    if (hasUtterance)
+        Q_EMIT utteranceReady(utterance);
 }
 
 void UtteranceSegmenter::updateFloor(double levelDb)
 {
     const double rate = levelDb < m_floorDb ? 0.5 : 0.05;
     m_floorDb += (levelDb - m_floorDb) * rate;
-    m_floorDb = std::clamp(m_floorDb, kSilenceFloorDb, -20.0);
+    m_floorDb = std::clamp(m_floorDb, kMinimumFloorDb, -20.0);
 }
 
 } // namespace lightning::ai

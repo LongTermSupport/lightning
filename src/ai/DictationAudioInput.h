@@ -38,6 +38,11 @@ public:
     using StreamFactory = std::function<std::unique_ptr<CaptureStream>(
         const QByteArray &deviceId, QString *errorId)>;
 
+    static bool selectCaptureFormat(
+        const QAudioFormat &preferredFormat,
+        const std::function<bool(const QAudioFormat &)> &deviceSupports,
+        QAudioFormat *selected);
+
     explicit DictationAudioInput(QObject *parent = nullptr);
     ~DictationAudioInput() override;
 
@@ -58,9 +63,9 @@ Q_SIGNALS:
     void failed(const QString &errorId);
 
 private:
-    void startNow();
+    void startNow(quint64 generation);
     void noteFailed(const QString &errorId);
-    void releaseStream();
+    void stopStream();
     std::unique_ptr<CaptureStream> createProductionStream(
         const QByteArray &deviceId, QString *errorId);
     void onData(const QByteArray &raw);
