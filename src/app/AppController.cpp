@@ -4629,9 +4629,21 @@ QObject *AppController::ai()
                 ConversationPane *pane = paneId.isEmpty()
                     ? paneForAiEvent(roomId, eventId)
                     : m_panes->paneForId(paneId);
+                if (!pane && m_primaryPane
+                    && paneId == m_primaryPane->paneId())
+                    pane = m_primaryPane.get();
                 if (!pane || pane->roomId() != roomId)
                     return scope;
-                const PaneSourceRef ref = m_panes->captureSource(pane->paneId());
+                PaneSourceRef ref = m_panes->captureSource(pane->paneId());
+                if (ref.paneId.isEmpty()) {
+                    ref.accountUserId = m_client ? m_client->currentUserId()
+                                                 : QString();
+                    ref.generation = m_paneLifecycleGeneration;
+                    ref.paneId = pane->paneId();
+                    ref.roomId = pane->roomId();
+                    ref.threadRootId = pane->threadRootId();
+                    ref.composerGeneration = pane->composerGeneration();
+                }
                 ThreadController *thread = pane->thread();
                 if (paneId.isEmpty()) {
                     const bool inThread = thread && thread->active()
@@ -4659,7 +4671,17 @@ QObject *AppController::ai()
             [this](const lightning::ai::SourceScope &scope) {
                 if (!m_panes)
                     return false;
-                const PaneSourceRef ref = m_panes->captureSource(scope.paneId);
+                PaneSourceRef ref = m_panes->captureSource(scope.paneId);
+                if (ref.paneId.isEmpty() && m_primaryPane
+                    && scope.paneId == m_primaryPane->paneId()) {
+                    ref.accountUserId = m_client ? m_client->currentUserId()
+                                                 : QString();
+                    ref.generation = m_paneLifecycleGeneration;
+                    ref.paneId = m_primaryPane->paneId();
+                    ref.roomId = m_primaryPane->roomId();
+                    ref.threadRootId = m_primaryPane->threadRootId();
+                    ref.composerGeneration = m_primaryPane->composerGeneration();
+                }
                 if (ref.paneId != scope.paneId
                     || ref.accountUserId != scope.accountId
                     || ref.generation != scope.accountGeneration
@@ -4667,6 +4689,9 @@ QObject *AppController::ai()
                     || ref.composerGeneration != scope.composerGeneration)
                     return false;
                 ConversationPane *pane = m_panes->paneForId(scope.paneId);
+                if (!pane && m_primaryPane
+                    && scope.paneId == m_primaryPane->paneId())
+                    pane = m_primaryPane.get();
                 if (!pane)
                     return false;
                 if (scope.threadRootId.isEmpty())
