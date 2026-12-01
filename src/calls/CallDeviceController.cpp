@@ -401,8 +401,9 @@ void CallDeviceController::noteCameraSwitchedOff(quint64 callGeneration)
 {
     if (callGeneration < m_cameraSwitch.callGeneration())
         return;
-    if (m_cameraSwitch.phase()
-        != lightning::calls::CameraSwitchState::Phase::Switching)
+    const auto phase = m_cameraSwitch.phase();
+    if (phase != lightning::calls::CameraSwitchState::Phase::Switching
+        && phase != lightning::calls::CameraSwitchState::Phase::Active)
         return;
     const auto before = m_cameraSwitch;
     m_cameraSwitch.reset(callGeneration);
