@@ -488,6 +488,7 @@ const CLASSES: &[(&str, EventClass)] = {
         ("reaction_event", Notify),
         ("event_decrypted", Notify),
         ("event_redacted", Notify),
+        ("event_utd_expired", Notify),
         ("rejected_edit_highlight", Notify),
         ("room_gap", Notify),
         ("unread_fetch_done", Notify),
@@ -1047,6 +1048,7 @@ mod tests {
     fn the_background_allow_list_is_session_and_notify_only() {
         assert!(flows_in_background(classify("status")));
         assert!(flows_in_background(classify("timeline_event")));
+        assert!(flows_in_background(classify("event_utd_expired")));
         assert!(flows_in_background(classify("verification_request_received")));
         assert!(!flows_in_background(classify("session_tokens_refreshed")), "tokens via custody only");
         assert!(!flows_in_background(classify("room_list_reset")));

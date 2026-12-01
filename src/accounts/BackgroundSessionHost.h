@@ -26,9 +26,6 @@ class BackgroundSessionHost : public QObject
     Q_OBJECT
 public:
     static constexpr int kMaxEventsPerPass = 64;
-    // Mirrors Rust's MAX_PENDING_UTDS: beyond this many newer pending UTDs,
-    // the oldest can no longer be re-emitted for decryption.
-    static constexpr int kMaxPendingDecryptionUtds = 2048;
 
     struct Deps {
         RustBridgeApi *api = nullptr;
@@ -162,8 +159,9 @@ private:
     int m_notifyEvents = 0;
     int m_lateDecryptedEvents = 0;
     QHash<QString, qint64> m_forwardedUtds;
+    // Ids the producer still holds pending or in flight; removed only by its
+    // event_utd_expired / event_decrypted terminal events or host retirement.
     QSet<QString> m_pendingDecryption;
-    QList<QString> m_pendingDecryptionOrder;
     QSet<QString> m_verificationCards;
 };
 

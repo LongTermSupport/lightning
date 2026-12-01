@@ -98,12 +98,12 @@ public:
     // A decryption that has arrived cannot arrive again: finish its pending
     // suppression even when the event is rejected or skipped.
     void decryptionConsumed(const QString &uid, const QString &eventId);
-    // The producing host's UTD entry exists or has been taken/evicted. A
-    // mirror eviction is not definitive: Rust can take an id and still await
-    // its decryption, so it retires the producer entry without the suppression.
+    // The producer holds this UTD pending or in flight; its decryption can
+    // still arrive. It stays until the producer retires the id or the
+    // decryption is consumed.
     void pendingDecryptionArrived(const QString &uid, const QString &eventId);
-    void pendingDecryptionWindowEvicted(const QString &uid, const QString &eventId);
-    // Definitive retirement: the decryption arrived, or the host/account ends.
+    // Definitive retirement: the producer dropped the id, the decryption
+    // arrived, or the host/account ends.
     void pendingDecryptionRetired(const QString &uid, const QString &eventId);
     // Remove the placeholder this decryption completed without turning that
     // removal into a suppression for a decryption that already arrived.

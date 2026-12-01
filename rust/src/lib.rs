@@ -2075,6 +2075,15 @@ async fn run_crypto_bootstrap_observer(
                                 )
                                 .await
                                 else {
+                                    enqueue(
+                                        &events,
+                                        json!({
+                                            "type": "event_utd_expired",
+                                            "room_id": room_id.to_string(),
+                                            "event_id": event_id.to_string(),
+                                            "reason": "undecryptable",
+                                        }),
+                                    );
                                     continue;
                                 };
                                 trace_remote_edit(
@@ -12424,7 +12433,19 @@ fn install_event_handlers(
                     u64::from(ev.origin_server_ts.get()),
                     unsigned_age_ms(ev.unsigned.age),
                 );
-                notify.remember_utd(room.room_id(), &ev.event_id, backlog);
+                if let Some((evicted_room, evicted_id)) =
+                    notify.remember_utd(room.room_id(), &ev.event_id, backlog)
+                {
+                    enqueue(
+                        &events,
+                        json!({
+                            "type": "event_utd_expired",
+                            "room_id": evicted_room.to_string(),
+                            "event_id": evicted_id.to_string(),
+                            "reason": "evicted",
+                        }),
+                    );
+                }
                 push_verdict::PushVerdict::write(
                     verdicts.verdict(&room, &push_actions, &raw).await,
                     &mut event,

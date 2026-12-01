@@ -510,6 +510,9 @@ impl BgState {
                     None
                 }
             }
+            // Bound to the producer's own pending-UTD bookkeeping, so it is
+            // forwarded even when the mirrored id set no longer holds it.
+            "event_utd_expired" => Some(value),
             _ => None,
         }
     }

@@ -52,6 +52,7 @@ bool mayBeHandled(const QString &raw)
         QLatin1String("\"timeline_event\""),
         QLatin1String("\"event_decrypted\""),
         QLatin1String("\"event_redacted\""),
+        QLatin1String("\"event_utd_expired\""),
         QLatin1String("\"reaction_event\""),
         QLatin1String("\"verification_request_received\""),
         QLatin1String("\"verification_cancelled\""),
@@ -426,6 +427,16 @@ void BackgroundSessionHost::handleQueued(const QString &raw)
                                     isPendingDecryption(redacts));
         return;
     }
+    if (type == QLatin1String("event_utd_expired")) {
+        const QString eventId = event.value(QStringLiteral("event_id")).toString();
+        if (!eventId.isEmpty()) {
+            forgetPendingDecryption(eventId);
+            m_forwardedUtds.remove(eventId);
+            if (m_deps.inbox)
+                m_deps.inbox->pendingDecryptionRetired(m_identity.userId, eventId);
+        }
+        return;
+    }
     if (type == QLatin1String("reaction_event")) {
         return;
     }
@@ -563,23 +574,13 @@ void BackgroundSessionHost::rememberPendingDecryption(const QString &eventId)
     if (eventId.isEmpty() || m_pendingDecryption.contains(eventId))
         return;
     m_pendingDecryption.insert(eventId);
-    m_pendingDecryptionOrder.append(eventId);
     if (m_deps.inbox)
         m_deps.inbox->pendingDecryptionArrived(m_identity.userId, eventId);
-    while (m_pendingDecryptionOrder.size() > kMaxPendingDecryptionUtds) {
-        const QString oldest = m_pendingDecryptionOrder.takeFirst();
-        m_pendingDecryption.remove(oldest);
-        // The producer may already have taken this id and be awaiting its
-        // decryption: a culled mirror entry is not definitive expiry.
-        if (m_deps.inbox)
-            m_deps.inbox->pendingDecryptionWindowEvicted(m_identity.userId, oldest);
-    }
 }
 
 void BackgroundSessionHost::forgetPendingDecryption(const QString &eventId)
 {
-    if (m_pendingDecryption.remove(eventId))
-        m_pendingDecryptionOrder.removeAll(eventId);
+    m_pendingDecryption.remove(eventId);
 }
 
 bool BackgroundSessionHost::isPendingDecryption(const QString &eventId) const

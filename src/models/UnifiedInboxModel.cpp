@@ -211,9 +211,7 @@ bool UnifiedInboxModel::wasEvicted(const QString &uid, const QString &eventId) c
 
 void UnifiedInboxModel::rememberSuppressed(const QString &uid, const QString &eventId)
 {
-    // A shown placeholder is retained even if the host mirror has culled its
-    // id: the producer may already have taken it and be awaiting its decryption.
-    if (uid.isEmpty() || eventId.isEmpty())
+    if (uid.isEmpty() || eventId.isEmpty() || !wasProducerPending(uid, eventId))
         return;
     m_suppress[uid].insert(eventId);
 }
@@ -241,19 +239,6 @@ void UnifiedInboxModel::pendingDecryptionArrived(const QString &uid, const QStri
         || m_activity->liveStateOf(uid) != AccountActivityModel::Running)
         return;
     m_producerPending[uid].insert(eventId);
-}
-
-void UnifiedInboxModel::pendingDecryptionWindowEvicted(const QString &uid,
-                                                       const QString &eventId)
-{
-    if (uid.isEmpty() || eventId.isEmpty())
-        return;
-    const auto it = m_producerPending.find(uid);
-    if (it == m_producerPending.end())
-        return;
-    it.value().remove(eventId);
-    if (it.value().isEmpty())
-        m_producerPending.erase(it);
 }
 
 void UnifiedInboxModel::pendingDecryptionRetired(const QString &uid, const QString &eventId)

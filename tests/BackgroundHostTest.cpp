@@ -153,6 +153,7 @@ private Q_SLOTS:
     void aDismissedPlaceholderSurvivesProducerWindowEviction();
     void aRoomReadDismissalSurvivesInFlightProducerEviction();
     void producerExpiryRetiresSuppressionButInFlightRemains();
+    void aRedactedInFlightEditSurvivesInvalidationChurn();
 
 private:
     std::unique_ptr<BackgroundSessionHost> makeHost(const QString &uid, const QString &label,
@@ -1487,7 +1488,8 @@ void BackgroundHostTest::producerExpiryRetiresSuppressionButInFlightRemains()
     m_activity->setLiveState(kAlice, AccountActivityModel::Running);
     const QString room = QStringLiteral("!lifecycle-inbox:example.org");
 
-    for (const QString &id : { QStringLiteral("$a"), QStringLiteral("$b") }) {
+    for (const QString &id : { QStringLiteral("$a"), QStringLiteral("$b"),
+                               QStringLiteral("$c") }) {
         m_fake->pushEvent(handleOf(*host), undecryptableEvent(room, id));
         host->drainOnce();
         m_fake->pushEvent(handleOf(*host),
@@ -1498,12 +1500,21 @@ void BackgroundHostTest::producerExpiryRetiresSuppressionButInFlightRemains()
     }
     QCOMPARE(m_inbox->count(), 0);
 
-    // $a is culled from the host mirror (not definitive); $b is definitely
-    // expired by the producer (the signal a bridge change will carry).
-    for (int i = 0; i < 3; ++i)
-        m_inbox->pendingDecryptionWindowEvicted(kAlice, QStringLiteral("$a"));
-    for (int i = 0; i < 3; ++i)
-        m_inbox->pendingDecryptionRetired(kAlice, QStringLiteral("$b"));
+    // $b models take-without-enqueue; $c models producer FIFO retirement.
+    for (int i = 0; i < 3; ++i) {
+        m_fake->pushEvent(handleOf(*host),
+                          QJsonObject{{QStringLiteral("type"), QStringLiteral("event_utd_expired")},
+                                      {QStringLiteral("room_id"), room},
+                                      {QStringLiteral("event_id"), QStringLiteral("$b")},
+                                      {QStringLiteral("reason"), QStringLiteral("undecryptable")}});
+        host->drainOnce();
+    }
+    m_fake->pushEvent(handleOf(*host),
+                      QJsonObject{{QStringLiteral("type"), QStringLiteral("event_utd_expired")},
+                                  {QStringLiteral("room_id"), room},
+                                  {QStringLiteral("event_id"), QStringLiteral("$c")},
+                                  {QStringLiteral("reason"), QStringLiteral("evicted")}});
+    host->drainOnce();
 
     m_fake->pushEvent(handleOf(*host),
                       decryptedEvent(room, QStringLiteral("$a"),
@@ -1516,8 +1527,90 @@ void BackgroundHostTest::producerExpiryRetiresSuppressionButInFlightRemains()
                                      QStringLiteral("late b")));
     host->drainOnce();
     QCOMPARE(m_inbox->count(), 1);
+
+    m_fake->pushEvent(handleOf(*host),
+                      decryptedEvent(room, QStringLiteral("$c"),
+                                     QStringLiteral("late c")));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 2);
+    QStringList ids;
+    for (int row = 0; row < m_inbox->count(); ++row) {
+        ids << m_inbox->entryAt(row).value(QStringLiteral("eventId")).toString();
+    }
+    QVERIFY(ids.contains(QStringLiteral("$b")));
+    QVERIFY(ids.contains(QStringLiteral("$c")));
+    QVERIFY(!ids.contains(QStringLiteral("$a")));
+}
+
+void BackgroundHostTest::aRedactedInFlightEditSurvivesInvalidationChurn()
+{
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"));
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    const QString room = QStringLiteral("!absent-inflight:example.org");
+    const QString newerRoom = QStringLiteral("!absent-inflight-newer:example.org");
+    const QString churnRoom = QStringLiteral("!absent-inflight-churn:example.org");
+    const QString sender = QStringLiteral("@carol:example.org");
+
+    m_fake->pushEvent(handleOf(*host), timelineEvent(room, QStringLiteral("$original"), sender));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("preview")).toString(),
+             QStringLiteral("fixture body"));
+
+    const QString was = m_settings->activeAccountUserId();
+    m_settings->setActiveAccountUserId(kAlice);
+    m_settings->setRoomNotificationMode(room, roomunread::kModeMentions);
+    m_settings->setRoomNotificationModeUnsynced(room, true, roomunread::kModeMentions);
+    m_settings->setActiveAccountUserId(was);
+    m_fake->pushEvent(handleOf(*host),
+                      undecryptableEvent(room, QStringLiteral("$edit"), false));
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+
+    for (int i = 0; i < 2048; ++i) {
+        const QString id = QStringLiteral("$newer%1").arg(i);
+        m_fake->pushEvent(handleOf(*host), undecryptableEvent(newerRoom, id));
+        m_fake->pushEvent(handleOf(*host),
+                          QJsonObject{{QStringLiteral("type"), QStringLiteral("event_redacted")},
+                                      {QStringLiteral("room_id"), newerRoom},
+                                      {QStringLiteral("redacts"), id}});
+        host->drainOnce();
+    }
+    QCOMPARE(m_inbox->count(), 1);
+
+    m_fake->pushEvent(handleOf(*host),
+                      QJsonObject{{QStringLiteral("type"), QStringLiteral("event_redacted")},
+                                  {QStringLiteral("room_id"), room},
+                                  {QStringLiteral("redacts"), QStringLiteral("$edit")}});
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+
+    for (int i = 0; i < 2100; ++i) {
+        m_fake->pushEvent(handleOf(*host),
+                          QJsonObject{{QStringLiteral("type"), QStringLiteral("event_redacted")},
+                                      {QStringLiteral("room_id"), churnRoom},
+                                      {QStringLiteral("redacts"),
+                                       QStringLiteral("$churn%1").arg(i)}});
+    }
+    for (int pass = 0; handleOf(*host)->status.queuedEvents > 0 && pass < 60; ++pass)
+        host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
+
+    QJsonObject decrypted = decryptedEvent(room, QStringLiteral("$edit"),
+                                           QStringLiteral("redacted edit body"));
+    QJsonObject inner = decrypted.value(QStringLiteral("event")).toObject();
+    inner.insert(QStringLiteral("replaces_event_id"), QStringLiteral("$original"));
+    inner.insert(QStringLiteral("new_body"), QStringLiteral("redacted edit body"));
+    decrypted.insert(QStringLiteral("event"), inner);
+    m_fake->pushEvent(handleOf(*host), decrypted);
+    host->drainOnce();
+    QCOMPARE(m_inbox->count(), 1);
     QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
-             QStringLiteral("$b"));
+             QStringLiteral("$original"));
+    QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("preview")).toString(),
+             QStringLiteral("fixture body"));
 }
 
 QTEST_MAIN(BackgroundHostTest)
