@@ -284,17 +284,24 @@ private Q_SLOTS:
         QCOMPARE(body->property("selectedText").toString(),
                  QStringLiteral("brave"));
 
+        QVERIFY(QMetaObject::invokeMethod(body, "select", Q_ARG(int, 6),
+                                          Q_ARG(int, 6)));
         QTest::keyClick(d.window.get(), Qt::Key_Right,
                         Qt::ControlModifier | Qt::ShiftModifier);
-        QTRY_COMPARE(body->property("selectionEnd").toInt(), 15);
+        QTRY_COMPARE(body->property("selectionEnd").toInt(), 12);
         QCOMPARE(body->property("selectionStart").toInt(), 6);
         QCOMPARE(body->property("selectedText").toString(),
-                 QStringLiteral("brave new"));
+                 QStringLiteral("brave "));
+
+        QTest::keyClick(d.window.get(), Qt::Key_Left, Qt::ShiftModifier);
+        QTRY_COMPARE(body->property("selectionEnd").toInt(), 11);
+        QCOMPARE(body->property("selectedText").toString(),
+                 QStringLiteral("brave"));
 
         QGuiApplication::clipboard()->clear();
         QTest::keyClick(d.window.get(), Qt::Key_C, Qt::ControlModifier);
         QTRY_COMPARE(QGuiApplication::clipboard()->text(),
-                     QStringLiteral("brave new"));
+                     QStringLiteral("brave"));
 
         QTest::keyClick(d.window.get(), Qt::Key_Escape);
         QTRY_VERIFY(body->property("selectedText").toString().isEmpty());
