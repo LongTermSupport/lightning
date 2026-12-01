@@ -1447,7 +1447,6 @@ private:
     QList<QString> m_callResultOrder;
     quint64 m_callResultRevision = 0;
     quint64 m_callResultAccountGeneration = 0;
-    quint64 m_permissionRevision = 0;
     QString m_pendingSendCategory;
     QString m_pendingSendRoom;
     QString m_mediaFailureRoom;

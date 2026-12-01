@@ -1984,14 +1984,8 @@ true, ringSeconds, acceptOffered,
     m_notificationTroubleshooter->setClient(m_client.get());
     m_roomUpgrade->setClient(m_client.get());
     m_openRoomPermissions->setClient(m_client.get());
-    connect(m_client.get(), &MatrixClient::roomOwnPermissionsReceived, this,
-            [this](quint64, const QString &roomId, const QVariantMap &) {
-                if (!roomId.isEmpty() && roomId == m_currentRoomId) {
-                    ++m_permissionRevision;
-                    // The permission binding may have run before this counter.
-                    notifyCallResultChanged();
-                }
-            });
+    connect(m_openRoomPermissions.get(), &OpenRoomPermissions::answerReceived,
+            this, &AppController::notifyCallResultChanged);
     m_backup->setClient(m_client.get());
     m_accountPrefs->setEmojiCatalog(m_emojiCatalog.get());
     m_accountPrefs->setClient(m_client.get());
@@ -4304,7 +4298,8 @@ void AppController::recordCallResult(quint64 accountGeneration,
     result.category = category;
     result.text = text;
     result.video = video;
-    result.permissionRevision = m_permissionRevision;
+    result.permissionRevision = m_openRoomPermissions
+        ? m_openRoomPermissions->answerRevision() : 0;
     m_callResults.insert(roomId, result);
     m_callResultOrder.append(roomId);
     notifyCallResultChanged();
@@ -4346,8 +4341,8 @@ bool AppController::canRedialCall(const QString &roomId) const
     const CallResult result = m_callResults.value(roomId);
     if (lane == QLatin1String("legacy") && m_openRoomPermissions
         && m_openRoomPermissions->roomId() == roomId
-        && m_openRoomPermissions->sendKnown()
-        && !m_openRoomPermissions->canSendMessages()) {
+        && m_openRoomPermissions->callSendKnown()
+        && !m_openRoomPermissions->canSendCallInvite()) {
         return false;
     }
     if (lane == QLatin1String("legacy")
@@ -4356,9 +4351,10 @@ bool AppController::canRedialCall(const QString &roomId) const
         // A refused send must not invite another attempt before revalidation.
         if (!m_openRoomPermissions
             || m_openRoomPermissions->roomId() != roomId
-            || m_permissionRevision <= result.permissionRevision
-            || !m_openRoomPermissions->sendKnown()
-            || !m_openRoomPermissions->canSendMessages()) {
+            || m_openRoomPermissions->answerRevision()
+                <= result.permissionRevision
+            || !m_openRoomPermissions->callSendKnown()
+            || !m_openRoomPermissions->canSendCallInvite()) {
             return false;
         }
     }

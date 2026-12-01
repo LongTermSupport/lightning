@@ -9,6 +9,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSignalSpy>
+#include <QTimer>
 #include <QWindow>
 #include <QtTest>
 
@@ -6436,15 +6437,51 @@ Item {
         QVERIFY2(!redialed, "redial ran after a forbidden send");
         QCOMPARE(client.invites, 3);
 
+        // Chat may be allowed while the legacy invite is denied.
         mock->setOwnPermissionsForTest(
-            dm, {{QStringLiteral("canSendMessages"), true}});
+            dm, {{QStringLiteral("canSendMessages"), true},
+                 {QStringLiteral("canSendCallInvite"), false}});
         settle();
         QVERIFY(invokeBool(app, "canRedialCall", dm, &allowed));
-        QVERIFY2(allowed, "redial stayed blocked after permission returned");
+        QVERIFY2(!allowed,
+                 "redial followed the chat permission, not the call invite");
+        QVERIFY(invokeBool(app, "redialCall", dm, &redialed));
+        QVERIFY2(!redialed, "redial ran while the call invite was denied");
+        QCOMPARE(client.invites, 3);
+
+        // The legacy invite may be allowed while chat is denied.
+        mock->setOwnPermissionsForTest(
+            dm, {{QStringLiteral("canSendMessages"), false},
+                 {QStringLiteral("canSendCallInvite"), true}});
+        settle();
+        QVERIFY(invokeBool(app, "canRedialCall", dm, &allowed));
+        QVERIFY2(allowed, "redial did not follow the call-invite permission");
         QVERIFY(invokeBool(app, "redialCall", dm, &redialed));
         QVERIFY(redialed);
         QCOMPARE(client.invites, 4);
         app.calls()->hangup();
+
+        // A superseded permission answer must not authorize the refusal.
+        QVERIFY(app.startCall(dm, false));
+        client.finishLastSend(false, QStringLiteral("forbidden"));
+        QCOMPARE(client.invites, 5);
+        QSignalSpy answers(mock, &MatrixClient::roomOwnPermissionsReceived);
+        mock->setOwnPermissionsForTest(
+            dm, {{QStringLiteral("canSendCallInvite"), true}});
+        QEventLoop once;
+        QTimer::singleShot(0, &once, [&once] { once.quit(); });
+        mock->setOwnPermissionsForTest(
+            dm, {{QStringLiteral("canSendCallInvite"), true}});
+        once.exec();
+        QCOMPARE(answers.count(), 1);
+        QVERIFY(invokeBool(app, "canRedialCall", dm, &allowed));
+        QVERIFY2(!allowed,
+                 "a superseded permission answer authorized redial");
+        settle();
+        QVERIFY(invokeBool(app, "canRedialCall", dm, &allowed));
+        QVERIFY2(allowed,
+                 "a current call permission did not authorize redial");
+        QCOMPARE(client.invites, 5);
         app.settings()->setCallFormat(QStringLiteral("auto"));
     }
 
@@ -6692,7 +6729,12 @@ Item {
         auto *mock = app.findChild<MockMatrixClient *>();
         QVERIFY(mock != nullptr);
         mock->setOwnPermissionsForTest(
-            dm, {{QStringLiteral("canSendMessages"), true}});
+            dm, {{QStringLiteral("canSendMessages"), true},
+                 {QStringLiteral("canSendCallInvite"), false}});
+        QTRY_VERIFY_WITH_TIMEOUT(!redial->isVisible(), 3000);
+        mock->setOwnPermissionsForTest(
+            dm, {{QStringLiteral("canSendMessages"), false},
+                 {QStringLiteral("canSendCallInvite"), true}});
         QTRY_VERIFY_WITH_TIMEOUT(redial->isVisible(), 3000);
         app.settings()->setCallFormat(QStringLiteral("auto"));
     }
@@ -6712,8 +6754,8 @@ Item {
                  "the notice cannot re-evaluate when a result changes");
         QVERIFY2(pane.contains(QStringLiteral("app.openRoomPermissions")),
                  "the Redial control does not follow the send permission");
-        QVERIFY2(pane.contains(QStringLiteral("sendKnown"))
-                     && pane.contains(QStringLiteral("canSendMessages")),
+        QVERIFY2(pane.contains(QStringLiteral("callSendKnown"))
+                     && pane.contains(QStringLiteral("canSendCallInvite")),
                  "the Redial control cannot re-evaluate on a permission change");
         QVERIFY2(pane.contains(QStringLiteral(
                      "app.dismissCallResultNotice(app.currentRoomId)")),

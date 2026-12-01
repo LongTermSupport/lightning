@@ -1907,13 +1907,13 @@ Rectangle {
                 var _media = app.calls.mediaBackendAvailable
                 var _video = app.calls.videoSupported
                 var _route = app.networkRoute ? app.networkRoute.route : null
-                // Redial follows the room's send permission too.
+                // Redial follows the room's call-invite permission too.
                 var _permRoom = app.openRoomPermissions
                     ? app.openRoomPermissions.roomId : null
                 var _permKnown = app.openRoomPermissions
-                    ? app.openRoomPermissions.sendKnown : false
+                    ? app.openRoomPermissions.callSendKnown : false
                 var _canSend = app.openRoomPermissions
-                    ? app.openRoomPermissions.canSendMessages : true
+                    ? app.openRoomPermissions.canSendCallInvite : false
                 return shown && app.canRedialCall(app.currentRoomId)
             }
 
