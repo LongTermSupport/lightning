@@ -524,6 +524,8 @@ void SettingsSyncController::onRead(quint64 opId, bool ok, const QString &catego
     if (!m_enabled) {
         if (m_writeOp != 0)
             m_writeOutcomeInvalid = true;
+        m_pendingKeep = QJsonObject();
+        m_keepInFlight = QJsonObject();
         const bool had = m_hasBaseline;
         m_hasBaseline = false;
         m_choiceNeeded = false;
@@ -595,13 +597,16 @@ void SettingsSyncController::onRead(quint64 opId, bool ok, const QString &catego
 
 void SettingsSyncController::applyMerge(const MergeResult &r, const ParsedBlob &server)
 {
-    Q_UNUSED(server);
     // A merge must not replace the only id and outcome of a PUT still in flight.
     m_writeSuperseded = m_writeOp != 0 || m_abandonedPutOp != 0;
-    for (auto it = r.keep.constBegin(); it != r.keep.constEnd(); ++it) {
-        if (m_writeSuperseded)
-            m_pendingKeep.insert(it.key(), it.value());
-        else
+    if (!r.readOnly) {
+        for (auto it = r.keep.constBegin(); it != r.keep.constEnd(); ++it) {
+            if (m_writeSuperseded)
+                m_pendingKeep.insert(it.key(), it.value());
+            else
+                m_pendingKeep.remove(it.key());
+        }
+        for (auto it = server.entries.constBegin(); it != server.entries.constEnd(); ++it)
             m_pendingKeep.remove(it.key());
     }
     if (!r.applyLocal.isEmpty()) {
@@ -653,7 +658,7 @@ void SettingsSyncController::applyMerge(const MergeResult &r, const ParsedBlob &
     }
     m_state = r.afterApply;
 
-    if (r.needsWrite) {
+    if (r.needsWrite || (!r.readOnly && !m_pendingKeep.isEmpty())) {
         if (m_writeSuperseded) {
             m_hasBaseline = true;
             m_lastSyncedMs = nowMs();
@@ -711,8 +716,10 @@ void SettingsSyncController::sendSwitch(bool on, AfterSwitch after)
 
 void SettingsSyncController::discardWrittenKeep()
 {
-    for (const QString &key : m_keepInFlight.keys())
-        m_pendingKeep.remove(key);
+    for (auto it = m_keepInFlight.constBegin(); it != m_keepInFlight.constEnd(); ++it) {
+        if (m_pendingKeep.value(it.key()) == it.value())
+            m_pendingKeep.remove(it.key());
+    }
     m_keepInFlight = QJsonObject();
 }
 
@@ -778,6 +785,7 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
             if (category == QLatin1String("sync_disabled")) {
                 m_writeSuperseded = false;
                 m_writeOutcomeInvalid = false;
+                m_pendingKeep = QJsonObject();
                 m_enabled = false;
                 m_hasBaseline = false;
                 m_state = State();
@@ -790,6 +798,7 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
             if (category == QLatin1String("sync_disabled_after_write")) {
                 m_writeSuperseded = false;
                 m_writeOutcomeInvalid = false;
+                m_pendingKeep = QJsonObject();
                 // Our PUT may have landed after another device turned sync off.
                 // This is not a user removal: never write the switch, only ask
                 // Rust to verify it and clear the blob while it is off.
@@ -813,6 +822,10 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
             m_writeOutcomeInvalid = false;
             m_writeSuperseded = false;
             discardWrittenKeep();
+            if (m_enabled) {
+                requestRead();
+                return;
+            }
             m_hasBaseline = false;
             m_state = State();
             m_conflicts.clear();
@@ -898,6 +911,8 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
             m_abandonedAfterWrite = m_afterWrite;
             m_abandonedObsolete = false;
         }
+        m_pendingKeep = QJsonObject();
+        m_keepInFlight = QJsonObject();
         ++m_gen;
         m_readOp = m_writeOp = 0;
         m_hasBaseline = false;

@@ -713,8 +713,16 @@ private Q_SLOTS:
         QCOMPARE(removalOf(r.sync), QStringLiteral("confirmed"));
     }
 
+    void anOverlappingReadKeepsItsOpaqueEntryThroughTheOlderPut_data()
+    {
+        QTest::addColumn<bool>("remoteChangedKnownSetting");
+        QTest::newRow("opaque-only") << false;
+        QTest::newRow("different-known-keys") << true;
+    }
+
     void anOverlappingReadKeepsItsOpaqueEntryThroughTheOlderPut()
     {
+        QFETCH(bool, remoteChangedKnownSetting);
         Rig r;
         r.settleOn({ { "textScale", 100 }, { "reducedMotion", false } });
         r.settings.setTextScale(110);
@@ -726,16 +734,18 @@ private Q_SLOTS:
         const Write first = r.client.writesOf(0).first();
         QVERIFY(!settingsOf(first).contains(QStringLiteral("futureField")));
 
-        // The other device changed reducedMotion and wrote an opaque entry
-        // while this device's full-blob PUT was still in flight.
         const int reads = r.client.reads.size();
         Q_EMIT r.client.syncedSettingsChanged();
         QTRY_COMPARE(r.client.reads.size(), reads + 1);
         const QString overlapping = QStringLiteral(
             "{\"version\":1,\"settings\":{"
             "\"textScale\":{\"v\":100,\"t\":%1},"
-            "\"reducedMotion\":{\"v\":true,\"t\":%1},"
-            "\"futureField\":{\"v\":7,\"t\":%1}}}").arg(kT0 - 5000);
+            "\"reducedMotion\":{\"v\":%2,\"t\":%3},"
+            "\"futureField\":{\"v\":7,\"t\":%4}}}")
+            .arg(kT0 - 5000)
+            .arg(remoteChangedKnownSetting ? QStringLiteral("true") : QStringLiteral("false"))
+            .arg(remoteChangedKnownSetting ? kT0 - 1000 : kT0 - 5000)
+            .arg(kT0 - 1000);
         r.answerRead("present", overlapping, 1);
         QCOMPARE(r.client.writesOf(0).size(), 1);
 
@@ -743,16 +753,12 @@ private Q_SLOTS:
         Q_EMIT r.client.syncedSettingsWritten(first.opId, 0, true, QString());
         QTRY_COMPARE(r.client.reads.size(), beforeAnswer + 1);
 
-        // The old PUT replaced the blob with its own payload: the other known
-        // choice and the opaque entry are gone from the server.
-        const QString afterPut = QStringLiteral(
-            "{\"version\":1,\"settings\":{\"textScale\":{\"v\":110,\"t\":%1}}}")
-            .arg(kT0);
-        r.answerRead("present", afterPut, 1);
+        r.answerRead("present", first.json, 1);
         QCOMPARE(r.client.writesOf(0).size(), 2);
         const QJsonObject merged = settingsOf(r.client.writesOf(0).last());
         QCOMPARE(merged.value("textScale").toObject().value("v").toInt(), 110);
-        QCOMPARE(merged.value("reducedMotion").toObject().value("v").toBool(), true);
+        QCOMPARE(merged.value("reducedMotion").toObject().value("v").toBool(),
+                 remoteChangedKnownSetting);
         QCOMPARE(merged.value("futureField").toObject().value("v").toInt(), 7);
     }
 
