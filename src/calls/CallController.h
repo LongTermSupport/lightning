@@ -238,6 +238,14 @@ private:
     bool pendingInviteTerminal(const CallSignal &signal) const;
     void cancelPendingInvite();
     void invalidateMembership(const QString &roomId);
+    void invalidateRoomMembership(const QString &roomId);
+    void requestCallerMembershipCheck(const QString &roomId,
+                                      const QString &caller);
+    void onRoomMemberCheckFinished(quint64 opId, const QString &roomId,
+                                   const QStringList &members,
+                                   const QStringList &absent);
+    bool membershipHasPair(const MembershipSnapshot &snapshot,
+                           const QString &sender) const;
     void beginAnswer(bool camera, const QString &offer);
     void handleAnswer(const CallSignal &signal);
     void handleHangup(const CallSignal &signal);
@@ -315,6 +323,9 @@ private:
     QString m_answerRoom;
     QString m_answerCallId;
     quint64 m_answerOp = 0;
+    QString m_checkRoom;
+    QString m_checkCaller;
+    quint64 m_checkOp = 0;
     MembershipSnapshot m_membership;
     int m_mediaConnectionTimeoutMs = 30000;
     QStringList m_recentEnded;

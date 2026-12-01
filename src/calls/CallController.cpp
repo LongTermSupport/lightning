@@ -58,6 +58,11 @@ void CallController::onLifetimeExpired()
 {
     if (!sessionLive())
         return;
+    if (m_session.ringDeadlineMs > 0
+        && QDateTime::currentMSecsSinceEpoch() >= m_session.ringDeadlineMs) {
+        endSession(EndReason::InviteTimeout);
+        return;
+    }
     if (m_state == State::Connecting) {
         onMediaFailed(m_session.callId, QStringLiteral("connection_timeout"));
         return;
@@ -89,6 +94,9 @@ void CallController::setClient(MatrixClient *client)
     m_answerRoom.clear();
     m_answerCallId.clear();
     m_answerOp = 0;
+    m_checkOp = 0;
+    m_checkRoom.clear();
+    m_checkCaller.clear();
     m_membership = MembershipSnapshot();
     if (sessionLive())
         endSession(EndReason::SessionLost);
@@ -119,15 +127,26 @@ void CallController::setClient(MatrixClient *client)
     connect(m_client, &MatrixClient::membersChanged, this,
             [this](const QString &roomId) {
                 invalidateMembership(roomId);
+                if (m_pendingInvite.active
+                    && m_pendingInvite.signal.roomId == roomId) {
+                    requestCallerMembershipCheck(
+                        roomId, m_pendingInvite.signal.sender);
+                } else if (sessionLive() && !m_session.rtc
+                           && m_session.direction == Direction::Inbound
+                           && m_session.roomId == roomId) {
+                    requestCallerMembershipCheck(roomId, m_session.senderId);
+                }
                 if (sessionLive() && roomId == m_session.roomId)
                     Q_EMIT callerDisplayNameChanged();
             });
     connect(m_client, &MatrixClient::roomMembershipLost, this,
             [this](const QString &roomId, const QString &, const QString &) {
-                invalidateMembership(roomId);
+                invalidateRoomMembership(roomId);
             });
     connect(m_client, &MatrixClient::roomMembersReceived, this,
             &CallController::onRoomMembersReceived);
+    connect(m_client, &MatrixClient::roomMemberCheckFinished, this,
+            &CallController::onRoomMemberCheckFinished);
     m_client->setCallMediaCapable(m_mediaBackend != nullptr);
     if (m_mediaBackend)
         requestTurnServersIfStale();
@@ -724,12 +743,19 @@ void CallController::beginAnswer(bool camera, const QString &remoteOffer)
         m_lastRefusal = QStringLiteral("no_remote_offer");
         return;
     }
+    const qint64 remaining =
+        m_session.ringDeadlineMs - QDateTime::currentMSecsSinceEpoch();
+    if (remaining <= 0) {
+        m_lastRefusal = QStringLiteral("membership_not_two");
+        endSession(EndReason::InviteTimeout);
+        return;
+    }
     m_session.cameraOnAnswer = camera && m_session.video;
     m_session.answerPending = true;
     m_session.mediaWaitingForTurn = true;
     m_session.pendingRemoteOffer = remoteOffer;
     requestTurnServersIfStale();
-    armLifetimeTimer(kMediaProductionTimeoutMs);
+    armLifetimeTimer(qMin<qint64>(kMediaProductionTimeoutMs, remaining));
     if (m_turnOp != 0)
         m_turnWaitTimer.start();
     else
@@ -982,6 +1008,9 @@ void CallController::onLoggedOut()
     m_answerRoom.clear();
     m_answerCallId.clear();
     m_answerOp = 0;
+    m_checkOp = 0;
+    m_checkRoom.clear();
+    m_checkCaller.clear();
     m_membership = MembershipSnapshot();
     m_pendingOps.clear();
     m_pendingOpOrder.clear();
@@ -1134,6 +1163,23 @@ void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
         beginAnswer(camera, offer);
         return;
     }
+    MembershipSnapshot observed;
+    if (readRoster(snapshot, observed) == RosterAnswer::Complete) {
+        const bool forPending = m_pendingInvite.active
+            && m_pendingInvite.signal.roomId == rosterRoom;
+        const bool forRing = sessionLive() && !m_session.rtc
+            && m_session.direction == Direction::Inbound
+            && m_session.roomId == rosterRoom;
+        if (forPending || forRing) {
+            const QString expected = forPending
+                ? m_pendingInvite.signal.sender : m_session.senderId;
+            if (!membershipHasPair(observed, expected)) {
+                invalidateRoomMembership(rosterRoom);
+                return;
+            }
+            m_membership = observed;
+        }
+    }
     if (rosterRoom != m_membershipRoom)
         return;
     if (m_membershipOp != 0 && opId != m_membershipOp)
@@ -1169,12 +1215,7 @@ void CallController::onRoomMembersReceived(quint64 opId, const QString &roomId,
 
 bool CallController::rosterIsExactlyTwo(const QString &sender) const
 {
-    if (!m_membership.valid || m_membership.joinedCount != 2)
-        return false;
-    const QString ownUser = ownUserId();
-    if (ownUser.isEmpty() || !m_membership.joined.contains(ownUser))
-        return false;
-    return !sender.isEmpty() && m_membership.joined.contains(sender);
+    return membershipHasPair(m_membership, sender);
 }
 
 CallController::RosterAnswer
@@ -1253,20 +1294,76 @@ void CallController::invalidateMembership(const QString &roomId)
         || room.membership == RoomInfo::Knocked;
     const bool pairInvalid =
         room.joinedMemberCount > 0 && room.joinedMemberCount != 2;
-    if (!left && !pairInvalid)
+    if (left || pairInvalid)
+        invalidateRoomMembership(roomId);
+}
+
+void CallController::invalidateRoomMembership(const QString &roomId)
+{
+    if (roomId.isEmpty())
         return;
     if (m_pendingInvite.active
         && m_pendingInvite.signal.roomId == roomId)
         cancelPendingInvite();
     if (m_pendingAnswer.active && m_answerRoom == roomId)
         m_pendingAnswer = PendingAnswer();
-    if (sessionLive() && m_session.roomId == roomId
+    if (sessionLive() && !m_session.rtc && m_session.roomId == roomId
         && m_session.direction == Direction::Inbound
         && (m_state == State::Ringing || m_state == State::Connecting
             || m_state == State::Active)) {
         m_lastRefusal = QStringLiteral("membership_not_two");
         endSession(EndReason::SessionLost);
     }
+}
+
+void CallController::requestCallerMembershipCheck(const QString &roomId,
+                                                  const QString &caller)
+{
+    if (!m_client || roomId.isEmpty() || caller.isEmpty())
+        return;
+    const QString ownUser = ownUserId();
+    if (ownUser.isEmpty())
+        return;
+    if (m_checkOp != 0 && m_checkRoom == roomId && m_checkCaller == caller)
+        return;
+    m_checkOp = 0;
+    m_checkRoom = roomId;
+    m_checkCaller = caller;
+    m_checkOp = m_client->requestRoomMemberCheck(
+        roomId, QStringList{ownUser, caller});
+    if (m_checkOp == 0) {
+        m_checkRoom.clear();
+        m_checkCaller.clear();
+    }
+}
+
+void CallController::onRoomMemberCheckFinished(
+    quint64 opId, const QString &roomId, const QStringList &members,
+    const QStringList &absent)
+{
+    if (m_checkOp == 0 || opId != m_checkOp || roomId != m_checkRoom)
+        return;
+    const QString caller = m_checkCaller;
+    m_checkOp = 0;
+    m_checkRoom.clear();
+    m_checkCaller.clear();
+    const QString ownUser = ownUserId();
+    if (ownUser.isEmpty() || caller.isEmpty()
+        || absent.contains(ownUser) || absent.contains(caller)
+        || !members.contains(ownUser) || !members.contains(caller)) {
+        invalidateRoomMembership(roomId);
+    }
+}
+
+bool CallController::membershipHasPair(const MembershipSnapshot &snapshot,
+                                       const QString &sender) const
+{
+    if (!snapshot.valid || snapshot.joinedCount != 2)
+        return false;
+    const QString ownUser = ownUserId();
+    if (ownUser.isEmpty() || !snapshot.joined.contains(ownUser))
+        return false;
+    return !sender.isEmpty() && snapshot.joined.contains(sender);
 }
 
 void CallController::acceptIncomingInvite(const CallSignal &signal,
@@ -1607,6 +1704,11 @@ void CallController::onMediaAnswerReady(const QString &callId,
     if (m_state != State::Ringing || callId != m_session.callId
         || !m_session.answerPending)
         return;
+    if (m_session.ringDeadlineMs > 0
+        && QDateTime::currentMSecsSinceEpoch() >= m_session.ringDeadlineMs) {
+        endSession(EndReason::InviteTimeout);
+        return;
+    }
     m_session.answerPending = false;
     if (!m_client || sdp.trimmed().isEmpty()) {
         endSession(EndReason::MediaFailed);
@@ -1745,6 +1847,9 @@ void CallController::endSession(EndReason reason)
     m_answerRoom.clear();
     m_answerCallId.clear();
     m_answerOp = 0;
+    m_checkOp = 0;
+    m_checkRoom.clear();
+    m_checkCaller.clear();
     m_session.mediaWaitingForTurn = false;
     m_session.pendingRemoteOffer.clear();
     m_session.earlyRemoteCandidates.clear();
