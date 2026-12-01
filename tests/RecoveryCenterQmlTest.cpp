@@ -1944,8 +1944,24 @@ private slots:
         button->setProperty("width", 100.0);
         chip->setProperty("width", 100.0);
         QCoreApplication::processEvents();
-        QTRY_VERIFY(buttonLabel->property("truncated").toBool());
-        QTRY_VERIFY(chipLabel->property("truncated").toBool());
+        QTRY_VERIFY(buttonLabel->width() < buttonLabel->implicitWidth());
+        QTRY_VERIFY(chipLabel->width() < chipLabel->implicitWidth());
+        QVERIFY2(buttonLabel->property("truncated").toBool(),
+                 qPrintable(QStringLiteral("button w=%1 label w=%2 implicit=%3 "
+                                           "content=%4 elide=%5")
+                                .arg(button->width())
+                                .arg(buttonLabel->width())
+                                .arg(buttonLabel->implicitWidth())
+                                .arg(buttonLabel->property("contentWidth").toReal())
+                                .arg(buttonLabel->property("elide").toInt())));
+        QVERIFY2(chipLabel->property("truncated").toBool(),
+                 qPrintable(QStringLiteral("chip w=%1 label w=%2 implicit=%3 "
+                                           "content=%4 elide=%5")
+                                .arg(chip->width())
+                                .arg(chipLabel->width())
+                                .arg(chipLabel->implicitWidth())
+                                .arg(chipLabel->property("contentWidth").toReal())
+                                .arg(chipLabel->property("elide").toInt())));
         QVERIFY(sceneRect(button).adjusted(-1, -1, 1, 1)
                     .contains(sceneRect(buttonLabel)));
         QVERIFY(sceneRect(chip).adjusted(-1, -1, 1, 1)
@@ -2015,9 +2031,33 @@ private slots:
         QVERIFY(refreshLabel->implicitWidth() > refresh->width());
         QVERIFY(actionLabel->implicitWidth() > action->width());
         QVERIFY(chipLabel->implicitWidth() > chip->width());
-        QVERIFY(refreshLabel->property("truncated").toBool());
-        QVERIFY(actionLabel->property("truncated").toBool());
-        QVERIFY(chipLabel->property("truncated").toBool());
+        QVERIFY(refreshLabel->width() < refreshLabel->implicitWidth());
+        QVERIFY(actionLabel->width() < actionLabel->implicitWidth());
+        QVERIFY(chipLabel->width() < chipLabel->implicitWidth());
+        QVERIFY2(refreshLabel->property("truncated").toBool(),
+                 qPrintable(QStringLiteral("refresh w=%1 label w=%2 implicit=%3 "
+                                           "content=%4 elide=%5")
+                                .arg(refresh->width())
+                                .arg(refreshLabel->width())
+                                .arg(refreshLabel->implicitWidth())
+                                .arg(refreshLabel->property("contentWidth").toReal())
+                                .arg(refreshLabel->property("elide").toInt())));
+        QVERIFY2(actionLabel->property("truncated").toBool(),
+                 qPrintable(QStringLiteral("action w=%1 label w=%2 implicit=%3 "
+                                           "content=%4 elide=%5")
+                                .arg(action->width())
+                                .arg(actionLabel->width())
+                                .arg(actionLabel->implicitWidth())
+                                .arg(actionLabel->property("contentWidth").toReal())
+                                .arg(actionLabel->property("elide").toInt())));
+        QVERIFY2(chipLabel->property("truncated").toBool(),
+                 qPrintable(QStringLiteral("chip w=%1 label w=%2 implicit=%3 "
+                                           "content=%4 elide=%5")
+                                .arg(chip->width())
+                                .arg(chipLabel->width())
+                                .arg(chipLabel->implicitWidth())
+                                .arg(chipLabel->property("contentWidth").toReal())
+                                .arg(chipLabel->property("elide").toInt())));
 
         QCOMPARE(accessibleName(action), actionText);
         QCOMPARE(accessibleName(chip), chipText);
