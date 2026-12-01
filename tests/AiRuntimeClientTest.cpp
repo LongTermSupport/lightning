@@ -282,16 +282,16 @@ void AiRuntimeClientTest::failedLaunchSettlesALoadAndProbeThenALaterLaunchSuccee
                           Capability::Transcription, 0);
     QVERIFY(loadId != 0);
     QCOMPARE(loads.count(), 0);
-    QTRY_COMPARE(loads.count(), 1);
-    const QList<QVariant> loadArgs = loads.takeFirst();
-    QCOMPARE(loadArgs.at(0).toULongLong(), loadId);
-    QVERIFY(!loadArgs.at(1).toBool());
 
     QSignalSpy probes(&client, &AiRuntime::probeFinished);
     const quint64 probeId =
         client.probe(QStringLiteral("/models/a.gguf"), Capability::Transcription);
     QVERIFY(probeId != 0);
     QCOMPARE(probes.count(), 0);
+    QTRY_COMPARE(loads.count(), 1);
+    const QList<QVariant> loadArgs = loads.takeFirst();
+    QCOMPARE(loadArgs.at(0).toULongLong(), loadId);
+    QVERIFY(!loadArgs.at(1).toBool());
     QTRY_COMPARE(probes.count(), 1);
     const QList<QVariant> probeArgs = probes.takeFirst();
     QCOMPARE(probeArgs.at(0).toULongLong(), probeId);
@@ -303,6 +303,8 @@ void AiRuntimeClientTest::failedLaunchSettlesALoadAndProbeThenALaterLaunchSuccee
                               Capability::Transcription, 0) != 0);
     QTRY_COMPARE(later.count(), 1);
     QVERIFY(later.takeFirst().at(1).toBool());
+    QCOMPARE(loads.count(), 1);
+    QCOMPARE(probes.count(), 0);
 }
 
 QTEST_GUILESS_MAIN(AiRuntimeClientTest)

@@ -41,7 +41,7 @@ AiRuntimeClient::AiRuntimeClient(QString executablePath, QObject *parent)
     connect(&m_process, &QProcess::errorOccurred, this,
             [this](QProcess::ProcessError error) {
                 if (error == QProcess::FailedToStart)
-                    onProcessStopped();
+                    queueLaunchFailure();
             });
 }
 
@@ -221,8 +221,10 @@ bool AiRuntimeClient::startIfNeeded()
         });
 #endif
     ++m_spawnCount;
-    if (m_launchFailureForTest)
+    if (m_launchFailureForTest) {
+        Q_EMIT m_process.errorOccurred(QProcess::FailedToStart);
         return false;
+    }
     m_process.start();
     if (m_process.state() == QProcess::NotRunning)
         return false;
