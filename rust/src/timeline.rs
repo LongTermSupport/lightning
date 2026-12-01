@@ -11038,12 +11038,13 @@ mod thread_read_tests {
         let task = {
             let registry = Arc::clone(&registry);
             let current = Arc::clone(&current);
+            let task_root = root.clone();
             tokio::spawn(async move {
                 let mut loaded_tx = Some(loaded_tx);
                 let mut release_rx = Some(release_rx);
                 super::publish_thread_read_targets(
                     room,
-                    vec![root.clone()],
+                    vec![task_root],
                     &registry,
                     move || current.load(Ordering::SeqCst),
                     move |_| {
