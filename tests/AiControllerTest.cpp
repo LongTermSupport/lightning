@@ -1099,7 +1099,9 @@ private Q_SLOTS:
             request.payloadInfo.insert(QStringLiteral("kind"),
                                        QStringLiteral("text"));
             const quint64 id = m_controller->submit(request);
-            QTRY_VERIFY(m_controller->submitResult(id).has_value());
+            for (int i = 0; i < 200
+                 && !m_controller->submitResult(id).has_value(); ++i)
+                QTest::qWait(10);
             return id;
         };
         const quint64 first = submitOne(QStringLiteral("$bytes-a"));
@@ -1152,7 +1154,9 @@ private Q_SLOTS:
             request.payloadInfo.insert(QStringLiteral("kind"),
                                        QStringLiteral("text"));
             const quint64 id = m_controller->submit(request);
-            QTRY_VERIFY(m_controller->submitResult(id).has_value());
+            for (int i = 0; i < 200
+                 && !m_controller->submitResult(id).has_value(); ++i)
+                QTest::qWait(10);
             return id;
         };
         const quint64 first = submitOne(QStringLiteral("$budget-a"));

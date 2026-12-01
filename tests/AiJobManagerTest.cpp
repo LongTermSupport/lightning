@@ -70,6 +70,7 @@ public:
 
 private:
     quint64 m_nextLoad = 0;
+    quint64 m_nextRequest = 0;
 };
 
 class AiFakeFactory : public AiRuntimeFactory
