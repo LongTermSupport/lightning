@@ -393,12 +393,9 @@ AiAdmission ResourcePolicy::requestAiWork(const AiWorkRequest &request,
                 ? monotonicMs - boundStart : 0;
             const qint64 holderBytes = targetReleased
                 ? 0 : m_aiGrants.value(targetJobId).preparedBytes;
-            const qint64 projectedBytes = targetReleased
-                ? m_aiPreparedBytes + request.preparedBytes
-                : m_aiPreparedBytes - holderBytes + request.preparedBytes;
-            const bool captionFits =
-                request.preparedBytes <= kAiPreparedByteBudget
-                && projectedBytes <= kAiPreparedByteBudget;
+            const qint64 availableAfterRelease =
+                kAiPreparedByteBudget - (m_aiPreparedBytes - holderBytes);
+            const bool captionFits = request.preparedBytes <= availableAfterRelease;
             const bool captionTakesOver = !sameRequester
                 && request.origin == ai::WorkOrigin::CallCaptions
                 && pending.origin != ai::WorkOrigin::CallCaptions
