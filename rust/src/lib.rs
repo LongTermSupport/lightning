@@ -20714,6 +20714,7 @@ mod privacy_settings_outcome_tests {
             .unwrap_or_default()
             .iter()
             .filter(|request| request.url.path().contains("/account_data/"))
+            .filter(|request| request.method.as_str() == "PUT")
             .count()
     }
 
