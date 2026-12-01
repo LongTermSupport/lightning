@@ -274,6 +274,10 @@ private Q_SLOTS:
         SettingsManager settings;
         settings.setSecretStore(nullptr);
         RustSdkMatrixClient client(&settings);
+        QCOMPARE(client.admitProductOperationForTest(
+                     540, int(MatrixClient::ProductEventKind::DocumentChange),
+                     kRoom, kDocument, QString(), 1),
+                 540ull);
         QSignalSpy received(&client, &MatrixClient::productEventReceived);
         QVERIFY(client.subscribeProductEvents(kRoom, kDocument, kSession) != 0);
         client.retireOperationsForTest();
