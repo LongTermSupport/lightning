@@ -8132,23 +8132,29 @@ Ukuran: %3</translation>
 <context>
     <name>DraftShelfDialog</name>
     <message>
-        <location filename="../qml/DraftShelfDialog.qml" line="+52"/>
-        <location line="+22"/>
+        <location filename="../qml/DraftShelfDialog.qml" line="+66"/>
+        <location line="+23"/>
         <source>Draft shelf</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-13"/>
+        <location line="-14"/>
         <source>Messages you started, most recently edited first. Replaced text can be restored from its history.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+36"/>
         <source>Reply draft</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+18"/>
+        <location line="+1"/>
+        <source>Open</source>
+        <translation type="unfinished">Buka</translation>
+    </message>
+    <message>
+        <location line="+18"/>
         <source>No drafts are saved for this account.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13260,7 +13266,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
 <context>
     <name>MessageComposer</name>
     <message>
-        <location filename="../src/models/MessageComposer.cpp" line="+284"/>
+        <location filename="../src/models/MessageComposer.cpp" line="+291"/>
         <location line="+13"/>
         <source>Attachments are not supported on this backend.</source>
         <translation>Lampiran tidak didukung pada backend ini.</translation>
@@ -13276,7 +13282,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Gambar papan klip tidak dapat dibaca.</translation>
     </message>
     <message>
-        <location line="+347"/>
+        <location line="+352"/>
         <source>Photo details could not be removed from this image, so it was not sent. You can change this under Settings, Privacy.</source>
         <translation>Detail foto tidak dapat dihapus dari gambar ini, sehingga tidak dikirim. Anda dapat mengubahnya di Pengaturan, Privasi.</translation>
     </message>
@@ -13314,7 +13320,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Pesan ini terlalu panjang untuk dikirim (%1 KB; batasnya sekitar %2 KB). Persingkat atau bagi menjadi beberapa pesan.</translation>
     </message>
     <message>
-        <location line="+888"/>
+        <location line="+898"/>
         <source>Part of this message is hidden as a spoiler, so it cannot be edited here.</source>
         <translation>Sebagian pesan ini disembunyikan sebagai spoiler, jadi tidak dapat disunting di sini.</translation>
     </message>
@@ -22560,7 +22566,7 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <translation>Server tidak mengirim pesan ini.</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+27"/>
         <source>Not sent yet: the connection failed. Lightning will try again.</source>
         <translation>Belum terkirim: koneksi gagal. Lightning akan mencoba lagi.</translation>
     </message>
@@ -22575,7 +22581,7 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <translation>Ruang tidak menerima pesan ini. Pesan tidak terkirim.</translation>
     </message>
     <message>
-        <location line="+356"/>
+        <location line="+360"/>
         <source>Lightning closed before the server confirmed this message. Check the room before scheduling it again.</source>
         <translation>Lightning ditutup sebelum server mengonfirmasi pesan ini. Periksa ruang sebelum menjadwalkannya lagi.</translation>
     </message>

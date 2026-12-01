@@ -8165,23 +8165,29 @@ Size: %3</source>
 <context>
     <name>DraftShelfDialog</name>
     <message>
-        <location filename="../qml/DraftShelfDialog.qml" line="+52"/>
-        <location line="+22"/>
+        <location filename="../qml/DraftShelfDialog.qml" line="+66"/>
+        <location line="+23"/>
         <source>Draft shelf</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-13"/>
+        <location line="-14"/>
         <source>Messages you started, most recently edited first. Replaced text can be restored from its history.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+36"/>
         <source>Reply draft</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+18"/>
+        <location line="+1"/>
+        <source>Open</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+18"/>
         <source>No drafts are saved for this account.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13302,7 +13308,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>MessageComposer</name>
     <message>
-        <location filename="../src/models/MessageComposer.cpp" line="+284"/>
+        <location filename="../src/models/MessageComposer.cpp" line="+291"/>
         <location line="+13"/>
         <source>Attachments are not supported on this backend.</source>
         <translation type="unfinished"></translation>
@@ -13318,7 +13324,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+347"/>
+        <location line="+352"/>
         <source>Photo details could not be removed from this image, so it was not sent. You can change this under Settings, Privacy.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13356,7 +13362,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+888"/>
+        <location line="+898"/>
         <source>Part of this message is hidden as a spoiler, so it cannot be edited here.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -22651,7 +22657,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+27"/>
         <source>Not sent yet: the connection failed. Lightning will try again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -22666,7 +22672,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+356"/>
+        <location line="+360"/>
         <source>Lightning closed before the server confirmed this message. Check the room before scheduling it again.</source>
         <translation type="unfinished"></translation>
     </message>

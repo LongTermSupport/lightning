@@ -8172,23 +8172,29 @@ Size: %3</source>
 <context>
     <name>DraftShelfDialog</name>
     <message>
-        <location filename="../qml/DraftShelfDialog.qml" line="+52"/>
-        <location line="+22"/>
+        <location filename="../qml/DraftShelfDialog.qml" line="+66"/>
+        <location line="+23"/>
         <source>Draft shelf</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-13"/>
+        <location line="-14"/>
         <source>Messages you started, most recently edited first. Replaced text can be restored from its history.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+36"/>
         <source>Reply draft</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+18"/>
+        <location line="+1"/>
+        <source>Open</source>
+        <translation type="unfinished">খুলুন</translation>
+    </message>
+    <message>
+        <location line="+18"/>
         <source>No drafts are saved for this account.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13316,7 +13322,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>MessageComposer</name>
     <message>
-        <location filename="../src/models/MessageComposer.cpp" line="+284"/>
+        <location filename="../src/models/MessageComposer.cpp" line="+291"/>
         <location line="+13"/>
         <source>Attachments are not supported on this backend.</source>
         <translation>এই ব্যাকএন্ডে সংযুক্তি সমর্থিত নয়।</translation>
@@ -13332,7 +13338,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>ক্লিপবোর্ডের ছবি পড়া যায়নি।</translation>
     </message>
     <message>
-        <location line="+347"/>
+        <location line="+352"/>
         <source>Photo details could not be removed from this image, so it was not sent. You can change this under Settings, Privacy.</source>
         <translation>এই ছবি থেকে ছবির বিবরণ সরানো যায়নি, তাই এটি পাঠানো হয়নি। সেটিংস, গোপনীয়তায় এটি বদলাতে পারেন।</translation>
     </message>
@@ -13370,7 +13376,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>এই বার্তাটি পাঠানোর জন্য খুব বড় (%1 KB; সীমা প্রায় %2 KB)। এটি ছোট করুন অথবা কয়েকটি বার্তায় ভাগ করুন।</translation>
     </message>
     <message>
-        <location line="+888"/>
+        <location line="+898"/>
         <source>Part of this message is hidden as a spoiler, so it cannot be edited here.</source>
         <translation>এই বার্তার একটি অংশ স্পয়লার হিসেবে লুকানো, তাই এটি এখানে সম্পাদনা করা যাবে না।</translation>
     </message>
@@ -22667,7 +22673,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>সার্ভার এই বার্তা পাঠায়নি।</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+27"/>
         <source>Not sent yet: the connection failed. Lightning will try again.</source>
         <translation>এখনও পাঠানো হয়নি: সংযোগ ব্যর্থ হয়েছে। Lightning আবার চেষ্টা করবে।</translation>
     </message>
@@ -22682,7 +22688,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>রুম এই বার্তা গ্রহণ করেনি। এটি পাঠানো হয়নি।</translation>
     </message>
     <message>
-        <location line="+356"/>
+        <location line="+360"/>
         <source>Lightning closed before the server confirmed this message. Check the room before scheduling it again.</source>
         <translation>সার্ভার এই বার্তা নিশ্চিত করার আগেই Lightning বন্ধ হয়ে গিয়েছিল। আবার নির্ধারণের আগে রুমটি দেখুন।</translation>
     </message>
