@@ -362,9 +362,9 @@ false);
         QString seen;
         {
             CallSoundPlayer player(CallSoundPlayer::ForTest{}, true, snapshot);
-            player.postForTest([&release] { release.acquire(); });
-            player.postSourcePathForTest(
-                QStringLiteral("ring"), [&](QString path) {
+            player.postSourcePathAfterForTest(
+                QStringLiteral("ring"), [&release] { release.acquire(); },
+                [&](QString path) {
                     seen = std::move(path);
                     answered.release();
                 });

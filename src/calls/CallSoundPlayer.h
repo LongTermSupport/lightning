@@ -89,8 +89,9 @@ public:
     CallSoundPlayer(ForTest, bool offTheGuiThread,
                     std::shared_ptr<const SoundSourceSnapshot> sources = {});
     void postForTest(std::function<void()> job);
-    void postSourcePathForTest(const QString &sound,
-                               std::function<void(QString)> done);
+    void postSourcePathAfterForTest(const QString &sound,
+                                    std::function<void()> wait,
+                                    std::function<void(QString)> done);
     void markReadyForTest(const QString &sound);
 
     void audioOutputsChanged();

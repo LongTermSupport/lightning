@@ -727,10 +727,13 @@ void CallSoundPlayer::postForTest(std::function<void()> job)
     post([job = std::move(job)](CallSoundEffects *) { job(); });
 }
 
-void CallSoundPlayer::postSourcePathForTest(const QString &sound,
-                                            std::function<void(QString)> done)
+void CallSoundPlayer::postSourcePathAfterForTest(
+    const QString &sound, std::function<void()> wait,
+    std::function<void(QString)> done)
 {
-    post([sound, done = std::move(done)](CallSoundEffects *effects) {
+    post([sound, wait = std::move(wait), done = std::move(done)](
+             CallSoundEffects *effects) {
+        wait();
         done(effects->sourcePath(sound));
     });
 }
