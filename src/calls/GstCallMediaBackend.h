@@ -46,6 +46,7 @@ public:
     void setNegotiationTimeoutForTest(int ms) { m_negotiationTimeoutMs = ms; }
     void failVideoReceiveForTest();
     void failCameraForTest();
+    void postCameraFrontErrorForTest();
     unsigned int microphoneRtpMtuForTest() const;
     int receivedAudioPacketsForTest() const
     { return m_receivedAudioPackets.load(); }
@@ -92,7 +93,8 @@ public:
     };
     using CameraResolver = std::function<CameraPlan(int portalFd)>;
     void setCameraResolver(CameraResolver resolver);
-    void providePortalCamera(const QString &callId, int fd);
+    void providePortalCamera(const QString &callId, quint64 serial, int fd,
+                             const QString &category);
     /// The chosen microphone or speaker changed. A live call moves to the new
     /// devices now (the microphone is swapped in front of the mute valve, so
     /// mute, encoder, payloader and the negotiated track are untouched; each
@@ -123,13 +125,14 @@ public:
     void prepareCall(const QString &callId, bool video, bool cameraOn) override;
     void setCameraEnabled(const QString &callId, bool on) override;
     void cameraSelectionChanged(const QString &callId, quint64 serial) override;
+    bool canReplaceCamera(const QString &callId) const;
     void applyNegotiation(const QString &callId, const QString &type,
                           const QString &sdp) override;
     QString localStreamId() const override { return m_session.streamId; }
     void attachVideoSink(bool self, QObject *sink) override;
     void close(const QString &callId) override;
 Q_SIGNALS:
-    void cameraAccessNeeded(const QString &callId);
+    void cameraAccessNeeded(const QString &callId, quint64 serial);
     void cameraSelectionApplied(const QString &callId, quint64 serial);
     void cameraSelectionFailed(const QString &callId, quint64 serial,
                                const QString &category);
@@ -205,7 +208,12 @@ private:
 public:
     void noteMicrophoneFrontStarted(quint64 serial, quint64 frontSerial,
                                     bool ok, bool chosenDevice, qint64 tookMs);
-    void noteCameraFrontStarted(quintptr token, quint64 serial, bool ok);
+    void noteCameraFrontStarted(quintptr token, quint64 sessionSerial,
+                                quintptr frontToken, quint64 serial, bool ok);
+    void handleCameraLost(quintptr token, quint64 sessionSerial,
+                          quintptr frontToken, const QString &category);
+    void handleFailure(quintptr token, quint64 sessionSerial,
+                       const QString &category);
     void noteRemoteVideoFrame(quintptr token);
     bool remoteFrameWanted(int padSerial);
     bool microphoneFrontStartingForTest() const
@@ -239,8 +247,6 @@ private:
                                    const QString &candidate);
     Q_SLOT void handleGatheringComplete(quintptr token);
     Q_SLOT void handleConnectionState(quintptr token, int state);
-    Q_SLOT void handleCameraLost(quintptr token, const QString &category);
-    Q_SLOT void handleFailure(quintptr token, const QString &category);
     bool tokenMatchesLiveSession(quintptr token) const;
 
     static void onNegotiationNeeded(GstElement *webrtc, void *userData);

@@ -27,6 +27,8 @@
 
 #if defined(Q_OS_UNIX)
 #include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -321,6 +323,25 @@ bool looksBlue(const QColor &colour)
 {
     return colour.isValid() && colour.blue() > 120 && colour.red() < 100
         && colour.green() < 100;
+}
+
+[[maybe_unused]] int unusedFd()
+{
+#if defined(Q_OS_LINUX)
+    return ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+#else
+    return -1;
+#endif
+}
+
+[[maybe_unused]] bool fdIsClosed(int fd)
+{
+#if defined(Q_OS_LINUX)
+    return fd >= 0 && ::fcntl(fd, F_GETFD) == -1 && errno == EBADF;
+#else
+    Q_UNUSED(fd);
+    return true;
+#endif
 }
 
 class AvOfferer : public QObject
@@ -623,6 +644,8 @@ bool registerSlowStopMic11()
         slow_stop_mic11_get_type());
     return registered;
 }
+
+
 }
 
 struct WiredPair {
@@ -1209,6 +1232,174 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(
             pair.callee.receivedAudioPacketsForTest() > audio + 20, 10000);
         QVERIFY(pair.failure.isEmpty());
+    }
+
+    void aRetiredCamerasErrorCannotStopItsReplacement()
+    {
+        if (!GstCallMediaBackend::videoRuntimeAvailable())
+            QSKIP("VP8 elements unavailable here");
+        WiredPair pair(QStringLiteral("camera-retired-error"));
+        QString camera = QStringLiteral("red");
+        pair.caller.setCameraResolver([&camera](int) {
+            GstCallMediaBackend::CameraPlan plan;
+            plan.front = QStringLiteral(
+                "videotestsrc is-live=true pattern=%1 name=capsrc "
+                "! video/x-raw,width=160,height=120,"
+                "framerate=(fraction)15/1")
+                .arg(camera);
+            return plan;
+        });
+        pair.caller.prepareCall(pair.callId, true, true);
+        pair.callee.prepareCall(pair.callId, true, false);
+        pair.caller.createOffer(pair.callId);
+        QTRY_VERIFY2_WITH_TIMEOUT(pair.connected || !pair.failure.isEmpty(),
+                                  qPrintable(pair.failure), 45000);
+        QVERIFY2(pair.failure.isEmpty(), qPrintable(pair.failure));
+        QTRY_VERIFY_WITH_TIMEOUT(pair.callee.decodedVideoFramesForTest() > 10,
+                                 20000);
+
+        QVideoSink sink;
+        QColor shown;
+        QObject::connect(&sink, &QVideoSink::videoFrameChanged, &pair.guard,
+                         [&shown](const QVideoFrame &frame) {
+                             shown = centreColour(frame);
+                         });
+        pair.callee.attachVideoSink(false, &sink);
+        QTRY_VERIFY_WITH_TIMEOUT(looksRed(shown), 15000);
+
+        QSignalSpy applied(&pair.caller,
+                           &GstCallMediaBackend::cameraSelectionApplied);
+        QSignalSpy failed(&pair.caller,
+                          &GstCallMediaBackend::cameraSelectionFailed);
+        camera = QStringLiteral("green");
+        pair.caller.cameraSelectionChanged(pair.callId, 201);
+        QTRY_VERIFY_WITH_TIMEOUT(applied.count() >= 1, 6000);
+        QCOMPARE(applied.at(0).at(1).toULongLong(), quint64(201));
+        QTRY_VERIFY_WITH_TIMEOUT(looksGreen(shown), 10000);
+
+        // B posts a bus error while it is still current; the queued camera
+        // loss is delivered after C replaced it.
+        pair.caller.postCameraFrontErrorForTest();
+        camera = QStringLiteral("blue");
+        pair.caller.cameraSelectionChanged(pair.callId, 202);
+        QTRY_VERIFY_WITH_TIMEOUT(applied.count() >= 2, 6000);
+        int appliedToC = 0;
+        for (const QList<QVariant> &args : applied) {
+            if (args.at(1).toULongLong() == quint64(202))
+                ++appliedToC;
+        }
+        QCOMPARE(appliedToC, 1);
+        QCOMPARE(failed.count(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(looksBlue(shown), 10000);
+
+        QTest::qWait(800);
+        QVERIFY2(pair.caller.cameraFrontLiveForTest(),
+                 "a retired front's late error stopped its replacement");
+        QTRY_VERIFY_WITH_TIMEOUT(looksBlue(shown), 3000);
+        QCOMPARE(pair.negotiations, 0);
+        QVERIFY(pair.failure.isEmpty());
+    }
+
+    void aPortalGrantForARetiredRequestIsClosed()
+    {
+        if (!GstCallMediaBackend::videoRuntimeAvailable())
+            QSKIP("VP8 elements unavailable here");
+#ifndef Q_OS_LINUX
+        QSKIP("the camera portal is Linux-only");
+#else
+        WiredPair pair(QStringLiteral("portal-supersede"));
+        pair.caller.setCameraResolver([](int fd) {
+            GstCallMediaBackend::CameraPlan plan;
+            if (fd < 0) {
+                plan.needsPortal = true;
+                return plan;
+            }
+            plan.front = QStringLiteral(
+                "videotestsrc is-live=true pattern=blue name=capsrc "
+                "! video/x-raw,width=160,height=120,"
+                "framerate=(fraction)15/1");
+            return plan;
+        });
+        pair.caller.prepareCall(pair.callId, true, true);
+        pair.callee.prepareCall(pair.callId, true, false);
+        pair.caller.createOffer(pair.callId);
+        QTRY_VERIFY2_WITH_TIMEOUT(pair.connected || !pair.failure.isEmpty(),
+                                  qPrintable(pair.failure), 45000);
+        QVERIFY2(pair.failure.isEmpty(), qPrintable(pair.failure));
+        QVERIFY(!pair.caller.cameraFrontLiveForTest());
+
+        QSignalSpy access(&pair.caller,
+                          &GstCallMediaBackend::cameraAccessNeeded);
+        pair.caller.cameraSelectionChanged(pair.callId, 301);
+        pair.caller.cameraSelectionChanged(pair.callId, 302);
+        QCOMPARE(access.count(), 2);
+        QCOMPARE(access.at(0).at(1).toULongLong(), quint64(301));
+        QCOMPARE(access.at(1).at(1).toULongLong(), quint64(302));
+
+        const int stale = unusedFd();
+        QVERIFY(stale >= 0);
+        pair.caller.providePortalCamera(pair.callId, 301, stale, QString());
+        QVERIFY2(fdIsClosed(stale),
+                 "a retired request's grant leaked its descriptor");
+        QVERIFY(!pair.caller.cameraFrontLiveForTest());
+
+        QSignalSpy applied(&pair.caller,
+                           &GstCallMediaBackend::cameraSelectionApplied);
+        const int granted = unusedFd();
+        QVERIFY(granted >= 0);
+        pair.caller.providePortalCamera(pair.callId, 302, granted, QString());
+        QTRY_COMPARE_WITH_TIMEOUT(applied.count(), 1, 6000);
+        QCOMPARE(applied.at(0).at(1).toULongLong(), quint64(302));
+        QVERIFY(pair.caller.cameraFrontLiveForTest());
+        pair.caller.close(pair.callId);
+        QVERIFY2(fdIsClosed(granted),
+                 "the granted portal descriptor outlived the call");
+#endif
+    }
+
+    void aPortalGrantAfterCameraOffOrCallEndIsClosed()
+    {
+        if (!GstCallMediaBackend::videoRuntimeAvailable())
+            QSKIP("VP8 elements unavailable here");
+#ifndef Q_OS_LINUX
+        QSKIP("the camera portal is Linux-only");
+#else
+        WiredPair pair(QStringLiteral("portal-stale"));
+        pair.caller.setCameraResolver([](int fd) {
+            GstCallMediaBackend::CameraPlan plan;
+            if (fd < 0) {
+                plan.needsPortal = true;
+                return plan;
+            }
+            plan.front = QStringLiteral(
+                "videotestsrc is-live=true pattern=blue name=capsrc "
+                "! video/x-raw,width=160,height=120,"
+                "framerate=(fraction)15/1");
+            return plan;
+        });
+        pair.caller.prepareCall(pair.callId, true, true);
+        pair.callee.prepareCall(pair.callId, true, false);
+        pair.caller.createOffer(pair.callId);
+        QTRY_VERIFY2_WITH_TIMEOUT(pair.connected || !pair.failure.isEmpty(),
+                                  qPrintable(pair.failure), 45000);
+        QVERIFY2(pair.failure.isEmpty(), qPrintable(pair.failure));
+
+        const int afterOff = unusedFd();
+        QVERIFY(afterOff >= 0);
+        pair.caller.setCameraEnabled(pair.callId, false);
+        pair.caller.providePortalCamera(pair.callId, 0, afterOff, QString());
+        QVERIFY2(fdIsClosed(afterOff),
+                 "a grant arriving after camera-off leaked its descriptor");
+        QVERIFY(!pair.caller.cameraFrontLiveForTest());
+
+        pair.caller.setCameraEnabled(pair.callId, true);
+        const int afterClose = unusedFd();
+        QVERIFY(afterClose >= 0);
+        pair.caller.close(pair.callId);
+        pair.caller.providePortalCamera(pair.callId, 0, afterClose, QString());
+        QVERIFY2(fdIsClosed(afterClose),
+                 "a grant arriving after the call ended leaked its descriptor");
+#endif
     }
 
     void aVoiceCallUpgradesToVideoFromEitherEnd_data()

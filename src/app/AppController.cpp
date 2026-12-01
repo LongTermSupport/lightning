@@ -4254,13 +4254,16 @@ void AppController::enableCallSounds()
 void AppController::enableCallMediaEngine()
 {
     // Both lanes report through the one device controller, which ignores a
-    // generation lower than the last request: keep one monotonic source.
-    struct CameraSwitchGeneration
+    // generation lower than the last request: keep one monotonic source and
+    // remember which lane owns the accepted request.
+    enum class CameraSwitchLane { None, Legacy, Sfu };
+    struct CameraSwitchOwner
     {
-        quint64 value = 0;
-        bool legacyPending = false;
+        quint64 generation = 0;
+        quint64 serial = 0;
+        CameraSwitchLane lane = CameraSwitchLane::None;
     };
-    auto cameraSwitch = std::make_shared<CameraSwitchGeneration>();
+    auto cameraSwitch = std::make_shared<CameraSwitchOwner>();
 #ifdef HAVE_LIGHTNING_WEBRTC
     if (qEnvironmentVariableIsSet("LIGHTNING_DISABLE_WEBRTC")) {
         qCInfo(lcApp) << "voice-call media engine disabled by environment";
@@ -4356,23 +4359,49 @@ void AppController::enableCallMediaEngine()
             }
             return plan;
         });
+        struct PortalRequestState
         {
-            auto callIdOnGrant = std::make_shared<QString>();
-            connect(engine, &GstCallMediaBackend::cameraAccessNeeded, cameraPortal,
-                    [cameraPortal, callIdOnGrant](const QString &callId) {
-                        *callIdOnGrant = callId;
-                        cameraPortal->requestAccess();
-                    });
-            connect(cameraPortal, &CameraPortal::ready, engine,
-                    [engine, callIdOnGrant](int fd) {
-                        engine->providePortalCamera(*callIdOnGrant, fd);
-                    });
-            const auto refused = [engine, callIdOnGrant] {
-                engine->providePortalCamera(*callIdOnGrant, -1);
-            };
-            connect(cameraPortal, &CameraPortal::cancelled, engine, refused);
-            connect(cameraPortal, &CameraPortal::failed, engine, refused);
-        }
+            QString callId;
+            quint64 serial = 0;
+            bool outstanding = false;
+        };
+        auto portalRequest = std::make_shared<PortalRequestState>();
+        connect(engine, &GstCallMediaBackend::cameraAccessNeeded, cameraPortal,
+                [cameraPortal, portalRequest](const QString &callId,
+                                              quint64 serial) {
+                    // Cancel the predecessor first so its synchronous
+                    // cancellation cannot be mistaken for this request.
+                    if (portalRequest->outstanding) {
+                        portalRequest->outstanding = false;
+                        cameraPortal->cancel();
+                    }
+                    portalRequest->callId = callId;
+                    portalRequest->serial = serial;
+                    portalRequest->outstanding = true;
+                    cameraPortal->requestAccess();
+                });
+        connect(cameraPortal, &CameraPortal::ready, engine,
+                [engine, portalRequest](int fd) {
+                    if (!portalRequest->outstanding) {
+                        engine->providePortalCamera(QString(), 0, fd, QString());
+                        return;
+                    }
+                    const QString callId = portalRequest->callId;
+                    const quint64 serial = portalRequest->serial;
+                    portalRequest->outstanding = false;
+                    engine->providePortalCamera(callId, serial, fd, QString());
+                });
+        const auto refused = [engine, portalRequest](const QString &category) {
+            if (!portalRequest->outstanding)
+                return;
+            const QString callId = portalRequest->callId;
+            const quint64 serial = portalRequest->serial;
+            portalRequest->outstanding = false;
+            engine->providePortalCamera(callId, serial, -1, category);
+        };
+        connect(cameraPortal, &CameraPortal::cancelled, engine,
+                [refused] { refused(QStringLiteral("cancelled")); });
+        connect(cameraPortal, &CameraPortal::failed, engine, refused);
         connect(m_calls.get(), &CallController::cameraFailed, this,
                 [this](const QString &category) {
                     qCWarning(lcApp) << "call camera failed category="
@@ -4393,37 +4422,64 @@ void AppController::enableCallMediaEngine()
                     if (!m_calls->cameraOn()
                         || m_calls->activeCallId().isEmpty())
                         return;
+                    const QString callId = m_calls->activeCallId();
+                    if (!engine->canReplaceCamera(callId))
+                        return;
                     const quint64 serial = m_callDevices->noteCameraSwitchStarted(
-                        ++cameraSwitch->value, id);
+                        ++cameraSwitch->generation, id);
                     if (serial == 0)
                         return;
-                    cameraSwitch->legacyPending = true;
-                    engine->cameraSelectionChanged(m_calls->activeCallId(),
-                                                   serial);
+                    cameraSwitch->lane = CameraSwitchLane::Legacy;
+                    cameraSwitch->serial = serial;
+                    engine->cameraSelectionChanged(callId, serial);
                 });
         connect(engine, &GstCallMediaBackend::cameraSelectionApplied, this,
                 [this, cameraSwitch](const QString &, quint64 serial) {
-                    if (m_callDevices
-                        && m_callDevices->noteCameraSwitchApplied(
-                            serial, cameraSwitch->value,
-                            m_callDevices->activeCameraId()))
-                        cameraSwitch->legacyPending = false;
+                    if (!m_callDevices
+                        || cameraSwitch->lane != CameraSwitchLane::Legacy
+                        || serial != cameraSwitch->serial)
+                        return;
+                    m_callDevices->noteCameraSwitchApplied(
+                        serial, cameraSwitch->generation,
+                        m_callDevices->activeCameraId());
                 });
         connect(engine, &GstCallMediaBackend::cameraSelectionFailed, this,
                 [this, cameraSwitch](const QString &, quint64 serial,
                                      const QString &category) {
+                    if (!m_callDevices
+                        || cameraSwitch->lane != CameraSwitchLane::Legacy
+                        || serial != cameraSwitch->serial)
+                        return;
+                    m_callDevices->noteCameraSwitchFailed(
+                        serial, cameraSwitch->generation, category);
+                });
+        connect(m_calls.get(), &CallController::videoStateChanged, this,
+                [this, cameraSwitch, cameraPortal, portalRequest] {
+                    if (!m_calls->sessionLive() || m_calls->cameraOn())
+                        return;
+                    if (portalRequest->outstanding) {
+                        portalRequest->outstanding = false;
+                        cameraPortal->cancel();
+                    }
                     if (m_callDevices
-                        && m_callDevices->noteCameraSwitchFailed(
-                            serial, cameraSwitch->value, category))
-                        cameraSwitch->legacyPending = false;
+                        && cameraSwitch->lane == CameraSwitchLane::Legacy)
+                        m_callDevices->noteCameraSwitchedOff(
+                            cameraSwitch->generation);
                 });
         connect(m_calls.get(), &CallController::stateChanged, this,
-                [this, cameraSwitch] {
-                    if (m_calls->sessionLive() || !cameraSwitch->legacyPending)
+                [this, cameraSwitch, cameraPortal, portalRequest] {
+                    if (m_calls->sessionLive())
                         return;
-                    cameraSwitch->legacyPending = false;
+                    if (portalRequest->outstanding) {
+                        portalRequest->outstanding = false;
+                        cameraPortal->cancel();
+                    }
+                    if (cameraSwitch->lane != CameraSwitchLane::Legacy)
+                        return;
                     if (m_callDevices)
-                        m_callDevices->noteCameraCallEnded(cameraSwitch->value);
+                        m_callDevices->noteCameraCallEnded(
+                            cameraSwitch->generation);
+                    cameraSwitch->lane = CameraSwitchLane::None;
                 });
         qCInfo(lcApp) << "voice-call media engine active (webrtcbin)";
     }
@@ -4445,26 +4501,40 @@ void AppController::enableCallMediaEngine()
         const QPointer<CallDeviceController> switchDevices = m_callDevices.get();
         m_groupCall->setCameraSwitchReporter(
             {[switchDevices, cameraSwitch](quint64, const QString &id) {
-                 return switchDevices
-                     ? switchDevices->noteCameraSwitchStarted(
-                           ++cameraSwitch->value, id)
-                     : 0;
+                 if (!switchDevices)
+                     return quint64(0);
+                 const quint64 serial = switchDevices->noteCameraSwitchStarted(
+                     ++cameraSwitch->generation, id);
+                 if (serial != 0) {
+                     cameraSwitch->lane = CameraSwitchLane::Sfu;
+                     cameraSwitch->serial = serial;
+                 }
+                 return serial;
              },
              [switchDevices, cameraSwitch](quint64 serial, quint64,
                                            const QString &id) {
-                 return switchDevices
-                     && switchDevices->noteCameraSwitchApplied(
-                         serial, cameraSwitch->value, id);
+                 if (!switchDevices
+                     || cameraSwitch->lane != CameraSwitchLane::Sfu
+                     || serial != cameraSwitch->serial)
+                     return false;
+                 return switchDevices->noteCameraSwitchApplied(
+                     serial, cameraSwitch->generation, id);
              },
              [switchDevices, cameraSwitch](quint64 serial, quint64,
                                            const QString &category) {
-                 return switchDevices
-                     && switchDevices->noteCameraSwitchFailed(
-                         serial, cameraSwitch->value, category);
+                 if (!switchDevices
+                     || cameraSwitch->lane != CameraSwitchLane::Sfu
+                     || serial != cameraSwitch->serial)
+                     return false;
+                 return switchDevices->noteCameraSwitchFailed(
+                     serial, cameraSwitch->generation, category);
              },
              [switchDevices, cameraSwitch](quint64) {
-                 if (switchDevices)
-                     switchDevices->noteCameraCallEnded(cameraSwitch->value);
+                 if (!switchDevices
+                     || cameraSwitch->lane != CameraSwitchLane::Sfu)
+                     return;
+                 switchDevices->noteCameraCallEnded(cameraSwitch->generation);
+                 cameraSwitch->lane = CameraSwitchLane::None;
              }});
         connect(m_callDevices.get(),
                 &CallDeviceController::activeDevicesChanged, sfu,
