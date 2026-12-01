@@ -5272,7 +5272,7 @@ async fn hidden_thread_replies(
             latest_hidden |= is_latest;
         }
     }
-    let latest = if latest_hidden {
+    let latest = if latest_hidden || latest_ts.is_none() {
         let mut fields = serde_json::Map::new();
         if let Some(event) = newest_shown {
             let (kind, preview) = raw_reply_kind_and_preview(&event);
@@ -5299,9 +5299,7 @@ async fn hidden_thread_replies(
     } else {
         None
     };
-    let until = latest
-        .as_ref()
-        .is_some_and(|fields| fields.is_empty())
+    let until = (latest.as_ref().is_some_and(|fields| fields.is_empty()) || hidden > 0)
         .then(|| now + UNRESOLVED_THREAD_REPLY_TTL);
     let answer = Arc::new(HiddenReplies { hidden, latest });
     if let Ok(mut kept) = HIDDEN_THREAD_REPLIES.lock() {
