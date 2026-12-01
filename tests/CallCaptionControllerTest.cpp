@@ -276,6 +276,48 @@ private Q_SLOTS:
         QCOMPARE(model->segments().first().text, QStringLiteral("fresh"));
     }
 
+    void recognizerFailureStopsAsyncFeedsAndLateAudio()
+    {
+        CaptionFixture fixture;
+        fixture.startReady(2, 8);
+        fixture.run();
+        const CaptionStreamId failed = fixture.recognizer.startedId();
+        CaptionAudioMixer *mixer = fixture.controller.mixer();
+        constexpr int kFrame = CaptionAudioMixer::kFrameSamples;
+
+        pushFrameRun(*mixer, QStringLiteral("peer"), 1, 0, 6, 100);
+        const QVector<qint16> half = constantSamples(kFrame / 2, 50);
+        mixer->push(QStringLiteral("peer"), 1, half.constData(), half.size(),
+                    6 * 20000);
+        pushFrameRun(*mixer, QStringLiteral("peer"), 1, 7, 6, 200);
+
+        fixture.recognizer.failOnNextFeed(QStringLiteral("engine_failed"));
+        QTRY_COMPARE_WITH_TIMEOUT(fixture.recognizer.feedCount, 1, 2000);
+        QTest::qWait(100);
+        QCOMPARE(fixture.recognizer.feedCount, 1);
+        QCOMPARE(fixture.controller.state(), QStringLiteral("failed"));
+        QCOMPARE(mixer->pendingSamples(), quint64(0));
+
+        const QVector<qint16> late = constantSamples(kFrame, 300);
+        mixer->push(failed, QStringLiteral("peer"), 1, late.constData(),
+                    late.size(), 0);
+        QCOMPARE(mixer->pendingSamples(), quint64(0));
+        QTest::qWait(350);
+        QCOMPARE(fixture.recognizer.feedCount, 1);
+
+        fixture.controller.retry();
+        QCOMPARE(fixture.controller.state(), QStringLiteral("loading"));
+        const CaptionStreamId fresh = fixture.recognizer.startedId();
+        QVERIFY(fresh.requestSerial > failed.requestSerial);
+        QCOMPARE(fixture.recognizer.startCount, 2);
+
+        mixer->push(fresh, QStringLiteral("peer"), 1, late.constData(),
+                    late.size(), 20 * 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(fixture.recognizer.feedCount >= 2, 2000);
+        QCOMPARE(fixture.recognizer.feedCount, 2);
+        QVERIFY(fixture.recognizer.lastChunk.id == fresh);
+    }
+
     void recognizerDestructionRetiresTheStream()
     {
         auto *recognizer = new FakeCaptionRecognizer;
@@ -397,6 +439,29 @@ private Q_SLOTS:
 
         fixture.recognizer.emitLagging(current, false);
         QCOMPARE(fixture.controller.state(), QStringLiteral("running"));
+    }
+
+    void mixerGapDiscoveredDuringTakeReachesTheController()
+    {
+        CaptionFixture fixture;
+        fixture.startReady();
+        fixture.run();
+        const CaptionStreamId current = fixture.recognizer.startedId();
+        CaptionAudioMixer *mixer = fixture.controller.mixer();
+
+        const QVector<qint16> half =
+            constantSamples(CaptionAudioMixer::kFrameSamples / 2, 111);
+        mixer->push(QStringLiteral("peer"), 1, half.constData(), half.size(),
+                    0);
+        pushFrameRun(*mixer, QStringLiteral("peer"), 1, 1, 6, 222);
+
+        QTRY_VERIFY_WITH_TIMEOUT(fixture.recognizer.feedCount > 0, 2000);
+        QVERIFY(fixture.recognizer.lastChunk.gapBefore);
+        QVERIFY(fixture.controller.gap());
+        QCOMPARE(fixture.controller.state(), QStringLiteral("lagging"));
+        QVERIFY(fixture.recognizer.lastChunk.id == current);
+        QCOMPARE(int(fixture.recognizer.lastChunk.pcm16.size()),
+                 6 * CaptionAudioMixer::kFrameSamples * int(sizeof(qint16)));
     }
 
     void aTaintedStreamIsFencedUntilTheReplacementStarts()
@@ -866,6 +931,64 @@ private Q_SLOTS:
         const auto *reset =
             reinterpret_cast<const qint16 *>(chunks.first().pcm16.constData());
         QCOMPARE(reset[0], qint16(700));
+    }
+
+    void mixerClipsAPrefixThatCrossesTheDrainBoundary()
+    {
+        CaptionAudioMixer mixer;
+        const CaptionStreamId id{ 1, 1, 1 };
+        pushFrameRun(mixer, QStringLiteral("a"), 1, 0, 1, 100);
+        QList<CaptionPcmChunk> chunks = mixer.take(id, 250000);
+        QCOMPARE(chunks.size(), 1);
+        QCOMPARE(chunks.first().startUs, qint64(0));
+
+        QVector<qint16> delayed(CaptionAudioMixer::kFrameSamples * 2, 700);
+        for (int index = 0; index < CaptionAudioMixer::kFrameSamples; ++index)
+            delayed[index] = 900;
+        mixer.push(QStringLiteral("a"), 1, delayed.constData(),
+                   delayed.size(), 0);
+
+        QCOMPARE(mixer.droppedUs(), quint64(20 * 1000));
+        QVERIFY(mixer.gap());
+        QCOMPARE(mixer.pendingSamples(),
+                 quint64(CaptionAudioMixer::kFrameSamples));
+
+        chunks = mixer.take(id, 250000);
+        QCOMPARE(chunks.size(), 1);
+        QCOMPARE(chunks.first().startUs, qint64(20000));
+        QCOMPARE(int(chunks.first().pcm16.size()),
+                 CaptionAudioMixer::kFrameSamples * int(sizeof(qint16)));
+        const auto *samples =
+            reinterpret_cast<const qint16 *>(chunks.first().pcm16.constData());
+        QCOMPARE(samples[0], qint16(700));
+        QCOMPARE(samples[CaptionAudioMixer::kFrameSamples - 1], qint16(700));
+    }
+
+    void mixerBoundsSparseFragmentsWhileKeepingNewestAudio()
+    {
+        CaptionAudioMixer mixer;
+        const CaptionStreamId id{ 1, 1, 1 };
+        for (int index = 0; index < 1000; ++index) {
+            const qint16 sample = qint16(index);
+            mixer.push(QStringLiteral("a"), 1, &sample, 1,
+                       qint64(index) * 2 * 20000);
+        }
+        QCOMPARE(mixer.retainedFrames(), quint64(750));
+        QCOMPARE(mixer.pendingSamples(), quint64(750));
+
+        const QVector<qint16> newest =
+            constantSamples(CaptionAudioMixer::kFrameSamples, 4321);
+        mixer.push(QStringLiteral("a"), 1, newest.constData(), newest.size(),
+                   4000 * 20000);
+        QCOMPARE(mixer.retainedFrames(), quint64(750));
+
+        const QList<CaptionPcmChunk> chunks =
+            mixer.take(id, 20 * 1000 * 1000);
+        QCOMPARE(chunks.size(), 1);
+        const auto *samples =
+            reinterpret_cast<const qint16 *>(chunks.first().pcm16.constData());
+        QCOMPARE(samples[0], qint16(4321));
+        QVERIFY(mixer.droppedUs() > 0);
     }
 
     void mixerIsSafeUnderConcurrentPushAndDrain()

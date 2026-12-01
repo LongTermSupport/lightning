@@ -10,6 +10,10 @@ namespace {
 constexpr qint64 kFrameUs = 20 * 1000;
 constexpr qint64 kMaxPendingSamples =
     CaptionAudioMixer::kMaxPendingUs * CaptionAudioMixer::kSampleRate / 1000000;
+// Each frame reserves full sample storage whether or not it is covered, so
+// sparse input needs its own count bound.
+constexpr qint64 kMaxPendingFrames =
+    kMaxPendingSamples / CaptionAudioMixer::kFrameSamples;
 // A missing frame half is abandoned once this many newer frames are queued.
 constexpr qint64 kAbandonAfterFrames = 5;
 constexpr qint64 kNoCutoff = std::numeric_limits<qint64>::min();
@@ -65,40 +69,53 @@ void CaptionAudioMixer::pushLocked(const QString &trackKey,
     int offset = arrivalUs > 0
         ? int((arrivalUs % kFrameUs) * kSampleRate / 1000000)
         : 0;
-    qint64 lastFrame =
-        frame + (qint64(offset) + count - 1) / kFrameSamples;
-    if (m_drainedThrough >= 0 && lastFrame < m_drainedThrough) {
-        m_droppedSamples += quint64(count);
+
+    int skipped = 0;
+    if (m_drainedThrough >= 0 && frame < m_drainedThrough) {
+        const qint64 lateFrames = m_drainedThrough - frame;
+        const qint64 lateSamples = qint64(kFrameSamples - offset)
+            + (lateFrames - 1) * kFrameSamples;
+        if (lateSamples >= count) {
+            m_droppedSamples += quint64(count);
+            m_gap = true;
+            return;
+        }
+        skipped = int(lateSamples);
+        m_droppedSamples += quint64(skipped);
         m_gap = true;
-        return;
+        frame = m_drainedThrough;
+        offset = 0;
     }
+
+    int remaining = count - skipped;
+    if (remaining > kMaxPendingSamples) {
+        const int trim = remaining - int(kMaxPendingSamples);
+        m_droppedSamples += quint64(trim);
+        m_gap = true;
+        skipped += trim;
+        remaining -= trim;
+        const qint64 advanced = qint64(offset) + trim;
+        frame += advanced / kFrameSamples;
+        offset = int(advanced % kFrameSamples);
+        m_drainedThrough = std::max(m_drainedThrough, frame);
+    }
+    const qint64 lastFrame =
+        frame + (qint64(offset) + remaining - 1) / kFrameSamples;
 
     if (it != m_tracks.end() && it->generation < trackGeneration) {
         m_tracks.erase(it);
         it = m_tracks.end();
     }
 
-    int skipped = 0;
-    if (count > kMaxPendingSamples) {
-        skipped = count - int(kMaxPendingSamples);
-        m_droppedSamples += quint64(skipped);
-        m_gap = true;
-        const qint64 advanced = qint64(offset) + skipped;
-        frame += advanced / kFrameSamples;
-        offset = int(advanced % kFrameSamples);
-        m_drainedThrough = std::max(m_drainedThrough, frame);
-        lastFrame = frame
-            + (qint64(offset) + (count - skipped) - 1) / kFrameSamples;
-    }
-    const int remaining = count - skipped;
-
-    // Sum the coverage each frame would have after the merge without
-    // allocating sample storage for frames that the cap will discard.
+    // Sum the coverage and frame storage each frame would have after the merge
+    // without allocating sample storage for frames that the cap will discard.
     QMap<qint64, int> totals;
+    QMap<qint64, int> slots;
     for (const auto &track : std::as_const(m_tracks)) {
         for (auto fit = track.frames.cbegin(); fit != track.frames.cend();
              ++fit) {
             totals[fit.key()] += int(fit.value().coverage.count());
+            slots[fit.key()] += 1;
         }
     }
     int consumed = 0;
@@ -108,9 +125,11 @@ void CaptionAudioMixer::pushLocked(const QString &trackKey,
             kFrameSamples - frameOffset, remaining - consumed));
         int existingSame = 0;
         int merged = take;
+        bool existing = false;
         if (it != m_tracks.end()) {
             const auto slot = it->frames.constFind(f);
             if (slot != it->frames.cend()) {
+                existing = true;
                 existingSame = int(slot.value().coverage.count());
                 int added = 0;
                 for (int index = 0; index < take; ++index) {
@@ -121,31 +140,49 @@ void CaptionAudioMixer::pushLocked(const QString &trackKey,
             }
         }
         totals[f] += merged - existingSame;
+        if (!existing)
+            slots[f] += 1;
         consumed += take;
     }
 
-    qint64 total = 0;
+    qint64 coverageTotal = 0;
     for (const int value : std::as_const(totals))
-        total += value;
+        coverageTotal += value;
+    qint64 slotTotal = 0;
+    for (const int value : std::as_const(slots))
+        slotTotal += value;
 
     qint64 cutoff = kNoCutoff;
-    if (total > kMaxPendingSamples) {
+    if (coverageTotal > kMaxPendingSamples) {
         for (auto mit = totals.cbegin();
-             mit != totals.cend() && total > kMaxPendingSamples; ++mit) {
-            total -= mit.value();
-            m_droppedSamples += quint64(mit.value());
-            m_gap = true;
-            cutoff = mit.key() + 1;
+             mit != totals.cend() && coverageTotal > kMaxPendingSamples;
+             ++mit) {
+            coverageTotal -= mit.value();
+            cutoff = std::max(cutoff, mit.key() + 1);
+        }
+    }
+    if (slotTotal > kMaxPendingFrames) {
+        for (auto sit = slots.cbegin();
+             sit != slots.cend() && slotTotal > kMaxPendingFrames; ++sit) {
+            slotTotal -= sit.value();
+            cutoff = std::max(cutoff, sit.key() + 1);
         }
     }
     if (cutoff != kNoCutoff) {
+        for (auto mit = totals.cbegin();
+             mit != totals.cend() && mit.key() < cutoff; ++mit) {
+            m_droppedSamples += quint64(mit.value());
+        }
         for (auto &track : m_tracks) {
             auto fit = track.frames.begin();
             while (fit != track.frames.end() && fit.key() < cutoff)
                 fit = track.frames.erase(fit);
         }
         m_drainedThrough = std::max(m_drainedThrough, cutoff);
+        m_gap = true;
     }
+    if (cutoff > lastFrame)
+        return;
 
     consumed = 0;
     qint64 f = frame;
@@ -294,7 +331,7 @@ QList<CaptionPcmChunk> CaptionAudioMixer::take(const CaptionStreamId &id,
         chunk.startUs = runStart * kFrameUs;
         chunk.gapBefore = m_gap;
         m_gap = false;
-        m_drainedThrough = runStart + runFrames;
+        m_drainedThrough = std::max(m_drainedThrough, runStart + runFrames);
         chunks.append(chunk);
         emitted += runFrames;
         runStart = -1;
@@ -386,6 +423,15 @@ quint64 CaptionAudioMixer::framesAllocated() const
 {
     QMutexLocker lock(&m_mutex);
     return m_framesAllocated;
+}
+
+quint64 CaptionAudioMixer::retainedFrames() const
+{
+    QMutexLocker lock(&m_mutex);
+    quint64 frames = 0;
+    for (const auto &track : m_tracks)
+        frames += quint64(track.frames.size());
+    return frames;
 }
 
 bool CaptionAudioMixer::gap() const
