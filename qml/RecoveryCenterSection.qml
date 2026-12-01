@@ -468,13 +468,9 @@ ColumnLayout {
 
                 AppButton {
                     objectName: "recoveryReadinessGuide"
-                    Layout.minimumWidth: Math.min(
-                        Math.max(AppTheme.buttonMinWidth,
-                                 Math.ceil(guideMetrics.advanceWidth) + 1
-                                     + 2 * AppTheme.buttonPaddingHSm),
-                        root.contentMaxWidth)
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     Layout.maximumWidth: root.contentMaxWidth
-                    Layout.alignment: Qt.AlignRight
                     storm: true
                     size: "sm"
                     text: guideMetrics.text
