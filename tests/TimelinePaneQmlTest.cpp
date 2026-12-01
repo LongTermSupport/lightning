@@ -12291,11 +12291,10 @@ false);
         QVERIFY2(label->isVisible(),
                  qPrintable(hoverTimestampDiagnostics(row, label)));
 
-        const QRectF labelRow(label->mapToItem(row, QPointF(0, 0)),
-                              QSizeF(label->width(), label->height()));
+        const QRectF labelRect(0, 0, label->width(), label->height());
+        const QRectF labelRow = label->mapRectToItem(row, labelRect);
         const QRectF rowRect(0, 0, row->width(), row->height());
-        const QRectF labelView(label->mapToItem(timeline, QPointF(0, 0)),
-                               QSizeF(label->width(), label->height()));
+        const QRectF labelView = label->mapRectToItem(timeline, labelRect);
         const QRectF viewRect(0, 0, timeline->width(), timeline->height());
         QVERIFY2(rowRect.contains(labelRow.center()),
                  qPrintable(hoverTimestampDiagnostics(row, label)));
@@ -12428,11 +12427,10 @@ false);
         QVERIFY2(label->isVisible(),
                  qPrintable(hoverTimestampDiagnostics(row, label)));
 
-        const QRectF labelRow(label->mapToItem(row, QPointF(0, 0)),
-                              QSizeF(label->width(), label->height()));
+        const QRectF labelRect(0, 0, label->width(), label->height());
+        const QRectF labelRow = label->mapRectToItem(row, labelRect);
         const QRectF rowRect(0, 0, row->width(), row->height());
-        const QRectF labelView(label->mapToItem(timeline, QPointF(0, 0)),
-                               QSizeF(label->width(), label->height()));
+        const QRectF labelView = label->mapRectToItem(timeline, labelRect);
         const QRectF viewRect(0, 0, timeline->width(), timeline->height());
         QVERIFY2(rowRect.contains(labelRow.center()),
                  qPrintable(hoverTimestampDiagnostics(row, label)));
