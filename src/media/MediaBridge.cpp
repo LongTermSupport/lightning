@@ -1962,6 +1962,11 @@ QString MediaBridge::animatedExtensionFor(const QByteArray &bytes)
         && std::memcmp(bytes.constData() + 12, "VP8X", 4) == 0
         && (static_cast<unsigned char>(bytes.at(20)) & 0x02u) != 0)
         return QStringLiteral("webp");
+    namespace sniff = lightning::animsniff;
+    if (sniff::isAnimatedAvif(bytes))
+        return QStringLiteral("avif");
+    if (sniff::isAnimatedJxl(bytes))
+        return QStringLiteral("jxl");
     return {};
 }
 

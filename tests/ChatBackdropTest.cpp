@@ -10,11 +10,13 @@
 #include "media/AnimatedImageSniff.h"
 #include "media/SvgRasterJob.h"
 
+#include "AnimatedFixtures.h"
 #include "PngFixture.h"
 
 #include <QBuffer>
 #include <QFile>
 #include <QImage>
+#include <QImageIOHandler>
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -365,6 +367,17 @@ bool canDecode(const QByteArray &bytes)
     buffer.open(QIODevice::ReadOnly);
     QImageReader reader(&buffer);
     return !reader.read().isNull();
+}
+
+bool decoderAnimates(const QByteArray &bytes, const char *format)
+{
+    QByteArray copy = bytes;
+    QBuffer buffer(&copy);
+    if (!buffer.open(QIODevice::ReadOnly))
+        return false;
+    QImageReader reader(&buffer, format);
+    return reader.supportsOption(QImageIOHandler::Animation)
+        || reader.imageCount() > 1;
 }
 
 }
@@ -880,6 +893,67 @@ private Q_SLOTS:
         QVERIFY(bytes.startsWith("GIF89a"));
         QVERIFY2(!bytes.contains("xxxxxxxx"), "the GIF comment reached the upload");
         QVERIFY(client.lastContent.contains(QStringLiteral("image/gif")));
+    }
+
+    void anAnimatedAvifIsKeptWithItsOwnMime()
+    {
+        const QByteArray avif = animatedfixtures::avifWithFrameDelay(5);
+        if (!canDecode(avif))
+            QSKIP("this Qt cannot decode the AVIF fixture");
+        if (!decoderAnimates(avif, "avif"))
+            QSKIP("this Qt's AVIF plugin cannot animate the fixture");
+        FakeBackdropClient client;
+        client.roomList = { room(kRoom) };
+        ChatBackdropController backdrops;
+        backdrops.setClient(&client);
+        const QVariantMap r = backdrops.prepareBytesForTesting(avif);
+        QVERIFY(r.value(QStringLiteral("ok")).toBool());
+        QVERIFY(r.value(QStringLiteral("animated")).toBool());
+        QVERIFY(!r.value(QStringLiteral("animationDropped")).toBool());
+        QCOMPARE(r.value(QStringLiteral("width")).toInt(), 150);
+        QCOMPARE(r.value(QStringLiteral("height")).toInt(), 150);
+
+        backdrops.requestRoom(kRoom);
+        Q_EMIT client.roomBackgroundReceived(client.opFor(kRoom), kRoom, QVariantMap(),
+                                             true, false);
+        backdrops.setShared(kRoom, {});
+        QVERIFY(!client.lastPath.isEmpty());
+        QVERIFY(client.lastPath.endsWith(QStringLiteral(".avif")));
+        QFile uploaded(client.lastPath);
+        QVERIFY(uploaded.open(QIODevice::ReadOnly));
+        QCOMPARE(lightning::animsniff::animationSuffix(uploaded.readAll()),
+                 QStringLiteral("avif"));
+        QVERIFY(client.lastContent.contains(QStringLiteral("image/avif")));
+    }
+
+    void anAnimatedAvifThatCannotBeKeptIsAnExplicitStill()
+    {
+        const QByteArray avif = animatedfixtures::animatedAvif();
+        if (!canDecode(avif))
+            QSKIP("this Qt cannot decode the AVIF fixture");
+        if (!decoderAnimates(avif, "avif"))
+            QSKIP("this Qt's AVIF plugin cannot animate the fixture");
+        ChatBackdropController backdrops;
+        const QVariantMap r = backdrops.prepareBytesForTesting(avif);
+        QVERIFY(r.value(QStringLiteral("ok")).toBool());
+        QVERIFY(!r.value(QStringLiteral("animated")).toBool());
+        QVERIFY2(r.value(QStringLiteral("animationDropped")).toBool(),
+                 "a refused animation uploaded as a still without saying so");
+    }
+
+    void anAnimatedJxlIsKeptWhenItsDecoderAnimates()
+    {
+        const QByteArray jxl = animatedfixtures::animatedJxl();
+        if (!canDecode(jxl))
+            QSKIP("this Qt cannot decode the JPEG XL fixture");
+        if (!decoderAnimates(jxl, "jxl"))
+            QSKIP("this Qt's JPEG XL plugin cannot animate the fixture");
+        ChatBackdropController backdrops;
+        const QVariantMap r = backdrops.prepareBytesForTesting(jxl);
+        QVERIFY(r.value(QStringLiteral("ok")).toBool());
+        QVERIFY(r.value(QStringLiteral("animated")).toBool());
+        QCOMPARE(r.value(QStringLiteral("width")).toInt(), 50);
+        QCOMPARE(r.value(QStringLiteral("height")).toInt(), 80);
     }
 
     void onlyAnAnimationWithinTheBoundsIsKept()

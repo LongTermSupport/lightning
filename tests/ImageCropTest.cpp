@@ -1,15 +1,19 @@
 
 #include "media/ImageCropper.h"
 #include "media/ImageFormatSupport.h"
+#include "media/AnimatedImageSniff.h"
 #include "media/StagedImageStore.h"
 #include "media/SvgRasterJob.h"
 
+#include "AnimatedFixtures.h"
 #include "PngFixture.h"
 
 #include <QBuffer>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
+#include <QImageIOHandler>
 #include <QImageReader>
 #include <QImageWriter>
 #include <QPainter>
@@ -103,6 +107,17 @@ QByteArray tinyAvif()
         "AA5waXRtAAAAAAABAAAAVmlwcnAAAAA4aXBjbwAAAAxhdjFDgQAMAAAAABRpc3Bl"
         "AAAAAAAAAAgAAAAIAAAAEHBpeGkAAAAAAwgICAAAABZpcG1hAAAAAAAAAAEAAQOB"
         "AgMAAAAnbWRhdBIACggYCL9ggIaDQjIRFkAGGGGEAAB5TNw9XlmqekY=");
+}
+
+bool decoderAnimates(const QByteArray &bytes, const char *format)
+{
+    QByteArray copy = bytes;
+    QBuffer buffer(&copy);
+    if (!buffer.open(QIODevice::ReadOnly))
+        return false;
+    QImageReader reader(&buffer, format);
+    return reader.supportsOption(QImageIOHandler::Animation)
+        || reader.imageCount() > 1;
 }
 
 }
@@ -282,6 +297,153 @@ private Q_SLOTS:
         file.close();
         QImageReader reader(out.toLocalFile());
         QCOMPARE(reader.size(), QSize(4, 4));
+        cropper.clearSession();
+    }
+
+    void avifFtypBrandsStayInsideTheirDeclaredBox()
+    {
+        const QByteArray undersized =
+            QByteArray("\x00\x00\x00\x0c" "ftypmif1\x00\x00\x00\x00", 16)
+            + QByteArray("avif");
+        QVERIFY(sniffRasterMime(undersized).isEmpty());
+        QVERIFY(!lightning::animsniff::isAnimation(undersized));
+
+        const QByteArray truncated =
+            QByteArray("\x00\x00\x00\x20" "ftypavif\x00\x00\x00\x00", 16)
+            + QByteArray(4, '\0');
+        QVERIFY(sniffRasterMime(truncated).isEmpty());
+
+        const QByteArray openEnded =
+            QByteArray("\x00\x00\x00\x00" "ftypmif1\x00\x00\x00\x00", 16)
+            + QByteArray(4, '\0') + QByteArray("avif");
+        QVERIFY(sniffRasterMime(openEnded).isEmpty());
+
+        const QByteArray outside =
+            QByteArray("\x00\x00\x00\x10" "ftypmif1\x00\x00\x00\x00", 16)
+            + QByteArray("avif");
+        QVERIFY(sniffRasterMime(outside).isEmpty());
+
+        QCOMPARE(sniffRasterMime(animatedfixtures::animatedAvif()),
+                 QStringLiteral("image/avif"));
+        QVERIFY(sniffRasterMime(QByteArray("<svg xmlns=\"http://www.w3.org/2000/svg\"/>"))
+                    .isEmpty());
+        QVERIFY(sniffRasterMime(QByteArray("<html><body>no</body></html>"))
+                    .isEmpty());
+    }
+
+    void anAnimatedAvifIsDetectedFromItsSequenceBrandAndSampleTable()
+    {
+        namespace sniff = lightning::animsniff;
+        const QByteArray avif = animatedfixtures::animatedAvif();
+        QVERIFY(sniff::isAnimation(avif));
+        QCOMPARE(sniff::animationSuffix(avif), QStringLiteral("avif"));
+        QCOMPARE(sniff::canvasSize(avif), QSize(150, 150));
+        QCOMPARE(sniff::avifTiming(avif).frames, 5);
+        QVERIFY(sniff::timingTooBusy(sniff::animationTiming(avif)));
+        const QByteArray calm = animatedfixtures::avifWithFrameDelay(5);
+        QVERIFY(!sniff::timingTooBusy(sniff::animationTiming(calm)));
+
+        // A still AVIF is not offered as an animation.
+        QVERIFY(!sniff::isAnimation(tinyAvif()));
+        QVERIFY(sniff::animationSuffix(tinyAvif()).isEmpty());
+    }
+
+    void anAnimatedJxlIsDetectedFromItsCodestreamHeader()
+    {
+        namespace sniff = lightning::animsniff;
+        const QByteArray jxl = animatedfixtures::animatedJxl();
+        QVERIFY(sniff::isAnimation(jxl));
+        QCOMPARE(sniff::animationSuffix(jxl), QStringLiteral("jxl"));
+        QCOMPARE(sniff::canvasSize(jxl), QSize(50, 80));
+        QCOMPARE(sniff::stripAnimationMetadata(jxl), jxl);
+    }
+
+    void anAnimatedAvifWithPrivateMetadataIsNotKept()
+    {
+        QByteArray dirty = animatedfixtures::animatedAvif();
+        const qsizetype name = dirty.indexOf("libavif");
+        QVERIFY(name > 0);
+        dirty.replace(name, 4, QByteArray("Exif"));
+        QCOMPARE(dirty.mid(name, 4), QByteArray("Exif"));
+        QVERIFY(lightning::animsniff::isAnimation(dirty));
+        QVERIFY(lightning::animsniff::stripAnimationMetadata(dirty).isEmpty());
+    }
+
+    void anAnimatedAvifAvatarKeepsItsFramesAndMime()
+    {
+        if (!lightning::imagefmt::canDecode(QStringLiteral("avif")))
+            QSKIP("Qt has no AVIF image plugin");
+        const QByteArray avif = animatedfixtures::animatedAvif();
+        if (!decoderAnimates(avif, "avif"))
+            QSKIP("Qt's AVIF plugin cannot animate this fixture");
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("avatar.avif"));
+        QVERIFY(writeFile(path, avif));
+
+        StagedImageStore staged;
+        ImageCropper cropper;
+        cropper.setStagedImages(&staged);
+        const QVariantMap info = cropper.load(QUrl::fromLocalFile(path));
+        QVERIFY2(info.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(info.value(QStringLiteral("error")).toString()));
+        QCOMPARE(info.value(QStringLiteral("mime")).toString(),
+                 QStringLiteral("image/avif"));
+        QVERIFY(info.value(QStringLiteral("animated")).toBool());
+        QVERIFY(cropper.canKeepAnimation(QStringLiteral("avatar")));
+
+        const QUrl kept = cropper.useAnimation(QStringLiteral("avatar"));
+        QVERIFY(kept.isLocalFile());
+        QVERIFY(cropper.lastError().isEmpty());
+        QVERIFY(kept.toLocalFile().endsWith(QStringLiteral(".avif")));
+        QFile file(kept.toLocalFile());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray uploaded = file.readAll();
+        file.close();
+        QCOMPARE(sniffRasterMime(uploaded), QStringLiteral("image/avif"));
+        QImageReader reader(kept.toLocalFile());
+        QVERIFY(reader.imageCount() >= 2);
+        QCOMPARE(QFileInfo(kept.toLocalFile()).permissions()
+                     & (QFileDevice::ReadGroup | QFileDevice::ReadOther),
+                 QFileDevice::Permissions());
+        cropper.clearSession();
+    }
+
+    void anAnimatedJxlIsKeptWhenItsDecoderAnimates()
+    {
+        if (!lightning::imagefmt::canDecode(QStringLiteral("jxl")))
+            QSKIP("Qt has no JPEG XL image plugin");
+        const QByteArray jxl = animatedfixtures::animatedJxl();
+        if (!decoderAnimates(jxl, "jxl"))
+            QSKIP("Qt's JPEG XL plugin cannot animate this fixture");
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("avatar.jxl"));
+        QVERIFY(writeFile(path, jxl));
+
+        StagedImageStore staged;
+        ImageCropper cropper;
+        cropper.setStagedImages(&staged);
+        const QVariantMap info = cropper.load(QUrl::fromLocalFile(path));
+        QVERIFY2(info.value(QStringLiteral("ok")).toBool(),
+                 qPrintable(info.value(QStringLiteral("error")).toString()));
+        QCOMPARE(info.value(QStringLiteral("mime")).toString(),
+                 QStringLiteral("image/jxl"));
+        QVERIFY(info.value(QStringLiteral("animated")).toBool());
+        QVERIFY(cropper.canKeepAnimation(QStringLiteral("avatar")));
+
+        const QUrl kept = cropper.useAnimation(QStringLiteral("avatar"));
+        QVERIFY(kept.isLocalFile());
+        QVERIFY(kept.toLocalFile().endsWith(QStringLiteral(".jxl")));
+        QFile file(kept.toLocalFile());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray uploaded = file.readAll();
+        file.close();
+        QCOMPARE(sniffRasterMime(uploaded), QStringLiteral("image/jxl"));
+        QImageReader reader(kept.toLocalFile());
+        QVERIFY(reader.imageCount() >= 2);
         cropper.clearSession();
     }
 

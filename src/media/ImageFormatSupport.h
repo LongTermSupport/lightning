@@ -1,5 +1,7 @@
 #pragma once
 
+#include "media/BmffBox.h"
+
 #include <QByteArray>
 #include <QImageReader>
 #include <QSet>
@@ -62,17 +64,8 @@ inline const RasterFormat *sniffRaster(const QByteArray &bytes)
         return row("image/webp");
     // AVIF is ISO-BMFF: the brand sits in the ftyp box after size and "ftyp",
     // and avif/avis may be the major or only a compatible brand.
-    if (std::memcmp(bytes.constData() + 4, "ftyp", 4) == 0) {
-        const quint32 declared = (quint32(at(0)) << 24)
-            | (quint32(at(1)) << 16) | (quint32(at(2)) << 8) | quint32(at(3));
-        const int end = declared >= 16 && declared <= quint32(bytes.size())
-            ? int(declared) : int(bytes.size());
-        for (int o = 8; o + 4 <= end; o += (o == 8 ? 8 : 4)) {
-            if (std::memcmp(bytes.constData() + o, "avif", 4) == 0
-                || std::memcmp(bytes.constData() + o, "avis", 4) == 0)
-                return row("image/avif");
-        }
-    }
+    if (bmff::ftypHasBrand(bytes, "avif") || bmff::ftypHasBrand(bytes, "avis"))
+        return row("image/avif");
     // JPEG XL, both forms (checked against real cjxl output):
     //   bare codestream   FF 0A
     //   ISOBMFF container 00 00 00 0C "JXL " 0D 0A 87 0A, then "ftypjxl "

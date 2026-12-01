@@ -390,6 +390,18 @@ ColumnLayout {
                 font.pixelSize: AppTheme.textMeta
                 elide: Label.ElideRight
             }
+            Label {
+                objectName: "chatBackgroundStillFrameWarning"
+                visible: !!(editor.prepared
+                            && editor.prepared.animationDropped)
+                width: parent.width
+                text: qsTranslate("ImageCropDialog",
+                                  "This animation can't be kept (it is too large "
+                                  + "or unreadable), so a still frame will be used.")
+                color: AppTheme.textMuted
+                font.pixelSize: AppTheme.textMeta
+                elide: Label.ElideRight
+            }
         }
         Column {
             objectName: "chatBackgroundEmptyState"

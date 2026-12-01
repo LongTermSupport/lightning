@@ -13,6 +13,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImageIOHandler>
 #include <QImageReader>
 #include <QImageWriter>
 #include <QLoggingCategory>
@@ -218,6 +219,9 @@ QVariantMap ImageCropper::loadBytes(const QByteArray &bytes)
     }
     if (target.isValid() && target != natural)
         reader.setScaledSize(target);
+    const int sourceFrameCount = reader.imageCount();
+    const bool sourceSupportsAnimation =
+        reader.supportsOption(QImageIOHandler::Animation);
     QImage decoded = reader.read();
     if (decoded.isNull() || decoded.width() < 1 || decoded.height() < 1) {
         setError(QStringLiteral("undecodable"));
@@ -238,7 +242,12 @@ QVariantMap ImageCropper::loadBytes(const QByteArray &bytes)
     setError(QString());
 
     namespace sniff = lightning::animsniff;
-    const bool animated = sniff::isAnimation(bytes);
+    // A sequence is only kept when this process' decoder can actually step
+    // its frames; otherwise the first frame would be uploaded as "animated".
+    const bool sequenceMime =
+        mime == QLatin1String("image/avif") || mime == QLatin1String("image/jxl");
+    const bool animated = sniff::isAnimation(bytes)
+        && (!sequenceMime || sourceSupportsAnimation || sourceFrameCount > 1);
     const QByteArray clean =
         animated ? sniff::stripAnimationMetadata(bytes) : QByteArray();
     if (!clean.isEmpty() && sniff::isAnimation(clean)
