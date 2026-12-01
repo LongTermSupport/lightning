@@ -388,8 +388,7 @@ fn probe_layout(store_path: &Path) -> Result<LayoutProbe, ()> {
     let (media, media_ambiguous) = probe_media(store_path)?;
     let (search, search_ambiguous) =
         probe_db_placements(&[store_path.join(crate::localsearch::INDEX_FILE)])?;
-    let recorded_ownership = crate::cachelayout::recorded_split(store_path)
-        || path_exists(&store_path.join(LAYOUT_FILE))?;
+    let recorded_ownership = path_exists(&store_path.join(LAYOUT_FILE))?;
     Ok(LayoutProbe {
         state,
         event_cache,
@@ -882,9 +881,14 @@ fn store_config_for(
     };
     match crate::storecrypt::plan_open(marker_state, kind, &custody, probe.disk(kind)) {
         crate::storecrypt::OpenPlan::OpenPlain => Ok(base),
-        crate::storecrypt::OpenPlan::OpenSdkKeyed | crate::storecrypt::OpenPlan::CreateFresh
-            if allow_create || matches!(plan, AccountPlan::Keyed { .. }) =>
-        {
+        crate::storecrypt::OpenPlan::OpenSdkKeyed => {
+            let Some(key) = keys.get(&kind) else {
+                set_protection_state(store_path, PROTECTION_LOCKED);
+                return Err(protection_refusal("a store key was not delivered"));
+            };
+            Ok(base.key(Some(&key.0)))
+        }
+        crate::storecrypt::OpenPlan::CreateFresh if allow_create => {
             let Some(key) = keys.get(&kind) else {
                 set_protection_state(store_path, PROTECTION_LOCKED);
                 return Err(protection_refusal("a store key was not delivered"));
