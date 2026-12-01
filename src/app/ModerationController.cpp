@@ -277,6 +277,7 @@ void ModerationController::setEvidence(const QStringList &extraEventIds)
     if (selected == m_draft.selectedIds)
         return;
     m_draft.selectedIds = selected;
+    m_draft.error.clear();
     refreshDraft();
 }
 
@@ -285,6 +286,7 @@ void ModerationController::setIncludeText(bool on)
     if (m_draft.kind != QLatin1String("message") || m_draft.includeText == on)
         return;
     m_draft.includeText = on;
+    m_draft.error.clear();
     refreshDraft();
 }
 
