@@ -276,19 +276,13 @@ pub(crate) fn plan_open(
     key: &KeyCustody,
     disk: DiskState,
 ) -> OpenPlan {
-    let marker = match marker {
-        MarkerState::Absent => {
-            return if disk.is_empty() {
-                OpenPlan::CreateFresh
-            } else {
-                OpenPlan::NeedsInspection
-            };
-        }
-        MarkerState::Present(marker) => marker,
+    let record = match marker {
+        MarkerState::Absent => None,
+        MarkerState::Present(marker) => marker.record(kind),
         MarkerState::Refuse(cause) => return OpenPlan::Refuse(cause),
     };
-    let Some(record) = marker.record(kind) else {
-        return if disk.is_empty() {
+    let Some(record) = record else {
+        return if disk.is_empty() && *key == KeyCustody::AbsentConfirmed {
             OpenPlan::CreateFresh
         } else {
             OpenPlan::NeedsInspection
@@ -297,7 +291,7 @@ pub(crate) fn plan_open(
     match record.mode {
         StoreMode::Plain => {
             if disk.is_empty() {
-                OpenPlan::CreateFresh
+                OpenPlan::NeedsInspection
             } else {
                 OpenPlan::OpenPlain
             }
@@ -310,22 +304,13 @@ pub(crate) fn plan_open(
             };
             match key {
                 KeyCustody::Present { key_id } => {
-                    if record.key_id.as_deref() != Some(key_id.as_str()) {
+                    if disk.is_empty() || record.key_id.as_deref() != Some(key_id.as_str()) {
                         OpenPlan::NeedsInspection
-                    } else if disk.is_empty() {
-                        OpenPlan::CreateFresh
                     } else {
                         open
                     }
                 }
-                KeyCustody::AbsentConfirmed => {
-                    if disk.is_empty() {
-                        OpenPlan::CreateFresh
-                    } else {
-                        OpenPlan::Refuse(Refuse::KeyUnavailable)
-                    }
-                }
-                KeyCustody::Locked | KeyCustody::Unreadable => {
+                KeyCustody::AbsentConfirmed | KeyCustody::Locked | KeyCustody::Unreadable => {
                     OpenPlan::Refuse(Refuse::KeyUnavailable)
                 }
                 KeyCustody::Corrupt => OpenPlan::Refuse(Refuse::KeyCorrupt),
@@ -383,7 +368,7 @@ mod tests {
         [DiskState::Database, DiskState::DatabaseWithWal, DiskState::SidecarOnly]
     }
 
-    fn all_keys() -> [KeyCustody; 6] {
+    fn all_keys() -> [KeyCustody; 7] {
         [
             KeyCustody::Present { key_id: KEY_A.to_owned() },
             KeyCustody::Present { key_id: KEY_B.to_owned() },
@@ -391,6 +376,7 @@ mod tests {
             KeyCustody::Locked,
             KeyCustody::Unreadable,
             KeyCustody::Corrupt,
+            KeyCustody::Unsupported,
         ]
     }
 
@@ -405,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn every_marker_mode_key_and_disk_combination_has_one_result() {
+    fn only_empty_unowned_stores_with_confirmed_key_absence_are_fresh() {
         let without_record = marker(&[]);
         let refuse = MarkerState::Refuse(Refuse::MalformedMarker);
         for kind in StoreKind::ALL {
@@ -420,9 +406,16 @@ mod tests {
                 for state in states {
                     for key in all_keys() {
                         for disk in all_disks() {
-                            let first = plan_open(state, kind, &key, disk);
-                            let second = plan_open(state, kind, &key, disk);
-                            assert_eq!(first, second, "{kind:?} {mode:?} {key:?} {disk:?}");
+                            let unowned = match state {
+                                MarkerState::Absent => true,
+                                MarkerState::Present(marker) => marker.record(kind).is_none(),
+                                MarkerState::Refuse(_) => false,
+                            };
+                            assert_eq!(
+                                plan_open(state, kind, &key, disk) == OpenPlan::CreateFresh,
+                                unowned && key == KeyCustody::AbsentConfirmed && disk.is_empty(),
+                                "{state:?} {kind:?} {mode:?} {key:?} {disk:?}"
+                            );
                         }
                     }
                 }
@@ -478,7 +471,11 @@ mod tests {
             for key in all_keys() {
                 assert_eq!(
                     plan_open(MarkerState::Absent, kind, &key, DiskState::Empty),
-                    OpenPlan::CreateFresh,
+                    if key == KeyCustody::AbsentConfirmed {
+                        OpenPlan::CreateFresh
+                    } else {
+                        OpenPlan::NeedsInspection
+                    },
                     "{kind:?} {key:?}"
                 );
             }
@@ -499,7 +496,7 @@ mod tests {
                 }
                 assert_eq!(
                     plan_open(MarkerState::Present(&present), kind, &key, DiskState::Empty),
-                    OpenPlan::CreateFresh,
+                    OpenPlan::NeedsInspection,
                     "{kind:?} {key:?}"
                 );
             }
@@ -517,7 +514,7 @@ mod tests {
                 let matching = KeyCustody::Present { key_id: KEY_A.to_owned() };
                 assert_eq!(
                     plan_open(MarkerState::Present(&present), kind, &matching, DiskState::Empty),
-                    OpenPlan::CreateFresh
+                    OpenPlan::NeedsInspection
                 );
                 for disk in non_empty_disks() {
                     assert_eq!(
@@ -575,7 +572,7 @@ mod tests {
                         &KeyCustody::AbsentConfirmed,
                         DiskState::Empty
                     ),
-                    OpenPlan::CreateFresh
+                    OpenPlan::Refuse(Refuse::KeyUnavailable)
                 );
             }
         }
@@ -605,14 +602,14 @@ mod tests {
     }
 
     #[test]
-    fn a_marker_without_a_record_only_creates_when_nothing_is_on_disk() {
+    fn a_marker_without_a_record_requires_a_confirmed_miss_to_create() {
         let without_record = marker(&[]);
         for kind in StoreKind::ALL {
             assert_eq!(
                 plan_open(
                     MarkerState::Present(&without_record),
                     kind,
-                    &KeyCustody::Present { key_id: KEY_A.to_owned() },
+                    &KeyCustody::AbsentConfirmed,
                     DiskState::Empty
                 ),
                 OpenPlan::CreateFresh
