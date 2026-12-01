@@ -19599,7 +19599,7 @@ mod event_lookup_outcome_tests {
     }
 
     fn attach_session(bridge: &super::RustClient) -> matrix_sdk::Client {
-        bridge.runtime.block_on(async {
+        let client = bridge.runtime.block_on(async {
             let client = matrix_sdk::Client::builder()
                 .homeserver_url("http://127.0.0.1:1")
                 .build()
