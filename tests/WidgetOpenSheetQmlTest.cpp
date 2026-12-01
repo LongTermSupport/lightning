@@ -24,6 +24,7 @@
 #include <memory>
 
 #include "app/AppController.h"
+#include "app/ConversationPane.h"
 #include "auth/AuthManager.h"
 #include "matrix/MockMatrixClient.h"
 #include "models/WidgetController.h"
@@ -172,15 +173,14 @@ import MatrixClient
 
 ApplicationWindow {
     id: win
-    width: 420
-    height: 700
+    width: 900
+    height: 720
     visible: true
-    property alias panel: panel
+    property alias pane: pane
 
-    RoomInfoPanel {
-        id: panel
-        width: 360
-        height: 660
+    TimelinePane {
+        id: pane
+        anchors.fill: parent
     }
 }
 )QML";
@@ -250,6 +250,41 @@ public:
     {
         return sheet ? sheet->property("contentItem").value<QQuickItem *>()
                      : nullptr;
+    }
+
+    static bool insideContent(QQuickItem *item, QQuickItem *content,
+                              QString *why = nullptr)
+    {
+        if (!item || !item->isVisible())
+            return true;
+        const QPointF topLeft = item->mapToItem(content, QPointF(0, 0));
+        if (topLeft.x() < -0.5 || topLeft.y() < -0.5
+                || topLeft.x() + item->width() > content->width() + 0.5
+                || topLeft.y() + item->height() > content->height() + 0.5) {
+            if (why) {
+                *why = QStringLiteral("%1 %2x%3 at %4,%5 in %6x%7")
+                           .arg(item->objectName().isEmpty()
+                                    ? QStringLiteral("<unnamed>")
+                                    : item->objectName())
+                           .arg(item->width())
+                           .arg(item->height())
+                           .arg(topLeft.x())
+                           .arg(topLeft.y())
+                           .arg(content->width())
+                           .arg(content->height());
+            }
+            return false;
+        }
+        for (QQuickItem *child : item->childItems())
+            if (!insideContent(child, content, why))
+                return false;
+        return true;
+    }
+
+    bool allInside(QString *why) const
+    {
+        QQuickItem *root = content();
+        return root && insideContent(root, root, why);
     }
 
     QQuickItem *item(const QString &name) const
@@ -396,6 +431,15 @@ public:
         mock->mockWidgetsCanManage = true;
         controller->widgets()->setClient(mock.get());
         controller->widgets()->setRoomId(kRoom);
+        controller->setCurrentRoomId(kRoom);
+        if (!QTest::qWaitFor([&] {
+                return controller->focusedPane()->roomId() == kRoom;
+            }, kSignalTimeoutMs))
+            return false;
+        // The mock backend cannot manage rooms; this case deliberately keeps
+        // that capability off to prove the status is reachable without it.
+        if (controller->roomInfo()->supported())
+            return false;
         if (widgetsSupported) {
             controller->widgets()->refresh();
             if (!QTest::qWaitFor([&] {
@@ -419,15 +463,31 @@ public:
         if (!window)
             return false;
         quick = qobject_cast<QQuickWindow *>(window.get());
-        panel = quick ? quick->property("panel").value<QQuickItem *>() : nullptr;
-        if (!panel)
+        QObject *pane = quick ? quick->property("pane").value<QObject *>()
+                              : nullptr;
+        if (!pane)
             return false;
         quick->requestActivate();
         if (!QTest::qWaitForWindowActive(quick))
             return false;
         settle();
-        // Production navigation: the Widgets tab is present in both builds, so
-        // the unsupported state is reachable rather than hidden.
+        // Production navigation: the room information action opens the panel
+        // even when the backend cannot manage rooms.
+        if (!QMetaObject::invokeMethod(pane, "toggleRoomInfo"))
+            return false;
+        if (!QTest::qWaitFor([&] {
+                return pane->property("infoOpen").toBool();
+            }, kSignalTimeoutMs))
+            return false;
+        settle();
+        panel = quick->findChild<QQuickItem *>(QStringLiteral("roomInfoPanel"));
+        if (!panel)
+            panel = findItem(quick->contentItem(),
+                             QStringLiteral("roomInfoPanel"));
+        if (!panel || !panel->isVisible())
+            return false;
+        // The Widgets tab is present in both builds, so the unsupported state
+        // is reachable rather than hidden.
         if (!selectSection(QStringLiteral("widgets")))
             return false;
         return true;
@@ -640,11 +700,14 @@ private Q_SLOTS:
         QVERIFY(review);
         QVERIFY(open->isVisible());
 
-        // One gestural confirm reports the change; the origin and disclosures
-        // are presented with no opener call.
-        QVERIFY(h.press(open));
+        // Send the initial confirmation and its repeats to the original Open
+        // position before any layout pass. The change notice consumes the
+        // gesture without arming a ticket or opening.
+        const QPoint openPoint = h.centre(open);
+        h.repeatPress(openPoint, 3);
         settle();
         QCOMPARE(h.opens, 0);
+        QVERIFY(h.ticket().isEmpty());
         QTRY_COMPARE(h.notice(), h.widgets.openOutcomeText(
                                     QStringLiteral("changed")));
         QCOMPARE(h.origin(), QStringLiteral("https://calls.example.net"));
@@ -657,18 +720,13 @@ private Q_SLOTS:
             h.widgets.disclosureText(QStringLiteral("connection"));
         QTRY_VERIFY2(h.contentTexts().join(QLatin1Char('|')).contains(disclosure),
                      qPrintable(h.contentTexts().join(QLatin1Char('|'))));
-        QVERIFY(h.ticket().isEmpty());
         QVERIFY(!open->isVisible());
         QVERIFY(review->isVisible());
 
-        // The re-review is the primary action now. A rapid repeat must not
-        // hand the same pointer to the confirm control that replaces it. Aim
-        // near the top of the control: clearing the notice moves the row up,
-        // so the centre would land below the replacement.
-        const QPoint primary =
-            review->mapToScene(QPointF(review->width() / 2, 4)).toPoint();
-        h.pressAt(primary);
-        h.repeatPress(primary, 2);
+        // The same repeat at the Review position must not reach the confirm
+        // control that replaces it.
+        const QPoint reviewPoint = h.centre(review);
+        h.repeatPress(reviewPoint, 3);
         settle();
         QCOMPARE(h.opens, 0);
         QTRY_VERIFY(open->isVisible());
@@ -961,9 +1019,9 @@ private Q_SLOTS:
     {
         SheetHarness h;
         QVERIFY(h.build());
-        QVERIFY(h.rows({widget(QStringLiteral("w1"),
-                               QStringLiteral("https://meet.example.org/standup"))},
-                       1));
+        const QString first = QStringLiteral("https://meet.example.org/first");
+        const QString second = QStringLiteral("https://calls.example.net/second");
+        QVERIFY(h.rows({widget(QStringLiteral("w1"), first)}, 1));
         h.quick->resize(320, 640);
         QTRY_COMPARE(h.quick->width(), 320);
         settle();
@@ -973,28 +1031,46 @@ private Q_SLOTS:
         QVERIFY(content);
         QQuickItem *open = h.item(QStringLiteral("widgetSheetOpen"));
         QQuickItem *cancel = h.item(QStringLiteral("widgetSheetCancel"));
+        QQuickItem *review = h.item(QStringLiteral("widgetSheetReview"));
         QVERIFY(open);
         QVERIFY(cancel);
+        QVERIFY(review);
 
-        const auto inside = [content](QQuickItem *item) {
-            const QPointF topLeft =
-                item->mapToItem(content, QPointF(0, 0));
-            return topLeft.x() >= -0.5 && topLeft.y() >= -0.5
-                && topLeft.x() + item->width() <= content->width() + 0.5
-                && topLeft.y() + item->height() <= content->height() + 0.5;
-        };
+        QString why;
         QTRY_VERIFY(open->isVisible() && cancel->isVisible());
-        QTRY_VERIFY(inside(open) && inside(cancel));
-        QVERIFY2(inside(open), qPrintable(QStringLiteral("open %1x%2 in %3x%4")
-                                              .arg(open->width())
-                                              .arg(open->height())
-                                              .arg(content->width())
-                                              .arg(content->height())));
-        QVERIFY2(inside(cancel), qPrintable(QStringLiteral("cancel %1x%2 in %3x%4")
-                                                .arg(cancel->width())
-                                                .arg(cancel->height())
-                                                .arg(content->width())
-                                                .arg(content->height())));
+        QTRY_VERIFY(!review->isVisible());
+        QTRY_VERIFY2(h.allInside(&why),
+                     qPrintable(QStringLiteral("fresh: %1").arg(why)));
+
+        const QString reviewed = h.ticket();
+        QVERIFY(h.rows({widget(QStringLiteral("w1"), second,
+                               QStringLiteral("Standup"),
+                               {}, {QStringLiteral("connection")})},
+                       1));
+        QVERIFY(h.press(open));
+        settle();
+        QCOMPARE(h.opens, 0);
+        QTRY_COMPARE(h.notice(), h.widgets.openOutcomeText(
+                                    QStringLiteral("changed")));
+        QTRY_VERIFY(review->isVisible());
+        QVERIFY(!open->isVisible());
+        why.clear();
+        QTRY_VERIFY2(h.allInside(&why),
+                     qPrintable(QStringLiteral("changed: %1").arg(why)));
+
+        QVERIFY(h.press(review));
+        settle();
+        QTRY_VERIFY(open->isVisible());
+        QVERIFY(!review->isVisible());
+        QVERIFY(h.ticket() != reviewed);
+        why.clear();
+        QTRY_VERIFY2(h.allInside(&why),
+                     qPrintable(QStringLiteral("reviewed: %1").arg(why)));
+
+        QVERIFY(h.press(open));
+        settle();
+        QCOMPARE(h.opens, 1);
+        QCOMPARE(h.opened.value(0), second);
     }
 
     void anEmptyRoomSaysThereAreNoWidgets()
@@ -1034,6 +1110,8 @@ private Q_SLOTS:
     {
         PanelHarness h;
         QVERIFY(h.build(false, {}));
+        QVERIFY(!h.controller->roomInfo()->supported());
+        QVERIFY(!h.controller->widgets()->supported());
         QQuickItem *unsupported =
             h.item(QStringLiteral("roomInfoWidgetsUnsupported"));
         QVERIFY(unsupported);

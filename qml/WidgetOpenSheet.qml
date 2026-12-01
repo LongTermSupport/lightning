@@ -20,9 +20,6 @@ Dialog {
     property string ticket: ""
     property string notice: ""
     property bool reviewing: false
-    // Hold the review control's slot after it has been shown, so the confirm
-    // control cannot slide under a repeated click.
-    property bool reviewSlotHeld: false
     property Item returnFocusItem: null
     onClosed: {
         app.widgets.cancelOpen()
@@ -58,7 +55,6 @@ Dialog {
     function openFor(index) {
         notice = ""
         reviewing = false
-        reviewSlotHeld = false
         review(app.widgets.prepareOpen(index))
         open()
     }
@@ -82,7 +78,6 @@ Dialog {
             }
             root.review(preview)
             root.reviewing = preview.openable === true
-            root.reviewSlotHeld = true
             return
         }
         root.ticket = ""
@@ -98,7 +93,6 @@ Dialog {
         }
         root.review(next)
         root.reviewing = false
-        root.reviewSlotHeld = true
         if (root.ticket.length > 0)
             root.notice = ""
     }
@@ -226,6 +220,21 @@ Dialog {
             Accessible.name: root.notice
         }
 
+        // The review row keeps its space while hidden, so the confirm
+        // control cannot move under a repeated click when it disappears.
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.preferredHeight: reviewButton.implicitHeight
+            Item { Layout.fillWidth: true }
+            AppButton {
+                id: reviewButton
+                objectName: "widgetSheetReview"
+                text: qsTr("Review again")
+                kind: "primary"
+                visible: root.reviewing
+                onClicked: root.reviewChanged()
+            }
+        }
         RowLayout {
             Layout.fillWidth: true
             Item { Layout.fillWidth: true }
@@ -238,23 +247,8 @@ Dialog {
                     root.close()
                 }
             }
-            // Both consent controls keep their slots while hidden, so a
-            // repeated click cannot land on the control that replaces one.
-            Item {
-                Layout.preferredWidth: root.reviewSlotHeld
-                                       ? reviewButton.implicitWidth : 0
-                Layout.preferredHeight: root.reviewSlotHeld
-                                        ? reviewButton.implicitHeight : 0
-                AppButton {
-                    id: reviewButton
-                    anchors.fill: parent
-                    objectName: "widgetSheetReview"
-                    text: qsTr("Review again")
-                    kind: "primary"
-                    visible: root.reviewing
-                    onClicked: root.reviewChanged()
-                }
-            }
+            // The confirm slot stays while hidden, so Cancel cannot slide
+            // under a repeated click at the confirm position.
             Item {
                 Layout.preferredWidth: openButton.implicitWidth
                 Layout.preferredHeight: openButton.implicitHeight

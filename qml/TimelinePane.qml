@@ -528,7 +528,7 @@ Rectangle {
     }
 
     function toggleRoomInfo() {
-        if (!root.isFocusedPane || pane.roomId === "" || !app.roomInfo.supported)
+        if (!root.isFocusedPane || pane.roomId === "")
             return
         if (infoOpen) {
             infoOpen = false
@@ -541,7 +541,7 @@ Rectangle {
     }
 
     function openRoomOverview() {
-        if (!root.isFocusedPane || pane.roomId === "" || !app.roomInfo.supported)
+        if (!root.isFocusedPane || pane.roomId === "")
             return
         infoPanel.openForRoom(pane.roomId)
         infoPanel.section = "overview"
@@ -1390,7 +1390,7 @@ Rectangle {
                     Item { Layout.fillHeight: true }
                     TapHandler {
                         objectName: "roomHeaderIdentityTap"
-                        enabled: pane.roomId !== "" && app.roomInfo.supported
+                        enabled: pane.roomId !== ""
                         onTapped: (eventPoint) => {
                             if (header.dmPeerId !== ""
                                     && roomHeaderTitle.contains(
@@ -1626,8 +1626,7 @@ Rectangle {
                             roomHeaderActions.foldedActions
                                 .indexOf(objectName) >= 0
                         visible: available && !folded
-                        property bool available:
-                            pane.roomId !== "" && app.roomInfo.supported
+                        property bool available: pane.roomId !== ""
                         iconName: "info"
                         active: root.infoOpen && infoPanel.section !== "people"
                         property string actionLabel: qsTr("Room information")
@@ -5562,7 +5561,7 @@ Rectangle {
                         AppButton {
                             objectName: "emptyRoomInfoButton"
                             text: qsTr("Room information")
-                            visible: app.roomInfo && app.roomInfo.supported
+                            visible: pane.roomId !== ""
                             onClicked: root.toggleRoomInfo()
                         }
                     }
