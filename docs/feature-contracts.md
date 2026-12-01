@@ -212,8 +212,10 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   to signs out, so a switch from an inbox row cannot carry text into another
   account. With live accounts switched off, a user with two or more saved
   accounts sees one line pointing at Settings > Labs. With them on and another
-  account running, an empty inbox keeps the heading and says no new activity
-  has arrived, so the section stays discoverable. Live: NOT TESTED.
+  account running, an empty inbox says nothing new has arrived, so the section
+  stays discoverable. A non-mention edit does not refresh a row's preview.
+  Live: PASS for text, reply, thread, redaction and pause; encrypted rows and
+  account removal NOT TESTED.
 - **Warm account adoption (2026-10-27, review-gated).** Switching to a pinned
   account whose host is Running, past its initial sync, not being removed and
   with custody settled (no keyring write of its sign-in or live token write
