@@ -177,6 +177,7 @@ struct RustClient {
     bg: Option<Arc<bgsession::BgState>>,
     account_state_forgotten: AtomicBool,
     bridge_id: u64,
+    recovery_operations: opoutcome::Ledger,
     /// The local message index (SQLite FTS5), opened lazily inside the
     /// account's store directory so it is deleted with the account.
     ///
@@ -288,6 +289,7 @@ impl RustClient {
             bg: None,
             account_state_forgotten: AtomicBool::new(false),
             bridge_id: recovery::next_bridge_id(),
+            recovery_operations: opoutcome::Ledger::new(opoutcome::DEFAULT_CAPACITY),
             search_index: Arc::new(Mutex::new(None)),
             index_shutdown: Arc::new(AtomicBool::new(false)),
             index_all,
@@ -658,6 +660,35 @@ impl RustClient {
     /// writing the SQLite store while account removal deletes it. The panic
     /// wrapper keeps a panicking action visible; a bare spawn would hand the
     /// panic to `join_or_abort`, which discards it.
+    fn start_recovery_ack<F>(&self, lifecycle: u64, op_id: u64, future: F) -> Result<(), String>
+    where
+        F: std::future::Future<Output = Option<recovery::AckOutcome>> + Send + 'static,
+    {
+        let mut tasks = self.room_action_tasks.lock().map_err(|_| "Recovery task unavailable".to_owned())?;
+        let completion = self.timelines.with_lifecycle(lifecycle, || {
+            self.recovery_operations.admit(
+                opoutcome::OperationKey::new(self.bridge_id, lifecycle, op_id),
+                opoutcome::Family::Identity,
+            ).accepted()
+        }).flatten().ok_or_else(|| "Recovery operation unavailable".to_owned())?;
+        let mut owner = RecoveryAckOwner {
+            completion, ledger: self.recovery_operations.clone(),
+            timelines: Arc::clone(&self.timelines), events: Arc::clone(&self.events),
+            done: false,
+        };
+        tasks.retain(|task| !task.is_finished());
+        tasks.push(self.runtime.spawn(async move {
+            let result = CatchPanic::new(async {
+                let outcome = future.await;
+                owner.settle(outcome, false);
+            }).await;
+            if result.is_err() {
+                owner.settle(None, true);
+            }
+        }));
+        Ok(())
+    }
+
     fn spawn_reported_action<F>(&self, label: &'static str, future: F)
     where
         F: std::future::Future<Output = ()> + Send + 'static,
@@ -689,6 +720,46 @@ impl RustClient {
                 }),
             );
         }
+    }
+}
+
+struct RecoveryAckOwner {
+    completion: opoutcome::CompletionGuard,
+    ledger: opoutcome::Ledger,
+    timelines: Arc<timeline::TimelineRegistry>,
+    events: EventQueueRef,
+    done: bool,
+}
+
+impl RecoveryAckOwner {
+    fn settle(&mut self, outcome: Option<recovery::AckOutcome>, panicked: bool) {
+        if self.done { return; }
+        self.done = true;
+        let key = self.completion.key();
+        let delivered = self.timelines.with_lifecycle(key.lifecycle, || {
+            let ok = outcome.is_some_and(|o| o.recorded());
+            let terminal = if ok { opoutcome::Terminal::Succeeded }
+                else if panicked { opoutcome::Terminal::Panicked }
+                else { opoutcome::Terminal::Failed(opoutcome::Category::Unavailable) };
+            if self.completion.finish(terminal) == opoutcome::Settlement::Won {
+                let mut event = json!({"type":"backup_action_result", "op_id":key.op_id,
+                    "lifecycle":key.lifecycle, "action":"ack_recovery_key", "ok":ok});
+                if !ok {
+                    event["category"] = json!(outcome.map(|o| o.category()).unwrap_or("facts_unavailable"));
+                }
+                enqueue(&self.events, event);
+                self.ledger.take_terminal(&key);
+            }
+        });
+        if delivered.is_none() {
+            self.ledger.retire_lifecycle(key.bridge, key.lifecycle);
+        }
+    }
+}
+
+impl Drop for RecoveryAckOwner {
+    fn drop(&mut self) {
+        self.settle(None, true);
     }
 }
 
@@ -3683,14 +3754,8 @@ where
         .await
         .ok()
         .flatten();
-    if !timelines.lifecycle_current(lifecycle) {
-        return None;
-    }
-    Some(recovery::record_key_acknowledgement(
-        store,
-        expected,
-        current.as_ref(),
-        attempt_at_dispatch,
+    timelines.with_lifecycle(lifecycle, || recovery::record_key_acknowledgement(
+        store, expected, current.as_ref(), attempt_at_dispatch,
     ))
 }
 
@@ -3721,7 +3786,6 @@ pub unsafe extern "C" fn mx_rust_ack_recovery_key(
         let Some(client) = bridge.client.lock().ok().and_then(|guard| guard.clone()) else {
             return Err("Rust SDK session is not logged in.".to_owned());
         };
-        let events = Arc::clone(&bridge.events);
         let timelines = Arc::clone(&bridge.timelines);
         let lifecycle = timelines.lifecycle();
         let store_path = bridge.store_path.clone();
@@ -3729,29 +3793,12 @@ pub unsafe extern "C" fn mx_rust_ack_recovery_key(
             recovery::MarkerState::Recorded(record) => Some(record.attempt),
             recovery::MarkerState::Absent | recovery::MarkerState::Unknown => None,
         };
-        bridge.spawn_reported_action("ack_recovery_key", async move {
-            let Some(outcome) = confirm_and_acknowledge_key(
-                &store_path,
-                &expected,
-                lifecycle,
-                &timelines,
-                attempt,
+        bridge.start_recovery_ack(lifecycle, op_id, async move {
+            confirm_and_acknowledge_key(
+                &store_path, &expected, lifecycle, &timelines, attempt,
                 current_ssss_key_id(&client),
-            )
-            .await
-            else {
-                return;
-            };
-            let mut event = json!({
-                "type": "backup_action_result", "op_id": op_id,
-                "lifecycle": lifecycle, "action": "ack_recovery_key",
-                "ok": outcome.recorded(),
-            });
-            if !outcome.recorded() {
-                event["category"] = json!(outcome.category());
-            }
-            enqueue(&events, event);
-        });
+            ).await
+        })?;
         Ok(String::new())
     })
 }
@@ -16533,6 +16580,41 @@ mod tests {
         fn drop(&mut self) {
             self.0.store(true, std::sync::atomic::Ordering::SeqCst);
         }
+    }
+
+    #[test]
+    fn recovery_ack_panic_has_one_owned_terminal() {
+        let bridge = test_bridge();
+        let lifecycle = bridge.timelines.lifecycle();
+        bridge.start_recovery_ack(lifecycle, 123, async {
+            panic!("injected key fetch panic");
+        }).unwrap();
+        let tasks = std::mem::take(&mut *bridge.room_action_tasks.lock().unwrap());
+        bridge.runtime.block_on(async {
+            for task in tasks { task.await.unwrap(); }
+        });
+        let mut terminals = Vec::new();
+        for lane in [&bridge.events, &bridge.command_events] {
+            for raw in lane.lock().unwrap().iter() {
+                let event: serde_json::Value = serde_json::from_str(raw).unwrap();
+                if event["op_id"] == 123 { terminals.push(event); }
+            }
+        }
+        assert_eq!(terminals.len(), 1);
+        assert_eq!(terminals[0]["type"], "backup_action_result");
+        assert_eq!(terminals[0]["ok"], false);
+        assert_eq!(bridge.recovery_operations.reserved(), 0);
+    }
+
+    #[test]
+    fn recovery_ack_refuses_retired_start() {
+        let bridge = test_bridge();
+        let lifecycle = bridge.timelines.lifecycle();
+        bridge.timelines.advance_lifecycle();
+        assert!(bridge.start_recovery_ack(lifecycle, 124, async {
+            panic!("refused task must not run");
+        }).is_err());
+        assert!(bridge.room_action_tasks.lock().unwrap().is_empty());
     }
 
     #[test]

@@ -452,6 +452,8 @@ fn take_replace_failure() -> bool {
     REPLACE_FAILURE.with(|flag| flag.replace(false))
 }
 
+static MARKER_COMMIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(crate) struct SetupMarker {
     store: PathBuf,
     record: SetupRecord,
@@ -465,6 +467,7 @@ impl SetupMarker {
         action: SetupAction,
         pre: RecoveryFacts,
     ) -> io::Result<Self> {
+        let _guard = MARKER_COMMIT.lock().map_err(|_| io::Error::other("marker lock"))?;
         let path = marker_path(store)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no account store"))?;
         let record = SetupRecord {
@@ -499,6 +502,7 @@ impl SetupMarker {
     }
 
     fn advance(&mut self, phase: SetupPhase, post_key_id: Option<SsssKeyId>) -> io::Result<()> {
+        let _guard = MARKER_COMMIT.lock().map_err(|_| io::Error::other("marker lock"))?;
         let path = marker_path(&self.store)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no account store"))?;
         let mut next = self.record.clone();
@@ -512,6 +516,7 @@ impl SetupMarker {
     }
 
     pub(crate) fn finish(self) {
+        let Ok(_guard) = MARKER_COMMIT.lock() else { return };
         if let MarkerState::Recorded(current) = read_marker(&self.store) {
             if current.attempt == self.record.attempt {
                 if let Some(path) = marker_path(&self.store) {
@@ -573,6 +578,7 @@ pub(crate) fn interrupted_setup_to_report(store: &Path, bridge: u64, lifecycle: 
 }
 
 pub(crate) fn acknowledge_interrupted_setup(store: &Path) {
+    let Ok(_guard) = MARKER_COMMIT.lock() else { return };
     if let Some(path) = marker_path(store) {
         let _ = std::fs::remove_file(path);
     }
@@ -603,6 +609,7 @@ pub(crate) fn record_key_acknowledgement(
     current: Option<&SsssKeyId>,
     attempt_at_dispatch: Option<u64>,
 ) -> AckOutcome {
+    let Ok(_guard) = MARKER_COMMIT.lock() else { return AckOutcome::Storage };
     let Some(current) = current else {
         return AckOutcome::FactsUnavailable;
     };

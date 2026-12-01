@@ -620,6 +620,7 @@ pub struct TimelineRegistry {
     thread_gen: AtomicU64,
     room_gen: AtomicU64,
     lifecycle_gen: AtomicU64,
+    lifecycle_commit: Mutex<()>,
     media_sources: Mutex<MediaRegistry>,
     encrypted_room_media: Mutex<EncryptedRoomMedia>,
     export_media: Mutex<HashMap<String, (StoredMedia, bool)>>,
@@ -687,6 +688,7 @@ impl TimelineRegistry {
             thread_gen: AtomicU64::new(0),
             room_gen: AtomicU64::new(0),
             lifecycle_gen: AtomicU64::new(1),
+            lifecycle_commit: Mutex::new(()),
             media_sources: Mutex::new(MediaRegistry::with_cap(MEDIA_SOURCE_CAP)),
             encrypted_room_media: Mutex::new(EncryptedRoomMedia::default()),
             export_media: Mutex::new(HashMap::new()),
@@ -2008,7 +2010,13 @@ impl TimelineRegistry {
             .clear();
     }
 
+    pub(crate) fn with_lifecycle<R>(&self, lifecycle: u64, commit: impl FnOnce() -> R) -> Option<R> {
+        let _guard = self.lifecycle_commit.lock().ok()?;
+        self.lifecycle_current(lifecycle).then(commit)
+    }
+
     pub fn advance_lifecycle(&self) {
+        let _guard = self.lifecycle_commit.lock().unwrap_or_else(|e| e.into_inner());
         self.lifecycle_gen.fetch_add(1, Ordering::SeqCst);
         self.room_gen.fetch_add(1, Ordering::SeqCst);
         self.thread_gen.fetch_add(1, Ordering::SeqCst);
@@ -2023,7 +2031,10 @@ impl TimelineRegistry {
 
     pub fn shutdown(&self, runtime: &tokio::runtime::Runtime) {
         self.clear_send_lanes();
-        self.lifecycle_gen.fetch_add(1, Ordering::SeqCst);
+        {
+            let _guard = self.lifecycle_commit.lock().unwrap_or_else(|e| e.into_inner());
+            self.lifecycle_gen.fetch_add(1, Ordering::SeqCst);
+        }
         self.room_gen.fetch_add(1, Ordering::SeqCst);
         self.thread_gen.fetch_add(1, Ordering::SeqCst);
         self.close_context();
