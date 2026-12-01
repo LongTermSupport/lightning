@@ -33,6 +33,7 @@
 using lightning::ai::Capability;
 using lightning::ai::ErrorCode;
 using lightning::ai::JobRequest;
+using lightning::ai::JobResult;
 using lightning::ai::PreparerContext;
 using lightning::ai::SourcePreparer;
 
