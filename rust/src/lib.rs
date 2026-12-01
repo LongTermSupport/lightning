@@ -4206,6 +4206,7 @@ enum PendingRequest {
 }
 
 trait PendingRequestView: FlowIdentity {
+    fn peer_key(&self) -> &str;
     fn pending(&self) -> PendingRequest;
 }
 
@@ -4217,6 +4218,10 @@ fn request_cancel_category(request: &VerificationRequest) -> VerificationFailure
 }
 
 impl PendingRequestView for VerificationRequest {
+    fn peer_key(&self) -> &str {
+        self.other_user_id().as_str()
+    }
+
     fn pending(&self) -> PendingRequest {
         if self.is_cancelled() || self.is_passive() {
             PendingRequest::Cancelled(request_cancel_category(self))
@@ -4231,10 +4236,13 @@ impl PendingRequestView for VerificationRequest {
 fn pending_request_step<R: PendingRequestView>(
     slot: &Mutex<Option<R>>,
     flow_id: &str,
+    peer: &str,
 ) -> (bool, Option<VerificationFailureCategory>) {
     let Ok(mut guard) = slot.lock() else { return (false, None) };
     let state = match guard.as_ref() {
-        Some(request) if request.flow_key() == flow_id => request.pending(),
+        Some(request) if request.flow_key() == flow_id && request.peer_key() == peer => {
+            request.pending()
+        }
         _ => return (false, None),
     };
     match state {
@@ -4280,6 +4288,7 @@ async fn watch_pending_request(
     slot: Arc<Mutex<Option<VerificationRequest>>>,
     events: EventQueueRef,
     flow_id: String,
+    peer: OwnedUserId,
     lifecycle: u64,
     timelines: Arc<timeline::TimelineRegistry>,
 ) {
@@ -4291,12 +4300,12 @@ async fn watch_pending_request(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        let (keep_watching, cancelled) = pending_request_step(&slot, &flow_id);
+        let (keep_watching, cancelled) = pending_request_step(&slot, &flow_id, peer.as_str());
         if let Some(category) = cancelled {
             if category != VerificationFailureCategory::CancelledLocal {
-                enqueue(&events, verification_cancelled_event(
-                    &flow_id, lifecycle, category,
-                ));
+                let mut event = verification_cancelled_event(&flow_id, lifecycle, category);
+                event["other_user_id"] = json!(peer.as_str());
+                enqueue(&events, event);
             }
         }
         if !keep_watching {
@@ -12431,11 +12440,12 @@ fn install_event_handlers(
                     }),
                 );
                 let watched_flow = request.flow_id().to_string();
+                let watched_peer = request.other_user_id().to_owned();
                 if let Ok(mut g) = slot.lock() {
                     *g = Some(request);
                 }
                 tokio::spawn(watch_pending_request(
-                    Arc::clone(&slot), Arc::clone(&events), watched_flow,
+                    Arc::clone(&slot), Arc::clone(&events), watched_flow, watched_peer,
                     lifecycle, Arc::clone(&timelines),
                 ));
             }
@@ -17368,6 +17378,10 @@ mod tests {
                 }
             }
             impl PendingRequestView for Pending {
+                fn peer_key(&self) -> &str {
+                    "@peer:example.org"
+                }
+
                 fn pending(&self) -> PendingRequest {
                     self.state.clone()
                 }
@@ -17375,16 +17389,22 @@ mod tests {
             let slot = |state| {
                 Mutex::new(Some(Pending { flow_id: "flow-a".to_owned(), state }))
             };
+            let peer = "@peer:example.org";
 
             let waiting = slot(PendingRequest::Waiting);
-            assert_eq!(pending_request_step(&waiting, "flow-a"), (true, None));
+            assert_eq!(pending_request_step(&waiting, "flow-a", peer), (true, None));
             assert!(waiting.lock().unwrap().is_some());
 
             let cancelled = slot(PendingRequest::Cancelled(
                 crate::VerificationFailureCategory::CancelledRemote,
             ));
             assert_eq!(
-                pending_request_step(&cancelled, "flow-a"),
+                pending_request_step(&cancelled, "flow-a", "@other:example.org"),
+                (false, None)
+            );
+            assert!(cancelled.lock().unwrap().is_some(), "a different peer cleared the slot");
+            assert_eq!(
+                pending_request_step(&cancelled, "flow-a", peer),
                 (false, Some(crate::VerificationFailureCategory::CancelledRemote))
             );
             assert!(cancelled.lock().unwrap().is_none(), "a cancelled request keeps the slot");
@@ -17395,17 +17415,17 @@ mod tests {
             );
 
             let answered = slot(PendingRequest::Answered);
-            assert_eq!(pending_request_step(&answered, "flow-a"), (false, None));
+            assert_eq!(pending_request_step(&answered, "flow-a", peer), (false, None));
             assert!(answered.lock().unwrap().is_some());
 
             let newer = slot(PendingRequest::Cancelled(
                 crate::VerificationFailureCategory::Unknown,
             ));
-            assert_eq!(pending_request_step(&newer, "flow-old"), (false, None));
+            assert_eq!(pending_request_step(&newer, "flow-old", peer), (false, None));
             assert!(newer.lock().unwrap().is_some());
 
             let empty: Mutex<Option<Pending>> = Mutex::new(None);
-            assert_eq!(pending_request_step(&empty, "flow-a"), (false, None));
+            assert_eq!(pending_request_step(&empty, "flow-a", peer), (false, None));
         }
 
         #[test]
