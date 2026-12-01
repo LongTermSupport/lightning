@@ -5968,6 +5968,7 @@ bool RustSdkMatrixClient::operationTerminalAccepted(const QString &type,
         { "own_avatar_result", matrix::operations::Family::Identity },
         { "room_widgets", matrix::operations::Family::RoomWidgets },
         { "room_widget_written", matrix::operations::Family::RoomWidgets },
+        { "space_child_removed_result", matrix::operations::Family::Rooms },
     };
     const WiredTerminal *wired = nullptr;
     for (const WiredTerminal &row : kWired) {
@@ -5980,8 +5981,7 @@ bool RustSdkMatrixClient::operationTerminalAccepted(const QString &type,
                    || type == QLatin1String("room_upgrade_result")
                    || type == QLatin1String("space_child_result")
                    || type == QLatin1String("space_child_order_result")
-                   || type == QLatin1String("space_child_suggested_result")
-                   || type == QLatin1String("space_child_removed_result"))) {
+                   || type == QLatin1String("space_child_suggested_result"))) {
         // These families are produced by both owned (ledger-admitted) and
         // legacy wrappers; only an operation this bridge admitted is
         // normalized here.

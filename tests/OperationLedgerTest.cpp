@@ -797,7 +797,7 @@ private Q_SLOTS:
         QCOMPARE(remove.count(), 1);
     }
 
-    void anUnownedSpaceChildRemovalTerminalStillReachesTheLegacyHandler()
+    void anUnownedSpaceChildRemovalTerminalIsDropped()
     {
         SettingsManager settings;
         settings.setSecretStore(nullptr);
@@ -806,11 +806,40 @@ private Q_SLOTS:
         const QString room = QStringLiteral("!child:example.org");
         const QString space = QStringLiteral("!space:example.org");
         deliver(client, spaceChildRemovedResult(122, space, room, true));
+        QCOMPARE(remove.count(), 0);
+    }
+
+    void anEvictedSpaceChildRemovalTerminalIsDropped()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        client.handleRustEventForTest(QJsonObject{});
+        const QString room = QStringLiteral("!child:example.org");
+        const QString space = QStringLiteral("!space:example.org");
+        const quint64 generation = client.m_lifecycle.activeGeneration();
+        QSignalSpy remove(&client, &MatrixClient::spaceChildRemoveFinished);
+        QCOMPARE(client.m_operations.begin(
+                     123, generation, matrix::operations::Family::Rooms,
+                     { QStringLiteral("space_child_removed"), space, room }),
+                 matrix::operations::Admission::Accepted);
+        QVERIFY(client.m_operations.accept(123));
+        deliver(client, spaceChildRemovedResult(123, space, room, true));
         QCOMPARE(remove.count(), 1);
-        QCOMPARE(remove.last().at(0).toULongLong(), 122ull);
-        QCOMPARE(remove.last().at(1).toString(), space);
-        QCOMPARE(remove.last().at(2).toString(), room);
-        QCOMPARE(remove.last().at(3).toBool(), true);
+
+        for (int i = 0; i < client.m_operations.capacity(); ++i) {
+            const quint64 op = 124 + static_cast<quint64>(i);
+            QCOMPARE(client.m_operations.begin(
+                         op, generation, matrix::operations::Family::Rooms),
+                     matrix::operations::Admission::Accepted);
+            QVERIFY(client.m_operations.accept(op));
+            QCOMPARE(client.m_operations.settle(
+                         op, generation, matrix::operations::Family::Rooms,
+                         matrix::operations::Outcome::Succeeded).verdict,
+                     matrix::operations::Settlement::Won);
+        }
+        deliver(client, spaceChildRemovedResult(123, space, room, true));
+        QCOMPARE(remove.count(), 1);
     }
 #endif
 };

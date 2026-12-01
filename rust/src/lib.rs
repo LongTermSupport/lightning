@@ -18721,18 +18721,28 @@ mod room_outcome_adapter_tests {
             &bridge, space.clone(), room.clone(), 214,
         )
         .is_ok());
-        let _ = wait_terminal(&bridge, "space_child_removed_result", 214);
-        bridge.shutdown_managed_tasks();
-        let events = terminal_of_type(&bridge, "space_child_removed_result");
-        assert_eq!(events.len(), 1, "one typed terminal");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !bridge.room_action_tasks.lock().expect("room action pool")
+            .iter().all(|task| task.is_finished())
+        {
+            assert!(std::time::Instant::now() < deadline, "space child removal did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let events: Vec<serde_json::Value> = bridge.command_events.lock()
+            .expect("command events").iter()
+            .map(|raw| serde_json::from_str(raw).expect("queued JSON"))
+            .filter(|event: &serde_json::Value| event["op_id"] == 214)
+            .collect();
+        assert_eq!(events.len(), 1, "one typed terminal and no generic duplicate");
+        assert_eq!(events[0]["type"], "space_child_removed_result");
         assert_eq!(events[0]["op_id"].as_u64(), Some(214));
         assert_eq!(events[0]["space_id"].as_str(), Some(space.as_str()));
         assert_eq!(events[0]["room_id"].as_str(), Some(room.as_str()));
         assert_eq!(events[0]["ok"].as_bool(), Some(false));
         assert!(bridge.events.lock().expect("events").iter().all(|raw| {
             serde_json::from_str::<serde_json::Value>(raw)
-                .map(|event| event["type"] != "space_child_removed_result")
-                .unwrap_or(true)
+                .map(|event| event["op_id"] != 214)
+                .unwrap_or(false)
         }));
     }
 }
@@ -20311,19 +20321,27 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_remove_room_from_space(
                 handle, space_c.as_ptr(), child_c.as_ptr(), 9151));
             assert!(err.is_empty(), "space child removal refused: {err}");
-            let (command, found) = wait_any(handle, "space child removal", |value| {
-                value["type"] == "space_child_removed_result"
-                    && value["op_id"] == 9151
-            });
-            assert!(command, "the typed result did not use the reserved terminal lane");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !bridge.room_action_tasks.lock().expect("room action pool")
+                .iter().all(|task| task.is_finished())
+            {
+                assert!(Instant::now() < deadline, "space child removal did not finish");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let command = drain(handle, true);
+            let legacy = drain(handle, false);
+            let terminals: Vec<_> = command.iter().chain(legacy.iter())
+                .filter(|value| value["op_id"] == 9151)
+                .collect();
+            assert_eq!(terminals.len(), 1, "exactly one terminal across both lanes");
+            let found = terminals[0];
+            assert_eq!(found["type"], "space_child_removed_result");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["space_id"].as_str(), Some(space.as_str()));
             assert_eq!(found["room_id"].as_str(), Some(child.as_str()));
             assert_eq!(found["ok"], true);
-            assert!(drain(handle, true)
-                .iter()
-                .all(|value| value["type"] != "op_outcome"));
-            assert!(drain(handle, false).is_empty());
+            assert!(command.iter().all(|value| value["type"] != "op_outcome"));
+            assert!(legacy.is_empty(), "the typed result did not use the reserved terminal lane");
             wait_settled(bridge, 9151, lifecycle);
         }
         drop(server);
