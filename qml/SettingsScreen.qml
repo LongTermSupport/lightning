@@ -65,7 +65,7 @@ Item {
         { label: qsTr("On hover"), value: 1 },
         { label: qsTr("Hide"), value: 2 }
     ]
-    readonly property var searchIndex: [
+    readonly property var baseSearchIndex: [
         { title: qsTr("Account"), keywords: QT_TR_NOOP("account profile"),
           section: "account", breadcrumb: qsTr("Account"),
           anchor: "accountIdentityCard" },
@@ -425,6 +425,11 @@ Item {
           section: "shortcuts",
           breadcrumb: qsTr("Keyboard shortcuts · Message formatting"),
           anchor: "shortcutRow_composer.bold" },
+        { title: qsTr("Reserved keys"),
+          keywords: QT_TR_NOOP("esc escape reserved keys close thread find bar "
+                         + "room information settings"),
+          section: "shortcuts", breadcrumb: qsTr("Keyboard shortcuts"),
+          anchor: "shortcutReservedKeysHelp" },
 
         { title: qsTr("Microphone"),
           keywords: QT_TR_NOOP("microphone mic input device voice call audio sound"),
@@ -823,6 +828,29 @@ Item {
           section: "appearance", breadcrumb: qsTr("Appearance"),
           anchor: "chooseAppIconButton" },
     ]
+    // Built from the registry so a rebind updates the indexed sequence in the
+    // same pass that repaints the rows.
+    readonly property var shortcutSearchIndex: {
+        var _rev = app.shortcuts ? app.shortcuts.bindingRevision : 0
+        if (!app.shortcuts)
+            return []
+        var rows = app.shortcuts.searchEntries()
+        var out = []
+        for (var i = 0; i < rows.length; ++i) {
+            var r = rows[i]
+            out.push({
+                title: r.description,
+                keywords: r.category + " " + r.id.replace(/[._]/g, " ")
+                          + " " + r.sequence,
+                section: "shortcuts",
+                breadcrumb: qsTr("Keyboard shortcuts") + " · " + r.category,
+                anchor: "shortcutRow_" + r.id
+            })
+        }
+        return out
+    }
+    readonly property var searchIndex:
+        root.baseSearchIndex.concat(root.shortcutSearchIndex)
     readonly property var matchedSearchResults: {
         var words = root.settingsSearchQuery.trim().toLowerCase().split(/\s+/)
                         .filter(function(w) { return w.length > 0 })
@@ -838,7 +866,12 @@ Item {
             var hay = (e.title + " " + qsTr(e.keywords) + " " + e.keywords
                        + " " + e.breadcrumb).toLowerCase()
             for (var i = 0; i < words.length; ++i) {
-                if (hay.indexOf(words[i]) === -1)
+                var word = words[i]
+                // A plural also finds its singular: "Threads" must reach
+                // "Move the current thread..." and "Reply in thread".
+                var plural = word.length > 2 && word.charAt(word.length - 1) === "s"
+                if (hay.indexOf(word) === -1
+                        && !(plural && hay.indexOf(word.slice(0, -1)) !== -1))
                     return false
             }
             return true
@@ -5847,6 +5880,7 @@ Item {
                         }
 
                         SettingsCard {
+                            objectName: "shortcutReservedKeysHelp"
                             ColumnLayout {
                                 width: parent.width
                                 spacing: AppTheme.spacing8

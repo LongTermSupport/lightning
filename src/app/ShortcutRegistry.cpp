@@ -8,6 +8,7 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QScopedValueRollback>
+#include <QVariantMap>
 #include <QWindow>
 
 #if defined(LIGHTNING_HAVE_QPA_KEYMAPPER)
@@ -1215,6 +1216,22 @@ QStringList ShortcutRegistry::categories() const
     for (const Action &a : m_actions) {
         if (!out.contains(a.category))
             out.append(a.category);
+    }
+    return out;
+}
+
+QVariantList ShortcutRegistry::searchEntries() const
+{
+    QVariantList out;
+    out.reserve(m_actions.size());
+    for (qsizetype i = 0; i < m_actions.size(); ++i) {
+        const Action &a = m_actions.at(i);
+        out.append(QVariantMap{
+            { QStringLiteral("id"), a.id },
+            { QStringLiteral("category"), a.category },
+            { QStringLiteral("description"), a.description },
+            { QStringLiteral("sequence"), m_resolved.at(i) },
+        });
     }
     return out;
 }
