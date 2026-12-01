@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQmlExpression>
@@ -237,7 +238,7 @@ private:
     std::unique_ptr<FakeAi> m_fakeAi;
     std::unique_ptr<FakeApp> m_fakeApp;
     std::unique_ptr<VoicePlaybackController> m_playback;
-    std::unique_ptr<QQmlEngine> m_engine;
+    std::unique_ptr<QQmlApplicationEngine> m_engine;
     std::unique_ptr<QQuickWindow> m_window;
     QQuickItem *m_root = nullptr;
     QQuickItem *m_row = nullptr;
@@ -305,7 +306,7 @@ private:
 
     void showLoaders()
     {
-        m_engine = std::make_unique<QQmlEngine>();
+        m_engine = std::make_unique<QQmlApplicationEngine>();
         m_engine->rootContext()->setContextProperty(QStringLiteral("app"),
                                                     m_controller.get());
         m_engine->loadFromModule(QStringLiteral("MatrixClient"),
@@ -362,7 +363,7 @@ private:
                                          : QString{});
         fixture.insert(QStringLiteral("reactions"), QVariantList{});
 
-        m_engine = std::make_unique<QQmlEngine>();
+        m_engine = std::make_unique<QQmlApplicationEngine>();
         m_engine->rootContext()->setContextProperty(QStringLiteral("app"),
                                                     m_controller.get());
         m_engine->rootContext()->setContextProperty(QStringLiteral("model"),
@@ -400,7 +401,7 @@ private:
                             QStringLiteral("result text"), segments);
         m_playback = std::make_unique<VoicePlaybackController>();
         m_fakeApp = std::make_unique<FakeApp>(m_fakeAi.get(), m_playback.get());
-        m_engine = std::make_unique<QQmlEngine>();
+        m_engine = std::make_unique<QQmlApplicationEngine>();
         m_engine->rootContext()->setContextProperty(QStringLiteral("app"),
                                                     m_fakeApp.get());
         m_engine->loadFromModule(QStringLiteral("MatrixClient"),
