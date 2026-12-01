@@ -1594,7 +1594,13 @@ mod operation_outcome_tests {
         let _ = spawn_call_send(&bridge, 9_002, "call-1".to_owned(), async move {
             Ok(event_id)
         });
-        bridge.shutdown_managed_tasks();
+        let task = bridge
+            .room_action_tasks
+            .lock()
+            .expect("pool")
+            .pop()
+            .expect("admitted call send");
+        bridge.runtime.block_on(task).expect("call send task");
         let results = typed_results(&bridge);
         assert_eq!(results.len(), 1);
         assert_eq!(results[0]["op_id"].as_u64(), Some(9_002));
@@ -1613,7 +1619,13 @@ mod operation_outcome_tests {
         let _ = spawn_call_send(&bridge, 9_003, "call-1".to_owned(), async move {
             Err::<matrix_sdk::ruma::OwnedEventId, _>(send_error())
         });
-        bridge.shutdown_managed_tasks();
+        let task = bridge
+            .room_action_tasks
+            .lock()
+            .expect("pool")
+            .pop()
+            .expect("admitted call send");
+        bridge.runtime.block_on(task).expect("call send task");
         let results = typed_results(&bridge);
         assert_eq!(results.len(), 1);
         assert_eq!(results[0]["ok"], false);
