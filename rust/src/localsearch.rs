@@ -3136,14 +3136,15 @@ mod tests {
 #[cfg(test)]
 mod sqlcipher_spike {
     use super::*;
+    use matrix_sdk::{SqliteStateStore, SqliteStoreConfig};
+    use matrix_sdk_base::{StateStore, StateStoreDataKey, StateStoreDataValue};
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT: AtomicU64 = AtomicU64::new(0);
 
-    // The no-SQLCipher build keeps the plain bundled provider; these cases
-    // only have meaning when the feature selected the SQLCipher amalgamation.
+    // Keyed cases require the SQLCipher provider.
     fn enabled() -> bool {
         cfg!(feature = "sqlcipher")
     }
@@ -3216,40 +3217,34 @@ mod sqlcipher_spike {
         assert_eq!(fts5, 1, "the selected amalgamation has no FTS5");
     }
 
-    #[test]
-    fn an_existing_plain_sdk_database_still_opens_unkeyed() {
-        if !enabled() {
-            return;
-        }
+    #[tokio::test]
+    async fn an_existing_plain_sdk_database_still_opens_unkeyed() {
         let dir = scratch("plain-sdk");
         let path = dir.join("matrix-sdk-state.sqlite3");
+        let config = SqliteStoreConfig::new(&dir);
         {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(
-                "PRAGMA journal_mode=WAL;
-                 CREATE TABLE state(k TEXT PRIMARY KEY, v BLOB NOT NULL);
-                 INSERT INTO state VALUES('account', x'0102');
-                 PRAGMA wal_checkpoint(TRUNCATE);",
-            )
-            .unwrap();
+            let store = SqliteStateStore::open_with_config(&config).await.unwrap();
+            store
+                .set_kv_data(
+                    StateStoreDataKey::OneTimeKeyAlreadyUploaded,
+                    StateStoreDataValue::OneTimeKeyAlreadyUploaded,
+                )
+                .await
+                .unwrap();
         }
         assert!(read(&path).starts_with(b"SQLite format 3\0"));
-        let conn = Connection::open(&path).expect("unkeyed open of an existing SDK database");
-        let value: Vec<u8> = conn
-            .query_row("SELECT v FROM state WHERE k = 'account'", [], |r| r.get(0))
+        let store = SqliteStateStore::open_with_config(&config).await.unwrap();
+        let value = store
+            .get_kv_data(StateStoreDataKey::OneTimeKeyAlreadyUploaded)
+            .await
             .unwrap();
-        assert_eq!(value, vec![1, 2]);
-        let check: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
-        assert_eq!(check, "ok");
-        drop(conn);
+        assert!(matches!(value, Some(StateStoreDataValue::OneTimeKeyAlreadyUploaded)));
+        drop(store);
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_plain_search_index_still_opens_unkeyed() {
-        if !enabled() {
-            return;
-        }
         let dir = scratch("plain-index");
         {
             let ix = SearchIndex::open_in(&dir).expect("plain index");

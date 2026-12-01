@@ -426,8 +426,8 @@ system SQLite.
   (`4.6.1 community`), `PRAGMA cipher_provider` (`openssl`),
   `sqlite_version()` (`3.46.1`) and `sqlite_compileoption_used('ENABLE_FTS5')`
   from the linked library, so the test binds the binary, not Cargo metadata.
-- `an_existing_plain_sdk_database_still_opens_unkeyed` writes a state-shaped
-  database and reopens it unkeyed with `PRAGMA integrity_check` = `ok`;
+- `an_existing_plain_sdk_database_still_opens_unkeyed` writes through the SDK
+  state store and reads the saved value after reopening it unkeyed;
   `a_plain_search_index_still_opens_unkeyed` does the same for the real
   `SearchIndex` file. Both keep the `SQLite format 3` header.
 - `a_key_cannot_convert_an_existing_plain_database_in_place` proves a keyed
@@ -453,8 +453,8 @@ this card, so neither may be reported as supported. An untested lane stays
 blocked for migration availability.
 
 **Feature off.** Without `sqlcipher`, the crate builds the unchanged plain
-bundled SQLite amalgamation, and the SQLCipher cases in
-`localsearch::sqlcipher_spike` return without touching a database. The default
+bundled SQLite amalgamation. The two unkeyed cases in
+`localsearch::sqlcipher_spike` exercise it, and the keyed cases are bypassed. The default
 set enables `sqlcipher`; disabling it is the escape hatch if a lane cannot build
 the vendored crypto. The plain configuration is not a second provider: it is
 the same single `libsqlite3-sys` crate with the SQLCipher feature set removed.
