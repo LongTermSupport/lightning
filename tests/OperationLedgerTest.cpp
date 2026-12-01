@@ -2,6 +2,7 @@
 #include "matrix/OperationLedger.h"
 
 #include <QJsonArray>
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSettings>
@@ -485,6 +486,55 @@ private Q_SLOTS:
         QCOMPARE(permissions.at(0).at(0).toULongLong(), 63ull);
         deliver(client, permissionEvent);
         QCOMPARE(permissions.count(), 1);
+    }
+
+    void roomReadReplayAfterTombstoneEvictionIsDropped()
+    {
+        const QStringList kinds{
+            QStringLiteral("room_members"),
+            QStringLiteral("room_member_check"),
+            QStringLiteral("room_own_permissions"),
+        };
+        for (const QString &kind : kinds) {
+            SettingsManager settings;
+            settings.setSecretStore(nullptr);
+            RustSdkMatrixClient client(&settings);
+            QSignalSpy roster(&client, &MatrixClient::roomMembersReceived);
+            QSignalSpy check(&client, &MatrixClient::roomMemberCheckFinished);
+            QSignalSpy permissions(&client, &MatrixClient::roomOwnPermissionsReceived);
+            QCOMPARE(client.admitOperationForTest(
+                         69, matrix::operations::Family::Rooms, kind,
+                         QStringLiteral("!room:example.org")),
+                     69ull);
+            QJsonObject event = typedResult(kind, 69, true);
+            event.insert(QStringLiteral("room_id"),
+                         QStringLiteral("!room:example.org"));
+            event.insert(QStringLiteral("partial"), false);
+            deliver(client, event);
+            QCOMPARE(roster.count() + check.count() + permissions.count(), 1);
+
+            QList<quint64> admitted;
+            QElapsedTimer admissionTime;
+            admissionTime.start();
+            for (quint64 op = 100; ; ++op) {
+                QVERIFY2(admissionTime.elapsed() < 5000,
+                         "the operation ledger did not reach its admission bound");
+                const quint64 accepted = client.admitOperationForTest(
+                    op, matrix::operations::Family::Identity,
+                    QStringLiteral("display_name"));
+                if (accepted == 0)
+                    break;
+                QCOMPARE(accepted, op);
+                admitted.append(op);
+            }
+            QVERIFY(!admitted.isEmpty());
+            for (quint64 op : admitted)
+                deliver(client, typedResult(
+                    QStringLiteral("own_display_name_result"), op, true));
+
+            deliver(client, event);
+            QCOMPARE(roster.count() + check.count() + permissions.count(), 1);
+        }
     }
 
     void roomMembersPartialSnapshotsDoNotSettleTheRead()

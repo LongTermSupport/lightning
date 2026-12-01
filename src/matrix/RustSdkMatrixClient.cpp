@@ -5983,9 +5983,9 @@ bool RustSdkMatrixClient::operationTerminalAccepted(const QString &type,
         { "mutual_rooms_result", matrix::operations::Family::Rooms, false },
         { "member_join_date_result", matrix::operations::Family::Rooms, false },
         { "user_recent_events", matrix::operations::Family::Rooms, false },
-        { "room_members", matrix::operations::Family::Rooms, true },
-        { "room_member_check", matrix::operations::Family::Rooms, true },
-        { "room_own_permissions", matrix::operations::Family::Rooms, true },
+        { "room_members", matrix::operations::Family::Rooms, false },
+        { "room_member_check", matrix::operations::Family::Rooms, false },
+        { "room_own_permissions", matrix::operations::Family::Rooms, false },
     };
     const WiredTerminal *wired = nullptr;
     for (const WiredTerminal &row : kWired) {

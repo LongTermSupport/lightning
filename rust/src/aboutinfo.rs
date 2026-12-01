@@ -1278,6 +1278,51 @@ mod profile_directory_outcome_tests {
         }
     }
 
+    unsafe fn wait_room_terminal(
+        handle: *mut c_void,
+        what: &str,
+        mut pred: impl FnMut(&Value) -> bool,
+    ) -> (bool, Value) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut observed = Vec::new();
+        loop {
+            for command in [true, false] {
+                observed.extend(unsafe { drain(handle, command) }
+                    .into_iter().map(|value| (command, value)));
+            }
+            if let Some((command, found)) = observed.iter()
+                .find(|(_, value)| pred(value)).cloned()
+            {
+                let bridge = state(handle);
+                let tasks = std::mem::take(
+                    &mut *bridge.room_action_tasks.lock().expect("tasks"));
+                bridge.runtime.block_on(async {
+                    for task in tasks {
+                        tokio::time::timeout(Duration::from_secs(20), task)
+                            .await.expect("action timeout").expect("action task");
+                    }
+                });
+                for command in [true, false] {
+                    observed.extend(unsafe { drain(handle, command) }
+                        .into_iter().map(|value| (command, value)));
+                }
+                let op_id = found["op_id"].as_u64().expect("operation id");
+                let terminals = observed.iter().filter(|(_, value)| {
+                    value["op_id"].as_u64() == Some(op_id)
+                        && match value["type"].as_str() {
+                            Some("room_members") => value["partial"] != true,
+                            Some("room_member_check" | "room_own_permissions" | "op_outcome") => true,
+                            _ => false,
+                        }
+                }).count();
+                assert_eq!(terminals, 1, "duplicate terminal for {what}: {observed:?}");
+                return (command, found);
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn the_room_reads_refuse_without_a_session_and_queue_nothing() {
         let (handle, dir) = bridge("ffi-room-read-no-session");
@@ -1347,7 +1392,7 @@ mod profile_directory_outcome_tests {
             let err = take(crate::mx_rust_room_members(
                 handle, room_arg.as_ptr(), 9921));
             assert!(err.is_empty(), "members refused: {err}");
-            let (command, found) = wait_any(handle, "room members", |value| {
+            let (command, found) = wait_room_terminal(handle, "room members", |value| {
                 value["type"] == "room_members"
                     && value["op_id"] == 9921
                     && value["partial"] != true
@@ -1356,7 +1401,6 @@ mod profile_directory_outcome_tests {
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], true);
             assert_eq!(found["room_id"], "!members:localhost");
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9921, lifecycle);
             drop(server);
             finish(handle, dir);
@@ -1378,7 +1422,7 @@ mod profile_directory_outcome_tests {
             let err = take(crate::mx_rust_room_members(
                 handle, room_arg.as_ptr(), 9931));
             assert!(err.is_empty(), "members refused: {err}");
-            let (command, found) = wait_any(handle, "room members failure", |value| {
+            let (command, found) = wait_room_terminal(handle, "room members failure", |value| {
                 value["type"] == "room_members"
                     && value["op_id"] == 9931
                     && value["partial"] != true
@@ -1387,7 +1431,6 @@ mod profile_directory_outcome_tests {
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["ok"], false);
             assert!(!found["category"].as_str().unwrap_or_default().is_empty());
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9931, lifecycle);
             drop(server);
             finish(handle, dir);
@@ -1406,13 +1449,12 @@ mod profile_directory_outcome_tests {
             let err = take(crate::mx_rust_room_member_check(
                 handle, room_arg.as_ptr(), users.as_ptr(), 9941));
             assert!(err.is_empty(), "member check refused: {err}");
-            let (command, found) = wait_any(handle, "member check", |value| {
+            let (command, found) = wait_room_terminal(handle, "member check", |value| {
                 value["type"] == "room_member_check" && value["op_id"] == 9941
             });
             assert!(command, "the typed result did not use the reserved terminal lane");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["room_id"], "!check:localhost");
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9941, lifecycle);
             drop(server);
             finish(handle, dir);
@@ -1430,13 +1472,12 @@ mod profile_directory_outcome_tests {
             let err = take(crate::mx_rust_room_own_permissions(
                 handle, room_arg.as_ptr(), 9951));
             assert!(err.is_empty(), "permissions refused: {err}");
-            let (command, found) = wait_any(handle, "own permissions", |value| {
+            let (command, found) = wait_room_terminal(handle, "own permissions", |value| {
                 value["type"] == "room_own_permissions" && value["op_id"] == 9951
             });
             assert!(command, "the typed result did not use the reserved terminal lane");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["room_id"], "!permissions:localhost");
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 9951, lifecycle);
             drop(server);
             finish(handle, dir);
