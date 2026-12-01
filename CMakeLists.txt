@@ -1213,6 +1213,10 @@ if(LIGHTNING_ENABLE_LOCAL_AI)
         src/ai/AiController.cpp
         src/ai/AiPreparers.h
         src/ai/AiPreparers.cpp
+        src/ai/DictationAudioInput.h
+        src/ai/DictationAudioInput.cpp
+        src/ai/UtteranceSegmenter.h
+        src/ai/UtteranceSegmenter.cpp
     )
 endif()
 
@@ -2112,6 +2116,16 @@ if(BUILD_TESTING)
             PRIVATE lightning-app-testlib Qt6::Test)
         add_test(NAME ai-model-manager COMMAND ai-model-manager-test)
         set_tests_properties(ai-model-manager PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        qt_add_executable(ai-utterance-segmenter-test
+            tests/UtteranceSegmenterTest.cpp)
+        target_include_directories(ai-utterance-segmenter-test PRIVATE src)
+        target_link_libraries(ai-utterance-segmenter-test
+            PRIVATE lightning-app-testlib Qt6::Test)
+        add_test(NAME ai-utterance-segmenter
+            COMMAND ai-utterance-segmenter-test)
+        set_tests_properties(ai-utterance-segmenter PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
         qt_add_executable(ai-controller-test tests/AiControllerTest.cpp)
