@@ -5264,6 +5264,9 @@ async fn poll_start_state(
         else {
             continue;
         };
+        if sender == creator {
+            return PollCloseState::Terminal;
+        }
         if !power_loaded {
             power_levels = room.power_levels().await.ok();
             power_loaded = true;
