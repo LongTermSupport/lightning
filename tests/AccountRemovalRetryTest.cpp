@@ -247,22 +247,13 @@ private slots:
         const QString uid = QStringLiteral("@alice:example.org");
         matrix::app_data::AccountIdentity identity;
         QVERIFY(matrix::app_data::resolveAccountIdentity(server, uid, &identity));
-        const QString locked = identity.rustStorePath
-            + QStringLiteral("/locked");
-        QVERIFY(QDir().mkpath(locked));
-        QFile keys(locked + QStringLiteral("/matrix-sdk-crypto.sqlite3"));
-        QVERIFY(keys.open(QIODevice::WriteOnly));
-        keys.write("keys");
-        keys.close();
-        QVERIFY(QFile::setPermissions(
-            locked, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        const QString obstruction = identity.rustStorePath;
+        QVERIFY(QDir().mkpath(QFileInfo(obstruction).absolutePath()));
         {
-            QFile probe(locked + QStringLiteral("/probe"));
-            if (probe.open(QIODevice::WriteOnly)) {
-                probe.close();
-                probe.remove();
-                QSKIP("Permissions do not stop deletion here (running as root?).");
-            }
+            QFile obstructionFile(obstruction);
+            QVERIFY(obstructionFile.open(QIODevice::WriteOnly));
+            obstructionFile.write("not a directory");
+            obstructionFile.close();
         }
         {
             AppController controller(AppController::MockBackend);
@@ -293,14 +284,10 @@ private slots:
             QVERIFY(lock->enabled());
             QVERIFY2(!controller.settings()->hasSavedAccount(uid),
                      "the foreground sign-out should remove the saved record");
-            QVERIFY2(QFileInfo::exists(keys.fileName()),
-                     "the test needs the locked file to survive cleanup");
             controller.settings()->flushPendingWrites();
         }
 
-        QVERIFY(QFile::setPermissions(
-            locked, QFileDevice::ReadOwner | QFileDevice::WriteOwner
-                        | QFileDevice::ExeOwner));
+        QFile::remove(obstruction);
         AppController restarted(AppController::MockBackend);
         restarted.settings()->setSecretStore(nullptr);
         QVERIFY(restarted.appLock()->enabled());
