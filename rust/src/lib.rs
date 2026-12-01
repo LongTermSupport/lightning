@@ -7890,6 +7890,300 @@ pub unsafe extern "C" fn mx_rust_send_room_content(
     })
 }
 
+fn product_event_relation(event_id: &str) -> serde_json::Value {
+    json!({ "rel_type": "m.reference", "event_id": event_id })
+}
+
+fn product_document_content(
+    doc_uuid: &str,
+    title: &str,
+    actor_nonce: &str,
+    init: &str,
+) -> serde_json::Value {
+    json!({
+        "v": 1,
+        "format": "automerge-text-v1",
+        "doc_uuid": doc_uuid,
+        "title": title,
+        "actor_nonce": actor_nonce,
+        "init": init,
+    })
+}
+
+fn product_document_change_content(
+    root_event_id: &str,
+    doc_uuid: &str,
+    actor_nonce: &str,
+    changes: &[String],
+) -> serde_json::Value {
+    json!({
+        "v": 1,
+        "doc_uuid": doc_uuid,
+        "actor_nonce": actor_nonce,
+        "changes": changes,
+        "m.relates_to": product_event_relation(root_event_id),
+    })
+}
+
+fn product_document_version_content(
+    root_event_id: &str,
+    label: &str,
+    heads: &[String],
+) -> serde_json::Value {
+    json!({
+        "v": 1,
+        "label": label,
+        "heads": heads,
+        "m.relates_to": product_event_relation(root_event_id),
+    })
+}
+
+fn product_playback_session_content(
+    source_event_id: &str,
+    source_revision: &str,
+    max_duration_ms: u64,
+) -> serde_json::Value {
+    json!({
+        "v": 1,
+        "source_event_id": source_event_id,
+        "source_revision": source_revision,
+        "max_duration_ms": max_duration_ms,
+    })
+}
+
+fn product_playback_control_content(
+    session_event_id: &str,
+    kind: &str,
+    clock: u64,
+    control_id: &str,
+    source_revision: &str,
+    position_ms: u64,
+    playing: bool,
+    rate_milli: u64,
+    sample_seq: u64,
+    nonce: &str,
+) -> Result<serde_json::Value, String> {
+    let relation = product_event_relation(session_event_id);
+    let content = match kind {
+        "control" => json!({
+            "v": 1, "kind": "control", "clock": clock, "control_id": control_id,
+            "source_revision": source_revision, "position_ms": position_ms,
+            "playing": playing, "rate_milli": rate_milli,
+            "m.relates_to": relation,
+        }),
+        "sample" => json!({
+            "v": 1, "kind": "sample", "clock": clock, "control_id": control_id,
+            "source_revision": source_revision, "position_ms": position_ms,
+            "playing": playing, "sample_seq": sample_seq,
+            "m.relates_to": relation,
+        }),
+        "request_sample" => json!({
+            "v": 1, "kind": "request_sample", "clock": clock,
+            "control_id": control_id, "source_revision": source_revision,
+            "nonce": nonce, "m.relates_to": relation,
+        }),
+        "end" => json!({
+            "v": 1, "kind": "end", "clock": clock, "control_id": control_id,
+            "source_revision": source_revision, "m.relates_to": relation,
+        }),
+        _ => return Err("unknown playback control kind".to_owned()),
+    };
+    Ok(content)
+}
+
+fn send_typed_product_event(
+    bridge: &RustClient,
+    event_type: &'static str,
+    room_id: String,
+    content: serde_json::Value,
+    transaction_id: Option<String>,
+    op_id: u64,
+) -> Result<(), String> {
+    crate::productevents::plan(
+        event_type,
+        &room_id,
+        crate::productevents::RoomFacts { joined: true },
+        &content,
+        transaction_id.as_deref(),
+    )
+    .map_err(|refusal| format!("product event refused: {}", refusal.label()))?;
+    rooms::send_product_event(
+        bridge,
+        event_type.to_owned(),
+        room_id,
+        content,
+        transaction_id,
+        op_id,
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_create_document(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    doc_uuid: *const c_char,
+    title: *const c_char,
+    actor_nonce: *const c_char,
+    init_change: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let content = product_document_content(
+            &unsafe { cstr_arg(doc_uuid) }?,
+            &unsafe { cstr_arg(title) }?,
+            &unsafe { cstr_arg(actor_nonce) }?,
+            &unsafe { cstr_arg(init_change) }?,
+        );
+        send_typed_product_event(
+            bridge,
+            "org.lightning.document",
+            room_id,
+            content,
+            None,
+            op_id,
+        )
+        .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_send_document_changes(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    document_event_id: *const c_char,
+    doc_uuid: *const c_char,
+    actor_nonce: *const c_char,
+    changes: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let content = product_document_change_content(
+            &unsafe { cstr_arg(document_event_id) }?,
+            &unsafe { cstr_arg(doc_uuid) }?,
+            &unsafe { cstr_arg(actor_nonce) }?,
+            &unsafe { cstr_list_arg(changes) }?,
+        );
+        send_typed_product_event(
+            bridge,
+            "org.lightning.document.change",
+            room_id,
+            content,
+            None,
+            op_id,
+        )
+        .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_save_document_version(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    document_event_id: *const c_char,
+    label: *const c_char,
+    heads: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let content = product_document_version_content(
+            &unsafe { cstr_arg(document_event_id) }?,
+            &unsafe { cstr_arg(label) }?,
+            &unsafe { cstr_list_arg(heads) }?,
+        );
+        send_typed_product_event(
+            bridge,
+            "org.lightning.document.version",
+            room_id,
+            content,
+            None,
+            op_id,
+        )
+        .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_start_playback_session(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    source_event_id: *const c_char,
+    source_revision: *const c_char,
+    max_duration_ms: u64,
+    transaction_id: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let txn = unsafe { cstr_opt_arg(transaction_id) }?;
+        let content = product_playback_session_content(
+            &unsafe { cstr_arg(source_event_id) }?,
+            &unsafe { cstr_arg(source_revision) }?,
+            max_duration_ms,
+        );
+        send_typed_product_event(
+            bridge,
+            "org.lightning.playback.session",
+            room_id,
+            content,
+            (!txn.is_empty()).then_some(txn),
+            op_id,
+        )
+        .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_send_playback_control(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    session_event_id: *const c_char,
+    control_kind: *const c_char,
+    clock: u64,
+    control_id: *const c_char,
+    source_revision: *const c_char,
+    position_ms: u64,
+    playing: i32,
+    rate_milli: u64,
+    sample_seq: u64,
+    nonce: *const c_char,
+    transaction_id: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let txn = unsafe { cstr_opt_arg(transaction_id) }?;
+        let content = product_playback_control_content(
+            &unsafe { cstr_arg(session_event_id) }?,
+            &unsafe { cstr_arg(control_kind) }?,
+            clock,
+            &unsafe { cstr_arg(control_id) }?,
+            &unsafe { cstr_arg(source_revision) }?,
+            position_ms,
+            playing != 0,
+            rate_milli,
+            sample_seq,
+            &unsafe { cstr_opt_arg(nonce) }?,
+        )?;
+        send_typed_product_event(
+            bridge,
+            "org.lightning.playback",
+            room_id,
+            content,
+            (!txn.is_empty()).then_some(txn),
+            op_id,
+        )
+        .map(|_| String::new())
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_update_scheduled_message(
     ptr: *mut c_void,
@@ -23437,6 +23731,114 @@ mod forged_edit_tests;
 
 #[cfg(test)]
 mod event_cache_burst_tests;
+
+#[cfg(test)]
+mod product_event_ffi_tests {
+    use super::*;
+    use crate::productevents::{plan, Refusal, RoomFacts};
+
+    const ROOM: &str = "!docs:localhost";
+    const ROOT: &str = "$document:localhost";
+    const SESSION: &str = "$session:localhost";
+    const HEX32: &str = "0123456789abcdef0123456789abcdef";
+    const HEX64: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const TXN: &str = "txn-0123456789abcdef0123456789abcdef";
+
+    fn joined() -> RoomFacts {
+        RoomFacts { joined: true }
+    }
+
+    #[test]
+    fn typed_document_builders_match_the_closed_schema() {
+        let created = product_document_content(HEX32, "Meeting notes", HEX32, "AAAA");
+        assert_eq!(created["format"], "automerge-text-v1");
+        assert_eq!(created["title"], "Meeting notes");
+        assert!(plan("org.lightning.document", ROOM, joined(), &created, None).is_ok());
+
+        let changes = product_document_change_content(
+            ROOT,
+            HEX32,
+            HEX32,
+            &["AAAA".to_owned()],
+        );
+        assert_eq!(changes["m.relates_to"]["event_id"], ROOT);
+        assert!(plan("org.lightning.document.change", ROOM, joined(), &changes, None).is_ok());
+
+        let version = product_document_version_content(
+            ROOT,
+            "Before review",
+            &[HEX64.to_owned()],
+        );
+        assert_eq!(version["heads"][0], HEX64);
+        assert!(plan("org.lightning.document.version", ROOM, joined(), &version, None).is_ok());
+    }
+
+    #[test]
+    fn typed_playback_builders_match_the_closed_schema() {
+        let session =
+            product_playback_session_content("$media:localhost", HEX64, 14_400_000);
+        assert!(plan("org.lightning.playback.session", ROOM, joined(), &session, Some(TXN))
+            .is_ok());
+        for (kind, txn) in [
+            ("control", Some(TXN)),
+            ("sample", Some(TXN)),
+            ("request_sample", Some(TXN)),
+            ("end", Some(TXN)),
+        ] {
+            let content = product_playback_control_content(
+                SESSION, kind, 7, HEX32, HEX64, 42_000, true, 1000, 3, HEX32,
+            )
+            .unwrap_or_else(|err| panic!("{kind}: {err}"));
+            assert!(plan("org.lightning.playback", ROOM, joined(), &content, txn).is_ok());
+        }
+        assert!(product_playback_control_content(
+            SESSION, "rewind", 7, HEX32, HEX64, 0, false, 1000, 0, HEX32,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn typed_builders_still_hit_the_shared_limits() {
+        let long_title = "x".repeat(121);
+        let created = product_document_content(HEX32, &long_title, HEX32, "AAAA");
+        assert_eq!(
+            plan("org.lightning.document", ROOM, joined(), &created, None),
+            Err(Refusal::InvalidContent)
+        );
+
+        let many = vec!["AAAA".to_owned(); 9];
+        let changes = product_document_change_content(ROOT, HEX32, HEX32, &many);
+        assert_eq!(
+            plan("org.lightning.document.change", ROOM, joined(), &changes, None),
+            Err(Refusal::InvalidContent)
+        );
+
+        let bad_head = product_document_version_content(ROOT, "Before review", &["nothex".to_owned()]);
+        assert_eq!(
+            plan("org.lightning.document.version", ROOM, joined(), &bad_head, None),
+            Err(Refusal::InvalidContent)
+        );
+    }
+
+    #[test]
+    fn typed_direct_playback_needs_a_transaction_id() {
+        let session =
+            product_playback_session_content("$media:localhost", HEX64, 14_400_000);
+        assert_eq!(
+            plan("org.lightning.playback.session", ROOM, joined(), &session, None),
+            Err(Refusal::MissingTransactionId)
+        );
+        let control = product_playback_control_content(
+            SESSION, "control", 7, HEX32, HEX64, 42_000, true, 1000, 0, HEX32,
+        )
+        .unwrap();
+        assert_eq!(
+            plan("org.lightning.playback", ROOM, joined(), &control, None),
+            Err(Refusal::MissingTransactionId)
+        );
+        assert!(plan("org.lightning.playback", ROOM, joined(), &control, Some(TXN)).is_ok());
+    }
+}
 
 mod community;
 mod modqueue;

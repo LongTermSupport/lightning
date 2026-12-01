@@ -4,6 +4,7 @@
 
 #include "app/GuiStallTracer.h"
 
+#include <QAtomicInteger>
 #include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QMutex>
@@ -232,6 +233,8 @@ RustSdkMatrixClient::RustSdkMatrixClient(SettingsManager *settings, QObject *par
     : MatrixClient(parent)
     , m_settings(settings)
 {
+    static QAtomicInteger<quint64> nextBridge{ 1 };
+    m_operations.setBridge(nextBridge.fetchAndAddOrdered(1));
     m_pollTimer.setInterval(100);
     connect(&m_pollTimer, &QTimer::timeout, this, &RustSdkMatrixClient::pollRustEvents);
     m_roomListResetTimer.setSingleShot(true);
@@ -271,6 +274,7 @@ void RustSdkMatrixClient::beginQuitRetirement()
     m_quitRetirementClock.start();
     m_pollTimer.stop();
     m_retireAsSignOut = m_lifecycle.signingOut();
+    retireOperationLifecycle(m_lifecycle.activeGeneration());
     m_lifecycle.invalidate();
     endOAuthAttempt();
     releaseAuthHandle();
@@ -287,6 +291,7 @@ RustSdkMatrixClient::~RustSdkMatrixClient()
     m_pollTimer.stop();
     if (!m_quitRetirementBegun) {
         m_retireAsSignOut = m_lifecycle.signingOut();
+        retireOperationLifecycle(m_lifecycle.activeGeneration());
         m_lifecycle.invalidate();
     }
     endOAuthAttempt();
@@ -651,7 +656,9 @@ bool RustSdkMatrixClient::ensureRustHandleForStorePath(const QString &storePath,
     m_storeOwnershipSerial = claimedSerial;
 
     m_storePath = storePath;
+    const quint64 previousGeneration = m_lifecycle.activeGeneration();
     m_handleGeneration = m_lifecycle.beginSession();
+    retireOperationLifecycle(previousGeneration);
     applyPerHandleSettings();
 
     if (!m_sessionFilePath.isEmpty()) {
@@ -1164,7 +1171,9 @@ bool RustSdkMatrixClient::adoptLiveSession(
     m_persistedAccessDigest = ticket.persistedDigest;
     // A new generation: every callback stamped by the previous foreground
     // handle is stale from here (CLAUDE.md §9).
+    const quint64 previousGeneration = m_lifecycle.activeGeneration();
     m_handleGeneration = m_lifecycle.beginSession();
+    retireOperationLifecycle(previousGeneration);
     applyMediaStoreKey(ticket.slug);
     ensurePollTimer();
 
@@ -1592,6 +1601,7 @@ bool RustSdkMatrixClient::detachSession()
     m_resumeDeviceId.clear();
     disarmResumedDeviceCheck();
     m_callSdpStore.clear();
+    retireOperationLifecycle(m_lifecycle.activeGeneration());
     m_lifecycle.invalidate();
     releaseRustHandle();
     clearLocalState();
@@ -2971,6 +2981,7 @@ void RustSdkMatrixClient::recordStoreLocation(
 bool RustSdkMatrixClient::resetRustStore()
 {
     const QString storePath = m_storePath;
+    retireOperationLifecycle(m_lifecycle.activeGeneration());
     m_lifecycle.invalidate();
     releaseRustHandle();
     m_storePath.clear();
@@ -3050,6 +3061,7 @@ bool RustSdkMatrixClient::resetLocalSession(
         return false;
     }
 
+    retireOperationLifecycle(m_lifecycle.activeGeneration());
     m_lifecycle.invalidate();
     releaseRustHandle();
     m_storePath.clear();
@@ -3126,6 +3138,7 @@ void RustSdkMatrixClient::logout()
     qCInfo(lcRust) << "rust sign-out started"
                    << "slug=" << m_signOutIdentity.slug
                    << "device_known=" << !m_signOutDeviceId.isEmpty();
+    retireOperationLifecycle(m_lifecycle.activeGeneration());
     m_lifecycle.beginSignOut(m_handleGeneration);
 
     if (m_rustHandle && !m_typingRoom.isEmpty()) {
@@ -5935,6 +5948,261 @@ void RustSdkMatrixClient::finishSignOut(const QString &serverResult,
     }
 }
 
+void RustSdkMatrixClient::retireOperationLifecycle(quint64 lifecycle)
+{
+    if (lifecycle == 0)
+        return;
+    m_operations.retireLifecycle(lifecycle);
+    m_productOperations.clear();
+    m_productView = {};
+}
+
+namespace {
+
+int productKindForEventType(const QString &eventType)
+{
+    if (eventType == QLatin1String("org.lightning.document"))
+        return int(MatrixClient::ProductEventKind::Document);
+    if (eventType == QLatin1String("org.lightning.document.change"))
+        return int(MatrixClient::ProductEventKind::DocumentChange);
+    if (eventType == QLatin1String("org.lightning.document.version"))
+        return int(MatrixClient::ProductEventKind::DocumentVersion);
+    if (eventType == QLatin1String("org.lightning.playback.session"))
+        return int(MatrixClient::ProductEventKind::PlaybackSession);
+    if (eventType == QLatin1String("org.lightning.playback"))
+        return int(MatrixClient::ProductEventKind::Playback);
+    return -1;
+}
+
+bool isDocumentKind(int kind)
+{
+    return kind == int(MatrixClient::ProductEventKind::Document)
+        || kind == int(MatrixClient::ProductEventKind::DocumentChange)
+        || kind == int(MatrixClient::ProductEventKind::DocumentVersion);
+}
+
+} // namespace
+
+quint64 RustSdkMatrixClient::beginProductOperation(int kind,
+                                                   const QString &roomId,
+                                                   const QString &documentId,
+                                                   const QString &sessionId,
+                                                   quint64 viewGeneration)
+{
+    if (roomId.isEmpty())
+        return 0;
+    const quint64 opId = nextOpId();
+    if (m_operations.begin(opId, m_lifecycle.activeGeneration(),
+                           matrix::operations::Family::Rooms,
+                           { QStringLiteral("product"), roomId })
+        != matrix::operations::Admission::Accepted) {
+        return 0;
+    }
+    m_productOperations.insert(
+        opId, ProductOperationContext{ kind, roomId, documentId, sessionId,
+                                       viewGeneration });
+    return opId;
+}
+
+void RustSdkMatrixClient::refuseProductOperation(quint64 opId)
+{
+    const auto it = m_productOperations.find(opId);
+    if (it == m_productOperations.end())
+        return;
+    const ProductOperationContext context = *it;
+    m_productOperations.erase(it);
+    m_operations.refuse(opId);
+    QMetaObject::invokeMethod(this, [this, opId, context] {
+        Q_EMIT productEventFinished(
+            opId, context.kind, context.roomId, context.documentId,
+            context.sessionId, context.viewGeneration, false, false,
+            QStringLiteral("refused"), QString(),
+            QStringLiteral("unavailable"));
+    }, Qt::QueuedConnection);
+}
+
+bool RustSdkMatrixClient::handleProductEventResult(const QJsonObject &event,
+                                                   quint64 eventGeneration)
+{
+    const quint64 opId = static_cast<quint64>(
+        event.value(QStringLiteral("op_id")).toDouble(0));
+    const auto it = m_productOperations.constFind(opId);
+    if (it == m_productOperations.constEnd())
+        return true;
+    const ProductOperationContext context = *it;
+    const QString stage = event.value(QStringLiteral("stage")).toString();
+    const bool ok = event.value(QStringLiteral("ok")).toBool(false);
+    const bool shared = event.value(QStringLiteral("shared")).toBool(false);
+    const QString eventId =
+        event.value(QStringLiteral("event_id")).toString();
+    const QString category =
+        event.value(QStringLiteral("category")).toString();
+    if (stage == QLatin1String("indeterminate")) {
+        if (!m_operations.markIndeterminate(opId))
+            return true;
+        Q_EMIT productEventFinished(
+            opId, context.kind, context.roomId, context.documentId,
+            context.sessionId, context.viewGeneration, false, false, stage,
+            eventId, category);
+        return true;
+    }
+    const matrix::operations::Outcome outcome = ok
+        ? matrix::operations::Outcome::Succeeded
+        : matrix::operations::Outcome::Failed;
+    const matrix::operations::Settled settled = m_operations.settle(
+        opId, eventGeneration, matrix::operations::Family::Rooms, outcome);
+    if (settled.verdict != matrix::operations::Settlement::Won) {
+        qCInfo(lcRust) << "rejected product event result"
+                       << "verdict=" << static_cast<int>(settled.verdict);
+        return true;
+    }
+    m_productOperations.remove(opId);
+    Q_EMIT productEventFinished(
+        opId, context.kind, context.roomId, context.documentId,
+        context.sessionId, context.viewGeneration, ok, shared, stage, eventId,
+        category);
+    return true;
+}
+
+bool RustSdkMatrixClient::handleProductEvent(const QJsonObject &event,
+                                             quint64 eventGeneration)
+{
+    if (!m_lifecycle.acceptsActive(eventGeneration))
+        return true;
+    if (m_productView.generation == 0)
+        return true;
+    const int kind = productKindForEventType(
+        event.value(QStringLiteral("kind")).toString());
+    if (kind < 0)
+        return true;
+    const QString roomId = event.value(QStringLiteral("room_id")).toString();
+    if (roomId != m_productView.roomId)
+        return true;
+    const QString documentId =
+        event.value(QStringLiteral("document_id")).toString();
+    const QString sessionId =
+        event.value(QStringLiteral("session_id")).toString();
+    if (isDocumentKind(kind) && !m_productView.documentId.isEmpty()
+        && documentId != m_productView.documentId) {
+        return true;
+    }
+    if (!isDocumentKind(kind) && !m_productView.sessionId.isEmpty()
+        && sessionId != m_productView.sessionId) {
+        return true;
+    }
+    Q_EMIT productEventReceived(
+        kind, roomId, documentId, sessionId,
+        event.value(QStringLiteral("event_id")).toString(),
+        event.value(QStringLiteral("sender")).toString(),
+        event.value(QStringLiteral("content")).toObject().toVariantMap(),
+        m_productView.generation);
+    return true;
+}
+
+bool RustSdkMatrixClient::operationTerminalAccepted(const QString &type,
+                                                    const QJsonObject &event,
+                                                    quint64 eventGeneration)
+{
+    struct WiredTerminal {
+        const char *type;
+        matrix::operations::Family family;
+    };
+    static constexpr WiredTerminal kWired[] = {
+        { "own_display_name_result", matrix::operations::Family::Identity },
+        { "own_avatar_result", matrix::operations::Family::Identity },
+        { "room_widgets", matrix::operations::Family::RoomWidgets },
+        { "room_widget_written", matrix::operations::Family::RoomWidgets },
+    };
+    const WiredTerminal *wired = nullptr;
+    for (const WiredTerminal &row : kWired) {
+        if (type == QLatin1String(row.type)) {
+            wired = &row;
+            break;
+        }
+    }
+    if (!wired)
+        return true;
+
+    const quint64 opId = static_cast<quint64>(
+        event.value(QStringLiteral("op_id")).toDouble(0));
+    const matrix::operations::Outcome outcome =
+        event.value(QStringLiteral("ok")).toBool(false)
+        ? matrix::operations::Outcome::Succeeded
+        : matrix::operations::Outcome::Failed;
+    const matrix::operations::Settled settled =
+        m_operations.settle(opId, eventGeneration, wired->family, outcome);
+    if (settled.verdict == matrix::operations::Settlement::Won)
+        return true;
+    qCInfo(lcRust) << "rejected operation terminal"
+                   << "type=" << type
+                   << "verdict=" << static_cast<int>(settled.verdict);
+    return false;
+}
+
+void RustSdkMatrixClient::handleGenericOperationOutcome(const QJsonObject &event,
+                                                        quint64 eventGeneration)
+{
+    const quint64 opId = static_cast<quint64>(
+        event.value(QStringLiteral("op_id")).toDouble(0));
+    const QString familyText =
+        event.value(QStringLiteral("family")).toString();
+    const QString outcomeText =
+        event.value(QStringLiteral("outcome")).toString();
+    if (opId == 0 || !matrix::operations::isFamilyLabel(familyText)
+        || !matrix::operations::isOutcomeLabel(outcomeText)) {
+        qCWarning(lcRust) << "discarded malformed operation outcome";
+        return;
+    }
+    const matrix::operations::Outcome outcome =
+        matrix::operations::outcomeForLabel(outcomeText);
+    const QString categoryText =
+        event.value(QStringLiteral("category")).toString();
+    const matrix::operations::Category category =
+        matrix::operations::isCategoryLabel(categoryText)
+        ? matrix::operations::categoryForLabel(categoryText)
+        : matrix::operations::Category::Unknown;
+    const matrix::operations::Settled settled = m_operations.settle(
+        opId, eventGeneration, matrix::operations::familyForLabel(familyText),
+        outcome);
+    if (settled.verdict != matrix::operations::Settlement::Won) {
+        qCInfo(lcRust) << "rejected operation outcome"
+                       << "verdict=" << static_cast<int>(settled.verdict);
+        return;
+    }
+    dispatchGenericOperationTerminal(settled, opId, outcome, category);
+}
+
+void RustSdkMatrixClient::dispatchGenericOperationTerminal(
+    const matrix::operations::Settled &settled, quint64 opId,
+    matrix::operations::Outcome outcome,
+    matrix::operations::Category category)
+{
+    const bool ok = outcome == matrix::operations::Outcome::Succeeded;
+    const QString error = ok
+        ? QString()
+        : outcome == matrix::operations::Outcome::Failed
+            ? matrix::operations::categoryLabel(category)
+            : matrix::operations::outcomeLabel(outcome);
+    switch (settled.family) {
+    case matrix::operations::Family::Identity:
+        if (settled.context.kind == QLatin1String("avatar"))
+            Q_EMIT ownAvatarChanged(opId, ok, error);
+        else
+            Q_EMIT ownDisplayNameChanged(opId, ok, error);
+        break;
+    case matrix::operations::Family::RoomWidgets:
+        if (settled.context.kind == QLatin1String("widget_write"))
+            Q_EMIT roomWidgetWritten(opId, settled.context.roomId, ok, error);
+        else
+            Q_EMIT roomWidgetsReceived(opId, settled.context.roomId, ok, false, {});
+        break;
+    default:
+        qCInfo(lcRust) << "operation outcome has no family signal"
+                       << "family=" << matrix::operations::familyLabel(settled.family);
+        break;
+    }
+}
+
 void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
                                           quint64 eventGeneration)
 {
@@ -5947,6 +6215,20 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
     }
 
     const QString type = event.value(QStringLiteral("type")).toString();
+    if (type == QLatin1String("op_outcome")) {
+        handleGenericOperationOutcome(event, eventGeneration);
+        return;
+    }
+    if (type == QLatin1String("product_event_result")) {
+        handleProductEventResult(event, eventGeneration);
+        return;
+    }
+    if (type == QLatin1String("product_event")) {
+        handleProductEvent(event, eventGeneration);
+        return;
+    }
+    if (!operationTerminalAccepted(type, event, eventGeneration))
+        return;
     if (type == QLatin1String("status")) {
         const QString state = event.value(QStringLiteral("state")).toString();
         if (state == QLatin1String("connecting"))
@@ -8569,10 +8851,18 @@ quint64 RustSdkMatrixClient::fetchUserProfile(const QString &userId)
 void RustSdkMatrixClient::setOwnDisplayName(const QString &name, quint64 opId)
 {
     const auto refuse = [this, opId] {
+        m_operations.refuse(opId);
         QMetaObject::invokeMethod(this, [this, opId] {
             Q_EMIT ownDisplayNameChanged(opId, false, QString());
         }, Qt::QueuedConnection);
     };
+    if (m_operations.begin(opId, m_lifecycle.activeGeneration(),
+                           matrix::operations::Family::Identity,
+                           { QStringLiteral("display_name"), QString() })
+        != matrix::operations::Admission::Accepted) {
+        refuse();
+        return;
+    }
     if (!m_rustHandle || !m_loggedIn) {
         refuse();
         return;
@@ -8583,16 +8873,26 @@ void RustSdkMatrixClient::setOwnDisplayName(const QString &name, quint64 opId)
     if (!result.isEmpty()) {
         qCWarning(lcRust) << "display-name write rejected";
         refuse();
+        return;
     }
+    m_operations.accept(opId);
 }
 
 void RustSdkMatrixClient::setOwnAvatar(const QString &localPath, quint64 opId)
 {
     const auto refuse = [this, opId] {
+        m_operations.refuse(opId);
         QMetaObject::invokeMethod(this, [this, opId] {
             Q_EMIT ownAvatarChanged(opId, false, QString());
         }, Qt::QueuedConnection);
     };
+    if (m_operations.begin(opId, m_lifecycle.activeGeneration(),
+                           matrix::operations::Family::Identity,
+                           { QStringLiteral("avatar"), QString() })
+        != matrix::operations::Admission::Accepted) {
+        refuse();
+        return;
+    }
     if (!m_rustHandle || !m_loggedIn || localPath.isEmpty()) {
         refuse();
         return;
@@ -8603,16 +8903,26 @@ void RustSdkMatrixClient::setOwnAvatar(const QString &localPath, quint64 opId)
     if (!result.isEmpty()) {
         qCWarning(lcRust) << "own-avatar write rejected";
         refuse();
+        return;
     }
+    m_operations.accept(opId);
 }
 
 void RustSdkMatrixClient::clearOwnAvatar(quint64 opId)
 {
     const auto refuse = [this, opId] {
+        m_operations.refuse(opId);
         QMetaObject::invokeMethod(this, [this, opId] {
             Q_EMIT ownAvatarChanged(opId, false, QString());
         }, Qt::QueuedConnection);
     };
+    if (m_operations.begin(opId, m_lifecycle.activeGeneration(),
+                           matrix::operations::Family::Identity,
+                           { QStringLiteral("avatar"), QString() })
+        != matrix::operations::Admission::Accepted) {
+        refuse();
+        return;
+    }
     if (!m_rustHandle || !m_loggedIn) {
         refuse();
         return;
@@ -8622,7 +8932,9 @@ void RustSdkMatrixClient::clearOwnAvatar(quint64 opId)
     if (!result.isEmpty()) {
         qCWarning(lcRust) << "own-avatar clear rejected";
         refuse();
+        return;
     }
+    m_operations.accept(opId);
 }
 
 quint64 RustSdkMatrixClient::fetchMutualRooms(const QString &userId)
@@ -9435,6 +9747,11 @@ quint64 RustSdkMatrixClient::writeRoomWidget(const QString &roomId,
     if (!m_loggedIn || !m_rustHandle || roomId.isEmpty() || widgetId.isEmpty())
         return 0;
     const quint64 opId = nextOpId();
+    if (m_operations.begin(opId, m_lifecycle.activeGeneration(),
+                           matrix::operations::Family::RoomWidgets,
+                           { QStringLiteral("widget_write"), roomId })
+        != matrix::operations::Admission::Accepted)
+        return 0;
     const QByteArray room = roomId.toUtf8();
     const QByteArray id = widgetId.toUtf8();
     const QByteArray content = contentJson.toUtf8();
@@ -9442,9 +9759,11 @@ quint64 RustSdkMatrixClient::writeRoomWidget(const QString &roomId,
         m_rustHandle, room.constData(), id.constData(), content.constData(),
         opId));
     if (!result.isEmpty()) {
+        m_operations.refuse(opId);
         qCWarning(lcRust) << "widget write rejected";
         return 0;
     }
+    m_operations.accept(opId);
     return opId;
 }
 
@@ -9455,13 +9774,224 @@ quint64 RustSdkMatrixClient::roomWidgets(const QString &roomId,
     if (!m_rustHandle || roomId.isEmpty())
         return 0;
     const quint64 opId = nextOpId();
+    if (m_operations.begin(opId, m_lifecycle.activeGeneration(),
+                           matrix::operations::Family::RoomWidgets,
+                           { QStringLiteral("widget_read"), roomId })
+        != matrix::operations::Admission::Accepted)
+        return 0;
     const QByteArray room = roomId.toUtf8();
     const QByteArray th = theme.toUtf8();
     const QByteArray lang = language.toUtf8();
-    takeRustString(mx_rust_room_widgets(
+    const QString result = takeRustString(mx_rust_room_widgets(
         m_rustHandle, room.constData(), th.constData(), lang.constData(),
         static_cast<unsigned long long>(opId)));
+    if (!result.isEmpty()) {
+        m_operations.refuse(opId);
+        qCWarning(lcRust) << "widget read rejected";
+        return 0;
+    }
+    m_operations.accept(opId);
     return opId;
+}
+
+quint64 RustSdkMatrixClient::createDocument(const QString &roomId,
+                                            const QString &docUuid,
+                                            const QString &title,
+                                            const QString &actorNonce,
+                                            const QString &initChange,
+                                            quint64 viewGeneration)
+{
+    const quint64 opId = beginProductOperation(
+        int(ProductEventKind::Document), roomId, docUuid, QString(),
+        viewGeneration);
+    if (!opId)
+        return 0;
+    if (!m_rustHandle || !m_loggedIn) {
+        refuseProductOperation(opId);
+        return opId;
+    }
+    const QByteArray room = roomId.toUtf8();
+    const QByteArray uuid = docUuid.toUtf8();
+    const QByteArray text = title.toUtf8();
+    const QByteArray nonce = actorNonce.toUtf8();
+    const QByteArray init = initChange.toUtf8();
+    const QString result = takeRustString(mx_rust_create_document(
+        m_rustHandle, room.constData(), uuid.constData(), text.constData(),
+        nonce.constData(), init.constData(),
+        static_cast<unsigned long long>(opId)));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "document create rejected";
+        refuseProductOperation(opId);
+        return opId;
+    }
+    m_operations.accept(opId);
+    return opId;
+}
+
+quint64 RustSdkMatrixClient::sendDocumentChanges(
+    const QString &roomId, const QString &documentEventId,
+    const QString &docUuid, const QString &actorNonce,
+    const QStringList &changes, quint64 viewGeneration)
+{
+    const quint64 opId = beginProductOperation(
+        int(ProductEventKind::DocumentChange), roomId, documentEventId,
+        QString(), viewGeneration);
+    if (!opId)
+        return 0;
+    if (!m_rustHandle || !m_loggedIn) {
+        refuseProductOperation(opId);
+        return opId;
+    }
+    const QByteArray room = roomId.toUtf8();
+    const QByteArray root = documentEventId.toUtf8();
+    const QByteArray uuid = docUuid.toUtf8();
+    const QByteArray nonce = actorNonce.toUtf8();
+    const QByteArray list = changes.join(QLatin1Char('\n')).toUtf8();
+    const QString result = takeRustString(mx_rust_send_document_changes(
+        m_rustHandle, room.constData(), root.constData(), uuid.constData(),
+        nonce.constData(), list.constData(),
+        static_cast<unsigned long long>(opId)));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "document change rejected";
+        refuseProductOperation(opId);
+        return opId;
+    }
+    m_operations.accept(opId);
+    return opId;
+}
+
+quint64 RustSdkMatrixClient::saveDocumentVersion(
+    const QString &roomId, const QString &documentEventId,
+    const QString &label, const QStringList &heads, quint64 viewGeneration)
+{
+    const quint64 opId = beginProductOperation(
+        int(ProductEventKind::DocumentVersion), roomId, documentEventId,
+        QString(), viewGeneration);
+    if (!opId)
+        return 0;
+    if (!m_rustHandle || !m_loggedIn) {
+        refuseProductOperation(opId);
+        return opId;
+    }
+    const QByteArray room = roomId.toUtf8();
+    const QByteArray root = documentEventId.toUtf8();
+    const QByteArray text = label.toUtf8();
+    const QByteArray list = heads.join(QLatin1Char('\n')).toUtf8();
+    const QString result = takeRustString(mx_rust_save_document_version(
+        m_rustHandle, room.constData(), root.constData(), text.constData(),
+        list.constData(), static_cast<unsigned long long>(opId)));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "document version rejected";
+        refuseProductOperation(opId);
+        return opId;
+    }
+    m_operations.accept(opId);
+    return opId;
+}
+
+quint64 RustSdkMatrixClient::startPlaybackSession(
+    const QString &roomId, const QString &sourceEventId,
+    const QString &sourceRevision, quint64 maxDurationMs,
+    const QString &transactionId, quint64 viewGeneration)
+{
+    const quint64 opId = beginProductOperation(
+        int(ProductEventKind::PlaybackSession), roomId, QString(), QString(),
+        viewGeneration);
+    if (!opId)
+        return 0;
+    if (!m_rustHandle || !m_loggedIn) {
+        refuseProductOperation(opId);
+        return opId;
+    }
+    const QByteArray room = roomId.toUtf8();
+    const QByteArray source = sourceEventId.toUtf8();
+    const QByteArray revision = sourceRevision.toUtf8();
+    const QByteArray txn = transactionId.toUtf8();
+    const QString result = takeRustString(mx_rust_start_playback_session(
+        m_rustHandle, room.constData(), source.constData(),
+        revision.constData(), static_cast<unsigned long long>(maxDurationMs),
+        txn.constData(), static_cast<unsigned long long>(opId)));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "playback session rejected";
+        refuseProductOperation(opId);
+        return opId;
+    }
+    m_operations.accept(opId);
+    return opId;
+}
+
+quint64 RustSdkMatrixClient::sendPlaybackControl(
+    const QString &roomId, const QString &sessionEventId,
+    PlaybackControlKind kind, quint64 clock, const QString &controlId,
+    const QString &sourceRevision, quint64 positionMs, bool playing,
+    quint64 rateMilli, quint64 sampleSeq, const QString &nonce,
+    const QString &transactionId, quint64 viewGeneration)
+{
+    const quint64 opId = beginProductOperation(
+        int(ProductEventKind::Playback), roomId, QString(), sessionEventId,
+        viewGeneration);
+    if (!opId)
+        return 0;
+    if (!m_rustHandle || !m_loggedIn) {
+        refuseProductOperation(opId);
+        return opId;
+    }
+    QByteArray kindName;
+    switch (kind) {
+    case PlaybackControlKind::Control:
+        kindName = QByteArrayLiteral("control");
+        break;
+    case PlaybackControlKind::Sample:
+        kindName = QByteArrayLiteral("sample");
+        break;
+    case PlaybackControlKind::RequestSample:
+        kindName = QByteArrayLiteral("request_sample");
+        break;
+    case PlaybackControlKind::End:
+        kindName = QByteArrayLiteral("end");
+        break;
+    }
+    const QByteArray room = roomId.toUtf8();
+    const QByteArray session = sessionEventId.toUtf8();
+    const QByteArray id = controlId.toUtf8();
+    const QByteArray revision = sourceRevision.toUtf8();
+    const QByteArray sampleNonce = nonce.toUtf8();
+    const QByteArray txn = transactionId.toUtf8();
+    const QString result = takeRustString(mx_rust_send_playback_control(
+        m_rustHandle, room.constData(), session.constData(),
+        kindName.constData(), static_cast<unsigned long long>(clock),
+        id.constData(), revision.constData(),
+        static_cast<unsigned long long>(positionMs),
+        playing ? 1 : 0, static_cast<unsigned long long>(rateMilli),
+        static_cast<unsigned long long>(sampleSeq), sampleNonce.constData(),
+        txn.constData(), static_cast<unsigned long long>(opId)));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "playback control rejected";
+        refuseProductOperation(opId);
+        return opId;
+    }
+    m_operations.accept(opId);
+    return opId;
+}
+
+quint64 RustSdkMatrixClient::subscribeProductEvents(
+    const QString &roomId, const QString &documentEventId,
+    const QString &sessionEventId)
+{
+    if (roomId.isEmpty())
+        return 0;
+    m_productView.generation = ++m_productViewCounter;
+    m_productView.roomId = roomId;
+    m_productView.documentId = documentEventId;
+    m_productView.sessionId = sessionEventId;
+    return m_productView.generation;
+}
+
+void RustSdkMatrixClient::unsubscribeProductEvents(quint64 viewGeneration)
+{
+    if (viewGeneration != 0 && viewGeneration != m_productView.generation)
+        return;
+    m_productView = {};
 }
 
 quint64 RustSdkMatrixClient::roomBridges(const QString &roomId,
