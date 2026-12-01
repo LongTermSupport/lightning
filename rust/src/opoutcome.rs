@@ -517,6 +517,27 @@ impl Ledger {
         })
     }
 
+    /// Give up an in-flight record without claiming any backend outcome.
+    /// Used when a lifecycle ends before the worker confirms what happened.
+    pub(crate) fn discard(&self, key: OperationKey) -> bool {
+        let Some(mut inner) = self.lock() else {
+            return false;
+        };
+        let Some(entry) = inner.entries.remove(&key) else {
+            return false;
+        };
+        inner.order.retain(|queued| queued != &key);
+        if entry.state == State::Terminal {
+            inner.undelivered = inner.undelivered.saturating_sub(1);
+            inner.diagnostics.dropped_terminals =
+                inner.diagnostics.dropped_terminals.saturating_add(1);
+        } else {
+            inner.pending = inner.pending.saturating_sub(1);
+            inner.diagnostics.detached = inner.diagnostics.detached.saturating_add(1);
+        }
+        true
+    }
+
     /// Drop every nonterminal operation and undelivered terminal for one
     /// lifecycle, then refuse that lifecycle for the rest of the bridge.
     pub(crate) fn retire_lifecycle(&self, bridge: u64, lifecycle: u64) -> usize {
@@ -902,11 +923,26 @@ impl CompletionGuard {
     /// A typed family event is the outward success payload, so the ledger
     /// record is released instead of becoming an undelivered generic terminal.
     pub(crate) fn finish_typed(&self) -> Settlement {
-        let settlement = self.finish(Terminal::Succeeded);
+        self.finish_typed_as(Terminal::Succeeded)
+    }
+
+    /// The typed family event carries this terminal, so no generic envelope
+    /// follows and the record is released.
+    pub(crate) fn finish_typed_as(&self, terminal: Terminal) -> Settlement {
+        let settlement = self.finish(terminal);
         if settlement == Settlement::Won {
             let _ = self.0.ledger.take_terminal(&self.0.key);
         }
         settlement
+    }
+
+    /// Release the record without a terminal: the lifecycle ended before the
+    /// worker confirmed its effect, so no outcome can be claimed.
+    pub(crate) fn detach(&self) -> bool {
+        if self.0.finished.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        self.0.ledger.discard(self.0.key)
     }
 }
 
@@ -1144,6 +1180,29 @@ mod tests {
         assert_eq!(ledger.state(&key), None);
         assert_eq!(ledger.reserved(), 0);
         assert!(ledger.poll_terminal().is_none());
+    }
+
+    #[test]
+    fn a_typed_cancellation_and_a_detach_release_the_slot_without_a_generic_terminal() {
+        let ledger = ledger(4);
+        let cancelled = OperationKey::new(1, 1, 30);
+        let guard = admit(&ledger, cancelled, Family::Search);
+        assert_eq!(
+            guard.finish_typed_as(Terminal::Cancelled),
+            Settlement::Won
+        );
+        assert_eq!(ledger.state(&cancelled), None);
+        assert!(ledger.poll_terminal().is_none());
+        assert_eq!(ledger.reserved(), 0);
+
+        let detached = OperationKey::new(1, 1, 31);
+        let guard = admit(&ledger, detached, Family::Search);
+        assert!(guard.detach());
+        assert!(!guard.detach(), "a detached guard settles once");
+        assert_eq!(ledger.state(&detached), None);
+        assert!(ledger.poll_terminal().is_none());
+        assert_eq!(ledger.reserved(), 0);
+        assert_eq!(ledger.diagnostics().detached, 1);
     }
 
     #[test]
