@@ -11059,13 +11059,16 @@ mod poll_queue_tests {
         assert_eq!(uncertain["ok"], false);
         // The vote was observed, not withdrawn: its echo stays queued and no
         // redaction dependent is created.
-        let echoes = room.send_queue().subscribe().await.unwrap().0;
+        let (echoes, deps) = runtime.block_on(async {
+            let echoes = room.send_queue().subscribe().await.unwrap().0;
+            let deps = client
+                .state_store()
+                .load_dependent_queued_requests(room.room_id())
+                .await
+                .expect("state store");
+            (echoes, deps)
+        });
         assert!(!echoes.is_empty(), "the uncertain vote was withdrawn from the queue");
-        let deps = client
-            .state_store()
-            .load_dependent_queued_requests(room.room_id())
-            .await
-            .expect("state store");
         assert!(deps.is_empty(), "the uncertain vote queued a redaction");
         registry.shutdown(&runtime);
     }
