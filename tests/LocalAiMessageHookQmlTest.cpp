@@ -389,6 +389,11 @@ private Q_SLOTS:
 #ifdef LIGHTNING_AI_SOURCE_SCOPED_PREPARERS
         loadRow(true, false);
         QVERIFY(m_row);
+        QVERIFY(!m_controller->accountSwitching());
+        QCOMPARE(ai()->availability(QStringLiteral("transcription")),
+                 QStringLiteral("ready"));
+        QVERIFY(ai()->canRunInView(QStringLiteral("transcription"), m_roomId,
+                                   m_rowEventId, QString()));
         QVERIFY(m_controller->canRunLocalAiForModel(
             QStringLiteral("transcription"), m_controller->timeline(),
             m_rowEventId));
