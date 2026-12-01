@@ -448,8 +448,8 @@ private Q_SLOTS:
         auto *inputB = composerInput(QStringLiteral("composerB"));
         QVERIFY(barA && barB && inputA && inputB);
         placeCursor(inputA, QStringLiteral("A"), 1);
-        placeCursor(inputB, QStringLiteral("B"), 1);
         QVERIFY(QMetaObject::invokeMethod(barA, "captureDictationCursor"));
+        placeCursor(inputB, QStringLiteral("B"), 1);
         QVERIFY(QMetaObject::invokeMethod(barB, "captureDictationCursor"));
 
         Q_EMIT dictation()->utteranceReady(

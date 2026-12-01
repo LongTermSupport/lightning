@@ -79,9 +79,12 @@ Item {
             return false
         return app.ai.availability("dictation") === "ready"
     }
-    readonly property bool dictationActive: root.dictation
+    property bool dictationStartedHere: false
+    readonly property bool dictationActive: root.dictationStartedHere
+                                            && root.dictation
                                             ? root.dictation.active : false
-    readonly property bool dictationProcessing: root.dictation
+    readonly property bool dictationProcessing: root.dictationStartedHere
+                                                && root.dictation
                                                 ? root.dictation.processing
                                                 : false
     property int dictationSelectionStart: 0
@@ -690,7 +693,8 @@ Item {
                 || app.currentRoomId === "")
             return
         root.captureDictationCursor()
-        root.dictation.start(app.dictationOwner("room", root.paneId))
+        if (root.dictation.start(app.dictationOwner("room", root.paneId)))
+            root.dictationStartedHere = true
     }
     function stopDictation() {
         if (root.dictation)
@@ -721,7 +725,7 @@ Item {
             return
         var before = start > 0 ? editor.text.substring(start - 1, start) : ""
         if (before.length > 0 && !/\s/.test(before)
-                && !/^[.,!?;:%)]}]/.test(body))
+                && ".,!?;:%)]}".indexOf(body.charAt(0)) < 0)
             body = " " + body
         editor.remove(start, end)
         editor.insert(start, body)
@@ -1566,6 +1570,11 @@ Item {
     }
     Connections {
         target: root.dictation
+        function onStateChanged() {
+            if (root.dictationStartedHere && root.dictation
+                    && !root.dictation.active && !root.dictation.processing)
+                root.dictationStartedHere = false
+        }
         function onUtteranceReady(owner, text) {
             root.insertDictation(owner, text)
         }

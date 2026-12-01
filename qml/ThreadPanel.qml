@@ -3303,9 +3303,12 @@ Rectangle {
             return false
         return app.ai.availability("dictation") === "ready"
     }
-    readonly property bool dictationActive: panel.dictation
+    property bool dictationStartedHere: false
+    readonly property bool dictationActive: panel.dictationStartedHere
+                                            && panel.dictation
                                             ? panel.dictation.active : false
-    readonly property bool dictationProcessing: panel.dictation
+    readonly property bool dictationProcessing: panel.dictationStartedHere
+                                                && panel.dictation
                                                 ? panel.dictation.processing
                                                 : false
     property int dictationSelectionStart: 0
@@ -3323,6 +3326,11 @@ Rectangle {
     }
     Connections {
         target: panel.dictation
+        function onStateChanged() {
+            if (panel.dictationStartedHere && panel.dictation
+                    && !panel.dictation.active && !panel.dictation.processing)
+                panel.dictationStartedHere = false
+        }
         function onUtteranceReady(owner, text) {
             panel.insertThreadDictation(owner, text)
         }
@@ -3678,7 +3686,8 @@ Rectangle {
                 || app.thread.state !== ThreadController.Ready)
             return
         panel.captureThreadDictationCursor()
-        panel.dictation.start(app.dictationOwner("thread", panel.paneId))
+        if (panel.dictation.start(app.dictationOwner("thread", panel.paneId)))
+            panel.dictationStartedHere = true
     }
     function stopThreadDictation() {
         if (panel.dictation)
@@ -3709,7 +3718,7 @@ Rectangle {
             return
         var before = start > 0 ? editor.text.substring(start - 1, start) : ""
         if (before.length > 0 && !/\s/.test(before)
-                && !/^[.,!?;:%)]}]/.test(body))
+                && ".,!?;:%)]}".indexOf(body.charAt(0)) < 0)
             body = " " + body
         editor.remove(start, end)
         editor.insert(start, body)
