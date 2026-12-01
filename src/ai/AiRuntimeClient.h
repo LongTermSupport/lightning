@@ -85,6 +85,7 @@ public:
     void setExtraEnvironment(const QHash<QString, QString> &values);
     void setClockForTest(std::function<qint64()> clock);
     void runDueTimersForTest();
+    void setLaunchFailureForTest(bool fail);
 
 private:
     enum class RequestKind { Hello, Probe, Load };
@@ -115,7 +116,9 @@ private:
         quint64 loadWatchId = 0;
     };
 
-    void startIfNeeded();
+    bool startIfNeeded();
+    int generationForRequest(bool defer) const;
+    void queueLaunchFailure();
     void sendFrame(const QJsonObject &header, const QByteArray &payload = {});
     bool shouldDefer() const;
     void queueFrame(const QByteArray &frame, quint64 runJobId = 0,
@@ -174,6 +177,7 @@ private:
     bool m_inStopHandler = false;
     bool m_shuttingDown = false;
     bool m_protocolFailed = false;
+    bool m_launchFailureForTest = false;
     int m_generation = 0;
     int m_spawnCount = 0;
     int m_idleMs = 120'000;

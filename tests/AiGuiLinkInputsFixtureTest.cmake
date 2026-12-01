@@ -5,7 +5,7 @@ if(NOT DEFINED GENERATOR OR GENERATOR STREQUAL "")
     set(GENERATOR "Ninja")
 endif()
 
-foreach(_case IN ITEMS generator imported subdir missing-root)
+foreach(_case IN ITEMS generator imported subdir scoped-import missing-root)
     set(_build_dir "${BUILD_DIR}/${_case}")
     file(REMOVE_RECURSE "${_build_dir}")
     execute_process(
