@@ -10091,8 +10091,8 @@ false);
                     acted = true;
                     calls.setMediaBackend(&replacement);
                 });
-            QVERIFY(calls.placeCallWithOffer(QStringLiteral("!r:x"),
-                                             QStringLiteral("v=0 sdp")));
+            QVERIFY(calls.placeCall(QStringLiteral("!r:x"),
+                                    QStringLiteral("@peer:x")));
             disconnect(swap);
             QVERIFY(acted);
             callId = terminal.at(0).at(3).toString();
