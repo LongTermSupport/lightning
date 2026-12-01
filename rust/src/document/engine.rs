@@ -357,6 +357,16 @@ impl DocumentEngine {
         delete: usize,
         insert: &str,
     ) -> Result<Option<LocalChange>, RejectReason> {
+        self.splice_utf16_with_change_limit(index, delete, insert, usize::MAX)
+    }
+
+    pub(crate) fn splice_utf16_with_change_limit(
+        &mut self,
+        index: usize,
+        delete: usize,
+        insert: &str,
+        max_encoded_bytes: usize,
+    ) -> Result<Option<LocalChange>, RejectReason> {
         if self.state == EngineState::Conflicted {
             return Err(RejectReason::Conflicted);
         }
@@ -376,6 +386,9 @@ impl DocumentEngine {
         let change = scratch
             .get_change_by_hash(&hash)
             .ok_or(RejectReason::Malformed)?;
+        if change.raw_bytes().len() > max_encoded_bytes {
+            return Err(RejectReason::LimitExceeded(LimitKind::ChangeBytes));
+        }
         let bytes = change.raw_bytes().to_vec();
         let actor = self.local_actor.clone();
         match self.ingest(&bytes, &actor) {
