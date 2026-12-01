@@ -347,6 +347,7 @@ private Q_SLOTS:
         QSignalSpy widgets(&client, &MatrixClient::roomWidgetsReceived);
         QSignalSpy bridges(&client, &MatrixClient::roomBridgesReceived);
         QSignalSpy backup(&client, &MatrixClient::backupProgress);
+        QSignalSpy errors(&client, &MatrixClient::errorOccurred);
         const QString room = QStringLiteral("!room:example.org");
 
         QCOMPARE(client.requestEventSource(room, QStringLiteral("$event")), 0ull);
@@ -355,6 +356,8 @@ private Q_SLOTS:
         QCOMPARE(source.at(0).at(0).toString(), room);
         QCOMPARE(source.at(0).at(1).toString(), QStringLiteral("$event"));
         QCOMPARE(source.at(0).at(2).toBool(), false);
+        QCOMPARE(source.at(0).at(4).toMap()
+                     .value(QStringLiteral("opId")).toULongLong(), 0ull);
 
         QCOMPARE(client.eventAtTimestamp(room, 1), 0ull);
         QCOMPARE(client.setRoomDisplayName(room, QStringLiteral("Name")), 0ull);
@@ -367,6 +370,8 @@ private Q_SLOTS:
         QCOMPARE(client.requestBackupProgress(), 0ull);
 
         QCOMPARE(client.m_operations.pending(), 0);
+        QCOMPARE(source.count(), 1);
+        QCOMPARE(errors.count(), 0);
         QCOMPARE(timestamp.count(), 0);
         QCOMPARE(profile.count(), 0);
         QCOMPARE(media.count(), 0);
