@@ -5258,7 +5258,7 @@ async fn hidden_thread_replies(
         let is_latest = latest_ts == Some(ts)
             || cached_latest
                 .as_ref()
-                .is_some_and(|id| id.as_ref() == event.event_id());
+                .is_some_and(|id| id.as_str() == event.event_id().as_str());
         if shown_by_filter(&event, &rules, false) {
             if newest_shown
                 .as_ref()
