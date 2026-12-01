@@ -3719,12 +3719,21 @@ Rectangle {
         var body = String(text || "").trim()
         if (body.length === 0)
             return
-        var before = start > 0 ? editor.text.substring(start - 1, start) : ""
+        var before = start > 0 ? editor.getText(start - 1, start) : ""
+        var after = end < editor.length ? editor.getText(end, end + 1) : ""
         if (before.length > 0 && !/\s/.test(before)
                 && ".,!?;:%)]}".indexOf(body.charAt(0)) < 0)
             body = " " + body
-        editor.remove(start, end)
-        editor.insert(start, body)
+        if (after.length > 0 && !/\s/.test(after)
+                && ".,!?;:%)]}".indexOf(after) < 0)
+            body += " "
+        if (panel.richMode)
+            app.richComposer.replaceRange(editor.textDocument, start,
+                                          end - start, body)
+        else {
+            editor.remove(start, end)
+            editor.insert(start, body)
+        }
         var caret = start + body.length
         editor.cursorPosition = caret
         panel.dictationSelectionStart = caret

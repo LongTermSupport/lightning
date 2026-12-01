@@ -723,12 +723,21 @@ Item {
         var body = String(text || "").trim()
         if (body.length === 0)
             return
-        var before = start > 0 ? editor.text.substring(start - 1, start) : ""
+        var before = start > 0 ? editor.getText(start - 1, start) : ""
+        var after = end < editor.length ? editor.getText(end, end + 1) : ""
         if (before.length > 0 && !/\s/.test(before)
                 && ".,!?;:%)]}".indexOf(body.charAt(0)) < 0)
             body = " " + body
-        editor.remove(start, end)
-        editor.insert(start, body)
+        if (after.length > 0 && !/\s/.test(after)
+                && ".,!?;:%)]}".indexOf(after) < 0)
+            body += " "
+        if (root.richMode)
+            app.richComposer.replaceRange(editor.textDocument, start,
+                                          end - start, body)
+        else {
+            editor.remove(start, end)
+            editor.insert(start, body)
+        }
         var caret = start + body.length
         editor.cursorPosition = caret
         root.dictationSelectionStart = caret
@@ -3595,6 +3604,27 @@ Item {
             height: visible ? implicitHeight : 0
             enabled: app.currentRoomId !== ""
             onTriggered: root.openMediaPicker(true)
+        }
+        AppMenuItem {
+            id: overflowDictationItem
+            objectName: "composerOverflowDictationItem"
+            iconName: "graphic_eq"
+            text: root.dictationActive || root.dictationProcessing
+                  ? qsTr("Stop dictation") : qsTr("Dictate (on this device)")
+            visible: root.compactInputRow && root.dictationAvailable
+                     && !root.voiceActive
+            height: visible ? implicitHeight : 0
+            enabled: app.currentRoomId !== ""
+            checkable: true
+            Accessible.name: text
+            Accessible.checkable: true
+            Accessible.checked: root.dictationActive
+            Binding {
+                target: overflowDictationItem
+                property: "checked"
+                value: root.dictationActive
+            }
+            onTriggered: root.toggleDictation()
         }
         AppMenuItem {
             objectName: "composerOverflowVoiceItem"

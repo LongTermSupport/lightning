@@ -367,6 +367,40 @@ private Q_SLOTS:
         QTRY_VERIFY(button->hasActiveFocus());
     }
 
+    void compactComposerOffersDictationInTheOverflow()
+    {
+        QVERIFY(start());
+        enableDictation();
+        auto *input = injectInput();
+        QVERIFY(loadScene(QByteArray(kRoomScene),
+                          QStringLiteral("dictation-compact.qml")));
+        setRoomPaneIds();
+        m_window->setWidth(400);
+        QQuickItem *bar = composer();
+        QVERIFY(bar);
+        QTRY_VERIFY(bar->property("compactInputRow").toBool());
+        QQuickItem *inlineButton = findItem(bar, QStringLiteral("dictationButton"));
+        QVERIFY(inlineButton);
+        QVERIFY(!inlineButton->isVisible());
+        QQuickItem *overflow = findItem(bar, QStringLiteral("composerOverflowButton"));
+        QVERIFY(overflow);
+        QTRY_VERIFY(overflow->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(overflow, "clicked"));
+        QQuickItem *action = nullptr;
+        QTRY_VERIFY((action = findItem(m_root,
+                         QStringLiteral("composerOverflowDictationItem")))
+                    && action->isVisible());
+        QVERIFY(action->property("checkable").toBool());
+        QVERIFY(QMetaObject::invokeMethod(action, "triggered"));
+        QTRY_VERIFY(dictation()->active());
+        QCOMPARE(input->starts, 1);
+        QTRY_VERIFY(action->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(action, "triggered"));
+        QTRY_VERIFY(!dictation()->active());
+        QCOMPARE(input->stops, 1);
+        QTRY_VERIFY(!action->property("checked").toBool());
+    }
+
     void utteranceInsertsAtTheCursorWithOneSeparatingSpaceAndNoSend()
     {
         QVERIFY(start());
@@ -431,6 +465,81 @@ private Q_SLOTS:
                                          QStringLiteral("pane-a")),
             QStringLiteral("again"));
         QTRY_COMPARE(textOf(input), QStringLiteral("Say again"));
+    }
+
+    void dictationPreservesLiteralTextAndFollowingWord_data()
+    {
+        QTest::addColumn<bool>("threadPane");
+        QTest::addColumn<bool>("rich");
+        QTest::newRow("room-plain") << false << false;
+        QTest::newRow("room-rich") << false << true;
+        QTest::newRow("thread-plain") << true << false;
+        QTest::newRow("thread-rich") << true << true;
+    }
+
+    void dictationPreservesLiteralTextAndFollowingWord()
+    {
+        QFETCH(bool, threadPane);
+        QFETCH(bool, rich);
+        QVERIFY(start());
+        enableDictation();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        if (threadPane) {
+            const QString rootId = firstThreadRootId(*mock, kRoomId);
+            QVERIFY(!rootId.isEmpty());
+            m_controller->thread()->openThread(kRoomId, rootId);
+            QTRY_COMPARE(m_controller->thread()->state(), ThreadController::Ready);
+        }
+        QVERIFY(QQmlProperty::write(m_controller.get(),
+                                    QStringLiteral("settings.composerMode"),
+                                    rich ? QStringLiteral("rich")
+                                         : QStringLiteral("markdown")));
+        QVERIFY(loadScene(QByteArray(threadPane ? kThreadScene : kRoomScene),
+                          QStringLiteral("dictation-literal.qml")));
+        if (!threadPane)
+            setRoomPaneIds();
+        QQuickItem *surface = threadPane
+            ? findItem(m_root, QStringLiteral("threadPanel")) : composer();
+        QVERIFY(surface);
+        const QString paneId = threadPane ? QStringLiteral("thread-pane")
+                                         : QStringLiteral("pane-a");
+        surface->setProperty("paneId", paneId);
+        const QString inputName = threadPane
+            ? (rich ? QStringLiteral("threadRichInput")
+                    : QStringLiteral("threadComposerInput"))
+            : (rich ? QStringLiteral("composerRichInput")
+                    : QStringLiteral("composerInput"));
+        QQuickItem *editor = findItem(surface, inputName);
+        QVERIFY(editor);
+        QTRY_VERIFY(editor->isVisible());
+        placeCursor(editor, rich ? QStringLiteral("<p>Say <b>next</b></p>")
+                                 : QStringLiteral("Say next"), 4);
+        auto plainText = [&] {
+            QString text;
+            QMetaObject::invokeMethod(editor, "getText", Q_RETURN_ARG(QString, text),
+                                      Q_ARG(int, 0),
+                                      Q_ARG(int, editor->property("length").toInt()));
+            return text;
+        };
+        QCOMPARE(plainText(), QStringLiteral("Say next"));
+        QVERIFY(QMetaObject::invokeMethod(surface, threadPane
+            ? "captureThreadDictationCursor" : "captureDictationCursor"));
+        const int before = mock->timeline(kRoomId).size();
+        QSignalSpy sent(m_controller->composer(), &MessageComposer::ownMessageSent);
+        const QVariantMap owner = m_controller->dictationOwner(
+            threadPane ? QStringLiteral("thread") : QStringLiteral("room"), paneId);
+
+        Q_EMIT dictation()->utteranceReady(owner,
+            QStringLiteral("  <b>literal</b> & words  "));
+        QTRY_COMPARE(plainText(), QStringLiteral("Say <b>literal</b> & words next"));
+        QCOMPARE(editor->property("cursorPosition").toInt(),
+                 QStringLiteral("Say <b>literal</b> & words ").size());
+        Q_EMIT dictation()->utteranceReady(owner, QStringLiteral("again"));
+        QTRY_COMPARE(plainText(),
+                     QStringLiteral("Say <b>literal</b> & words again next"));
+        QCOMPARE(sent.count(), 0);
+        QCOMPARE(mock->timeline(kRoomId).size(), before);
     }
 
     void anotherPaneOrThreadOwnerCannotReceiveTheUtterance()
