@@ -536,12 +536,12 @@ impl BgState {
             return (String::new(), false, String::new());
         };
         let name = room.cached_display_name().map(|n| n.to_string()).unwrap_or_default();
-        let sender_name = room
+        let info = room.clone_info();
+        let sender_name = info
             .heroes()
-            .await
-            .into_iter()
+            .iter()
             .find(|hero| hero.user_id.as_str() == sender)
-            .and_then(|hero| hero.display_name)
+            .and_then(|hero| hero.display_name.clone())
             .unwrap_or_default();
         (name, room.direct_targets_length() > 0, sender_name)
     }

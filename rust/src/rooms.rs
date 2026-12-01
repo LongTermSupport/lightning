@@ -23,7 +23,7 @@ use matrix_sdk::{
         },
         room::{JoinRule, RoomType},
         serde::Raw,
-        EventId, OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId, UInt, UserId,
+        EventId, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId, UInt, UserId,
     },
     RoomMemberships, RoomState,
 };
