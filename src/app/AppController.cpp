@@ -206,15 +206,6 @@ public:
             m_timeout.stop();
     }
 
-    void failAll()
-    {
-        QList<NotificationAction> pending;
-        pending.swap(m_actions);
-        m_timeout.stop();
-        for (const NotificationAction &action : pending)
-            if (m_fail)
-                m_fail(action);
-    }
 
 private:
     QList<NotificationAction> m_actions;
@@ -1265,8 +1256,15 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 failAction(action);
                 continue;
             }
-            if (!action.attempted)
-                needsSwitch = true;
+            if (action.attempted) {
+                if (!m_accountSwitching && m_liveSwitchTarget.isEmpty()
+                    && m_queuedSwitchTarget.isEmpty()) {
+                    actionQueue->drop(i);
+                    failAction(action);
+                }
+                continue;
+            }
+            needsSwitch = true;
         }
         if (!needsSwitch)
             return;
@@ -1292,8 +1290,6 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             [actionQueue] { actionQueue->pumpNow(); });
     connect(m_settings.get(), &SettingsManager::accountsChanged, actionQueue,
             [actionQueue] { actionQueue->pumpNow(); });
-    connect(m_auth.get(), &AuthManager::loggedOut, actionQueue,
-            [actionQueue] { actionQueue->failAll(); });
     connect(m_notifications.get(), &NotificationManager::openRequestedForAccount,
             this, [this](const QString &accountUserId, const QString &roomId,
                          const QString &eventId, const QString &threadRootId) {
