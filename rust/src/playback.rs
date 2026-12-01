@@ -725,7 +725,7 @@ impl PlaybackReducer {
                     .get("nonce")
                     .and_then(Value::as_str)
                     .ok_or(PlaybackError::Schema(Refusal::InvalidContent))?;
-                self.apply_request(stamp, nonce, incoming.sender, now)
+                self.apply_request(clock, control_id, nonce, incoming.sender, now)
             }
             _ => Err(PlaybackError::Schema(Refusal::InvalidContent)),
         }
@@ -893,7 +893,8 @@ impl PlaybackReducer {
 
     fn apply_request(
         &mut self,
-        stamp: Stamp,
+        clock: u64,
+        control_id: &str,
         nonce: &str,
         sender: &str,
         now: u64,
@@ -901,7 +902,11 @@ impl PlaybackReducer {
         let Some(winner) = self.controls.values().next_back().cloned() else {
             return Ok(Ingest::default());
         };
-        if winner.end || winner.stamp.sender != self.account || stamp != winner.stamp {
+        if winner.end
+            || winner.stamp.sender != self.account
+            || clock != winner.stamp.clock
+            || control_id != winner.stamp.control_id
+        {
             return Ok(Ingest::default());
         }
         let stamp = winner.stamp;
@@ -1376,7 +1381,8 @@ mod tests {
             r.ingest(live(&stale, BOB, "$stale:localhost"), 1_100),
             Err(PlaybackError::StaleNonce)
         );
-        assert_eq!(r.lease_deadline_ms(), deadline);
+        assert_eq!(r.lease_deadline_ms(), None);
+        assert!(!r.state().lease_live);
     }
 
     #[test]
@@ -1443,17 +1449,24 @@ mod tests {
         r.arm_follow();
         let first = hex32(7);
         request_nonce(&mut r, &first, 0);
-        r.tick(LEASE_MS + 1);
+        let first_sample = sample_json(5, MID_ID, 1, 1_000, true, Some(reply(&first, ALICE)));
+        assert!(
+            r.ingest(live(&first_sample, BOB, "$first-lease:localhost"), 100)
+                .unwrap()
+                .renewed_lease
+        );
+        assert!(r.state().playing);
+        r.tick(100 + LEASE_MS + 1);
         assert!(!r.state().follow_armed);
         assert!(!r.state().lease_live);
 
         r.arm_follow();
-        r.begin_resync(LEASE_MS + 2).unwrap();
+        r.begin_resync(100 + LEASE_MS + 2).unwrap();
         let fresh = hex32(8);
-        request_nonce(&mut r, &fresh, LEASE_MS + 2);
+        request_nonce(&mut r, &fresh, 100 + LEASE_MS + 2);
         let sample = sample_json(5, MID_ID, 9, 2_000, true, Some(reply(&fresh, ALICE)));
         let ingest = r
-            .ingest(live(&sample, BOB, "$fresh:localhost"), LEASE_MS + 3)
+            .ingest(live(&sample, BOB, "$fresh:localhost"), 100 + LEASE_MS + 3)
             .unwrap();
         assert!(ingest.renewed_lease);
         assert!(r.state().playing);
