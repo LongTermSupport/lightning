@@ -12291,21 +12291,22 @@ false);
         QVERIFY2(label->isVisible(),
                  qPrintable(hoverTimestampDiagnostics(row, label)));
 
-        const QRectF labelScene(label->mapToScene(QPointF(0, 0)),
-                                QSizeF(label->width(), label->height()));
-        const QRectF rowScene(row->mapToScene(QPointF(0, 0)),
-                              QSizeF(row->width(), row->height()));
-        const QRectF viewScene(timeline->mapToScene(QPointF(0, 0)),
-                               QSizeF(timeline->width(), timeline->height()));
-        QVERIFY2(rowScene.contains(labelScene.center()),
+        const QRectF labelRow(label->mapToItem(row, QPointF(0, 0)),
+                              QSizeF(label->width(), label->height()));
+        const QRectF rowRect(0, 0, row->width(), row->height());
+        const QRectF labelView(label->mapToItem(timeline, QPointF(0, 0)),
+                               QSizeF(label->width(), label->height()));
+        const QRectF viewRect(0, 0, timeline->width(), timeline->height());
+        QVERIFY2(rowRect.contains(labelRow.center()),
                  qPrintable(hoverTimestampDiagnostics(row, label)));
-        QVERIFY2(labelScene.left() >= rowScene.left() - 0.5
-                     && labelScene.top() >= rowScene.top() - 0.5
-                     && labelScene.right() <= rowScene.right() + 0.5
-                     && labelScene.bottom() <= rowScene.bottom() + 0.5,
+        QVERIFY2(labelRow.left() >= rowRect.left() - 0.5
+                     && labelRow.top() >= rowRect.top() - 0.5
+                     && labelRow.right() <= rowRect.right() + 0.5
+                     && labelRow.bottom() <= rowRect.bottom() + 0.5,
                  qPrintable(hoverTimestampDiagnostics(row, label)));
-        QVERIFY2(labelScene.top() >= viewScene.top() - 0.5
-                     && labelScene.bottom() <= viewScene.bottom() + 0.5,
+        QVERIFY2(viewRect.contains(labelView.center())
+                     && labelView.top() >= viewRect.top() - 0.5
+                     && labelView.bottom() <= viewRect.bottom() + 0.5,
                  qPrintable(hoverTimestampDiagnostics(row, label)));
 
         auto *presentation = row->findChild<QQuickItem *>(
@@ -12360,7 +12361,7 @@ false);
         QQuickItem *timeline = nullptr;
         QQuickItem *root = paneWithEvents(
             controller, engine, window, roomId,
-            hoverTimestampFixture(roomId, kind, 14, 20), 0, 360, &timeline);
+            hoverTimestampFixture(roomId, kind, 40, 20), 0, 360, &timeline);
         QVERIFY(root != nullptr);
         QVERIFY(timeline != nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(
@@ -12384,17 +12385,30 @@ false);
         QVERIFY(bubble != nullptr);
 
         const qreal rowHeight = row->height();
-        QVERIFY2(rowHeight > 40.0, "premise: the target row is not tall");
-        const qreal offset =
-            qMin(rowHeight - 24.0, rowHeight / 2.0 + 15.0);
-        const qreal hoverLocal = qMin(rowHeight - 12.0, offset + 12.0);
+        QVERIFY2(rowHeight > 64.0, "premise: the target row is not tall");
+        // The row is painted upside down: its first line is at the largest
+        // content y. Hide that many pixels of it above the viewport top.
+        const qreal hiddenAbove = rowHeight / 2.0 + 20.0;
+        const qreal hoverLocal = hiddenAbove + 12.0;
         const qreal bubbleCentreX =
             bubble->mapToItem(row, QPointF(bubble->width() / 2.0, 0)).x();
-        QVERIFY(timeline->setProperty("contentY", row->y() + offset));
+        QVERIFY(timeline->setProperty(
+            "contentY", row->y() + rowHeight
+                            - timeline->height() - hiddenAbove));
         QCoreApplication::processEvents();
         QTRY_VERIFY_WITH_TIMEOUT(
             !timeline->property("rowHoverSuspended").toBool(),
             kSignalTimeoutMs);
+        const qreal visibleTop =
+            row->y() + rowHeight
+            - timeline->property("contentY").toReal()
+            - timeline->height();
+        QVERIFY2(visibleTop > rowHeight / 2.0,
+                 qPrintable(QStringLiteral(
+                     "premise: the row centre is still on screen "
+                     "(visible top %1 of %2, contentY %3)")
+                     .arg(visibleTop).arg(rowHeight)
+                     .arg(timeline->property("contentY").toReal())));
 
         const QPoint aim = row->mapToScene(
             QPointF(bubbleCentreX, hoverLocal)).toPoint();
@@ -12414,21 +12428,21 @@ false);
         QVERIFY2(label->isVisible(),
                  qPrintable(hoverTimestampDiagnostics(row, label)));
 
-        const QRectF labelScene(label->mapToScene(QPointF(0, 0)),
-                                QSizeF(label->width(), label->height()));
-        const QRectF rowScene(row->mapToScene(QPointF(0, 0)),
-                              QSizeF(row->width(), row->height()));
-        const QRectF viewScene(timeline->mapToScene(QPointF(0, 0)),
-                               QSizeF(timeline->width(), timeline->height()));
-        QVERIFY2(rowScene.contains(labelScene.center()),
+        const QRectF labelRow(label->mapToItem(row, QPointF(0, 0)),
+                              QSizeF(label->width(), label->height()));
+        const QRectF rowRect(0, 0, row->width(), row->height());
+        const QRectF labelView(label->mapToItem(timeline, QPointF(0, 0)),
+                               QSizeF(label->width(), label->height()));
+        const QRectF viewRect(0, 0, timeline->width(), timeline->height());
+        QVERIFY2(rowRect.contains(labelRow.center()),
                  qPrintable(hoverTimestampDiagnostics(row, label)));
-        QVERIFY2(labelScene.top() >= viewScene.top() - 0.5
-                     && labelScene.bottom() <= viewScene.bottom() + 0.5,
+        QVERIFY2(labelView.top() >= viewRect.top() - 0.5
+                     && labelView.bottom() <= viewRect.bottom() + 0.5,
                  qPrintable(QStringLiteral(
                      "the gutter time left the viewport: label y %1..%2, "
                      "viewport %3..%4\n%5")
-                     .arg(labelScene.top()).arg(labelScene.bottom())
-                     .arg(viewScene.top()).arg(viewScene.bottom())
+                     .arg(labelView.top()).arg(labelView.bottom())
+                     .arg(viewRect.top()).arg(viewRect.bottom())
                      .arg(hoverTimestampDiagnostics(row, label))));
     }
 
