@@ -11752,11 +11752,15 @@ mod poll_queue_tests {
                 use matrix_sdk::ruma::room_version_rules::AuthorizationRules;
                 let create = json!({
                     "type": "m.room.create", "state_key": "",
+                    "event_id": "$create:localhost",
+                    "origin_server_ts": 1,
                     "sender": "@alice:localhost",
                     "content": {"creator": "@alice:localhost", "room_version": "10"},
                 });
                 let power = json!({
                     "type": "m.room.power_levels", "state_key": "",
+                    "event_id": "$power:localhost",
+                    "origin_server_ts": 2,
                     "sender": "@alice:localhost",
                     "content": serde_json::to_value(
                         RoomPowerLevelsEventContent::new(&AuthorizationRules::V1),
@@ -11779,6 +11783,10 @@ mod poll_queue_tests {
                     )
                     .await
                     .unwrap();
+                assert!(
+                    room.power_levels().await.is_ok(),
+                    "the power-level fixture did not reach the room state",
+                );
             }
             if mount_event {
                 let mut start = poll_start_event(redacted, thread_root);
