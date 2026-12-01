@@ -3331,6 +3331,9 @@ Rectangle {
                     && !panel.dictation.active && !panel.dictation.processing)
                 panel.dictationStartedHere = false
         }
+        function onStopped(reasonId) {
+            panel.dictationStartedHere = false
+        }
         function onUtteranceReady(owner, text) {
             panel.insertThreadDictation(owner, text)
         }

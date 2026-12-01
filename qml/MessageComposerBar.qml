@@ -1575,6 +1575,9 @@ Item {
                     && !root.dictation.active && !root.dictation.processing)
                 root.dictationStartedHere = false
         }
+        function onStopped(reasonId) {
+            root.dictationStartedHere = false
+        }
         function onUtteranceReady(owner, text) {
             root.insertDictation(owner, text)
         }
