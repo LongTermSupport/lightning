@@ -16725,7 +16725,7 @@ mod tests {
         });
     }
 
-    fn test_bridge() -> super::RustClient {
+    pub(crate) fn test_bridge() -> super::RustClient {
         super::RustClient::new(
             std::env::temp_dir().join("lightning-spawn-reported-action-test"),
         )
