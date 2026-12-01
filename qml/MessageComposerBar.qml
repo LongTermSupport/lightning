@@ -2459,6 +2459,11 @@ Item {
                         TextArea.flickable: TextArea {
                             id: richInput
                             objectName: "composerRichInput"
+                            // Observe presses on the editor even when it already owns focus.
+                            PointHandler {
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                onActiveChanged: if (active) root.editorEngaged()
+                            }
                             onActiveFocusChanged: {
                                 if (activeFocus && (focusReason === Qt.MouseFocusReason
                                         || focusReason === Qt.TabFocusReason
@@ -2730,6 +2735,10 @@ Item {
                         TextArea.flickable: TextArea {
                         id: input
                         objectName: "composerInput"
+                        PointHandler {
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            onActiveChanged: if (active) root.editorEngaged()
+                        }
                         onActiveFocusChanged: {
                             if (activeFocus && (focusReason === Qt.MouseFocusReason
                                     || focusReason === Qt.TabFocusReason

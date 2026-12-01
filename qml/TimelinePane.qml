@@ -3237,10 +3237,14 @@ Rectangle {
                         extendRowWindowAtNewEnd()
                         target += contentY - beforeExtension
                     }
+                    // A newest-end extension rebases contentY without moving the reader.
+                    var before = contentY
                     setPositionY(Math.max(wheelMinY(), Math.min(wheelMaxY(), target)), "keyboard")
+                    var moved = Math.abs(contentY - before) > 0.5
                     updateStickAndPaginate()
                     captureViewAnchor()
                     scrollSettleTimer.restart()
+                    return moved
                 }
 
                 function ensureMessageVisible(row) {
@@ -3307,10 +3311,10 @@ Rectangle {
 
                 function pageTimeline(direction) {
                     stopEntrySelection()
-                    var before = contentY
-                    moveKeyboardViewport(contentY - direction * height * 0.5)
-                    if (Math.abs(contentY - before) > 0.5) {
-                        selectionAfterReaderScroll(contentY < before)
+                    var wasAtLatest = atBottomEdge()
+                    var moved = moveKeyboardViewport(contentY - direction * height * 0.5)
+                    if (moved || (!wasAtLatest && atBottomEdge())) {
+                        selectionAfterReaderScroll(direction > 0)
                         selectionDetached = true
                     }
                 }
