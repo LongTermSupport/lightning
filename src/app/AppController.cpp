@@ -4424,7 +4424,6 @@ TimelineModel *AppController::aiModelForSource(
     return nullptr;
 }
 
-#ifdef LIGHTNING_ENABLE_LOCAL_AI
 bool AppController::aiActionForModel(QObject *timelineModel, const QString &eventId,
                                      ConversationPane **paneOut,
                                      QString *viewRootOut,
@@ -4534,6 +4533,12 @@ void AppController::runLocalAiForModel(const QString &capability,
         m_aiSourceContent.erase(m_aiSourceContent.begin());
 }
 #else
+TimelineModel *AppController::aiModelForSource(
+    const lightning::ai::SourceScope &, const QString &) const
+{
+    return nullptr;
+}
+
 bool AppController::aiActionForModel(QObject *, const QString &,
                                      ConversationPane **, QString *,
                                      TimelineModel **) const
