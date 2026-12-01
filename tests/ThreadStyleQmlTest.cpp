@@ -288,8 +288,11 @@ class ThreadStyleQmlTest : public QObject
             QStringLiteral("(function(id){ var r = viewRowForStableId(id);"
                            " var it = itemAtViewRow(r);"
                            " if (!it) return false;"
-                           " setPositionY(anchorPositionForItem(it) - height"
-                           " + topMargin, 'test-move');"
+                           " var y = anchorPositionForItem(it) - height"
+                           " + topMargin;"
+                           " var lo = wheelMinY(); var hi = wheelMaxY();"
+                           " setPositionY(y < lo ? lo : (y > hi ? hi : y),"
+                           "              'test-move');"
                            " return true; })('%1')").arg(eventId));
         QVERIFY2(move.evaluate().toBool(), "the movement row is not loaded");
         QVERIFY(!move.hasError());
