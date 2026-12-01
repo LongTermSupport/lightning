@@ -125,7 +125,9 @@ private:
     void onReadyRead();
     void onStandardError();
     void readFrames(int generation);
-    void processFrames(int generation);
+    bool processFrames(int generation);
+    void drainStopped(int generation);
+    void finishStop(int generation);
     void handleFrame(const runtime::Frame &frame, int generation,
                      QHash<quint64, double> &pendingProgress);
     void onProcessStopped();

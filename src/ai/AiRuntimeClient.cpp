@@ -605,30 +605,38 @@ void AiRuntimeClient::readFrames(int generation)
         m_process.kill();
         return;
     }
-    processFrames(generation);
+    if (processFrames(generation)) {
+        QTimer::singleShot(0, this, [this, generation] {
+            if (m_protocolFailed || generation != m_generation || m_inStopHandler)
+                return;
+            if (processFrames(generation))
+                readFrames(generation);
+        });
+    }
 }
 
-void AiRuntimeClient::processFrames(int generation)
+bool AiRuntimeClient::processFrames(int generation)
 {
     if (m_protocolFailed)
-        return;
+        return false;
 
     QHash<quint64, double> pendingProgress;
     int processed = 0;
     while (auto frame = m_reader.next()) {
         handleFrame(*frame, generation, pendingProgress);
         if (m_protocolFailed)
-            return;
+            return false;
         if (++processed >= kMaxFramesPerTurn) {
-            QTimer::singleShot(0, this, [this, generation] {
-                if (!m_protocolFailed && generation == m_generation)
-                    processFrames(generation);
-            });
-            break;
+            const bool more = m_reader.hasReadyFrame();
+            for (auto it = pendingProgress.constBegin();
+                 it != pendingProgress.constEnd(); ++it)
+                emit jobProgress(it.key(), it.value());
+            return more;
         }
     }
     for (auto it = pendingProgress.constBegin(); it != pendingProgress.constEnd(); ++it)
         emit jobProgress(it.key(), it.value());
+    return false;
 }
 
 void AiRuntimeClient::handleFrame(const runtime::Frame &frame, int generation,
@@ -760,11 +768,33 @@ void AiRuntimeClient::onProcessStopped()
     m_stopHandled = true;
     m_inStopHandler = true;
     onStandardError();
-
-    const int stoppedGeneration = m_generation;
     m_shuttingDown = false;
     stopIdle();
-    readFrames(stoppedGeneration);
+    drainStopped(m_generation);
+}
+
+void AiRuntimeClient::drainStopped(int generation)
+{
+    if (!m_stopHandled || generation != m_generation) {
+        m_inStopHandler = false;
+        return;
+    }
+    if (!m_protocolFailed) {
+        m_reader.feed(m_process.readAllStandardOutput());
+        if (m_reader.failed()) {
+            m_protocolFailed = true;
+            m_reader = runtime::FrameReader();
+        }
+    }
+    if (processFrames(generation)) {
+        QTimer::singleShot(0, this, [this, generation] { drainStopped(generation); });
+        return;
+    }
+    finishStop(generation);
+}
+
+void AiRuntimeClient::finishStop(int stoppedGeneration)
+{
     m_reader = runtime::FrameReader();
     m_outbox.clear();
     m_helloValid = false;

@@ -53,8 +53,11 @@ int main()
                                      .value(QStringLiteral("mock"))
                                      .toString();
             if (mode == QLatin1String("progress")
+                || mode == QLatin1String("progressdrain")
                 || mode == QLatin1String("violation")) {
-                const int frames = mode == QLatin1String("progress") ? 300 : 10000;
+                const int frames = mode == QLatin1String("progress")  ? 300
+                    : mode == QLatin1String("progressdrain")          ? 900
+                                                                      : 10000;
                 QByteArray burst;
                 for (int step = 0; step < frames; ++step) {
                     burst.append(lightning::ai::runtime::encodeFrame(

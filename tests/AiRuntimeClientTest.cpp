@@ -92,6 +92,7 @@ private Q_SLOTS:
     void latePartialAndSuccessAfterCancelAreFenced();
     void staleDuplicateTerminalCannotSettleAReusedJobId();
     void rawProgressFramesAreCoalescedAndKeepTheTerminal();
+    void rawProgressTerminalSurvivesTheStoppedDrain();
     void rawProgressViolationYieldsOneTerminalError();
     void staleCancelDoesNotCancelTheRunningJob();
     void jobSubmittedDuringShutdownWaitsForTheNextProcess();
@@ -561,6 +562,19 @@ void AiRuntimeClientTest::rawProgressFramesAreCoalescedAndKeepTheTerminal()
     QVERIFY(progress.count() >= 1);
     QVERIFY2(progress.count() <= 16,
              qPrintable(QStringLiteral("%1 progress updates").arg(progress.count())));
+}
+
+void AiRuntimeClientTest::rawProgressTerminalSurvivesTheStoppedDrain()
+{
+    AiRuntimeClient client(kScriptedRuntime);
+    QSignalSpy finished(&client, &AiRuntime::jobFinished);
+
+    client.run(45, transcriptionRequest(QStringLiteral("progressdrain")));
+    QVERIFY(finished.wait(10000));
+    QCOMPARE(finished.count(), 1);
+    const JobResult result = takeResult(finished);
+    QVERIFY(result.error == ErrorCode::None);
+    QCOMPARE(result.text, QStringLiteral("fresh"));
 }
 
 void AiRuntimeClientTest::rawProgressViolationYieldsOneTerminalError()
