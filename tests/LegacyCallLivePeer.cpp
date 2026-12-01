@@ -1294,18 +1294,13 @@ ScenarioOutcome runOverlapScenario(const QString &root, QString *preserved,
         outcome.code = 1;
         outcome.error = QStringLiteral("the lock holder did not start");
     } else {
-        const QString keepPath = holderConfig.storeA + QStringLiteral("/keep");
-        QFile keep(keepPath);
-        if (keep.open(QIODevice::WriteOnly | QIODevice::Truncate))
-            keep.write("keep");
-        keep.close();
         ScenarioConfig second = fakeConfig(secondDir, QStringLiteral("ready"));
         second.storeA = holderConfig.storeA;
         second.storeB = holderConfig.storeB;
         second.holdMs = 100;
         second.totalMs = 3000;
         outcome = runScenario(second);
-        *preserved = keepPath;
+        *preserved = holderConfig.storeA;
         *launchMarker = secondDir + QStringLiteral("/launched");
     }
     if (!holder.waitForFinished(12000)) {
