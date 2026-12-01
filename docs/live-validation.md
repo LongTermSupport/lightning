@@ -14,7 +14,8 @@ record exists. scripted: an automated or headless run; maintainer: run by hand
 | MatrixRTC calls from a Windows package | 0.9.8 portable | Windows 11 guest | published Linux AppImage | PASS | any build after 0.9.8 | 2026-09-17 |
 | Windows package against other clients | 0.9.7 portable | Windows 11 guest | Sable 1.21.0, Element Call, 0.9.7 AppImage | PASS | any build after 0.9.7 | 2026-09-16 |
 | Anything on macOS | none | macOS | none | NOT TESTED | everything | none |
-| Live source switching: audio, camera, device/platform matrix | 0.10.7+git20261201.1af80d1 Flatpak (fork pipeline 3139181946) | Linux Wayland (headless), Flatpak portal and direct lanes | Lightning 2 peers + mock camera portal | PARTIAL (scripted) | physical devices, camera-to-camera switch, busy device, far-end video render, legacy lane, Windows, macOS | 2026-12-01 |
+| Live SFU audio source switching | 0.10.7+git20261201.1af80d1 Flatpak (fork pipeline 3139181946) | Linux Wayland (headless), Flatpak and direct lanes | Two Lightning peers | PASS (scripted) | physical devices, busy device, legacy lane, Windows, macOS | 2026-12-01 |
+| Live camera source switching | same Flatpak | Linux Wayland (headless), Flatpak and direct lanes | Two Lightning peers and mock camera portal | NOT TESTED | physical cameras, camera-to-camera switch, far-end video render, legacy lane, Windows, macOS | 2026-12-01 |
 
 ## 2026-12-01 — MEDIA-SW-06: source switching and the device/platform matrix
 
@@ -42,7 +43,8 @@ one peer running the same deployment unsandboxed (direct lane):**
 | Call ends during a switch | PASS | `teardown state= 6` immediately; `a capture started off the GUI thread ... detached and finished off the GUI thread`; no crash and the peer saw a normal participant leave |
 | Suspended/reconnected call (LiveKit restarted) | PASS | `sfu state= "resuming" category= "signal_lost"`, then `reconnect attempt 3 joined inCall= 1 elapsedMs= 7100`, transport `connected` again; microphone republished |
 | Portal denial | PASS | mock `org.freedesktop.portal.Camera` returned Request response 1 on a private bus: `camera portal declined`; call stayed connected, camera stayed off, the bar offered "Camera request cancelled. Click to try again." |
-| Portal grant and camera publication | PARTIAL | `camera portal granted; pipewire remote open`, `camera source= xdg camera portal (pipewiresrc)`, camera track published. The synthetic PipeWire test source produced no frames, so after 15 s the app reported `camera delivered no frames` and `publish failed category= "camera_no_frames"`; the call and audio continued. Real camera media NOT TESTED |
+| Portal grant and PipeWire connection | PASS | `camera portal granted; pipewire remote open`, `camera source= xdg camera portal (pipewiresrc)` |
+| Synthetic portal camera delivers frames | FAIL | Camera track published, then `camera delivered no frames` and `publish failed category= "camera_no_frames"` after 15 s. The call and audio continued. Real camera media remains NOT TESTED |
 | Camera-to-camera switch | NOT TESTED | `QMediaDevices` has no video device here (no `/dev/video*`, no kernel V4L2/PipeWire camera); `LIGHTNING_CALL_TEST_CAMERA` is only wired into the legacy lane, so the SFU lane has no synthetic camera. The camera unit and loopback suites remain the only switching evidence |
 | Far-end video render | NOT TESTED | headless pixman has no OpenGL context: `no usable OpenGL context ... CALL AND SCREEN-SHARE VIDEO WILL NOT BE DISPLAYED`; Qt refuses to show video even when a track decodes |
 | Busy device | NOT TESTED | the private PulseAudio has no exclusive-open model to make a source busy |
@@ -60,8 +62,10 @@ under the same Wayland session, so it opens devices itself):**
 
 | Row | Result | Why |
 | --- | --- | --- |
-| Wayland + xdg-desktop-portal | PARTIAL | audio switching, denial and the grant handshake PASS in the Flatpak; camera media and camera switching NOT TESTED |
-| Direct V4L2/PipeWire | PARTIAL | audio PASS; no camera device for the camera rows |
+| Wayland + xdg-desktop-portal, audio and portal handshake | PASS | audio switched; the camera portal denial and grant handshake reached their expected states |
+| Wayland + xdg-desktop-portal, real camera switching | NOT TESTED | no physical camera |
+| Direct V4L2/PipeWire, audio switching | PASS | far-end tone changes measured |
+| Direct V4L2/PipeWire, camera switching | NOT TESTED | no camera device |
 | Windows package | NOT TESTED | no Windows guest available |
 | macOS package | NOT TESTED | no macOS hardware available |
 
