@@ -3757,25 +3757,6 @@ quint64 RustSdkMatrixClient::endPollInBackground(const QString &roomId,
     return op;
 }
 
-MatrixClient::PollCloseState RustSdkMatrixClient::pollCloseState(
-    const QString &roomId, const QString &threadRootId,
-    const QString &pollStartEventId)
-{
-    if (!m_rustHandle || roomId.isEmpty() || pollStartEventId.isEmpty())
-        return PollCloseState::Unknown;
-    const QByteArray roomBytes = roomId.toUtf8();
-    const QByteArray threadBytes = threadRootId.toUtf8();
-    const QByteArray eventBytes = pollStartEventId.toUtf8();
-    const QString state = takeRustString(mx_rust_poll_close_state(
-        m_rustHandle, roomBytes.constData(), threadBytes.constData(),
-        eventBytes.constData())).trimmed();
-    if (state == QLatin1String("closed"))
-        return PollCloseState::Closed;
-    if (state == QLatin1String("open"))
-        return PollCloseState::Open;
-    return PollCloseState::Unknown;
-}
-
 QVariantMap RustSdkMatrixClient::pollVoters(const QString &roomId,
                                           const QString &threadRootId,
                                           const QString &pollStartEventId)

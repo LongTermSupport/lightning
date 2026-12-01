@@ -50,6 +50,8 @@ public:
     bool demoTypingSuppressed() const { return m_demoTypingSuppressed; }
     bool demoUnreadHidden() const { return m_demoHideUnread; }
 
+    enum class PollCloseState { Unknown, Open, Closed };
+
     bool supportsPolls() const override { return m_screenshotDemoMode; }
     bool supportsJoinByAddress() const override { return true; }
     void sendPollResponse(const QString &roomId, const QString &threadRootId,
@@ -61,9 +63,6 @@ public:
                        int maxSelections) override;
     QVariantMap pollVoters(const QString &roomId, const QString &threadRootId,
                            const QString &pollStartEventId) override;
-    PollCloseState pollCloseState(const QString &roomId,
-                                  const QString &threadRootId,
-                                  const QString &pollStartEventId) override;
     // Stands in for the room/thread state when the timeline is not open.
     void setPollCloseStateForTest(const QString &roomId,
                                   const QString &threadRootId,
@@ -438,6 +437,7 @@ private:
         QString roomId;
         QString eventId;
         bool ok = true;
+        bool send = true;
     };
     QList<PendingPollEnd> m_pendingPollEnds;
     QHash<QString, QVariantMap> m_pollVotersForTest;

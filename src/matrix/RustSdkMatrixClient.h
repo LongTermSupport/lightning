@@ -258,9 +258,6 @@ public:
     QVariantMap pollVoters(const QString &roomId,
                            const QString &threadRootId,
                            const QString &pollStartEventId) override;
-    PollCloseState pollCloseState(const QString &roomId,
-                                  const QString &threadRootId,
-                                  const QString &pollStartEventId) override;
     quint64 createPoll(const QString &roomId,
                        const QString &threadRootId,
                        const QString &question,

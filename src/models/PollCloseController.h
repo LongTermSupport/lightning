@@ -39,11 +39,6 @@ public:
     Q_INVOKABLE void cancelPending(const QString &token);
     Q_INVOKABLE int pendingCount() const { return m_pending.size(); }
     Q_INVOKABLE void remove(const QString &roomId, const QString &eventId);
-    // Resolved to the local echo whose question matches, after the send queue
-    // accepts the poll. Memory only; nothing is persisted without an event id.
-    Q_INVOKABLE void schedulePending(const QString &roomId,
-                                     const QString &threadRootId,
-                                     const QString &question, qint64 closeAtMs);
     Q_INVOKABLE qint64 closeAt(const QString &roomId, const QString &eventId) const;
     Q_INVOKABLE QVariantList entries() const;
 
@@ -66,6 +61,8 @@ private:
     void checkDue();
     void sweep();
     void persist();
+    void persistPending();
+    void reloadPending();
     void observe(const QString &roomId, const TimelineEvent &event);
     qint64 now() const;
     void removeAt(int index);
@@ -82,14 +79,12 @@ private:
         QString userId;
         QString transactionId;
         QString token;
-        bool sawEcho = false;
     };
     QList<Pending> m_pending;
     struct SeenEcho {
         QString transactionId;
         QString roomId;
         QString threadRootId;
-        QString question;
         QString sender;
         QString eventId;
     };

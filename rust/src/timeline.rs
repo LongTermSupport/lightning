@@ -301,8 +301,6 @@ fn send_lane_key(room_id: &str, thread_root_id: &str) -> String {
     format!("{room_id}\u{1f}{thread_root_id}")
 }
 
-const UNSTABLE_POLL_START_TYPE: &str = "org.matrix.msc3381.poll.start";
-
 /// Media sources captured while serializing timeline items, for the media
 /// bridge. `MediaSource::Encrypted` embeds content keys, so these stay in
 /// this Rust-side map and never cross the FFI. Keyed by event id (or SDK
@@ -1694,10 +1692,10 @@ impl TimelineRegistry {
             let registry = Arc::clone(self);
             let events = Arc::clone(&self.events);
             let lane = send_lane_key(&room_id, "");
-            let event_type = if report_transaction {
-                UNSTABLE_POLL_START_TYPE.to_owned()
+            let expected_content = if report_transaction {
+                serde_json::to_value(&content).ok()
             } else {
-                String::new()
+                None
             };
             let wants_transaction = report_transaction && op_id != 0;
             self.spawn_ordered(runtime, lane, async move {
@@ -1709,7 +1707,10 @@ impl TimelineRegistry {
                 unwedge_send_queue(&timeline);
                 let queued = timeline.send(content).await.is_ok();
                 let transaction_id = if queued && wants_transaction {
-                    wait_for_local_echo_txn(watcher, &event_type, None).await
+                    wait_for_local_echo_txn(
+                        watcher, expected_content.as_ref(), None,
+                    )
+                    .await
                 } else {
                     String::new()
                 };
@@ -1740,10 +1741,10 @@ impl TimelineRegistry {
         let registry = Arc::clone(self);
         let open_thread = self.thread_timeline_for(&room_id, &thread_root_id);
         let lane = send_lane_key(&room_id, &thread_root_id);
-        let event_type = if report_transaction {
-            UNSTABLE_POLL_START_TYPE.to_owned()
+        let expected_content = if report_transaction {
+            serde_json::to_value(&content).ok()
         } else {
-            String::new()
+            None
         };
         let wants_transaction = report_transaction && op_id != 0;
         self.spawn_ordered(runtime, lane, async move {
@@ -1779,7 +1780,8 @@ impl TimelineRegistry {
             }
             let transaction_id = if sent && wants_transaction {
                 wait_for_local_echo_txn(
-                    txn_watcher, &event_type, Some(thread_root_id.as_str()),
+                    txn_watcher, expected_content.as_ref(),
+                    Some(thread_root_id.as_str()),
                 )
                 .await
             } else {
@@ -1881,17 +1883,20 @@ impl TimelineRegistry {
         let check_thread = thread_root_id.clone();
         let check_poll = poll_id.clone();
         self.spawn_ordered(runtime, lane, async move {
-            let closed = poll_start_state(
+            let state = poll_start_state(
                 &check_client, &check_room, &check_thread, &check_poll,
             )
             .await;
-            let ok = if closed == Some(true) {
-                true
-            } else {
-                room.send(content)
-                    .with_transaction_id(txn.as_str().into())
-                    .await
-                    .is_ok()
+            let (ok, sent) = match state {
+                PollCloseState::Terminal => (true, false),
+                PollCloseState::Unknown => (false, false),
+                PollCloseState::Open => (
+                    room.send(content)
+                        .with_transaction_id(txn.as_str().into())
+                        .await
+                        .is_ok(),
+                    true,
+                ),
             };
             enqueue(
                 &events,
@@ -1902,76 +1907,11 @@ impl TimelineRegistry {
                     "thread_root_id": thread_root_id,
                     "event_id": poll_id,
                     "ok": ok,
-                    "sent": closed != Some(true),
+                    "sent": sent,
                 }),
             );
         });
         Ok(())
-    }
-
-    /// Whether the poll start is ended or redacted in its real room/thread
-    /// target, or absent from the requested thread.
-    pub fn poll_close_state(
-        &self,
-        runtime: &tokio::runtime::Runtime,
-        client: Client,
-        room_id: &str,
-        thread_root_id: &str,
-        poll_id: &str,
-    ) -> Result<String, String> {
-        let timeline = if thread_root_id.is_empty() {
-            self.active
-                .lock()
-                .map_err(|_| "timeline lock".to_owned())?
-                .as_ref()
-                .filter(|active| active.room_id == room_id)
-                .and_then(|active| active.timeline.clone())
-        } else {
-            self.active_thread
-                .lock()
-                .map_err(|_| "thread lock".to_owned())?
-                .as_ref()
-                .filter(|thread| {
-                    thread.room_id == room_id
-                        && thread.root_event_id == thread_root_id
-                })
-                .and_then(|thread| thread.timeline.clone())
-        };
-        if let Some(timeline) = timeline {
-            let found = runtime.block_on(async {
-                for item in timeline.items().await.iter() {
-                    let Some(event) = item.as_event() else { continue };
-                    if event.event_id().map(|id| id.as_str()) != Some(poll_id) {
-                        continue;
-                    }
-                    if event.original_json().is_some_and(is_redacted) {
-                        return Some(true);
-                    }
-                    if let TimelineItemContent::MsgLike(msg_like) = event.content() {
-                        if let MsgLikeKind::Poll(state) = &msg_like.kind {
-                            return Some(state.results().end_time.is_some());
-                        }
-                    }
-                    if let Ok(tallies) = self.stable_poll_tallies.lock() {
-                        if let Some(tally) = tallies.get(poll_id) {
-                            return Some(tally.ended);
-                        }
-                    }
-                    return Some(false);
-                }
-                None
-            });
-            if let Some(closed) = found {
-                return Ok(if closed { "closed" } else { "open" }.to_owned());
-            }
-        }
-        match runtime.block_on(poll_start_state(
-            &client, room_id, thread_root_id, poll_id,
-        )) {
-            Some(true) => Ok("closed".to_owned()),
-            Some(false) => Ok("open".to_owned()),
-            None => Ok("unknown".to_owned()),
-        }
     }
 
     pub fn send_poll_start(
@@ -4845,12 +4785,14 @@ const LOCAL_ECHO_WATCH_SECS: u64 = 5;
 /// schedule can be tied to that exact submission.
 async fn wait_for_local_echo_txn(
     updates: Option<tokio::sync::broadcast::Receiver<RoomSendQueueUpdate>>,
-    event_type: &str,
+    expected: Option<&serde_json::Value>,
     thread_root: Option<&str>,
 ) -> String {
     use matrix_sdk::send_queue::LocalEchoContent;
     use tokio::sync::broadcast::error::RecvError;
-    let Some(mut updates) = updates else { return String::new() };
+    let (Some(mut updates), Some(expected)) = (updates, expected) else {
+        return String::new();
+    };
     let deadline = tokio::time::Instant::now()
         + std::time::Duration::from_secs(LOCAL_ECHO_WATCH_SECS);
     loop {
@@ -4863,14 +4805,22 @@ async fn wait_for_local_echo_txn(
         let LocalEchoContent::Event { serialized_event, .. } = echo.content else {
             continue;
         };
-        let (raw, queued_type) = serialized_event.into_raw();
-        if queued_type != event_type {
-            continue;
-        }
+        let (raw, _event_type) = serialized_event.into_raw();
         let Ok(content) = serde_json::from_str::<serde_json::Value>(raw.json().get()) else {
             continue;
         };
         if thread_root_of_content(&content) != thread_root {
+            continue;
+        }
+        let mut echo_content = content;
+        let mut wanted = expected.clone();
+        if let Some(object) = echo_content.as_object_mut() {
+            object.remove("m.relates_to");
+        }
+        if let Some(object) = wanted.as_object_mut() {
+            object.remove("m.relates_to");
+        }
+        if echo_content != wanted {
             continue;
         }
         return echo.transaction_id.to_string();
@@ -4919,18 +4869,48 @@ async fn wait_for_thread_send(
     }
 }
 
-/// Whether the poll start is already ended or redacted in the room, and
-/// whether it lives in the requested thread. `None` when the server could not
-/// be asked.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PollCloseState {
+    Open,
+    Terminal,
+    Unknown,
+}
+
+/// The poll creator and a moderator who may redact other users' events may
+/// end a poll.
+fn end_is_authorized(
+    creator: &UserId,
+    sender: &UserId,
+    power_levels: Option<&matrix_sdk::ruma::events::room::power_levels::RoomPowerLevels>,
+) -> bool {
+    sender == creator
+        || power_levels.is_some_and(|levels| {
+            levels.user_can_redact_event_of_other(sender)
+        })
+}
+
+/// The poll's real room/thread target: Open to end, Terminal when it is
+/// already ended or redacted (or not in the requested thread), Unknown when
+/// the room, membership or event could not be read.
 async fn poll_start_state(
     client: &Client,
     room_id: &str,
     thread_root_id: &str,
     poll_id: &str,
-) -> Option<bool> {
-    let room = client.get_room(&RoomId::parse(room_id).ok()?)?;
-    let id = EventId::parse(poll_id).ok()?;
-    let (start, relations) = room
+) -> PollCloseState {
+    let Ok(room_ref) = RoomId::parse(room_id) else {
+        return PollCloseState::Unknown;
+    };
+    let Some(room) = client.get_room(&room_ref) else {
+        return PollCloseState::Unknown;
+    };
+    if room.state() != matrix_sdk::RoomState::Joined {
+        return PollCloseState::Unknown;
+    }
+    let Ok(id) = EventId::parse(poll_id) else {
+        return PollCloseState::Unknown;
+    };
+    let Ok((start, relations)) = room
         .load_or_fetch_event_with_relations(
             &id,
             Some(vec![
@@ -4939,19 +4919,44 @@ async fn poll_start_state(
             None,
         )
         .await
-        .ok()?;
+    else {
+        return PollCloseState::Unknown;
+    };
     if is_redacted(start.raw()) {
-        return Some(true);
+        return PollCloseState::Terminal;
     }
     let wanted_thread = (!thread_root_id.is_empty()).then(|| thread_root_id.to_owned());
     if raw_thread_root(start.raw()) != wanted_thread {
-        return Some(true);
+        return PollCloseState::Terminal;
     }
-    Some(relations.iter().any(|relation| {
-        crate::stablepoll::relation_target(relation.raw()).as_deref() == Some(poll_id)
-            && crate::stablepoll::relating(relation.raw())
-                .is_some_and(|relating| relating.selections.is_none())
-    }))
+    let Some(creator) = start.raw().get_field::<OwnedUserId>("sender").ok().flatten()
+    else {
+        return PollCloseState::Unknown;
+    };
+    let power_levels = room.power_levels().await.ok();
+    for relation in &relations {
+        if is_redacted(relation.raw()) {
+            continue;
+        }
+        if crate::stablepoll::relation_target(relation.raw()).as_deref() != Some(poll_id)
+            || crate::stablepoll::relating(relation.raw())
+                .is_none_or(|relating| relating.selections.is_some())
+        {
+            continue;
+        }
+        let Some(sender) = relation
+            .raw()
+            .get_field::<OwnedUserId>("sender")
+            .ok()
+            .flatten()
+        else {
+            continue;
+        };
+        if end_is_authorized(&creator, &sender, power_levels.as_ref()) {
+            return PollCloseState::Terminal;
+        }
+    }
+    PollCloseState::Open
 }
 
 async fn build_transient_thread_timeline(
@@ -10659,7 +10664,7 @@ mod thread_utd_tests {
     };
     use matrix_sdk::ruma::api::client::sync::sync_events::v5;
     use matrix_sdk::ruma::events::AnySyncTimelineEvent;
-    use matrix_sdk::ruma::room_id;
+    use matrix_sdk::ruma::{event_id, room_id};
     use matrix_sdk::ruma::serde::Raw;
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use matrix_sdk_base::RequestedRequiredStates;
@@ -11261,94 +11266,204 @@ mod poll_queue_tests {
         registry.shutdown(&runtime);
     }
 
-    #[test]
-    fn a_poll_close_state_is_read_from_the_room_without_an_open_timeline() {
-        fn start(redacted: bool) -> Value {
-            let mut event = json!({
-                "type": "org.matrix.msc3381.poll.start",
-                "event_id": "$poll:localhost",
-                "room_id": ROOM,
-                "sender": "@alice:localhost",
-                "origin_server_ts": 1000,
-                "content": {
-                    "org.matrix.msc3381.poll.start": {
-                        "question": {"m.text": [{"body": "Lunch?"}]},
-                        "kind": "org.matrix.msc3381.poll.disclosed",
-                        "max_selections": 1,
-                        "answers": [{"id": "a", "m.text": [{"body": "Pizza"}]}],
-                    },
-                },
+    fn poll_start_event(redacted: bool, thread_root: Option<&str>) -> Value {
+        let mut content = json!({
+            "org.matrix.msc3381.poll.start": {
+                "question": {"m.text": [{"body": "Lunch?"}]},
+                "kind": "org.matrix.msc3381.poll.disclosed",
+                "max_selections": 1,
+                "answers": [{"id": "a", "m.text": [{"body": "Pizza"}]}],
+            },
+        });
+        if let Some(root) = thread_root {
+            content["m.relates_to"] = json!({
+                "rel_type": "m.thread", "event_id": root,
             });
-            if redacted {
-                event["unsigned"] = json!({
-                    "redacted_because": {"type": "m.room.redaction", "content": {}},
-                });
-            }
-            event
         }
-        fn end() -> Value {
-            json!({
-                "type": "org.matrix.msc3381.poll.end",
-                "event_id": "$end:localhost",
-                "room_id": ROOM,
-                "sender": "@alice:localhost",
-                "origin_server_ts": 2000,
-                "content": {
-                    "m.relates_to": {
-                        "rel_type": "m.reference",
-                        "event_id": "$poll:localhost",
-                    },
+        let mut event = json!({
+            "type": "org.matrix.msc3381.poll.start",
+            "event_id": "$poll:localhost",
+            "room_id": ROOM,
+            "sender": "@alice:localhost",
+            "origin_server_ts": 1000,
+            "content": content,
+        });
+        if redacted {
+            event["unsigned"] = json!({
+                "redacted_because": {"type": "m.room.redaction", "content": {}},
+            });
+        }
+        event
+    }
+
+    fn poll_end_event(sender: &str) -> Value {
+        json!({
+            "type": "org.matrix.msc3381.poll.end",
+            "event_id": "$end:localhost",
+            "room_id": ROOM,
+            "sender": sender,
+            "origin_server_ts": 2000,
+            "content": {
+                "m.relates_to": {
+                    "rel_type": "m.reference",
+                    "event_id": "$poll:localhost",
                 },
-            })
+            },
+        })
+    }
+
+    async fn wait_end_result(events: &Mutex<VecDeque<String>>, op_id: u64) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(found) = events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|e| serde_json::from_str::<Value>(e).ok())
+                .find(|e| {
+                    e["type"] == "poll_end_background_result"
+                        && e["op_id"] == op_id
+                })
+            {
+                return found;
+            }
+            assert!(Instant::now() < deadline, "the close result never arrived");
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        fn state_for(runtime: &tokio::runtime::Runtime, redacted: bool,
-                     ended: bool) -> String {
-            let (_server, registry, client) = runtime.block_on(async {
-                let server = MatrixMockServer::new().await;
-                let client = server.client_builder().build().await;
-                client.event_cache().subscribe().unwrap();
-                let _room = server
-                    .sync_joined_room(&client, room_id!("!poll:localhost"))
-                    .await;
-                let raw = Raw::from_json_string(start(redacted).to_string()).unwrap();
+    }
+
+    fn run_end_case(
+        runtime: &tokio::runtime::Runtime,
+        redacted: bool,
+        thread_root: Option<&str>,
+        relations: Vec<Value>,
+        mount_event: bool,
+        expected_sends: u64,
+    ) -> Value {
+        let (registry, result) = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            client.event_cache().subscribe().unwrap();
+            let room = server
+                .sync_joined_room(&client, room_id!("!poll:localhost"))
+                .await;
+            server.mock_room_state_encryption().plain().mount().await;
+            room.latest_encryption_state().await.unwrap();
+            if mount_event {
+                let raw = Raw::from_json_string(
+                    poll_start_event(redacted, thread_root).to_string(),
+                )
+                .unwrap();
                 server
                     .mock_room_event()
                     .match_event_id()
                     .ok(TimelineEvent::from_plaintext(raw))
                     .mount()
                     .await;
-                let relations = if ended {
-                    vec![Raw::from_json_string(end().to_string()).unwrap()]
-                } else {
-                    Vec::new()
-                };
+            }
+            if mount_event {
+                let rels: Vec<_> = relations
+                    .into_iter()
+                    .map(|v| Raw::from_json_string(v.to_string()).unwrap())
+                    .collect();
                 server
                     .mock_room_relations()
                     .match_target_event(
                         matrix_sdk::ruma::EventId::parse("$poll:localhost").unwrap(),
                     )
-                    .ok(RoomRelationsResponseTemplate::default().events(relations))
+                    .ok(RoomRelationsResponseTemplate::default().events(rels))
                     .mount()
                     .await;
-                let events = Arc::new(Mutex::new(VecDeque::new()));
-                let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
-                (server, registry, client)
-            });
-            let state = registry
-                .poll_close_state(runtime, client, ROOM, "", "$poll:localhost")
-                .expect("close state");
-            registry.shutdown(runtime);
-            state
-        }
+            }
+            server
+                .mock_room_send()
+                .ok(event_id!("$end:localhost"))
+                .expect(expected_sends)
+                .mount()
+                .await;
+            let events = Arc::new(Mutex::new(VecDeque::new()));
+            let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+            registry
+                .end_poll_in_background(
+                    runtime,
+                    client,
+                    ROOM.to_owned(),
+                    thread_root.unwrap_or("").to_owned(),
+                    "$poll:localhost".to_owned(),
+                    "dispatch-1".to_owned(),
+                    1,
+                )
+                .expect("close accepted");
+            let result = wait_end_result(&events, 1).await;
+            server.server().verify().await;
+            (registry, result)
+        });
+        registry.shutdown(runtime);
+        result
+    }
 
+    #[test]
+    fn only_a_confirmed_open_joined_poll_emits_one_end() {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .expect("runtime");
-        assert_eq!(state_for(&runtime, false, true), "closed");
-        assert_eq!(state_for(&runtime, true, false), "closed");
-        assert_eq!(state_for(&runtime, false, false), "open");
+        let open = run_end_case(&runtime, false, None, Vec::new(), true, 1);
+        assert_eq!(open["ok"], true);
+        assert_eq!(open["sent"], true);
+
+        let unopened_thread = run_end_case(
+            &runtime, false, Some("$root:localhost"), Vec::new(), true, 1,
+        );
+        assert_eq!(unopened_thread["ok"], true);
+        assert_eq!(unopened_thread["sent"], true);
+
+        let redacted = run_end_case(&runtime, true, None, Vec::new(), true, 0);
+        assert_eq!(redacted["ok"], true);
+        assert_eq!(redacted["sent"], false);
+
+        let creator_end = run_end_case(
+            &runtime, false, None, vec![poll_end_event("@alice:localhost")],
+            true, 0,
+        );
+        assert_eq!(creator_end["ok"], true);
+        assert_eq!(creator_end["sent"], false);
+
+        let foreign_end = run_end_case(
+            &runtime, false, None, vec![poll_end_event("@bob:localhost")],
+            true, 1,
+        );
+        assert_eq!(foreign_end["ok"], true);
+        assert_eq!(foreign_end["sent"], true);
+
+        let failed = run_end_case(&runtime, false, None, Vec::new(), false, 0);
+        assert_eq!(failed["ok"], false);
+        assert_eq!(failed["sent"], false);
+    }
+
+    #[test]
+    fn a_moderator_end_is_authorized_by_the_poll_rules() {
+        use matrix_sdk::ruma::{
+            events::room::power_levels::{
+                RoomPowerLevels, RoomPowerLevelsEventContent,
+            },
+            room_version_rules::AuthorizationRules,
+            OwnedUserId,
+        };
+        let creator: OwnedUserId = "@alice:localhost".try_into().unwrap();
+        let moderator: OwnedUserId = "@mod:localhost".try_into().unwrap();
+        let content: RoomPowerLevelsEventContent =
+            serde_json::from_value(json!({"users": {"@mod:localhost": 100}}))
+                .unwrap();
+        let levels = RoomPowerLevels::new(
+            content.into(),
+            &AuthorizationRules::V1,
+            Vec::<OwnedUserId>::new(),
+        );
+        assert!(!end_is_authorized(&creator, &moderator, None));
+        assert!(end_is_authorized(&creator, &moderator, Some(&levels)));
+        assert!(end_is_authorized(&creator, &creator, None));
     }
 
     #[test]

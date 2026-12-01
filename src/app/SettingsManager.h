@@ -961,6 +961,9 @@ public:
     // Per-account JSON [{room,event,closeAtMs}], device-only and never exported.
     QString pollCloseSchedule(const QString &userId) const;
     void setPollCloseSchedule(const QString &userId, const QString &json);
+    // Accepted but unresolved scheduled closes, device-only and never exported.
+    QString pendingPollCloses(const QString &userId) const;
+    void setPendingPollCloses(const QString &userId, const QString &json);
     QString accessTokenFor(const QString &userId) const;
     // Presence only, remembered once a read found a token: UI refreshes call
     // this on every accountsChanged and each keyring read can be a hardware
