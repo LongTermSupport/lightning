@@ -353,6 +353,60 @@ private Q_SLOTS:
         QCOMPARE(settingsOf(w.first()).value("textScale").toObject().value("v").toInt(), 110);
     }
 
+    void aLostChoiceSurvivesALaterServerUpdateAndCanStillBePutBack()
+    {
+        Rig r;
+        r.settleOn({ { "textScale", 100 } });
+        r.settings.setTextScale(110);
+        QTRY_VERIFY(r.client.reads.size() >= 2);
+        const QString first = QStringLiteral(
+            "{\"version\":1,\"settings\":{\"textScale\":{\"v\":135,\"t\":%1}},"
+            "\"futureField\":{\"keep\":true}}").arg(kT0 + 5000);
+        r.answerRead("present", first, 1);
+        QCOMPARE(r.settings.textScale(), 135);
+
+        QVariantList details = r.sync.property("conflictDetails").toList();
+        QCOMPARE(details.size(), 1);
+        QCOMPARE(details.first().toMap().value("local").toInt(), 110);
+        QCOMPARE(details.first().toMap().value("server").toInt(), 135);
+
+        // Another device changes the account value again while the lost
+        // choice is still on screen: the row must show the verified account
+        // value, not the stale one from the moment of the conflict.
+        Q_EMIT r.client.syncedSettingsChanged();
+        QTRY_VERIFY(r.client.reads.size() >= 2);
+        const QString second = QStringLiteral(
+            "{\"version\":1,\"settings\":{\"textScale\":{\"v\":140,\"t\":%1}},"
+            "\"futureField\":{\"keep\":true}}").arg(kT0 + 6000);
+        r.answerRead("present", second, 1);
+        QCOMPARE(r.settings.textScale(), 140);
+        details = r.sync.property("conflictDetails").toList();
+        QCOMPARE(details.size(), 1);
+        QCOMPARE(details.first().toMap().value("local").toInt(), 110);
+        QCOMPARE(details.first().toMap().value("server").toInt(), 140);
+        QCOMPARE(details.first().toMap().value("serverText").toString(),
+                 QStringLiteral("140"));
+
+        r.sync.setClockForTesting(kT0 + 7000);
+        bool ok = false;
+        QVERIFY(QMetaObject::invokeMethod(&r.sync, "restoreConflict",
+                                          Q_RETURN_ARG(bool, ok),
+                                          Q_ARG(QString, QStringLiteral("textScale"))));
+        QVERIFY(ok);
+        QCOMPARE(r.settings.textScale(), 110);
+        QVERIFY(r.sync.property("conflictDetails").toList().isEmpty());
+
+        const int reads = r.client.reads.size();
+        QTRY_COMPARE(r.client.reads.size(), reads + 1);
+        r.answerRead("present", second, 1);
+        const QList<Write> w = r.client.writesOf(0);
+        QCOMPARE(w.size(), 1);
+        const QJsonObject body = QJsonDocument::fromJson(w.first().json.toUtf8()).object();
+        QCOMPARE(body.value("futureField").toObject().value("keep").toBool(), true);
+        QCOMPARE(settingsOf(w.first()).value("textScale").toObject().value("v").toInt(),
+                 110);
+    }
+
     void anExportOnlySettingCannotBeRestoredThroughSync()
     {
         Rig r;
@@ -474,6 +528,67 @@ private Q_SLOTS:
         QVERIFY(!r.sync.property("recovering").toBool());
         QCOMPARE(removalOf(r.sync), QString());
         QVERIFY(r.client.writesOf(1).isEmpty());
+    }
+
+    void anOffStateReadAfterAStalePutFinishesTheCleanup()
+    {
+        Rig r;
+        r.settleOn({ { "textScale", 130 } });
+        r.settings.setReducedMotion(true);
+        QTRY_VERIFY(r.client.reads.size() >= 2);
+        r.answerRead("present", blobOf({ { "textScale", 130 } }, kT0 - 5000), 1);
+        QCOMPARE(r.client.writesOf(0).size(), 1);
+
+        // A read is already in flight when the stale PUT result lands.
+        const int reads = r.client.reads.size();
+        Q_EMIT r.client.syncedSettingsChanged();
+        QTRY_COMPARE(r.client.reads.size(), reads + 1);
+        r.answerWrite(false, QStringLiteral("sync_disabled_after_write"));
+        QVERIFY(r.sync.property("recovering").toBool());
+        QCOMPARE(r.client.writesOf(2).size(), 0);
+
+        // That read finds the switch off: the cleanup must start now.
+        r.answerRead("present", blobOf({ { "textScale", 130 } }, kT0 - 5000), 0);
+        QCOMPARE(r.client.writesOf(2).size(), 1);
+        QVERIFY(r.sync.property("recovering").toBool());
+        QVERIFY(r.client.writesOf(1).isEmpty());
+
+        r.answerWrite();
+        QVERIFY(!r.sync.property("recovering").toBool());
+        QVERIFY(r.client.writesOf(1).isEmpty());
+        QCOMPARE(removalOf(r.sync), QString());
+    }
+
+    void aStalePutAfterALocalDisableStillRunsTheCleanup()
+    {
+        Rig r;
+        r.settleOn({ { "textScale", 130 } });
+        r.settings.setReducedMotion(true);
+        QTRY_VERIFY(r.client.reads.size() >= 2);
+        r.answerRead("present", blobOf({ { "textScale", 130 } }, kT0 - 5000), 1);
+        QCOMPARE(r.client.writesOf(0).size(), 1);
+        const Write put = r.client.writesOf(0).first();
+
+        // The user turns sync off while that PUT is still unanswered.
+        r.sync.setSyncEnabled(false);
+        QCOMPARE(r.client.writesOf(1).size(), 1);
+        r.answerWrite();
+        QVERIFY(!r.sync.enabled());
+        QVERIFY(!r.sync.property("recovering").toBool());
+        QCOMPARE(r.client.writesOf(2).size(), 0);
+
+        // Its late answer still belongs to this account and shows the write
+        // landed after the switch went off.
+        Q_EMIT r.client.syncedSettingsWritten(put.opId, 0, false,
+                                              QStringLiteral("sync_disabled_after_write"));
+        QVERIFY(r.sync.property("recovering").toBool());
+        QCOMPARE(r.client.writesOf(2).size(), 1);
+        QCOMPARE(r.client.writesOf(1).size(), 1);
+
+        r.answerWrite();
+        QVERIFY(!r.sync.property("recovering").toBool());
+        QCOMPARE(r.client.writesOf(1).size(), 1);
+        QCOMPARE(removalOf(r.sync), QString());
     }
 
     void aStaleCleanupAfterReEnableNeverClearsTheNewUpload()

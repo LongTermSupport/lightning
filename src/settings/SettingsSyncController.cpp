@@ -269,6 +269,7 @@ void SettingsSyncController::resetForAccount()
     m_removal = Removal::None;
     m_removalAttempts = 0;
     m_recovery = Recovery::None;
+    m_abandonedPutOp = 0;
     m_rereadWanted = false;
     m_started = false;
     m_enabled = false;
@@ -521,6 +522,8 @@ void SettingsSyncController::onRead(quint64 opId, bool ok, const QString &catego
         m_conflictDetails.clear();
         if (had)
             persistState();
+        if (m_recovery != Recovery::None)
+            requestStaleRecovery();
         Q_EMIT changed();
         return;
     }
@@ -615,6 +618,20 @@ void SettingsSyncController::applyMerge(const MergeResult &r, const ParsedBlob &
         if (!replaced)
             m_conflictDetails.append(row);
     }
+    for (int i = 0; i < m_conflictDetails.size(); ++i) {
+        QVariantMap row = m_conflictDetails.at(i).toMap();
+        const QString name = row.value(QStringLiteral("name")).toString();
+        if (!r.afterApply.lastSynced.contains(name))
+            continue;
+        const QVariant verified = r.afterApply.lastSynced.value(name);
+        if (verified == row.value(QStringLiteral("server")))
+            continue;
+        row.insert(QStringLiteral("server"), verified);
+        row.insert(QStringLiteral("serverText"), valueText(name, verified));
+        row.insert(QStringLiteral("serverTs"),
+                   r.afterApply.lastTs.value(name));
+        m_conflictDetails[i] = row;
+    }
     m_state = r.afterApply;
 
     if (r.needsWrite) {
@@ -658,6 +675,24 @@ void SettingsSyncController::sendSwitch(bool on, AfterSwitch after)
 
 void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QString &category)
 {
+    if (kind == 0 && m_abandonedPutOp != 0 && opId == m_abandonedPutOp) {
+        m_abandonedPutOp = 0;
+        if (ok) {
+            m_state = m_abandonedAfterWrite;
+            m_hasBaseline = true;
+            persistState();
+            Q_EMIT changed();
+            return;
+        }
+        if (category == QLatin1String("sync_disabled_after_write")) {
+            setStaleRecovery(true);
+            Q_EMIT changed();
+            requestStaleRecovery();
+            return;
+        }
+        Q_EMIT changed();
+        return;
+    }
     if (opId == m_writeOp && kind == 0) {
         m_writeOp = 0;
         if (m_writeGen != m_gen)
@@ -756,6 +791,10 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
     m_switchKnown = true;
     m_error.clear();
     if (!m_enabled) {
+        if (m_writeOp != 0 && m_writeGen == m_gen) {
+            m_abandonedPutOp = m_writeOp;
+            m_abandonedAfterWrite = m_afterWrite;
+        }
         ++m_gen;
         m_readOp = m_writeOp = 0;
         m_hasBaseline = false;
@@ -773,6 +812,8 @@ void SettingsSyncController::onWritten(quint64 opId, int kind, bool ok, const QS
             return;
         }
         m_afterSwitch = AfterSwitch::None;
+        if (m_recovery != Recovery::None)
+            requestStaleRecovery();
         Q_EMIT changed();
         return;
     }

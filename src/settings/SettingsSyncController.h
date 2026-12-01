@@ -147,6 +147,8 @@ private:
     int m_removalAttempts = 0;
     Recovery m_recovery = Recovery::None;
     bool m_rereadWanted = false;
+    quint64 m_abandonedPutOp = 0;
+    settingsport::State m_abandonedAfterWrite;
     settingsport::State m_afterWrite;
     bool m_afterWriteBaseline = false;
 
