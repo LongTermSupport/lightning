@@ -394,6 +394,9 @@ private Q_SLOTS:
                  QStringLiteral("ready"));
         QVERIFY(ai()->canRunInView(QStringLiteral("transcription"), m_roomId,
                                    m_rowEventId, QString()));
+        QCOMPARE(m_controller->focusedPane()->roomId(), m_roomId);
+        QVERIFY(m_controller->focusedPane()->timeline()
+                == m_controller->timeline());
         QVERIFY(m_controller->canRunLocalAiForModel(
             QStringLiteral("transcription"), m_controller->timeline(),
             m_rowEventId));
