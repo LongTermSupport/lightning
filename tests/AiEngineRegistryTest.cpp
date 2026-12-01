@@ -106,12 +106,6 @@ public:
         return m_issued.takeFirst();
     }
 
-    void failHello()
-    {
-        outstanding = false;
-        emit helloFinished(false, {});
-    }
-
     quint64 probe(const QString &, Capability) override { return 0; }
     quint64 load(const QString &, Capability, int) override { return 0; }
     void run(quint64, const lightning::ai::JobRequest &) override {}
