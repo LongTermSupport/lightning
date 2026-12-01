@@ -109,10 +109,11 @@ exactly. What each surface applies to the query AND the candidate:
   every combining mark whose scalar is outside U+0900–U+0DFF. This is a
   scalar-range test, not the Indic script property: it keeps the vowel signs
   and viramas of Devanagari through Sinhala, and drops optional marks in every
-  other script too (Latin accents, Arabic harakat, Thai, Hebrew). Marks inside
-  the range are kept because they change the word (काम and कम are different
-  queries). It works on Unicode scalar values, so letters and numbers outside
-  the BMP survive.
+  other script too (Latin accents, Arabic harakat, Thai, Hebrew). Thai
+  combining vowels sit above U+0DFF, so they are removed as well: matching can
+  conflate distinct Thai words. Marks inside the range are kept because they
+  change the word (काम and कम are different queries). It works on Unicode
+  scalar values, so letters and numbers outside the BMP survive.
   Used by the room list filter and the quick switcher's room and people
   model. Punctuation is kept, so an identifier typed as displayed still
   matches.

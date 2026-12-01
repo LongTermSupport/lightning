@@ -7,7 +7,8 @@
 // One fold for every "type a few letters, find the name" surface, so the room
 // list filter, the quick switcher and the local message search (whose index
 // removes diacritics) agree: "cafe" finds "Café Zürich" and "CAFE" does too.
-// NFD, drop the optional marks outside U+0900–U+0DFF, case-fold, and keep
+// NFD, drop combining marks outside U+0900–U+0DFF (Thai vowel marks are above
+// that range, so distinct Thai words can match alike), case-fold, and keep
 // supplementary-plane letters. Applied to the query AND the candidate;
 // folding only one side is the defect this exists to prevent.
 namespace textfold {

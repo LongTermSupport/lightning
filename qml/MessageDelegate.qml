@@ -7540,8 +7540,12 @@ Item {
                     if (Number(opId) !== Number(pollCard.voteOp)) return
                     if (pollEventId !== root.eventIdForActions()) return
                     if (category === "queued") {
-                        pollCard.voteDelayed = false
-                        pendingExpiry.stop()
+                        // Admission starts the delay window; a delay that
+                        // already happened is not undone by a late admission.
+                        if (!pollCard.voteDelayed && !pollCard.voteConfirmed
+                                && !pollCard.voteMayStillSend
+                                && !pollCard.votePendingFailed)
+                            pendingExpiry.restart()
                         return
                     }
                     if (ok) {
@@ -7555,11 +7559,14 @@ Item {
                         return
                     }
                     if (category === "pending") {
-                        // Still possibly on its way: keep it, but never offer a
-                        // duplicate vote for it.
+                        // The watcher could not prove the vote did or did not
+                        // send. Keep it visible and announced, but never offer
+                        // a duplicate; a tally already present is not proof.
                         pollCard.voteMayStillSend = true
                         pollCard.voteDelayed = false
                         pendingExpiry.stop()
+                        pollCard.announceVote(
+                            qsTr("Your vote may not have been sent."))
                         return
                     }
                     pollCard.votePendingFailed = true
@@ -7572,8 +7579,15 @@ Item {
                 }
             }
             onPollAnswersChanged: {
-                if (voteConfirmed || voteMayStillSend)
+                if (voteConfirmed) {
                     retirePendingIfTallyCaughtUp()
+                } else if (voteMayStillSend) {
+                    // A tally already present when the watcher gave up could
+                    // belong to an earlier request; only a later change that
+                    // matches retires the uncertain state.
+                    if (sameSet(echoedSelection(), pendingSelection))
+                        clearPending()
+                }
             }
             // Once the poll ends the confirmed choices and tallies are the
             // only truth; a vote still in flight is no longer presented.
@@ -7797,7 +7811,9 @@ Item {
                 Label {
                     objectName: "pollVotePending"
                     visible: pollCard.canVote && pollCard.pendingSelection !== null
-                             && !pollCard.votePendingFailed && !pollCard.pollEnded
+                             && !pollCard.votePendingFailed
+                             && !pollCard.voteMayStillSend
+                             && !pollCard.pollEnded
                     text: pollCard.voteConfirmed
                           ? qsTr("Your vote was recorded.")
                           : pollCard.voteDelayed
@@ -7810,7 +7826,8 @@ Item {
                 }
 
                 RowLayout {
-                    visible: pollCard.canVote && pollCard.votePendingFailed
+                    visible: pollCard.canVote
+                             && (pollCard.votePendingFailed || pollCard.voteMayStillSend)
                              && !pollCard.pollEnded
                     spacing: 6
                     Layout.fillWidth: true
@@ -7824,6 +7841,7 @@ Item {
                     }
                     AppButton {
                         objectName: "pollVoteRetry"
+                        visible: pollCard.votePendingFailed
                         storm: true
                         text: qsTr("Retry")
                         Accessible.name: qsTr("Retry sending your vote")
