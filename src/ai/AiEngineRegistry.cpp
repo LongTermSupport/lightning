@@ -285,6 +285,7 @@ void AiEngineRegistry::startHello(const QString &engineId, bool retried)
         finishHello(engineId, serial, 0, false, {});
     });
 
+    Q_EMIT runtimeRestarted(engineId);
     runtime->restart();
     if (m_inFlight.value(engineId).serial == serial) {
         const quint64 request = runtime->hello();

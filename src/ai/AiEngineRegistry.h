@@ -47,6 +47,7 @@ public:
 
 signals:
     void enginesChanged();
+    void runtimeRestarted(const QString &engineId);
 
 private:
     struct CacheEntry {
