@@ -58,7 +58,7 @@ void CallController::onLifetimeExpired()
 {
     if (!sessionLive())
         return;
-    if (m_session.ringDeadlineMs > 0
+    if (m_state == State::Ringing && m_session.ringDeadlineMs > 0
         && QDateTime::currentMSecsSinceEpoch() >= m_session.ringDeadlineMs) {
         endSession(EndReason::InviteTimeout);
         return;
@@ -398,7 +398,18 @@ void CallController::startPendingMedia()
     if (m_turnOp != 0)
         m_mediaBackend->setIceServers({}, {}, {});
     const QString callId = m_session.callId;
-    armLifetimeTimer(kMediaProductionTimeoutMs);
+    if (m_session.direction == Direction::Inbound
+        && m_session.ringDeadlineMs > 0) {
+        const qint64 remaining =
+            m_session.ringDeadlineMs - QDateTime::currentMSecsSinceEpoch();
+        if (remaining <= 0) {
+            endSession(EndReason::InviteTimeout);
+            return;
+        }
+        armLifetimeTimer(qMin<qint64>(kMediaProductionTimeoutMs, remaining));
+    } else {
+        armLifetimeTimer(kMediaProductionTimeoutMs);
+    }
     m_mediaBackend->prepareCall(callId, m_session.video,
                                 m_session.video && m_session.cameraOnAnswer);
     m_cameraOn = m_session.video && m_session.cameraOnAnswer;
@@ -1329,19 +1340,23 @@ void CallController::requestCallerMembershipCheck(const QString &roomId,
     m_checkOp = 0;
     m_checkRoom = roomId;
     m_checkCaller = caller;
-    m_checkOp = m_client->requestRoomMemberCheck(
+    const quint64 op = m_client->requestRoomMemberCheck(
         roomId, QStringList{ownUser, caller});
-    if (m_checkOp == 0) {
+    if (op == 0 || m_checkRoom.isEmpty()) {
         m_checkRoom.clear();
         m_checkCaller.clear();
+        return;
     }
+    m_checkOp = op;
 }
 
 void CallController::onRoomMemberCheckFinished(
     quint64 opId, const QString &roomId, const QStringList &members,
     const QStringList &absent)
 {
-    if (m_checkOp == 0 || opId != m_checkOp || roomId != m_checkRoom)
+    if (m_checkRoom != roomId)
+        return;
+    if (m_checkOp != 0 && opId != m_checkOp)
         return;
     const QString caller = m_checkCaller;
     m_checkOp = 0;
