@@ -20394,6 +20394,42 @@ mod event_lookup_outcome_tests {
         }
     }
 
+    unsafe fn collect_mutation_terminals(
+        handle: *mut c_void,
+        op_id: u64,
+    ) -> Vec<(bool, Value)> {
+        let bridge = state(handle);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut terminals = Vec::new();
+        loop {
+            let finished = bridge.room_action_tasks.lock().expect("action tasks")
+                .iter().all(|task| task.is_finished());
+            for command in [true, false] {
+                terminals.extend(unsafe { drain(handle, command) }.into_iter()
+                    .filter(|value| value["op_id"] == op_id)
+                    .map(|value| (command, value)));
+            }
+            if finished {
+                return terminals;
+            }
+            assert!(Instant::now() < deadline, "operation {op_id} did not finish");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    unsafe fn one_mutation_terminal(
+        handle: *mut c_void,
+        op_id: u64,
+        kind: &str,
+    ) -> Value {
+        let mut terminals = unsafe { collect_mutation_terminals(handle, op_id) };
+        assert_eq!(terminals.len(), 1, "operation {op_id}: {terminals:?}");
+        let (command, terminal) = terminals.pop().unwrap();
+        assert!(command, "the typed terminal did not use the reserved lane");
+        assert_eq!(terminal["type"], kind, "{terminal}");
+        terminal
+    }
+
     #[test]
     fn power_level_starts_refuse_without_a_session_and_queue_nothing() {
         let (handle, dir) = bridge("ffi-power-no-session");
@@ -20485,16 +20521,12 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_set_member_power_level(
                 handle, room.as_ptr(), user.as_ptr(), 50, 11201));
             assert!(err.is_empty(), "member power level refused: {err}");
-            let (command, found) = wait_any(handle, "member power level", |value| {
-                value["type"] == "room_power_level_result" && value["op_id"] == 11201
-            });
-            assert!(command, "the typed result did not use the reserved terminal lane");
+            let found = one_mutation_terminal(handle, 11201, "room_power_level_result");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["room_id"], "!member-power:localhost");
             assert_eq!(found["user_id"], "@bob:localhost");
             assert_eq!(found["level"], 50);
             assert_eq!(found["ok"], true);
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 11201, lifecycle);
             bridge.runtime.block_on(server.server().verify());
             finish(handle, dir);
@@ -20517,14 +20549,10 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_set_member_power_level(
                 handle, room.as_ptr(), user.as_ptr(), 50, 11251));
             assert!(err.is_empty(), "member power level refused early: {err}");
-            let (command, found) = wait_any(handle, "member power level failure", |value| {
-                value["type"] == "room_power_level_result" && value["op_id"] == 11251
-            });
-            assert!(command, "the typed failure did not use the reserved terminal lane");
+            let found = one_mutation_terminal(handle, 11251, "room_power_level_result");
             assert_eq!(found["user_id"], "@bob:localhost");
             assert_eq!(found["ok"], false);
             assert!(!found["category"].as_str().unwrap_or_default().is_empty());
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 11251, lifecycle);
             bridge.runtime.block_on(server.server().verify());
             finish(handle, dir);
@@ -20552,16 +20580,12 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_set_room_power_level_key(
                 handle, room.as_ptr(), key.as_ptr(), 50, 11301));
             assert!(err.is_empty(), "room power level refused: {err}");
-            let (command, found) = wait_any(handle, "room power level", |value| {
-                value["type"] == "room_power_matrix_result" && value["op_id"] == 11301
-            });
-            assert!(command, "the typed result did not use the reserved terminal lane");
+            let found = one_mutation_terminal(handle, 11301, "room_power_matrix_result");
             assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
             assert_eq!(found["room_id"], "!room-power:localhost");
             assert_eq!(found["key"], "events_default");
             assert_eq!(found["level"], 50);
             assert_eq!(found["ok"], true);
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 11301, lifecycle);
             bridge.runtime.block_on(server.server().verify());
             finish(handle, dir);
@@ -20584,14 +20608,10 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_set_room_power_level_key(
                 handle, room.as_ptr(), key.as_ptr(), 50, 11351));
             assert!(err.is_empty(), "room power level refused early: {err}");
-            let (command, found) = wait_any(handle, "room power level failure", |value| {
-                value["type"] == "room_power_matrix_result" && value["op_id"] == 11351
-            });
-            assert!(command, "the typed failure did not use the reserved terminal lane");
+            let found = one_mutation_terminal(handle, 11351, "room_power_matrix_result");
             assert_eq!(found["key"], "events_default");
             assert_eq!(found["ok"], false);
             assert!(!found["category"].as_str().unwrap_or_default().is_empty());
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 11351, lifecycle);
             bridge.runtime.block_on(server.server().verify());
             finish(handle, dir);
@@ -20640,13 +20660,9 @@ mod event_lookup_outcome_tests {
             assert_eq!(bridge.completions.reserved(), 1);
             bridge.timelines.advance_lifecycle();
             stop.store(true, Ordering::SeqCst);
+            let terminals = collect_mutation_terminals(handle, 11401);
+            assert!(terminals.is_empty(), "late terminals: {terminals:?}");
             wait_settled(bridge, 11401, lifecycle);
-            assert!(drain(handle, true).iter().all(|value| {
-                !(value["type"] == "room_power_level_result" && value["op_id"] == 11401)
-            }));
-            assert!(drain(handle, false).iter().all(|value| {
-                !(value["type"] == "room_power_level_result" && value["op_id"] == 11401)
-            }));
             bridge.runtime.block_on(server.server().verify());
             finish(handle, dir);
         }
@@ -20668,13 +20684,9 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_moderate_user(
                 handle, room.as_ptr(), user.as_ptr(), reason.as_ptr(), 1, 11501));
             assert!(err.is_empty(), "ban refused: {err}");
-            let (command, found) = wait_any(handle, "ban", |value| {
-                value["type"] == "room_moderation_result" && value["op_id"] == 11501
-            });
-            assert!(command, "the typed result did not use the reserved terminal lane");
+            let found = one_mutation_terminal(handle, 11501, "room_moderation_result");
             assert_eq!(found["op"], "ban");
             assert_eq!(found["ok"], true);
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 11501, lifecycle);
             bridge.runtime.block_on(server.server().verify());
             finish(handle, dir);
@@ -20694,14 +20706,10 @@ mod event_lookup_outcome_tests {
             let err = take(super::mx_rust_moderate_user(
                 handle, room.as_ptr(), user.as_ptr(), reason.as_ptr(), 2, 11601));
             assert!(err.is_empty(), "unban refused early: {err}");
-            let (command, found) = wait_any(handle, "unban failure", |value| {
-                value["type"] == "room_moderation_result" && value["op_id"] == 11601
-            });
-            assert!(command, "the typed failure did not use the reserved terminal lane");
+            let found = one_mutation_terminal(handle, 11601, "room_moderation_result");
             assert_eq!(found["op"], "unban");
             assert_eq!(found["ok"], false);
             assert!(!found["category"].as_str().unwrap_or_default().is_empty());
-            assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 11601, lifecycle);
             let attempts = bridge
                 .runtime
