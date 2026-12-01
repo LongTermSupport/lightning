@@ -153,6 +153,7 @@ private:
     QQuickWindow *m_window = nullptr;
     QString m_rowEventId = QStringLiteral("$event");
     QString m_threadRoot;
+    QString m_threadRoom;
 
     QString storeRoot() const
     {
@@ -206,9 +207,11 @@ private:
 
         QObject *threadModel = nullptr;
         if (threadView) {
+            m_threadRoom = QStringLiteral("!general:mock.local");
+            m_controller->setCurrentRoomId(m_threadRoom);
             auto *mock = m_controller->findChild<MockMatrixClient *>();
             QVERIFY(mock);
-            for (const TimelineEvent &event : mock->timeline(kRoomId)) {
+            for (const TimelineEvent &event : mock->timeline(m_threadRoom)) {
                 if (!event.threadRootId.isEmpty()) {
                     m_threadRoot = event.threadRootId;
                     break;
@@ -217,7 +220,7 @@ private:
             QVERIFY(!m_threadRoot.isEmpty());
             ThreadController *thread = m_controller->focusedPane()->thread();
             QVERIFY(thread);
-            thread->openThread(kRoomId, m_threadRoot);
+            thread->openThread(m_threadRoom, m_threadRoot);
             QTRY_VERIFY_WITH_TIMEOUT(thread->active(), 5000);
             QTRY_VERIFY_WITH_TIMEOUT(thread->model()->rowCount() > 0, 5000);
             threadModel = thread->model();
@@ -351,6 +354,7 @@ private Q_SLOTS:
     {
 #ifdef LIGHTNING_AI_SOURCE_SCOPED_PREPARERS
         loadRow(true, true);
+        QVERIFY(m_row);
         QQuickItem *item = m_row->findChild<QQuickItem *>(
             QStringLiteral("localAiTranscribeMenuItem"));
         QVERIFY(item);
