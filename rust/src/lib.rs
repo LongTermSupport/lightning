@@ -3808,7 +3808,8 @@ fn drop_queued_preflow_verification_events(events: &EventQueueRef) {
         !(matches!(
             value["type"].as_str(),
             Some("verification_failed" | "verification_cancelled")
-        ) && value["flow_id"].as_str() == Some(""))
+        ) && value["flow_id"].as_str() == Some("")
+            && value["op_id"].as_u64().unwrap_or(0) == 0)
     });
 }
 
