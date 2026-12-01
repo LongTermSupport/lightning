@@ -749,6 +749,16 @@ impl Delivery {
         true
     }
 
+    /// A typed completion gives back only its unused reservation. A final the
+    /// family already routed stays protected until it is consumed.
+    pub(crate) fn release_reserved(&mut self, op_id: u64) {
+        if self.reserved.remove(&op_id) {
+            self.remove_progress(op_id);
+            self.diagnostics.detached = self.diagnostics.detached.saturating_add(1);
+            self.remember_settled(op_id);
+        }
+    }
+
     /// A refused or abandoned operation gives its slot back.
     pub(crate) fn abandon(&mut self, op_id: u64) {
         let reserved = self.reserved.remove(&op_id);
@@ -887,6 +897,16 @@ impl CompletionGuard {
             return Settlement::Duplicate;
         }
         self.0.ledger.settle(self.0.key, self.0.family, terminal)
+    }
+
+    /// A typed family event is the outward success payload, so the ledger
+    /// record is released instead of becoming an undelivered generic terminal.
+    pub(crate) fn finish_typed(&self) -> Settlement {
+        let settlement = self.finish(Terminal::Succeeded);
+        if settlement == Settlement::Won {
+            let _ = self.0.ledger.take_terminal(&self.0.key);
+        }
+        settlement
     }
 }
 
@@ -1116,6 +1136,17 @@ mod tests {
     }
 
     #[test]
+    fn correlated_spawn_typed_success_releases_its_slot_without_a_generic_terminal() {
+        let ledger = ledger(2);
+        let key = OperationKey::new(1, 1, 10);
+        let guard = admit(&ledger, key, Family::Generic);
+        assert_eq!(guard.finish_typed(), Settlement::Won);
+        assert_eq!(ledger.state(&key), None);
+        assert_eq!(ledger.reserved(), 0);
+        assert!(ledger.poll_terminal().is_none());
+    }
+
+    #[test]
     fn dropping_a_guard_before_spawn_settles_the_reservation_as_a_panic() {
         let ledger = ledger(2);
         let key = OperationKey::new(1, 1, 9);
@@ -1329,6 +1360,21 @@ mod tests {
     }
 
     #[test]
+    fn correlated_spawn_release_keeps_an_already_routed_final() {
+        let mut delivery = Delivery::new(2);
+        assert_eq!(delivery.reserve(1), Reservation::Granted);
+        assert_eq!(delivery.route_final(1), Route::Final);
+        delivery.release_reserved(1);
+        assert_eq!(delivery.undelivered(), 1, "a routed final is not abandoned");
+        assert!(delivery.consumed(1));
+
+        assert_eq!(delivery.reserve(2), Reservation::Granted);
+        delivery.release_reserved(2);
+        assert_eq!(delivery.reserved(), 0);
+        assert!(!delivery.consumed(2));
+    }
+
+    #[test]
     fn delivery_terminal_outcomes_are_pollable_once_and_re_admitted_after_consume() {
         let capacity = DEFAULT_CAPACITY;
         let mut delivery = Delivery::new(capacity);
@@ -1397,5 +1443,28 @@ mod tests {
         );
         delivery.retire();
         assert_eq!(delivery.diagnostics().unknown, [0; UnknownEvent::COUNT]);
+    }
+
+    #[test]
+    fn every_migrated_family_drops_its_terminal_after_lifecycle_retirement() {
+        let families = [
+            Family::Media,
+            Family::Rooms,
+            Family::RoomWidgets,
+            Family::Search,
+        ];
+        for (index, family) in families.into_iter().enumerate() {
+            let ledger = Ledger::new(8);
+            let key = OperationKey::new(1, 7, 9_000 + index as u64);
+            let guard = admit(&ledger, key, family);
+            assert_eq!(ledger.retire_lifecycle(1, 7), 1);
+            assert_eq!(
+                guard.finish(Terminal::Failed(Category::Network)),
+                Settlement::Stale,
+                "{family:?} settled a retired lifecycle",
+            );
+            assert_eq!(ledger.poll_terminal(), None, "{family:?} delivered a stale terminal");
+            assert_eq!(ledger.reserved(), 0, "{family:?} kept a slot");
+        }
     }
 }
