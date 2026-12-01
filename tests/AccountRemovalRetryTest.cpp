@@ -709,9 +709,19 @@ private slots:
             rust->m_loggedIn = true;
             rust->m_userId = uid;
             rust->m_homeserver = server;
+            bool journalAtBackendCompletion = false;
+            QObject::connect(rust, &RustSdkMatrixClient::loggedOut, &controller,
+                             [&] {
+                                 journalAtBackendCompletion =
+                                     !controller.settings()
+                                          ->pendingSignOuts().isEmpty();
+                             });
             controller.setAccountRootCleanupFailureForTest(true);
             controller.removeAccount(uid);
 
+            QVERIFY2(journalAtBackendCompletion,
+                     "the backend finished without leaving the controller a "
+                     "journal");
             // The real Rust cleanup removed the record and credentials. The
             // journal must still be there because the root cleanup failed.
             QTRY_VERIFY_WITH_TIMEOUT(
