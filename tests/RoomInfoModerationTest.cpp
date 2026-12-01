@@ -96,6 +96,38 @@ public:
         lastOpId = nextOp++;
         return lastOpId;
     }
+    bool supportsRoomProfiles() const override { return true; }
+    quint64 setRoomDisplayName(const QString &roomId,
+                               const QString &name) override
+    {
+        ++profileNameCalls;
+        lastProfileRoom = roomId;
+        lastProfileValue = name;
+        return profileResultOp();
+    }
+    quint64 setRoomMemberAvatar(const QString &roomId,
+                                const QString &mxc) override
+    {
+        ++profileAvatarCalls;
+        lastProfileRoom = roomId;
+        lastProfileValue = mxc;
+        return profileResultOp();
+    }
+    quint64 profileResultOp()
+    {
+        if (profileRefused)
+            return 0;
+        lastProfileOp = nextOp++;
+        lastOpId = lastProfileOp;
+        return lastProfileOp;
+    }
+    int profileNameCalls = 0;
+    int profileAvatarCalls = 0;
+    bool profileRefused = false;
+    quint64 lastProfileOp = 0;
+    QString lastProfileRoom;
+    QString lastProfileValue;
+
     quint64 inviteUsers(const QString &roomId,
                         const QStringList &userIds) override
     {
@@ -844,6 +876,120 @@ false);
         QCOMPARE(client.mutualCalls, QStringList{fresh});
         QCOMPARE(controller.mutualRoomHint(old), QString());
         QCOMPARE(client.mutualCalls, (QStringList{fresh, old}));
+    }
+
+    void aRefusedProfileStartLeavesNoPending()
+    {
+        FakeClient client;
+        client.profileRefused = true;
+        RoomInfoController controller;
+        controller.setClient(&client);
+        controller.setRoomId(QStringLiteral("!room:example.org"));
+
+        controller.setMyRoomDisplayName(QStringLiteral("new name"));
+        controller.setMyRoomAvatar(
+            QUrl::fromLocalFile(QStringLiteral("/tmp/avatar.png")));
+        controller.clearMyRoomAvatar();
+
+        QCOMPARE(client.profileNameCalls, 1);
+        QCOMPARE(client.profileAvatarCalls, 2);
+        QCOMPARE(controller.pendingRoomOpsForTest(), 0);
+        QVERIFY(!controller.roomProfilePending());
+    }
+
+    void aProfileTimeoutSaysUnknownAndALateSuccessIsNotRepeated()
+    {
+        FakeClient client;
+        RoomInfoController controller;
+        controller.setClient(&client);
+        qint64 now = 0;
+        controller.setPendingClockForTest([&now] { return now; });
+        const QString room = QStringLiteral("!room:example.org");
+        controller.setRoomId(room);
+
+        controller.setMyRoomDisplayName(QStringLiteral("new name"));
+        const quint64 op = client.lastProfileOp;
+        QVERIFY(controller.roomProfilePending());
+        QCOMPARE(controller.pendingRoomOpsForTest(), 1);
+
+        now = 30000;
+        controller.expirePendingForTest();
+        QVERIFY(!controller.roomProfilePending());
+        QCOMPARE(controller.pendingRoomOpsForTest(), 1);
+        QVERIFY(controller.roomProfileError().contains(
+            QStringLiteral("may or may not")));
+
+        const int memberCalls = client.memberCalls;
+        Q_EMIT client.roomProfileResult(op, room, QStringLiteral("displayname"),
+                                        true, {});
+        QCOMPARE(client.profileNameCalls, 1);
+        QVERIFY(controller.roomProfileError().isEmpty());
+        QCOMPARE(controller.pendingRoomOpsForTest(), 0);
+        QVERIFY(client.memberCalls > memberCalls);
+    }
+
+    void aRoomSwitchRetiresAProfileOpAndDropsItsLateResult()
+    {
+        FakeClient client;
+        RoomInfoController controller;
+        controller.setClient(&client);
+        qint64 now = 0;
+        controller.setPendingClockForTest([&now] { return now; });
+        controller.setRoomId(QStringLiteral("!a:example.org"));
+        controller.setMyRoomDisplayName(QStringLiteral("new name"));
+        const quint64 op = client.lastProfileOp;
+        QVERIFY(controller.roomProfilePending());
+
+        controller.setRoomId(QStringLiteral("!b:example.org"));
+        QVERIFY(!controller.roomProfilePending());
+        QCOMPARE(controller.pendingRoomOpsForTest(), 0);
+        QVERIFY(controller.roomProfileError().isEmpty());
+
+        Q_EMIT client.roomProfileResult(op, QStringLiteral("!a:example.org"),
+                                        QStringLiteral("displayname"), false,
+                                        QStringLiteral("network"));
+        QVERIFY(controller.roomProfileError().isEmpty());
+        QCOMPARE(controller.pendingRoomOpsForTest(), 0);
+    }
+
+    void aModerationTimeoutSaysUnknownAndDoesNotResubmit()
+    {
+        FakeClient client;
+        RoomInfoController controller;
+        controller.setClient(&client);
+        qint64 now = 0;
+        controller.setPendingClockForTest([&now] { return now; });
+        const QString room = QStringLiteral("!room:example.org");
+        controller.setRoomId(room);
+        Q_EMIT client.roomMembersReceived(client.lastOpId, room,
+                                          snapshotWith(true, true, 100));
+
+        QSignalSpy done(&controller,
+                        &RoomInfoController::moderationActionFinished);
+        controller.kickMember(QStringLiteral("@bob:example.org"),
+                              QStringLiteral("spam"));
+        const quint64 kickOp = client.lastOpId;
+        QCOMPARE(client.kickCalls, 1);
+        QVERIFY(controller.moderationPending());
+
+        now = 30000;
+        controller.expirePendingForTest();
+        QVERIFY(!controller.moderationPending());
+        QCOMPARE(done.count(), 1);
+        QCOMPARE(done.at(0).at(3).toBool(), false);
+        QVERIFY(done.at(0).at(4).toString().contains(
+            QStringLiteral("may or may not")));
+        QCOMPARE(client.kickCalls, 1);
+        QCOMPARE(client.banCalls, 0);
+        QCOMPARE(client.unbanCalls, 0);
+
+        const int memberCalls = client.memberCalls;
+        Q_EMIT client.moderationFinished(kickOp, room,
+                                         QStringLiteral("@bob:example.org"),
+                                         QStringLiteral("kick"), true, {});
+        QCOMPARE(done.count(), 1);
+        QVERIFY(client.memberCalls > memberCalls);
+        QCOMPARE(controller.pendingRoomOpsForTest(), 0);
     }
 };
 

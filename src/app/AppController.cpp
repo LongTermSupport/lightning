@@ -2062,10 +2062,23 @@ true, ringSeconds, acceptOffered,
                    const QString &eventId, qint64 timestampMs,
                    const QString &category) {
         Q_UNUSED(timestampMs);
-        const QString expected = m_pendingDateJumps.take(opId);
-        if (expected.isEmpty())
+        const bool expected = m_pendingDateJumps.contains(opId);
+        const matrix::pending::Settled settled = m_dateJumpPending.settle(
+            opId, m_currentRoomOpenSerial,
+            ok ? matrix::operations::Outcome::Succeeded
+               : matrix::operations::Outcome::Failed);
+        if (!expected)
             return;
-        if (expected != roomId || roomId != m_currentRoomId) {
+        m_pendingDateJumps.remove(opId);
+        if (settled.verdict == matrix::pending::Settlement::Late) {
+            // The deadline already reported no answer; do not complete the
+            // same lookup twice.
+            return;
+        }
+        if (settled.verdict != matrix::pending::Settlement::Won)
+            return;
+        const QString room = settled.context.roomId;
+        if (room != roomId || roomId != m_currentRoomId) {
             Q_EMIT jumpToDateFinished(opId, false, QStringLiteral("stale"));
             return;
         }
@@ -2077,6 +2090,9 @@ true, ringSeconds, acceptOffered,
             m_pagination->jumpToEvent(eventId);
         Q_EMIT jumpToDateFinished(opId, true, QString());
     });
+    m_dateJumpSweep.setInterval(1000);
+    connect(&m_dateJumpSweep, &QTimer::timeout, this,
+            &AppController::sweepDateJumps);
     m_activitySeedRetryTimer.setSingleShot(true);
     connect(&m_activitySeedRetryTimer, &QTimer::timeout, this, [this] {
         if (!m_client || m_activitySeeded
@@ -4638,6 +4654,7 @@ void AppController::setCurrentRoomId(const QString &roomId)
     if (m_currentRoomId == roomId)
         return;
     m_currentRoomId = roomId;
+    retireDateJumps();
     ++m_currentRoomOpenSerial;
     if (!roomId.isEmpty()) {
         m_restoreRoomId.clear();
@@ -5475,11 +5492,73 @@ quint64 AppController::jumpToDate(qint64 timestampMs)
     // Capture the room so a late answer cannot move a different room's
     // timeline; the op id is unique per request, not per room.
     const QString roomId = m_currentRoomId;
-    const quint64 opId = m_client->eventAtTimestamp(roomId, timestampMs);
+    const quint64 opId = m_dateJumpLookupForTest
+        ? m_dateJumpLookupForTest(roomId, timestampMs)
+        : m_client->eventAtTimestamp(roomId, timestampMs);
     if (opId == 0)
         return 0;
+    // A retry is a new read; the old answer no longer moves this view.
+    const QList<quint64> previous = m_pendingDateJumps.keys();
+    for (quint64 old : previous) {
+        if (m_dateJumpPending.supersedeRead(old))
+            m_pendingDateJumps.remove(old);
+    }
+    matrix::pending::Timing timing;
+    timing.mode = matrix::pending::Timing::Mode::Read;
+    if (m_dateJumpPending.begin(
+            opId, m_currentRoomOpenSerial, timing,
+            matrix::operations::Context{QStringLiteral("date_jump"), roomId})
+        != matrix::pending::Admission::Accepted) {
+        return 0;
+    }
+    if (!m_dateJumpPending.accept(opId)) {
+        m_dateJumpPending.refuse(opId);
+        return 0;
+    }
     m_pendingDateJumps.insert(opId, roomId);
+    if (!m_dateJumpSweep.isActive())
+        m_dateJumpSweep.start();
     return opId;
+}
+
+void AppController::sweepDateJumps()
+{
+    const QList<matrix::pending::Expired> expired = m_dateJumpPending.expire();
+    for (const matrix::pending::Expired &entry : expired) {
+        if (entry.context.kind != QLatin1String("date_jump"))
+            continue;
+        m_pendingDateJumps.remove(entry.opId);
+        Q_EMIT jumpToDateFinished(entry.opId, false,
+                                  QStringLiteral("timeout"));
+    }
+    if (m_dateJumpPending.pending() == 0)
+        m_dateJumpSweep.stop();
+}
+
+void AppController::retireDateJumps()
+{
+    const QList<quint64> ops = m_pendingDateJumps.keys();
+    m_pendingDateJumps.clear();
+    m_dateJumpPending.retireLifecycle(m_currentRoomOpenSerial);
+    m_dateJumpSweep.stop();
+    for (quint64 op : ops)
+        Q_EMIT jumpToDateFinished(op, false, QStringLiteral("stale"));
+}
+
+void AppController::setDateJumpLookupForTest(
+    std::function<quint64(const QString &, qint64)> lookup)
+{
+    m_dateJumpLookupForTest = std::move(lookup);
+}
+
+void AppController::setDateJumpClockForTest(std::function<qint64()> clock)
+{
+    m_dateJumpPending.setClock(std::move(clock));
+}
+
+void AppController::expireDateJumpsForTest()
+{
+    sweepDateJumps();
 }
 
 int AppController::exportableMessageCount() const
@@ -7112,6 +7191,7 @@ void AppController::onLoggedOut()
 {
     m_currentRoomId.clear();
     m_externalMatrixLink.clear();
+    retireDateJumps();
     ++m_currentRoomOpenSerial;
     m_currentRoomListed = false;
     m_memberHydratedRooms.clear();

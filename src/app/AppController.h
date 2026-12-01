@@ -17,6 +17,7 @@
 #include "models/RoomExportController.h"
 #include "models/WidgetController.h"
 #include "app/RoomInfoController.h"
+#include "matrix/PendingOps.h"
 #include "app/RoomBatchController.h"
 #include "app/OrganizationUndoController.h"
 #include "app/AutoMarkReadController.h"
@@ -673,6 +674,13 @@ public:
     { m_liveAccountsQuitBudgetMs = ms; }
     void setParkedOpenTimeoutMsForTest(int ms) { m_parkedOpenTimeoutMs = ms; }
     bool hasParkedOpenForTest() const { return m_parkedOpen.has_value(); }
+    // Date-jump deadline seams; the lookup is injected so the read path is
+    // exercised without a live homeserver.
+    void setDateJumpLookupForTest(
+        std::function<quint64(const QString &, qint64)> lookup);
+    void setDateJumpClockForTest(std::function<qint64()> clock);
+    void expireDateJumpsForTest();
+    int pendingDateJumpsForTest() const { return int(m_pendingDateJumps.size()); }
     PinnedMessagesController *pinned() const { return m_pinned.get(); }
     SavedMessagesController *savedMessages() const { return m_savedMessages.get(); }
     RemindersController *reminders() const { return m_reminders.get(); }
@@ -1371,6 +1379,11 @@ private:
     QTimer m_activitySeedRetryTimer;
     int m_activitySeedAttempts = 0;
     QHash<quint64, QString> m_pendingDateJumps;
+    matrix::pending::PendingTracker m_dateJumpPending;
+    QTimer m_dateJumpSweep;
+    std::function<quint64(const QString &, qint64)> m_dateJumpLookupForTest;
+    void sweepDateJumps();
+    void retireDateJumps();
     QTimer m_searchIndexTimer;
     // Each row of the open room stays a live delegate (~0.5 MB) until the room
     // closes, so a room left open at the live edge grows with every message.
