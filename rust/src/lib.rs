@@ -8310,12 +8310,15 @@ pub unsafe extern "C" fn mx_rust_media_history_page(
             0 => 50,
             n => std::cmp::min(u64::from(n), 200),
         };
-        if restart != 0 {
-            if let Ok(mut map) = cursors.lock() {
-                map.remove(&room_id);
-            }
-        }
         let action = async move {
+            if !timelines.lifecycle_current(lifecycle) {
+                return;
+            }
+            if restart != 0 {
+                if let Ok(mut map) = cursors.lock() {
+                    map.remove(&room_id);
+                }
+            }
             let cursor = cursors
                 .lock()
                 .ok()
@@ -19729,6 +19732,44 @@ mod event_lookup_outcome_tests {
             assert!(drain(handle, false).is_empty(), "a refusal queued an event");
             assert_eq!(bridge.completions.reserved(), 0);
             assert_eq!(delivery_reserved(bridge), 0);
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn a_refused_media_history_restart_preserves_the_cursor() {
+        let (handle, dir) = bridge("ffi-media-restart-refused");
+        let bridge = state(handle);
+        let _client = attach_joined(bridge, room_id!("!restart:localhost"));
+        let mut cursor = super::mediahistory::Cursor::default();
+        cursor.exhausted = true;
+        cursor.scanned_total = 37;
+        cursor.token = Some("older-page".to_owned());
+        bridge.media_history.lock().expect("cursors")
+            .insert("!restart:localhost".to_owned(), cursor);
+        for op_id in 1..=super::COMMAND_QUEUE_CAP as u64 {
+            assert!(super::reserve_terminal(&bridge.command_events, op_id));
+        }
+        let room = CString::new("!restart:localhost").unwrap();
+        unsafe {
+            let err = take(super::mx_rust_media_history_page(
+                handle, room.as_ptr(), 10, 1, 8206));
+            assert_eq!(err, "error: the operation queue is busy");
+            {
+                let cursors = bridge.media_history.lock().expect("cursors");
+                let cursor = cursors.get("!restart:localhost")
+                    .expect("a refused restart removed the cursor");
+                assert!(cursor.exhausted);
+                assert_eq!(cursor.scanned_total, 37);
+                assert_eq!(cursor.token.as_deref(), Some("older-page"));
+            }
+            assert!(drain(handle, true).is_empty());
+            assert!(drain(handle, false).is_empty());
+            assert_eq!(bridge.completions.reserved(), 0);
+            assert_eq!(delivery_reserved(bridge), super::COMMAND_QUEUE_CAP);
+            for op_id in 1..=super::COMMAND_QUEUE_CAP as u64 {
+                super::abandon_terminal(&bridge.command_events, op_id);
+            }
             finish(handle, dir);
         }
     }
