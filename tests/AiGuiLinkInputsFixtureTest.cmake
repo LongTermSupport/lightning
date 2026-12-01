@@ -28,6 +28,7 @@ foreach(_case IN ITEMS generator imported subdir scoped-import missing-root)
 
     execute_process(
         COMMAND "${CMAKE_COMMAND}" "-DLINK_FILE=${_snapshot}"
+            "-DBUILD_DIR=${_build_dir}" "-DTARGET=link_probe"
             -P "${CMAKE_CURRENT_LIST_DIR}/AiGuiLinkInputsTest.cmake"
         RESULT_VARIABLE _check
         OUTPUT_VARIABLE _check_output

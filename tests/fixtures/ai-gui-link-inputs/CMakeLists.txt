@@ -35,5 +35,10 @@ endif()
 add_library(${_root} INTERFACE)
 target_link_libraries(${_root} INTERFACE ${_dependencies})
 
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/link_probe.cpp"
+    "int main() { return 0; }\n")
+add_executable(link_probe "${CMAKE_CURRENT_BINARY_DIR}/link_probe.cpp")
+target_link_libraries(link_probe PRIVATE ${_dependencies})
+
 ai_write_link_snapshot("${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-inputs-$<CONFIG>.txt")
