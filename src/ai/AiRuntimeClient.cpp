@@ -329,7 +329,14 @@ quint64 AiRuntimeClient::probe(const QString &modelPath, Capability capability)
     return id;
 }
 
-quint64 AiRuntimeClient::load(const QString &modelPath, Capability capability, int threads)
+quint64 AiRuntimeClient::load(const QString &modelPath, Capability capability,
+                              int threads)
+{
+    return loadModels({ modelPath }, capability, threads);
+}
+
+quint64 AiRuntimeClient::loadModels(const QStringList &modelPaths,
+                                    Capability capability, int threads)
 {
     const quint64 id = m_nextRequestId++;
     if (m_executablePath.isEmpty()) {
@@ -341,15 +348,18 @@ quint64 AiRuntimeClient::load(const QString &modelPath, Capability capability, i
     const bool defer = shouldDefer();
     if (!defer)
         startIfNeeded();
-    if (m_loadedModel != modelPath)
+    const QString first = modelPaths.value(0);
+    if (m_loadedModel != first)
         m_loadedModel.clear();
     m_requests.insert(id, {RequestKind::Load, capability,
                            defer ? m_generation + 1 : m_generation});
-    m_loadModels.insert(id, modelPath);
+    m_loadModels.insert(id, first);
     QJsonObject header;
     header.insert(QStringLiteral("op"), QStringLiteral("load"));
     header.insert(QStringLiteral("re"), QJsonValue(double(id)));
-    header.insert(QStringLiteral("modelPath"), modelPath);
+    header.insert(QStringLiteral("modelPath"), first);
+    header.insert(QStringLiteral("models"),
+                  QJsonArray::fromStringList(modelPaths));
     header.insert(QStringLiteral("capability"), capabilityId(capability));
     header.insert(QStringLiteral("threads"), threads);
     queueFrame(runtime::encodeFrame(header), 0, id);
