@@ -163,8 +163,12 @@ std::optional<CatalogEntry> AiCatalog::parseEntry(const QJsonObject &object,
 
     if (entry.id.isEmpty())
         return reject("missing id");
+    if (!isSafePathComponent(entry.id))
+        return reject("unsafe id");
     if (entry.engine.isEmpty())
         return reject("missing engine");
+    if (!isSafePathComponent(entry.engine))
+        return reject("unsafe engine");
     if (entry.format.isEmpty())
         return reject("missing format");
     if (entry.publisher.isEmpty())
@@ -197,6 +201,10 @@ std::optional<CatalogEntry> AiCatalog::parseEntry(const QJsonObject &object,
         const QUrl url(file.url);
         if (file.url.isEmpty() || url.scheme() != QLatin1String("https"))
             return reject("insecure url");
+        if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty()
+            || url.port(-1) != -1 || !url.query().isEmpty()
+            || !url.fragment().isEmpty())
+            return reject("mutable url");
         if (file.size <= 0)
             return reject("missing size");
         if (!isValidSha256(file.sha256))
@@ -205,6 +213,8 @@ std::optional<CatalogEntry> AiCatalog::parseEntry(const QJsonObject &object,
             return reject("host not allowed");
         if (file.name.isEmpty())
             return reject("missing file name");
+        if (!isSafePathComponent(file.name))
+            return reject("unsafe file name");
         entry.files.append(file);
     }
 

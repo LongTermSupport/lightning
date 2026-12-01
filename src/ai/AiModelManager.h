@@ -11,6 +11,7 @@
 #include <QStringList>
 
 #include <functional>
+#include <utility>
 #include <optional>
 
 class QNetworkAccessManager;
@@ -67,6 +68,11 @@ public:
     bool isDownloading(const QString &modelId) const;
 
     void setInUseChecker(std::function<bool(const QString &)> checker);
+    void setImportAllowed(std::function<bool(Capability)> allowed);
+    void setImportGateForTest(std::function<void()> gate)
+    {
+        m_importGate = std::move(gate);
+    }
     void setFreeSpaceFunctionForTest(std::function<qint64(const QString &)> freeSpace);
     void setOfflineBytesForTest(const QString &modelId, const QByteArray &bytes);
     void setOfflinePausedForTest(bool paused) { m_offlinePaused = paused; }
@@ -120,8 +126,16 @@ private:
                     const QString &errorId, const QString &message);
     QString compatibilityFor(const QString &engine, const QString &format,
                              const QString &minVersion) const;
+    QString modelDirectory(const QString &engine, const QString &id) const;
     QString sniffFormat(const QString &path) const;
     QString engineForFormat(const QString &format) const;
+    void probeImportWhenVerified(const QString &engineId,
+                                 const QString &enginePath,
+                                 Capability capability, const QString &format,
+                                 const QString &id, const QString &dir,
+                                 const QString &filePath,
+                                 const QString &originalName, qint64 size,
+                                 const QByteArray &hash);
     void probeImport(const QString &engineId, const QString &enginePath,
                      Capability capability, const QString &format,
                      const QString &id, const QString &dir,
@@ -139,6 +153,8 @@ private:
     QHash<QString, Download> m_downloads;
     QHash<QString, QString> m_failures;
     std::function<bool(const QString &)> m_inUse;
+    std::function<bool(Capability)> m_importAllowed;
+    std::function<void()> m_importGate;
     std::function<qint64(const QString &)> m_freeSpace;
     QHash<QString, QByteArray> m_offlineBytes;
     bool m_offlinePaused = false;

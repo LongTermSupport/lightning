@@ -13,6 +13,7 @@
 #include <QSignalSpy>
 #include <QVariantMap>
 #include <QTemporaryDir>
+#include <QUrl>
 #include <QtTest>
 
 #include <memory>
@@ -33,20 +34,37 @@ class FakeRuntime final : public AiRuntime
     Q_OBJECT
 
 public:
-    void hello() override
+    QJsonObject helloValue(const QStringList &capabilities = {}) const
     {
-        QJsonArray capabilities;
-        for (const char *id : { "transcription", "ocr", "translation", "dictation",
-                                "summarization" })
-            capabilities.append(QString::fromLatin1(id));
-        QJsonObject helloValue{
+        QJsonArray caps;
+        const QStringList listed = capabilities.isEmpty()
+            ? QStringList{ QStringLiteral("transcription"), QStringLiteral("ocr"),
+                           QStringLiteral("translation"), QStringLiteral("dictation"),
+                           QStringLiteral("summarization") }
+            : capabilities;
+        for (const QString &id : listed)
+            caps.append(id);
+        return QJsonObject{
             { QStringLiteral("protocol"), 1 },
-            { QStringLiteral("engine"), QStringLiteral("mock") },
+            { QStringLiteral("engine"), engineId },
             { QStringLiteral("engineVersion"), QStringLiteral("1.0.0") },
-            { QStringLiteral("capabilities"), capabilities },
+            { QStringLiteral("capabilities"), caps },
             { QStringLiteral("modelFormats"), QJsonArray{ QStringLiteral("mock") } },
         };
-        emit helloFinished(true, helloValue);
+    }
+
+    void hello() override
+    {
+        ++helloCalls;
+        if (holdHello)
+            return;
+        emit helloFinished(true, helloValue());
+    }
+
+    void completeHello(bool ok = true, const QStringList &capabilities = {})
+    {
+        holdHello = false;
+        emit helloFinished(ok, ok ? helloValue(capabilities) : QJsonObject{});
     }
     quint64 probe(const QString &, Capability) override { return 0; }
     quint64 load(const QString &modelPath, Capability capability, int threads) override
@@ -109,6 +127,9 @@ public:
         requests.clear();
         autoFinish = false;
         finishOnCancel = false;
+        holdHello = false;
+        helloCalls = 0;
+        engineId = QStringLiteral("mock");
         loads = 0;
         loadedSets.clear();
         loadOk = true;
@@ -125,15 +146,19 @@ public:
     bool loadOk = true;
     QString loadError;
     int loads = 0;
+    int helloCalls = 0;
+    bool holdHello = false;
+    QString engineId = QStringLiteral("mock");
     quint64 m_nextLoad = 0;
 };
 
 class FakeFactory final : public AiRuntimeFactory
 {
 public:
-    AiRuntime *runtimeFor(const QString &, const QString &) override
+    AiRuntime *runtimeFor(const QString &engineId, const QString &) override
     {
         ++calls;
+        runtime.engineId = engineId;
         return refuse ? nullptr : &runtime;
     }
     void shutdownEngine(const QString &engineId) override
@@ -800,6 +825,179 @@ private Q_SLOTS:
         QVERIFY(!m_controller->setModelSelected(QStringLiteral("ocr"),
                                                 QStringLiteral("ocr-3"), true));
         QCOMPARE(int(m_controller->selectedModels(QStringLiteral("ocr")).size()), 3);
+    }
+
+    void masterOnWithoutCapabilitiesNeverSpawns()
+    {
+        makeController();
+        m_controller->setEnabled(true);
+        m_controller->setLabsVisible(true);
+        for (const char *cap : { "transcription", "ocr", "translation",
+                                 "dictation", "summarization" }) {
+            const QString id = QString::fromLatin1(cap);
+            m_controller->availabilityText(id);
+            m_controller->engines(id);
+            m_controller->models(id);
+        }
+        QCOMPARE(m_factory.calls, 0);
+        QCOMPARE(m_controller->spawnCountForTest(), 0);
+        QCOMPARE(m_factory.runtime.helloCalls, 0);
+    }
+
+    void disabledImportDoesNotStage()
+    {
+        makeController();
+        m_controller->setEnabled(true);
+        QTemporaryDir source;
+        QVERIFY(source.isValid());
+        const QString path = source.path() + QStringLiteral("/mine.bin");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("MOCKMODEL");
+        file.close();
+
+        m_controller->importModel(QUrl::fromLocalFile(path),
+                                  QStringLiteral("transcription"));
+        QTest::qWait(30);
+        QCOMPARE(m_factory.calls, 0);
+        QCOMPARE(m_factory.runtime.helloCalls, 0);
+        QCOMPARE(QDir(storeRoot()).entryList({ QStringLiteral("staging-*") },
+                                             QDir::Dirs | QDir::NoDotAndDotDot)
+                     .size(), 0);
+    }
+
+    void heldHelloBlocksTheRunUntilAMatchingHello()
+    {
+        writeModel(QStringLiteral("mock-a"), Capability::Transcription);
+        makeController();
+        enable(Capability::Transcription);
+        m_controller->selectModel(QStringLiteral("transcription"),
+                                  QStringLiteral("mock-a"));
+        m_factory.runtime.holdHello = true;
+        m_controller->registerPreparer(
+            Capability::Transcription,
+            std::make_unique<TestPreparer>(Capability::Transcription));
+
+        m_controller->runForEvent(QStringLiteral("transcription"),
+                                  QStringLiteral("!r:example.org"),
+                                  QStringLiteral("$held"));
+        QTRY_COMPARE(m_factory.runtime.helloCalls, 1);
+        QTest::qWait(20);
+        QCOMPARE(m_factory.runtime.loads, 0);
+        QCOMPARE(int(m_factory.runtime.runs.size()), 0);
+        QCOMPARE(result(QStringLiteral("$held"), "transcription")
+                     .value(QStringLiteral("state")).toString(),
+                 QStringLiteral("queued"));
+
+        m_factory.runtime.completeHello(true, { QStringLiteral("ocr") });
+        QTRY_COMPARE(result(QStringLiteral("$held"), "transcription")
+                         .value(QStringLiteral("errorId")).toString(),
+                     QStringLiteral("runtime_missing"));
+        QCOMPARE(m_factory.runtime.loads, 0);
+        QCOMPARE(int(m_factory.runtime.runs.size()), 0);
+    }
+
+    void directResultDropsWhenItsSourceIsRedacted()
+    {
+        writeModel(QStringLiteral("mock-a"), Capability::Transcription);
+        makeController();
+        enable(Capability::Transcription);
+        m_controller->selectModel(QStringLiteral("transcription"),
+                                  QStringLiteral("mock-a"));
+        m_factory.runtime.autoFinish = true;
+
+        JobRequest request;
+        request.capability = Capability::Transcription;
+        request.source.accountId = QStringLiteral("@tester:example.org");
+        request.source.roomId = QStringLiteral("!r:example.org");
+        request.source.eventIds = { QStringLiteral("$a"), QStringLiteral("$b") };
+        request.payload = QByteArrayLiteral("hello");
+        request.payloadInfo.insert(QStringLiteral("kind"), QStringLiteral("text"));
+
+        const quint64 id = m_controller->submit(request);
+        QVERIFY(id != 0);
+        QTRY_VERIFY(m_controller->submitResult(id).has_value());
+
+        m_controller->invalidateSource(QStringLiteral("!r:example.org"),
+                                       QStringLiteral("$b"), true);
+        QVERIFY(!m_controller->submitResult(id).has_value());
+    }
+
+    void capabilityOffClearsACompletedDirectResult()
+    {
+        writeModel(QStringLiteral("mock-a"), Capability::Transcription);
+        makeController();
+        enable(Capability::Transcription);
+        m_controller->selectModel(QStringLiteral("transcription"),
+                                  QStringLiteral("mock-a"));
+        m_factory.runtime.autoFinish = true;
+
+        JobRequest request;
+        request.capability = Capability::Transcription;
+        request.source.accountId = QStringLiteral("@tester:example.org");
+        request.source.roomId = QStringLiteral("!r:example.org");
+        request.source.eventIds = { QStringLiteral("$done") };
+        request.payload = QByteArrayLiteral("hello");
+        request.payloadInfo.insert(QStringLiteral("kind"), QStringLiteral("text"));
+
+        const quint64 id = m_controller->submit(request);
+        QTRY_VERIFY(m_controller->submitResult(id).has_value());
+        m_controller->setCapabilityEnabled(QStringLiteral("transcription"), false);
+        QVERIFY(!m_controller->submitResult(id).has_value());
+    }
+
+    void removeIsRefusedWhileDirectWorkUsesTheModel()
+    {
+        writeModel(QStringLiteral("mock-a"), Capability::Transcription);
+        makeController();
+        enable(Capability::Transcription);
+        m_controller->selectModel(QStringLiteral("transcription"),
+                                  QStringLiteral("mock-a"));
+
+        JobRequest request;
+        request.capability = Capability::Transcription;
+        request.source.accountId = QStringLiteral("@tester:example.org");
+        request.source.roomId = QStringLiteral("!r:example.org");
+        request.source.eventIds = { QStringLiteral("$leased") };
+        request.payload = QByteArrayLiteral("hello");
+        request.payloadInfo.insert(QStringLiteral("kind"), QStringLiteral("text"));
+
+        const quint64 id = m_controller->submit(request);
+        QVERIFY(id != 0);
+        QTRY_COMPARE(int(m_factory.runtime.runs.size()), 1);
+        QVERIFY(!m_controller->modelManager()->remove(QStringLiteral("mock-a")));
+        QVERIFY(QFile::exists(storeRoot()
+                              + QStringLiteral("/mock/mock-a/model.json")));
+    }
+
+    void overrideEngineSurvivesAnUnrelatedSettingChange()
+    {
+        writeModel(QStringLiteral("mock-a"), Capability::Transcription);
+        writeModel(QStringLiteral("other-a"), Capability::Transcription,
+                   QStringLiteral("other"));
+        makeController();
+        QFile other(m_runtimeDir.path() + QStringLiteral("/lightning-ai-other"));
+        QVERIFY(other.open(QIODevice::WriteOnly));
+        other.write("#!/bin/sh\n");
+        other.close();
+        enable(Capability::Transcription);
+        m_controller->selectModel(QStringLiteral("transcription"),
+                                  QStringLiteral("mock-a"));
+        m_controller->registerPreparer(
+            Capability::Transcription,
+            std::make_unique<TestPreparer>(Capability::Transcription));
+
+        QVariantMap params;
+        params.insert(QStringLiteral("modelIds"),
+                      QStringList{ QStringLiteral("other-a") });
+        m_controller->runForEvent(QStringLiteral("transcription"),
+                                  QStringLiteral("!r:example.org"),
+                                  QStringLiteral("$override"), params);
+        QTRY_COMPARE(int(m_factory.runtime.runs.size()), 1);
+
+        m_factory.shutdowns.clear();
+        m_controller->setCapabilityEnabled(QStringLiteral("ocr"), true);
+        QVERIFY(!m_factory.shutdowns.contains(QStringLiteral("other")));
     }
 };
 

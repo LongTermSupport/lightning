@@ -14,6 +14,7 @@
 #include <QSet>
 
 #include <functional>
+#include <utility>
 #include <memory>
 #include <optional>
 
@@ -127,8 +128,25 @@ private:
         quint64 generation = 0;
     };
 
+    struct DirectJob
+    {
+        Capability capability = Capability::Transcription;
+        JobSource source;
+        QString engineId;
+        QStringList modelIds;
+        quint64 generation = 0;
+        quint64 internalJobId = 0;
+    };
+
     static QString resultKey(const QString &eventId, const QString &capability);
     void shutdownUnusedEngines();
+    void ensureEngineVerified(const QString &engineId, Capability capability,
+                              std::function<void(std::optional<EngineInfo>)> done);
+    bool modelInUse(const QString &modelId) const;
+    void removeDirectJobsFor(Capability capability, bool cancel);
+    void removeDirectResultsFor(Capability capability);
+    void removeDirectJobsForSource(const QString &roomId, const QString &eventId);
+    void removeDirectResultsForSource(const QString &roomId, const QString &eventId);
     void refreshRegistry();
     void bump();
     std::optional<ModelInfo> selectedInfo(Capability capability) const;
@@ -156,14 +174,15 @@ private:
     QHash<Capability, std::shared_ptr<SourcePreparer>> m_preparers;
     QHash<QString, PendingResult> m_pending;
     QHash<quint64, JobIdentity> m_jobKeys;
-    QHash<quint64, quint64> m_submitJobs;
+    QHash<quint64, DirectJob> m_directJobs;
+    QHash<quint64, quint64> m_directInternal;
     QHash<quint64, JobResult> m_submitResults;
     QHash<quint64, JobResult> m_earlyResults;
     QHash<Capability, std::pair<EngineInfo, QString>> m_resolveOverride;
     QHash<QString, double> m_modelProgress;
     quint64 m_generation = 0;
     quint64 m_nextAttempt = 0;
-    quint64 m_nextRefusedId = 1ULL << 63;
+    quint64 m_nextDirectId = 1ULL << 63;
     int m_revision = 0;
     bool m_labsVisible = false;
     mutable bool m_registryScanned = false;

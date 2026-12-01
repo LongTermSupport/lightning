@@ -23,6 +23,9 @@ struct EngineInfo {
     QList<Capability> capabilities;
     QStringList modelFormats;
     bool installed = false;
+    bool verified = false;
+    qint64 size = 0;
+    QDateTime modified;
 };
 
 class AiEngineRegistry : public QObject
@@ -54,16 +57,26 @@ private:
         EngineInfo answer;
     };
 
+    struct InFlightHello {
+        quint64 serial = 0;
+        QString path;
+        qint64 size = 0;
+        QDateTime modified;
+    };
+
     QStringList searchDirectories() const;
-    void applyHello(const QString &engineId, bool ok, const QJsonObject &hello);
-    void finishHello(const QString &engineId, bool ok, const QJsonObject &hello);
+    void startHello(const QString &engineId);
+    void finishHello(const QString &engineId, quint64 serial, bool ok,
+                     const QJsonObject &hello);
+    void settlePending(const QString &engineId);
 
     AiRuntimeFactory *m_factory = nullptr;
     QMap<QString, EngineInfo> m_engines;
     QHash<QString, CacheEntry> m_cache;
-    QHash<QString, AiRuntime *> m_connected;
+    QHash<QString, QMetaObject::Connection> m_helloConnections;
+    QHash<QString, InFlightHello> m_inFlight;
     QHash<QString, QList<std::function<void(const EngineInfo &)>>> m_pending;
-    QSet<QString> m_inFlight;
+    quint64 m_helloSerial = 0;
     QStringList m_searchOverride;
     bool m_searchOverrideSet = false;
     int m_spawnCount = 0;

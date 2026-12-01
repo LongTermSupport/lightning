@@ -27,7 +27,7 @@ public:
         ++helloCalls;
         QJsonObject info;
         info.insert(QStringLiteral("protocol"), 1);
-        info.insert(QStringLiteral("engine"), QStringLiteral("fake"));
+        info.insert(QStringLiteral("engine"), engineId);
         info.insert(QStringLiteral("engineVersion"), QStringLiteral("1.0.0"));
         info.insert(QStringLiteral("capabilities"),
                     QJsonArray{QStringLiteral("transcription")});
@@ -41,14 +41,16 @@ public:
     void shutdown() override {}
 
     int helloCalls = 0;
+    QString engineId = QStringLiteral("fake");
 };
 
 class AiRegistryFakeFactory : public AiRuntimeFactory
 {
 public:
-    AiRuntime *runtimeFor(const QString &, const QString &) override
+    AiRuntime *runtimeFor(const QString &engineId, const QString &) override
     {
         ++calls;
+        runtime.engineId = engineId;
         return &runtime;
     }
 
