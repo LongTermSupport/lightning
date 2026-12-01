@@ -74,6 +74,7 @@ private Q_SLOTS:
     void idleUnloadExitsOnItsOwn();
     void stderrContentNeverReachesTheLog();
     void childEnvironmentCarriesOnlyTheAllowlist();
+    void failedLaunchSettlesALoadAndProbeThenALaterLaunchSucceeds();
 };
 
 void AiRuntimeClientTest::initTestCase()
@@ -268,6 +269,40 @@ void AiRuntimeClientTest::childEnvironmentCarriesOnlyTheAllowlist()
                                 QStringLiteral("SystemRoot")};
     for (const QString &name : std::as_const(names))
         QVERIFY2(allowed.contains(name), qPrintable(name));
+}
+
+void AiRuntimeClientTest::failedLaunchSettlesALoadAndProbeThenALaterLaunchSucceeds()
+{
+    AiRuntimeClient client(kMockRuntime);
+    client.setLaunchFailureForTest(true);
+
+    QSignalSpy loads(&client, &AiRuntime::loadFinished);
+    const quint64 loadId =
+        client.loadModels({QStringLiteral("/models/a.gguf")},
+                          Capability::Transcription, 0);
+    QVERIFY(loadId != 0);
+    QCOMPARE(loads.count(), 0);
+    QTRY_COMPARE(loads.count(), 1);
+    const QList<QVariant> loadArgs = loads.takeFirst();
+    QCOMPARE(loadArgs.at(0).toULongLong(), loadId);
+    QVERIFY(!loadArgs.at(1).toBool());
+
+    QSignalSpy probes(&client, &AiRuntime::probeFinished);
+    const quint64 probeId =
+        client.probe(QStringLiteral("/models/a.gguf"), Capability::Transcription);
+    QVERIFY(probeId != 0);
+    QCOMPARE(probes.count(), 0);
+    QTRY_COMPARE(probes.count(), 1);
+    const QList<QVariant> probeArgs = probes.takeFirst();
+    QCOMPARE(probeArgs.at(0).toULongLong(), probeId);
+    QVERIFY(!probeArgs.at(1).toBool());
+
+    client.setLaunchFailureForTest(false);
+    QSignalSpy later(&client, &AiRuntime::loadFinished);
+    QVERIFY(client.loadModels({QStringLiteral("/models/a.gguf")},
+                              Capability::Transcription, 0) != 0);
+    QTRY_COMPARE(later.count(), 1);
+    QVERIFY(later.takeFirst().at(1).toBool());
 }
 
 QTEST_GUILESS_MAIN(AiRuntimeClientTest)

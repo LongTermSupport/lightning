@@ -88,6 +88,7 @@ public:
     qint64 stderrBytes() const { return m_stderrBytes; }
     bool isShuttingDownForTest() const { return m_shuttingDown; }
 
+    void setLaunchFailureForTest(bool fail);
     void setIdleTimeoutForTest(int milliseconds);
     void setWatchdogTimeoutForTest(int milliseconds);
     void setExtraEnvironment(const QHash<QString, QString> &values);
@@ -116,7 +117,9 @@ private:
         quint64 loadWatchId = 0;
     };
 
-    void startIfNeeded();
+    bool startIfNeeded();
+    int generationForRequest(bool defer) const;
+    void queueLaunchFailure();
     void sendFrame(const QJsonObject &header, const QByteArray &payload = {});
     bool shouldDefer() const;
     void queueFrame(const QByteArray &frame, quint64 runJobId = 0,
@@ -166,6 +169,7 @@ private:
     QJsonObject m_hello;
     QString m_loadedModel;
     bool m_helloValid = false;
+    bool m_launchFailureForTest = false;
     bool m_stopHandled = true;
     bool m_inStopHandler = false;
     bool m_shuttingDown = false;

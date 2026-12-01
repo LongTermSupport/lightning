@@ -274,7 +274,7 @@ private Q_SLOTS:
     void catalogRequiresAnImmutableRevision()
     {
         QJsonObject entry = validEntry(catalogFile(
-            QStringLiteral("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml.bin")));
+            QStringLiteral("https://huggingface.co/ggerganov/whisper.cpp/resolve/feature-x/ggml.bin")));
         entry.insert(QStringLiteral("allowedHosts"),
                      QJsonArray{ QStringLiteral("huggingface.co") });
         QString reason;
@@ -282,9 +282,15 @@ private Q_SLOTS:
         QCOMPARE(reason, QStringLiteral("mutable revision"));
 
         entry = validEntry(catalogFile(
-            QStringLiteral("https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e/ggml.bin")));
+            QStringLiteral("https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml.bin")));
         entry.insert(QStringLiteral("allowedHosts"),
                      QJsonArray{ QStringLiteral("huggingface.co") });
+        QVERIFY(AiCatalog::parseEntry(entry, &reason));
+
+        entry = validEntry(catalogFile(
+            QStringLiteral("https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/eng.traineddata")));
+        entry.insert(QStringLiteral("allowedHosts"),
+                     QJsonArray{ QStringLiteral("github.com") });
         QVERIFY(AiCatalog::parseEntry(entry, &reason));
     }
 

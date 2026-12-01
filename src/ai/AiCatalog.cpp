@@ -23,13 +23,16 @@ bool isValidSha256(const QString &value)
     return pattern.match(value).hasMatch();
 }
 
+bool isImmutableRevision(const QString &value)
+{
+    static const QRegularExpression commit(QStringLiteral("^[0-9a-fA-F]{7,64}$"));
+    static const QRegularExpression release(
+        QStringLiteral("^v?[0-9]+(\\.[0-9]+){0,3}$"));
+    return commit.match(value).hasMatch() || release.match(value).hasMatch();
+}
+
 bool hasImmutableRevision(const QUrl &url)
 {
-    static const QSet<QString> mutableNames = {
-        QStringLiteral("main"), QStringLiteral("master"), QStringLiteral("head"),
-        QStringLiteral("develop"), QStringLiteral("default"),
-        QStringLiteral("latest"), QStringLiteral("nightly"),
-    };
     static const QSet<QString> revisionTokens = {
         QStringLiteral("resolve"), QStringLiteral("blob"), QStringLiteral("raw"),
     };
@@ -42,7 +45,7 @@ bool hasImmutableRevision(const QUrl &url)
             return false;
         if (!revisionTokens.contains(segments.at(i).toLower()))
             continue;
-        if (mutableNames.contains(segments.at(i + 1).toLower()))
+        if (!isImmutableRevision(segments.at(i + 1)))
             return false;
     }
     return true;
