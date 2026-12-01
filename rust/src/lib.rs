@@ -8902,7 +8902,8 @@ pub unsafe extern "C" fn mx_rust_search_index_deep(
                             "indexed_rooms": stats.rooms, "category": "",
                         }));
                     }
-                    Err(_cancelled_error) if cancelled => enqueue_terminal_routed(&terminal, None, None, json!({
+                    Err(error) if cancelled && error.message == "indexing cancelled" =>
+                        enqueue_terminal_routed(&terminal, None, None, json!({
                         "type": "search_index_deepened", "op_id": op_id,
                         "ok": false, "room_id": room_id, "pages": 0,
                         "reached_start": false, "written": 0,
