@@ -437,6 +437,60 @@ private Q_SLOTS:
         QCOMPARE(model->segments().first().text, QStringLiteral("fresh"));
     }
 
+    void replacementStreamRejectsTheOldProducersAudio()
+    {
+        CaptionFixture fixture;
+        fixture.startReady(1, 1);
+        fixture.run();
+        const CaptionStreamId old = fixture.recognizer.startedId();
+
+        fixture.controller.setEnabledForCall(false);
+        fixture.controller.setEnabledForCall(true);
+        const CaptionStreamId fresh = fixture.recognizer.startedId();
+        QVERIFY(fresh.requestSerial > old.requestSerial);
+
+        const QVector<qint16> frame = constantSamples(320, 1000);
+        fixture.controller.mixer()->push(
+            old, QStringLiteral("peer"), 1, frame.constData(), frame.size(), 0);
+        fixture.controller.mixer()->push(
+            fresh, QStringLiteral("peer"), 1, frame.constData(), frame.size(),
+            0);
+
+        QTRY_COMPARE_WITH_TIMEOUT(fixture.recognizer.fedSamples, qint64(320),
+                                  2000);
+        QVERIFY(fixture.recognizer.lastChunk.id == fresh);
+        const auto *samples = reinterpret_cast<const qint16 *>(
+            fixture.recognizer.lastChunk.pcm16.constData());
+        QCOMPARE(samples[0], qint16(1000));
+    }
+
+    void removedTrackFirstCallbackIsNotFed()
+    {
+        CaptionFixture fixture;
+        fixture.startReady();
+        fixture.run();
+        const CaptionStreamId stale = fixture.recognizer.startedId();
+        CaptionAudioMixer *mixer = fixture.controller.mixer();
+        mixer->removeTrack(QStringLiteral("peer"), 7);
+
+        const QVector<qint16> frame = constantSamples(320, 800);
+        mixer->push(stale, QStringLiteral("peer"), 7, frame.constData(),
+                    frame.size(), 0);
+        QTest::qWait(350);
+        QCOMPARE(fixture.recognizer.feedCount, 0);
+
+        const CaptionStreamId fresh = fixture.recognizer.startedId();
+        QVERIFY(fresh.requestSerial > stale.requestSerial);
+        mixer->push(fresh, QStringLiteral("peer"), 7, frame.constData(),
+                    frame.size(), 0);
+        QTest::qWait(350);
+        QCOMPARE(fixture.recognizer.feedCount, 0);
+
+        mixer->push(fresh, QStringLiteral("peer"), 8, frame.constData(),
+                    frame.size(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(fixture.recognizer.feedCount > 0, 2000);
+    }
+
     void textIsPlainAndBounded()
     {
         CaptionFixture fixture;
@@ -578,6 +632,89 @@ private Q_SLOTS:
         QCOMPARE(after[0], qint16(222));
     }
 
+    void mixerCompletesAFrameWhenTheTrailingHalfArrivesFirst()
+    {
+        CaptionAudioMixer mixer;
+        const CaptionStreamId id{ 1, 1, 1 };
+
+        QVector<qint16> trailing(160);
+        for (int index = 0; index < trailing.size(); ++index)
+            trailing[index] = qint16(1000 + index);
+        mixer.push(QStringLiteral("a"), 1, trailing.constData(),
+                   trailing.size(), 10000);
+        QCOMPARE(mixer.pendingSamples(), quint64(160));
+        QVERIFY(mixer.take(id, 250000).isEmpty());
+
+        QVector<qint16> leading(160);
+        for (int index = 0; index < leading.size(); ++index)
+            leading[index] = qint16(100 + index);
+        mixer.push(QStringLiteral("a"), 1, leading.constData(), leading.size(),
+                   0);
+
+        const QList<CaptionPcmChunk> chunks = mixer.take(id, 250000);
+        QCOMPARE(chunks.size(), 1);
+        QCOMPARE(chunks.first().startUs, qint64(0));
+        QCOMPARE(int(chunks.first().pcm16.size()), 640);
+        const auto *samples =
+            reinterpret_cast<const qint16 *>(chunks.first().pcm16.constData());
+        for (int index = 0; index < 160; ++index) {
+            QCOMPARE(samples[index], qint16(100 + index));
+            QCOMPARE(samples[160 + index], qint16(1000 + index));
+        }
+        QCOMPARE(mixer.droppedUs(), quint64(0));
+    }
+
+    void mixerAbandonsAMissingFrameHalfAtTheDeadline()
+    {
+        CaptionAudioMixer mixer;
+        const CaptionStreamId id{ 1, 1, 1 };
+
+        const QVector<qint16> half = constantSamples(160, 111);
+        mixer.push(QStringLiteral("a"), 1, half.constData(), half.size(), 0);
+        pushFrameRun(mixer, QStringLiteral("a"), 1, 1, 8, 222);
+
+        const QList<CaptionPcmChunk> chunks = mixer.take(id, 250000);
+        QCOMPARE(chunks.size(), 1);
+        QVERIFY(chunks.first().gapBefore);
+        QCOMPARE(chunks.first().startUs, qint64(20000));
+        QCOMPARE(int(chunks.first().pcm16.size()),
+                 8 * CaptionAudioMixer::kFrameSamples * int(sizeof(qint16)));
+        const auto *samples =
+            reinterpret_cast<const qint16 *>(chunks.first().pcm16.constData());
+        QCOMPARE(samples[0], qint16(222));
+        QCOMPARE(mixer.droppedUs(), quint64(10 * 1000));
+        QCOMPARE(mixer.pendingSamples(), quint64(0));
+    }
+
+    void mixerDropsTheOldestFrameByMediaTimeOnOverflow()
+    {
+        CaptionAudioMixer mixer;
+        pushRamp(mixer, QStringLiteral("a"), 1, 1, 750, 1);
+        QCOMPARE(mixer.pendingSamples(), quint64(750 * 320));
+        QCOMPARE(mixer.droppedUs(), quint64(0));
+
+        const QVector<qint16> delayed = constantSamples(320, 9999);
+        mixer.push(QStringLiteral("a"), 1, delayed.constData(),
+                   delayed.size(), 0);
+
+        QCOMPARE(mixer.pendingSamples(), quint64(750 * 320));
+        QCOMPARE(mixer.framesAllocated(), quint64(750));
+        QCOMPARE(mixer.droppedUs(), quint64(20 * 1000));
+        QVERIFY(mixer.gap());
+
+        const QList<CaptionPcmChunk> chunks =
+            mixer.take(CaptionStreamId{ 1, 1, 1 }, 20 * 1000 * 1000);
+        QCOMPARE(chunks.size(), 1);
+        QCOMPARE(chunks.first().startUs, qint64(20000));
+        QCOMPARE(int(chunks.first().pcm16.size()),
+                 750 * CaptionAudioMixer::kFrameSamples * int(sizeof(qint16)));
+        const auto *samples =
+            reinterpret_cast<const qint16 *>(chunks.first().pcm16.constData());
+        QCOMPARE(samples[0], qint16(1));
+        QCOMPARE(samples[750 * 320 - 1], qint16(750));
+        QCOMPARE(mixer.pendingSamples(), quint64(0));
+    }
+
     void mixerRemoveTrackDropsItsAudioAndTaints()
     {
         CaptionAudioMixer mixer;
@@ -675,6 +812,25 @@ private Q_SLOTS:
         const auto *samples =
             reinterpret_cast<const qint16 *>(chunks.first().pcm16.constData());
         QCOMPARE(samples[0], qint16(2500));
+    }
+
+    void mixerRetiresATrackBeforeItsFirstCallback()
+    {
+        CaptionAudioMixer mixer;
+        const CaptionStreamId id{ 1, 1, 1 };
+        mixer.beginStream(id);
+        mixer.removeTrack(QStringLiteral("peer"), 3);
+
+        const QVector<qint16> frame = constantSamples(320, 1000);
+        mixer.push(id, QStringLiteral("peer"), 3, frame.constData(),
+                   frame.size(), 0);
+        QCOMPARE(mixer.pendingSamples(), quint64(0));
+        QCOMPARE(mixer.trackCount(), 0);
+
+        mixer.push(id, QStringLiteral("peer"), 4, frame.constData(),
+                   frame.size(), 0);
+        QCOMPARE(mixer.pendingSamples(), quint64(320));
+        QCOMPARE(mixer.trackCount(), 1);
     }
 
     void mixerRejectsSamplesBehindTheDrainedPosition()
@@ -935,6 +1091,25 @@ private Q_SLOTS:
         QCOMPARE(model.rowCount(), 2);
         QCOMPARE(model.segments().at(1).text, QStringLiteral("hello world"));
         QVERIFY(model.segments().at(1).final);
+    }
+
+    void modelRevisionRefreshesTheSpanAndEvictsExpiredRows()
+    {
+        CallCaptionModel model;
+        const CaptionStreamId id{ 1, 1, 1 };
+        model.append(segmentFor(id, 1, QStringLiteral("older final"), true, 0));
+        model.append(
+            segmentFor(id, 2, QStringLiteral("partial"), false, 1000));
+        QCOMPARE(model.rowCount(), 2);
+
+        model.append(segmentFor(id, 2, QStringLiteral("revised beyond window"),
+                                false, 129000));
+
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.segments().first().sequence, quint64(2));
+        QCOMPARE(model.segments().first().text,
+                 QStringLiteral("revised beyond window"));
+        QCOMPARE(model.segments().first().startMs, qint64(129000));
     }
 
     void modelClearRemovesEveryRow()

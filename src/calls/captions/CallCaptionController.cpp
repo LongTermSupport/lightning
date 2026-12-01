@@ -212,7 +212,6 @@ void CallCaptionController::drain()
         if (wasStarted)
             m_recognizer->stop();
         m_model.dropProvisional();
-        m_mixer.clear();
         setGap(true);
         startStream();
         return;
@@ -232,7 +231,7 @@ void CallCaptionController::drain()
 void CallCaptionController::startStream()
 {
     ++m_requestSerial;
-    m_mixer.clear();
+    m_mixer.beginStream(streamId());
     m_streamStarted = true;
     setState(QStringLiteral("loading"));
     m_recognizer->start(streamId(), m_language);
@@ -264,7 +263,7 @@ void CallCaptionController::stopStream()
     if (wasStarted && m_recognizer)
         m_recognizer->stop();
     ++m_requestSerial;
-    m_mixer.clear();
+    m_mixer.endStream();
     m_model.clear();
     setGap(false);
 }
@@ -364,7 +363,7 @@ void CallCaptionController::onRecognizerDestroyed()
     m_userEnabled = false;
     m_streamStarted = false;
     ++m_requestSerial;
-    m_mixer.clear();
+    m_mixer.endStream();
     m_model.clear();
     setGap(false);
     setState(QStringLiteral("unavailable"));
