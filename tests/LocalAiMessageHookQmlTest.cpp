@@ -399,9 +399,10 @@ private Q_SLOTS:
                  QStringLiteral("ready"));
         const QString paneId = m_controller->focusedPane()->paneId();
         const QVariantMap params{ { QStringLiteral("mock"), QStringLiteral("slow") } };
-        m_controller->runLocalAiForModel(
-            QStringLiteral("transcription"), m_controller->timeline(),
-            m_rowEventId, params);
+        QVERIFY(ai()->runForEventInView(paneId, QString(),
+                                        QStringLiteral("transcription"), m_roomId,
+                                        m_rowEventId, params)
+                != 0);
         QTRY_COMPARE_WITH_TIMEOUT(
             ai()->resultForPane(paneId, m_rowEventId,
                                 QStringLiteral("transcription"), QString())
