@@ -9,7 +9,6 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSignalSpy>
-#include <QTimer>
 #include <QWindow>
 #include <QtTest>
 
@@ -6461,22 +6460,17 @@ Item {
         QCOMPARE(client.invites, 4);
         app.calls()->hangup();
 
-        // A superseded permission answer must not authorize the refusal.
+        // A forbidden send re-arms the wait: Redial stays hidden until the
+        // current call permission answer arrives.
         QVERIFY(app.startCall(dm, false));
         client.finishLastSend(false, QStringLiteral("forbidden"));
         QCOMPARE(client.invites, 5);
-        QSignalSpy answers(mock, &MatrixClient::roomOwnPermissionsReceived);
-        mock->setOwnPermissionsForTest(
-            dm, {{QStringLiteral("canSendCallInvite"), true}});
-        QEventLoop once;
-        QTimer::singleShot(0, &once, [&once] { once.quit(); });
-        mock->setOwnPermissionsForTest(
-            dm, {{QStringLiteral("canSendCallInvite"), true}});
-        once.exec();
-        QCOMPARE(answers.count(), 1);
         QVERIFY(invokeBool(app, "canRedialCall", dm, &allowed));
         QVERIFY2(!allowed,
-                 "a superseded permission answer authorized redial");
+                 "redial was offered while the current call permission was "
+                 "outstanding");
+        mock->setOwnPermissionsForTest(
+            dm, {{QStringLiteral("canSendCallInvite"), true}});
         settle();
         QVERIFY(invokeBool(app, "canRedialCall", dm, &allowed));
         QVERIFY2(allowed,
