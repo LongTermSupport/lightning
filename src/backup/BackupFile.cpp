@@ -405,13 +405,13 @@ struct StagingState
     QString directory;
     DirectoryIdentity identity;
     QHash<QString, FileIdentity> entries;
+#ifdef LIGHTNING_BACKUP_TEST
+    std::function<void()> beforeRemove;
+#endif
 #ifdef Q_OS_UNIX
     int dirFd = -1;
     int parentFd = -1;
     QString leaf;
-#ifdef LIGHTNING_BACKUP_TEST
-    std::function<void()> beforeRemove;
-#endif
     ~StagingState()
     {
         if (dirFd >= 0)

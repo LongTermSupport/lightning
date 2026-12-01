@@ -789,13 +789,14 @@ private Q_SLOTS:
     }
 
 #ifdef Q_OS_WIN
-    void windowsLateSourceSubstitutionDoesNotEnterBundle()
+    void windowsLateSourceSubstitutionIsRefused()
     {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QString target = dir.filePath(QStringLiteral("bundle.zip"));
         const QByteArray decoy = QByteArrayLiteral("decoy key bytes");
         QString substitutePath;
+        bool substituted = false;
 
         WriteRequest request = requestFor(target);
         request.beforePublish = [&] {
@@ -819,19 +820,14 @@ private Q_SLOTS:
                 return;
             substitute.write(decoy);
             substitute.close();
+            substituted = true;
         };
         const WriteResult result = writeBundle(request);
-        QVERIFY(!substitutePath.isEmpty());
-        QCOMPARE(result.status, WriteStatus::Ok);
+        QVERIFY(substituted);
+        QCOMPARE(result.status, WriteStatus::TemporaryChanged);
         QVERIFY(result.cleanupFailed);
+        QVERIFY(!QFileInfo::exists(target));
         QCOMPARE(readAll(substitutePath), decoy);
-        QVERIFY(!readAll(target).contains(decoy));
-        bool ok = false;
-        const auto entries = readBundle(readAll(target), &ok);
-        QVERIFY(ok);
-        const auto *keys = findEntry(entries, QString::fromLatin1(kRoomKeysEntryName));
-        QVERIFY(keys);
-        QCOMPARE(keys->data, kKeys);
     }
 
     void windowsExchangedConfirmedDestinationIsPreserved()
@@ -840,20 +836,27 @@ private Q_SLOTS:
         QVERIFY(dir.isValid());
         const QString target = dir.filePath(QStringLiteral("bundle.zip"));
         QVERIFY(writeKeyFile(target, QByteArrayLiteral("previous bundle")));
+        const QString moved = target + QStringLiteral(".moved");
         const QByteArray replacement = QByteArrayLiteral("replacement bytes");
+        bool exchanged = false;
 
         WriteRequest request = requestFor(target);
         request.overwrite = true;
         request.beforePublish = [&] {
+            if (!QDir().rename(target, moved))
+                return;
             QFile file(target);
             if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
                 return;
             file.write(replacement);
             file.close();
+            exchanged = true;
         };
         const WriteResult result = writeBundle(request);
+        QVERIFY(exchanged);
         QCOMPARE(result.status, WriteStatus::TargetChanged);
         QCOMPARE(readAll(target), replacement);
+        QCOMPARE(readAll(moved), QByteArrayLiteral("previous bundle"));
     }
 
     void windowsOwnerOnlyAclIsVerified()
