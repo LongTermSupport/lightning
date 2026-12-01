@@ -4432,7 +4432,7 @@ bool AppController::aiActionForModel(QObject *timelineModel, const QString &even
     if (!m_panes || !timelineModel || eventId.isEmpty())
         return false;
     auto *model = qobject_cast<TimelineModel *>(timelineModel);
-    if (!model || model->messageDetails(eventId).isEmpty())
+    if (!model)
         return false;
     QList<ConversationPane *> panes = m_panes->panes();
     if (primaryPane() && !panes.contains(primaryPane()))
@@ -4520,7 +4520,8 @@ void AppController::runLocalAiForModel(const QString &capability,
     ConversationPane *pane = nullptr;
     QString viewRootId;
     TimelineModel *model = nullptr;
-    if (!aiActionForModel(timelineModel, eventId, &pane, &viewRootId, &model))
+    if (!aiActionForModel(timelineModel, eventId, &pane, &viewRootId, &model)
+        || model->messageDetails(eventId).isEmpty())
         return;
     auto *controller = qobject_cast<lightning::ai::AiController *>(ai());
     if (!controller)
