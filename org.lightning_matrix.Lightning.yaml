@@ -19,6 +19,9 @@ finish-args:
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
   - --filesystem=xdg-run/pipewire-0
+  # COSMIC keeps its clock preference outside the locale; cosmic-config reads
+  # it from $HOST_XDG_CONFIG_HOME/cosmic (read-only is enough).
+  - --filesystem=xdg-config/cosmic:ro
 
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin
