@@ -1923,9 +1923,6 @@ private slots:
         QCOMPARE(action->property("text").toString(),
                  QStringLiteral("Verify this session elsewhere"));
 
-        qWarning("recovery containment: %s",
-                 qPrintable(recoveryCardContainmentError(
-                     harness, QStringLiteral("longText"))));
         QTRY_VERIFY_WITH_TIMEOUT(
             recoveryCardContainmentError(harness, QStringLiteral("longText"))
                 .isEmpty(),
