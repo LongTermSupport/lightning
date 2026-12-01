@@ -271,6 +271,44 @@ public:
                                              const QString &lastHead = {}) const;
     Q_INVOKABLE QString replyPreviewForEvent(const QString &eventId) const;
     Q_INVOKABLE QString mediaKeyForEvent(const QString &eventId) const;
+
+    // A resolved source for one shared-playback session, or a fixed refusal.
+    // Only an eligible source carries identity and media fields; `reason` is
+    // a stable token, never remote content.
+    struct SharedPlaybackSource {
+        bool eligible = false;
+        QString category;
+        QString reason;
+        QString accountId;
+        QString roomId;
+        QString eventId;
+        QString mediaKey;
+        QString kind;
+        QString revision;
+        QString operationId;
+        QString seekability;
+        QString filename;
+        QString mimetype;
+        qint64 durationMs = 0;
+        qint64 sizeBytes = 0;
+        bool isVoice = false;
+        bool spoiler = false;
+        QVariantMap toVariantMap() const;
+    };
+    Q_INVOKABLE QVariantMap sharedPlaybackSource(const QString &accountId,
+                                                 const QString &roomId,
+                                                 const QString &eventId,
+                                                 bool spoilerRevealed) const;
+    // The validated local media key for an audio, video or playable file row.
+    // Seekability is not implied; callers verify it through MediaBridge. A
+    // covered spoiler yields no key until the reader passes spoilerRevealed.
+    Q_INVOKABLE QString playableMediaKeyForEvent(const QString &eventId,
+                                                 bool spoilerRevealed) const;
+    // Records the player's actual seekability verdict for the operation the
+    // descriptor issued. Stale account/backend/view generations are rejected.
+    Q_INVOKABLE bool recordSharedPlaybackSeekability(
+        const QString &eventId, const QString &operationId, bool seekable);
+
     void setInlineImageAspect(std::function<double(const QString &source)> aspect);
     void setInlineImageResolver(
         std::function<QString(const QString &mxcUri)> resolve);
@@ -407,6 +445,10 @@ private:
     void recomputeSearch();
     void reload();
     int rowForEventId(const QString &eventId) const;
+    QString sharedPlaybackKeyForEvent(const QString &eventId,
+                                      QString *reason) const;
+    QString sharedPlaybackProbeId(const TimelineEvent &event,
+                                  const QString &revision) const;
     // Lazily rebuilt eventId -> row map behind rowForEventId/eventForId. Every
     // structural mutation (and whole-event replacement, which can rename local:
     // -> remote) calls invalidateRowIndex(); the next lookup rebuilds in O(n).
@@ -508,6 +550,8 @@ public:
 
 private:
     QSet<QString> m_spoilersRevealed;
+    QHash<QString, QPair<QString, bool>> m_sharedSeekability;
+    quint64 m_viewGeneration = 0;
     QSet<QString> m_cancelRequested;
     QSet<QString> m_tooLateToCancel;
     QString m_selfUserId;

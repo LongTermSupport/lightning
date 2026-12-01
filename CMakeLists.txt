@@ -3537,6 +3537,9 @@ if(BUILD_TESTING)
         src/models/UserLookup.cpp
         src/matrix/MatrixClient.h
         src/matrix/MatrixClient.cpp
+        # Shared-playback revisions are fed by the Rust row ingest seam.
+        src/matrix/RustTimelineIngest.cpp
+        src/matrix/EventPreview.cpp
     )
     target_include_directories(timeline-model-diff-test PRIVATE src)
     target_link_libraries(timeline-model-diff-test PRIVATE Qt6::Core Qt6::Test)

@@ -5842,6 +5842,11 @@ fn event_item_to_json(
             match &msg_like.kind {
                 MsgLikeKind::Message(message) => {
                     out["edited"] = message.is_edited().into();
+                    if message.is_edited() {
+                        if let Some(replacement_id) = effective_replacement_id(event) {
+                            out["replacement_event_id"] = replacement_id.into();
+                        }
+                    }
                     if let Some(mentions) = message.mentions() {
                         if mentions.room {
                             out["mentions_room"] = true.into();
@@ -6224,6 +6229,16 @@ fn fill_spoiler(
             out["media_spoiler_reason"] = reason.into();
         }
     }
+}
+
+/// The SDK's latest edit event is the effective replacement of the original.
+fn effective_replacement_id(event: &EventTimelineItem) -> Option<String> {
+    let edit = event.latest_edit_json()?;
+    let value = edit.deserialize_as::<serde_json::Value>().ok()?;
+    value
+        .get("event_id")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
 }
 
 /// The bridge caches bytes per media key, so an edit that swaps the file needs
