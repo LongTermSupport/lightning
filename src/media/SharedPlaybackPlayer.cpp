@@ -38,9 +38,11 @@ SharedPlaybackPlayer::SharedPlaybackPlayer(QObject *parent)
 SharedPlaybackPlayer::~SharedPlaybackPlayer()
 {
     dropWaitingStart();
+    clearVideoSinks();
     if (m_player) {
         m_player->stop();
         m_player->setSource(QUrl());
+        m_player->setVideoOutput(nullptr);
     }
     cancelFetch();
     unpin();
@@ -142,9 +144,11 @@ quint64 SharedPlaybackPlayer::load(quint64 joinGeneration,
 void SharedPlaybackPlayer::unload()
 {
     dropWaitingStart();
+    clearVideoSinks();
     if (m_player) {
         m_player->stop();
         m_player->setSource(QUrl());
+        m_player->setVideoOutput(nullptr);
     }
     cancelFetch();
     unpin();
@@ -182,6 +186,56 @@ void SharedPlaybackPlayer::pause()
     ++m_pauseCount;
     if (m_player && m_player->playbackState() != QMediaPlayer::StoppedState)
         m_player->pause();
+}
+
+bool SharedPlaybackPlayer::attachSink(QObject *output)
+{
+    if (!output)
+        return false;
+    if (!qobject_cast<QVideoSink *>(output)
+        && output->metaObject()->indexOfProperty("videoSink") < 0) {
+        return false;
+    }
+    ensurePlayer();
+    m_videoSinks.removeAll(output);
+    m_videoSinks.append(output);
+    connect(output, &QObject::destroyed, this,
+            &SharedPlaybackPlayer::applyVideoSink, Qt::UniqueConnection);
+    applyVideoSink();
+    return true;
+}
+
+void SharedPlaybackPlayer::detachSink(QObject *output)
+{
+    if (!output)
+        return;
+    m_videoSinks.removeAll(output);
+    applyVideoSink();
+}
+
+void SharedPlaybackPlayer::applyVideoSink()
+{
+    for (auto it = m_videoSinks.begin(); it != m_videoSinks.end();) {
+        if (it->isNull())
+            it = m_videoSinks.erase(it);
+        else
+            ++it;
+    }
+    if (!m_player)
+        return;
+    QObject *top = nullptr;
+    if (!m_videoSinks.isEmpty())
+        top = m_videoSinks.last().data();
+    else if (!m_mediaKey.isEmpty() || m_loaded)
+        top = m_videoSink.get();
+    if (m_player->videoOutput() != top)
+        m_player->setVideoOutput(top);
+}
+
+void SharedPlaybackPlayer::clearVideoSinks()
+{
+    m_videoSinks.clear();
+    applyVideoSink();
 }
 
 void SharedPlaybackPlayer::seek(qint64 positionMs)
@@ -379,8 +433,12 @@ void SharedPlaybackPlayer::releaseOwnership()
 
 void SharedPlaybackPlayer::ensurePlayer()
 {
-    if (m_player)
+    if (m_player) {
+        if (!m_videoSink)
+            m_videoSink = std::make_unique<QVideoSink>();
+        applyVideoSink();
         return;
+    }
     m_output = std::make_unique<QAudioOutput>();
     m_videoSink = std::make_unique<QVideoSink>();
     m_player = std::make_unique<QMediaPlayer>();

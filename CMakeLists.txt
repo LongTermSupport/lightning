@@ -1409,6 +1409,7 @@ set(APP_QML_FILES
     qml/EmojiPicker.qml
     qml/CreatePollDialog.qml
     qml/VideoPlayerCard.qml
+    qml/SharedPlaybackVideo.qml
     qml/AudioPlayerCard.qml
     qml/CoverArtButton.qml
     qml/VoiceMiniPlayer.qml
@@ -7330,6 +7331,21 @@ if(BUILD_TESTING)
         PRIVATE Qt6::Multimedia Qt6::Test)
     add_test(NAME shared-playback-player COMMAND shared-playback-player-test)
     set_tests_properties(shared-playback-player PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # The shared video view and expanded overlay borrow the joined session's
+    # one player and audio output, attach/detach their sink without ending
+    # the session, and leave the owned sink in place when a view goes away.
+    qt_add_executable(shared-playback-video-qml-test
+        tests/SharedPlaybackVideoQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(shared-playback-video-qml-test)
+    target_link_libraries(shared-playback-video-qml-test
+        PRIVATE Qt6::Multimedia Qt6::Test)
+    add_test(NAME shared-playback-video-qml
+             COMMAND shared-playback-video-qml-test)
+    set_tests_properties(shared-playback-video-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # The app-owned voice/audio player: a clip survives a room switch with its
