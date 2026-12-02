@@ -852,11 +852,6 @@ Item {
                          + "in live keep running switch"),
           section: "labs", breadcrumb: qsTr("Labs"),
           anchor: "labsConcurrentAccountsSwitch" },
-        { title: qsTr("Remove messages later"),
-          keywords: QT_TR_NOOP("delete remove later expiry disappear schedule "
-                         + "own messages removal"),
-          section: "labs", breadcrumb: qsTr("Labs"),
-          anchor: "labsMessageExpirySwitch" },
         { title: qsTr("Local AI"),
           keywords: QT_TR_NOOP("local ai offline on device transcription ocr "
                          + "translation dictation model download import"),
@@ -12407,7 +12402,6 @@ Item {
                             }
                         }
                         LabsConcurrentAccountsCard {}
-                        LabsMessageExpiryCard {}
                         Label {
                             objectName: "labsMemoryAdmissionReason"
                             visible: typeof app !== "undefined" && app

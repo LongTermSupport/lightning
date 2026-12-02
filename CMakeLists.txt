@@ -655,8 +655,6 @@ set(APP_SOURCES
     src/app/RemindersController.cpp
     src/app/MessageExpiryPolicy.h
     src/app/MessageExpiryPolicy.cpp
-    src/app/MessageExpiryController.h
-    src/app/MessageExpiryController.cpp
     src/app/FollowUpController.h
     src/app/FollowUpController.cpp
     src/app/MeetingNotesController.h
@@ -1586,8 +1584,6 @@ set(APP_QML_FILES
     qml/FollowUpsList.qml
     qml/CallAgendaPanel.qml
     qml/LabsConcurrentAccountsCard.qml
-    qml/LabsMessageExpiryCard.qml
-    qml/MessageExpiryDialog.qml
     qml/LocalAiSettings.qml
     qml/LocalAiCapabilityCard.qml
     qml/LocalAiTranscriptionOptions.qml
@@ -4695,43 +4691,6 @@ if(BUILD_TESTING)
     set_tests_properties(message-expiry-store PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-    # Remove later: bounded execution with an injected clock and fake backend.
-    qt_add_executable(message-expiry-controller-test
-        tests/MessageExpiryControllerTest.cpp
-        src/app/MessageExpiryController.h
-        src/app/MessageExpiryController.cpp
-        src/app/MessageExpiryPolicy.h
-        src/app/MessageExpiryPolicy.cpp
-        src/storage/MessageExpiryStore.h
-        src/storage/MessageExpiryStore.cpp
-        src/storage/AppDataPaths.h
-        src/storage/AppDataPaths.cpp
-        src/storage/PortableMode.h
-        src/storage/PortableMode.cpp
-        src/matrix/MatrixClient.h
-        src/matrix/MatrixClient.cpp
-        src/accounts/SessionScheduler.h
-        src/accounts/SessionScheduler.cpp
-    )
-    target_include_directories(message-expiry-controller-test PRIVATE src)
-    target_link_libraries(message-expiry-controller-test PRIVATE
-        Qt6::Core Qt6::Test)
-    add_test(NAME message-expiry-controller COMMAND message-expiry-controller-test)
-    set_tests_properties(message-expiry-controller PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-    # Remove later: a confirmed scheduled removal reaching the projections it
-    # shares with interactive redaction.
-    qt_add_executable(message-expiry-propagation-test
-        tests/MessageExpiryPropagationTest.cpp
-    )
-    lightning_configure_qml_test(message-expiry-propagation-test)
-    target_include_directories(message-expiry-propagation-test PRIVATE src tests)
-    add_test(NAME message-expiry-propagation
-        COMMAND message-expiry-propagation-test)
-    set_tests_properties(message-expiry-propagation PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
     qt_add_executable(room-knowledge-controller-test
         tests/RoomKnowledgeControllerTest.cpp
         src/app/RoomKnowledgeController.h
@@ -6849,20 +6808,6 @@ if(BUILD_TESTING)
     target_include_directories(redact-reason-qml-test PRIVATE src)
     add_test(NAME redact-reason-qml COMMAND redact-reason-qml-test)
     set_tests_properties(redact-reason-qml PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-    # Remove later (Labs): the own-message menu and bulk-bar entry points, the
-    # schedule dialog, the pending list states and the keep/cancel-on-off
-    # question.
-    qt_add_executable(message-expiry-qml-test
-        tests/MessageExpiryQmlTest.cpp
-    )
-    lightning_configure_qml_test(message-expiry-qml-test)
-    target_include_directories(message-expiry-qml-test PRIVATE src)
-    target_compile_definitions(message-expiry-qml-test PRIVATE
-        QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
-    add_test(NAME message-expiry-qml COMMAND message-expiry-qml-test)
-    set_tests_properties(message-expiry-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Thread style: inline (Nheko-like) interleaving, tags, thread filters and
