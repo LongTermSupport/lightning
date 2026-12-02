@@ -72,20 +72,18 @@ void StoreOwnershipRegistry::noteClosedWhenReleased(quint64 serial,
 {
     if (serial == 0 || !released)
         return;
-    {
-        QMutexLocker lock(&m_mutex);
-        bool found = false;
-        for (Record &record : m_records) {
-            if (record.serial == serial) {
-                record.state = State::Retiring;
-                record.closeUnconfirmed = true;
-                found = true;
-                break;
-            }
+    QMutexLocker lock(&m_mutex);
+    bool found = false;
+    for (Record &record : m_records) {
+        if (record.serial == serial) {
+            record.state = State::Retiring;
+            record.closeUnconfirmed = true;
+            found = true;
+            break;
         }
-        if (!found)
-            return;
     }
+    if (!found)
+        return;
     if (m_closeWatching.contains(serial))
         return;
     m_closeWatching.insert(serial);

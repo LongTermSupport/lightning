@@ -11,6 +11,9 @@
 #include <QThreadPool>
 #include <QtTest>
 
+#include <chrono>
+#include <thread>
+
 using lightning::accounts::FileIdentity;
 using lightning::accounts::StoreOwnershipRegistry;
 
@@ -60,6 +63,7 @@ private Q_SLOTS:
     void holdOnTellsAPendingCloseFromAnUnconfirmedOne();
     void aDeferredCloseReleasesTheOwnerOnlyAfterTheStoreActuallyCloses();
     void aDeferredCloseDoesNotReleaseAnotherOwnersRecord();
+    void concurrentDeferredClosesKeepOneWatcherPerOwner();
 
 private:
     QTemporaryDir m_dir;
@@ -492,6 +496,7 @@ void StoreOwnershipRegistryTest::holdOnTellsAPendingCloseFromAnUnconfirmedOne()
 
 void StoreOwnershipRegistryTest::aDeferredCloseReleasesTheOwnerOnlyAfterTheStoreActuallyCloses()
 {
+    QAtomicInt closed{0};
     StoreOwnershipRegistry registry{CaseInsensitiveFake{}};
     registry.setEnforced(true);
     const QString store = path(QStringLiteral("accounts/deferred/rust-sdk"));
@@ -499,7 +504,6 @@ void StoreOwnershipRegistryTest::aDeferredCloseReleasesTheOwnerOnlyAfterTheStore
     quint64 serial = 0;
     QCOMPARE(registry.claimOpen(store, slug, Role::Foreground, &serial), Verdict::Granted);
     registry.noteReleasing(serial);
-    QAtomicInt closed{0};
     registry.noteClosedWhenReleased(serial, [&closed] { return closed.loadAcquire(); });
 
     QCOMPARE(registry.claimForDeletion(store), Verdict::RefusedRetiring);
@@ -518,6 +522,8 @@ void StoreOwnershipRegistryTest::aDeferredCloseReleasesTheOwnerOnlyAfterTheStore
 
 void StoreOwnershipRegistryTest::aDeferredCloseDoesNotReleaseAnotherOwnersRecord()
 {
+    QAtomicInt closedA{0};
+    QAtomicInt closedB{0};
     StoreOwnershipRegistry registry{CaseInsensitiveFake{}};
     registry.setEnforced(true);
     const QString storeA = path(QStringLiteral("accounts/deferred-a/rust-sdk"));
@@ -530,8 +536,6 @@ void StoreOwnershipRegistryTest::aDeferredCloseDoesNotReleaseAnotherOwnersRecord
              Verdict::Granted);
     registry.noteReleasing(serialA);
     registry.noteReleasing(serialB);
-    QAtomicInt closedA{0};
-    QAtomicInt closedB{0};
     registry.noteClosedWhenReleased(serialA,
                                     [&closedA] { return closedA.loadAcquire(); });
     registry.noteClosedWhenReleased(serialB,
@@ -546,6 +550,55 @@ void StoreOwnershipRegistryTest::aDeferredCloseDoesNotReleaseAnotherOwnersRecord
     closedB.storeRelease(1);
     QTRY_VERIFY_WITH_TIMEOUT(registry.records().isEmpty(), 3000);
     QCOMPARE(registry.claimForDeletion(storeB), Verdict::Granted);
+}
+
+void StoreOwnershipRegistryTest::concurrentDeferredClosesKeepOneWatcherPerOwner()
+{
+    QAtomicInt closed{0};
+    QAtomicInt completed{0};
+    StoreOwnershipRegistry registry{CaseInsensitiveFake{}};
+    registry.setEnforced(true);
+    constexpr int kRecords = 32;
+    constexpr int kWorkers = 8;
+    QList<quint64> serials;
+    for (int i = 0; i < kRecords; ++i) {
+        serials << registry.recordOpen(path(QStringLiteral("deferred/%1").arg(i)),
+                                       QStringLiteral("deferred"), Role::Foreground);
+    }
+    QAtomicInt ready{0};
+    QAtomicInt start{0};
+    QThreadPool pool;
+    pool.setMaxThreadCount(kWorkers);
+    for (int i = 0; i < kWorkers; ++i) {
+        pool.start([&registry, serials, &ready, &start, &closed, &completed] {
+            ready.fetchAndAddOrdered(1);
+            while (!start.loadAcquire())
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            for (quint64 serial : serials) {
+                registry.noteClosedWhenReleased(serial, [&closed, &completed] {
+                    if (!closed.loadAcquire())
+                        return 0;
+                    completed.fetchAndAddOrdered(1);
+                    return 1;
+                });
+            }
+        });
+    }
+    for (int i = 0; i < 1000 && ready.loadAcquire() < kWorkers; ++i)
+        QTest::qWait(1);
+    start.storeRelease(1);
+    QVERIFY(pool.waitForDone(30000));
+    QCOMPARE(ready.loadAcquire(), kWorkers);
+    QCOMPARE(registry.records().size(), kRecords);
+    for (const auto &record : registry.records()) {
+        QCOMPARE(record.state, StoreOwnershipRegistry::State::Retiring);
+        QVERIFY(record.closeUnconfirmed);
+        QCOMPARE(registry.claimForDeletion(record.absPath), Verdict::RefusedRetiring);
+    }
+    closed.storeRelease(1);
+    QTRY_VERIFY_WITH_TIMEOUT(registry.records().isEmpty(), 3000);
+    registry.clearForTest();
+    QCOMPARE(completed.loadAcquire(), kRecords);
 }
 
 QTEST_GUILESS_MAIN(StoreOwnershipRegistryTest)
