@@ -7838,6 +7838,15 @@ Item {
                 return sum
             }
             property var pendingSelection: null
+            // The latest intent stays rendered until the served tally matches.
+            property bool votePendingFailed: false
+            property bool voteConfirmed: false
+            // The SDK could not withdraw it: it may still go out, so no retry.
+            property bool voteMayStillSend: false
+            // The UI timer elapsed with no outcome; the send may still land.
+            property bool voteDelayed: false
+            // The op id of the latest request; an older result never settles it.
+            property var voteOp: 0
             property bool capHintShown: false
             function echoedSelection() {
                 var ids = []
@@ -7845,25 +7854,140 @@ Item {
                     if (pollAnswers[i].byMe) ids.push(pollAnswers[i].id)
                 return ids
             }
-            function ownSelection() {
-                return pendingSelection !== null
-                       ? pendingSelection.slice() : echoedSelection()
-            }
             function sameSet(a, b) {
                 if (a.length !== b.length) return false
                 for (var i = 0; i < a.length; ++i)
                     if (b.indexOf(a[i]) < 0) return false
                 return true
             }
+            function ownSelection() {
+                return pendingSelection !== null
+                       ? pendingSelection.slice() : echoedSelection()
+            }
+            function iChose(answerId) {
+                return ownSelection().indexOf(answerId) >= 0
+            }
+            // What the screen reader was last told about this vote; tests read it.
+            property string lastVoteAnnouncement: ""
+            function announceVote(text) {
+                pollCard.lastVoteAnnouncement = text
+                // Accessible.announce needs Qt 6.8.
+                if (typeof pollCard.Accessible.announce === "function")
+                    pollCard.Accessible.announce(text)
+            }
+            function clearPending() {
+                pendingSelection = null
+                voteOp = 0
+                votePendingFailed = false
+                voteConfirmed = false
+                voteMayStillSend = false
+                voteDelayed = false
+            }
+            // The sent intent retires only when the served tally agrees; until
+            // then the intended selection still drives the checked state.
+            function retirePendingIfTallyCaughtUp() {
+                if (pendingSelection === null) return
+                if (sameSet(echoedSelection(), pendingSelection))
+                    clearPending()
+            }
+            function requestVote(eventId, selection) {
+                pendingSelection = selection.slice()
+                votePendingFailed = false
+                voteConfirmed = false
+                voteMayStillSend = false
+                voteDelayed = false
+                voteOp = Number(pane.composer.votePoll(
+                                  eventId, selection.slice(), pollThreadRoot)) || 0
+                pendingExpiry.restart()
+                announceVote(qsTr("Recording your vote…"))
+                if (voteOp === 0) {
+                    // Refused before queueing: no outcome will arrive.
+                    pendingExpiry.stop()
+                    votePendingFailed = true
+                    announceVote(qsTr("Your vote may not have been sent."))
+                }
+            }
+            // Only the send's own answer for this poll and this attempt counts;
+            // queue admission is not a sent vote and an aggregate byMe set can
+            // be produced by an earlier request.
+            Connections {
+                target: pane.composer
+                function onPollVoteFinished(opId, pollEventId, ok, category) {
+                    if (pollCard.pollEnded) return
+                    if (Number(opId) !== Number(pollCard.voteOp)) return
+                    if (pollEventId !== root.eventIdForActions()) return
+                    if (category === "queued") {
+                        // Admission starts the delay window; a delay that
+                        // already happened is not undone by a late admission.
+                        if (!pollCard.voteDelayed && !pollCard.voteConfirmed
+                                && !pollCard.voteMayStillSend
+                                && !pollCard.votePendingFailed)
+                            pendingExpiry.restart()
+                        return
+                    }
+                    if (ok) {
+                        pollCard.voteConfirmed = true
+                        pollCard.votePendingFailed = false
+                        pollCard.voteMayStillSend = false
+                        pollCard.voteDelayed = false
+                        pendingExpiry.stop()
+                        pollCard.announceVote(qsTr("Your vote was recorded."))
+                        pollCard.retirePendingIfTallyCaughtUp()
+                        return
+                    }
+                    if (category === "pending") {
+                        // The watcher could not prove the vote did or did not
+                        // send. Keep it visible and announced, but never offer
+                        // a duplicate; a tally already present is not proof.
+                        pollCard.voteMayStillSend = true
+                        pollCard.voteDelayed = false
+                        pendingExpiry.stop()
+                        pollCard.announceVote(
+                            qsTr("Your vote may not have been sent."))
+                        return
+                    }
+                    pollCard.votePendingFailed = true
+                    pollCard.voteConfirmed = false
+                    pollCard.voteMayStillSend = false
+                    pollCard.voteDelayed = false
+                    pendingExpiry.stop()
+                    pollCard.announceVote(
+                        qsTr("Your vote may not have been sent."))
+                }
+            }
             onPollAnswersChanged: {
-                if (pendingSelection !== null
-                        && sameSet(echoedSelection(), pendingSelection))
-                    pendingSelection = null
+                if (voteConfirmed) {
+                    retirePendingIfTallyCaughtUp()
+                } else if (voteMayStillSend) {
+                    // A tally already present when the watcher gave up could
+                    // belong to an earlier request; only a later change that
+                    // matches retires the uncertain state.
+                    if (sameSet(echoedSelection(), pendingSelection))
+                        clearPending()
+                }
+            }
+            // Once the poll ends the confirmed choices and tallies are the
+            // only truth; a vote still in flight is no longer presented.
+            onPollEndedChanged: {
+                if (pollEnded) {
+                    pendingExpiry.stop()
+                    clearPending()
+                }
             }
             Timer {
                 id: pendingExpiry
+                objectName: "pollPendingExpiryTimer"
                 interval: 8000
-                onTriggered: pollCard.pendingSelection = null
+                onTriggered: if (pollCard.pendingSelection !== null
+                                 && !pollCard.votePendingFailed
+                                 && !pollCard.voteConfirmed
+                                 && !pollCard.voteMayStillSend) {
+                    // A delay, not a refusal: the request is still outstanding
+                    // and must not be offered again.
+                    pollCard.voteDelayed = true
+                    pollCard.announceVote(
+                        qsTr("Your vote is still being sent."))
+                }
             }
             Timer {
                 id: capHintTimer
@@ -7890,9 +8014,18 @@ Item {
                     selection = ownSelection().indexOf(answerId) >= 0
                                 ? [] : [answerId]
                 }
-                pendingSelection = selection
-                pendingExpiry.restart()
-                pane.composer.votePoll(eventId, selection, pollThreadRoot)
+                requestVote(eventId, selection)
+            }
+            // An empty selection is a real request (clearing a vote), so it is
+            // retried like any other. The retry is a new attempt: only its own
+            // result may settle the pending state.
+            function retryVote() {
+                if (!canVote || pendingSelection === null) return
+                // Only a definite refusal or withdrawal may be retried.
+                if (!votePendingFailed) return
+                var eventId = root.eventIdForActions()
+                if (!eventId || eventId === "") return
+                requestVote(eventId, pendingSelection.slice())
             }
 
             implicitWidth: 420
@@ -7966,7 +8099,7 @@ Item {
                                                   .arg(voteCount)
                             : (modelData.text || "")
                         Accessible.checkable: pollCard.canVote
-                        Accessible.checked: modelData.byMe === true
+                        Accessible.checked: pollCard.iChose(modelData.id)
                         onClicked: pollCard.toggleAnswer(modelData.id)
                         Keys.onReturnPressed: pollCard.toggleAnswer(modelData.id)
                         Keys.onSpacePressed: pollCard.toggleAnswer(modelData.id)
@@ -7988,15 +8121,15 @@ Item {
                                     width: 16; height: 16
                                     radius: pollCard.multiSelect
                                             ? AppTheme.radiusSm / 2 : 8
-                                    color: modelData.byMe === true
+                                    color: pollCard.iChose(modelData.id)
                                            ? AppTheme.accent : "transparent"
                                     border.width: 1
-                                    border.color: modelData.byMe === true
+                                    border.color: pollCard.iChose(modelData.id)
                                                   ? AppTheme.accent
                                                   : AppTheme.borderStrong
                                     Icon {
                                         anchors.centerIn: parent
-                                        visible: modelData.byMe === true
+                                        visible: pollCard.iChose(modelData.id)
                                         name: "check"
                                         size: 11
                                         color: AppTheme.accentText
@@ -8015,7 +8148,7 @@ Item {
                                 Label {
                                     visible: pollCard.showCounts
                                     text: answerRow.voteCount
-                                    color: modelData.byMe === true
+                                    color: pollCard.iChose(modelData.id)
                                            ? AppTheme.accent : AppTheme.textMuted
                                     font.pixelSize: AppTheme.scaled(12)
                                     font.weight: Font.Medium
@@ -8037,7 +8170,7 @@ Item {
                                                       parent.width * answerRow.voteShare)
                                            : 0
                                     radius: height / 2
-                                    color: modelData.byMe === true
+                                    color: pollCard.iChose(modelData.id)
                                            ? AppTheme.accent : AppTheme.accentSoft
                                     Behavior on width {
                                         enabled: !AppTheme.reducedMotion
@@ -8049,6 +8182,47 @@ Item {
                                 }
                             }
                         }
+                    }
+                }
+
+                Label {
+                    objectName: "pollVotePending"
+                    visible: pollCard.canVote && pollCard.pendingSelection !== null
+                             && !pollCard.votePendingFailed
+                             && !pollCard.voteMayStillSend
+                             && !pollCard.pollEnded
+                    text: pollCard.voteConfirmed
+                          ? qsTr("Your vote was recorded.")
+                          : pollCard.voteDelayed
+                            ? qsTr("Your vote is still being sent.")
+                            : qsTr("Recording your vote…")
+                    color: AppTheme.textMuted
+                    font.pixelSize: AppTheme.scaled(11)
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                }
+
+                RowLayout {
+                    visible: pollCard.canVote
+                             && (pollCard.votePendingFailed || pollCard.voteMayStillSend)
+                             && !pollCard.pollEnded
+                    spacing: 6
+                    Layout.fillWidth: true
+                    Label {
+                        objectName: "pollVoteFailed"
+                        text: qsTr("Your vote may not have been sent.")
+                        color: AppTheme.warning
+                        font.pixelSize: AppTheme.scaled(11)
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                    AppButton {
+                        objectName: "pollVoteRetry"
+                        visible: pollCard.votePendingFailed
+                        storm: true
+                        text: qsTr("Retry")
+                        Accessible.name: qsTr("Retry sending your vote")
+                        onClicked: pollCard.retryVote()
                     }
                 }
 

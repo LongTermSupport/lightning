@@ -400,15 +400,19 @@ public:
 
     virtual bool supportsPolls() const { return false; }
     virtual bool supportsJoinByAddress() const { return false; }
-    virtual void sendPollResponse(const QString &roomId,
-                                  const QString &threadRootId,
-                                  const QString &pollStartEventId,
-                                  const QStringList &answerIds)
+    // 0 when refused; otherwise answered on roomSendFinished: category
+    // "queued" is queue admission, a later "" is sent and an error or
+    // "pending" is the definitive outcome.
+    virtual quint64 sendPollResponse(const QString &roomId,
+                                     const QString &threadRootId,
+                                     const QString &pollStartEventId,
+                                     const QStringList &answerIds)
     {
         Q_UNUSED(roomId);
         Q_UNUSED(threadRootId);
         Q_UNUSED(pollStartEventId);
         Q_UNUSED(answerIds);
+        return 0;
     }
     virtual void endPoll(const QString &roomId,
                          const QString &threadRootId,

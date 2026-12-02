@@ -1695,6 +1695,59 @@ private slots:
         QCoreApplication::processEvents();
     }
 
+    void settingsSearchFoldsAccentsInTheTranslatedIndex()
+    {
+        struct Stub : QTranslator {
+            QString translate(const char *context, const char *source,
+                              const char *, int) const override
+            {
+                if (qstrcmp(context, "SettingsScreen") == 0
+                    && qstrcmp(source, "room list sidebar show hide") == 0)
+                    return QStringLiteral("s\u0105ra\u0161as \u0161onas");
+                return {};
+            }
+            bool isEmpty() const override { return false; }
+        } stub;
+        QCoreApplication::installTranslator(&stub);
+        auto cleanup = qScopeGuard([&] {
+            QCoreApplication::removeTranslator(&stub);
+        });
+
+        auto *search = item("settingsSearchField");
+        QVERIFY(search);
+        const auto clearOnExit = qScopeGuard([search] {
+            search->setProperty("text", QString());
+            QCoreApplication::processEvents();
+        });
+        Q_UNUSED(clearOnExit);
+        auto *layoutNav = item("settingsNavRow_layout");
+        auto *accountNav = item("settingsNavRow_account");
+        QVERIFY(layoutNav && accountNav);
+
+        search->setProperty("text", QString());
+        QCoreApplication::processEvents();
+        search->setProperty("text", QStringLiteral("sarasas"));
+        QCoreApplication::processEvents();
+        QTRY_VERIFY2(layoutNav->isVisible() && !accountNav->isVisible(),
+                     "the unaccented query did not reach the accented "
+                     "translated keywords");
+        // The found result must land on a real, visible anchor.
+        auto *resultRow = item("settingsSearchResult_0");
+        QVERIFY(resultRow);
+        clickItem(resultRow);
+        auto *screen = item("settingsScreenRoot");
+        QVERIFY(screen);
+        QTRY_COMPARE(screen->property("section").toString(),
+                     QStringLiteral("layout"));
+        QTRY_COMPARE(screen->property("searchRevealAnchor").toString(),
+                     QStringLiteral("showRoomListCheck"));
+        auto *anchor = item("showRoomListCheck");
+        QVERIFY2(anchor && anchor->isVisible(),
+                 "the revealed anchor is not visible after the result was opened");
+        search->setProperty("text", QString());
+        QCoreApplication::processEvents();
+    }
+
     void aNavRowsLabelSitsOnItsIconsCentreLine()
     {
         m_controller->showSettingsSection(QStringLiteral("appearance"));

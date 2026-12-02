@@ -53,9 +53,9 @@ public:
 
     bool supportsPolls() const override { return m_screenshotDemoMode; }
     bool supportsJoinByAddress() const override { return true; }
-    void sendPollResponse(const QString &roomId, const QString &threadRootId,
-                          const QString &pollStartEventId,
-                          const QStringList &answerIds) override;
+    quint64 sendPollResponse(const QString &roomId, const QString &threadRootId,
+                             const QString &pollStartEventId,
+                             const QStringList &answerIds) override;
     quint64 createPoll(const QString &roomId, const QString &threadRootId,
                        const QString &question, const QStringList &answers,
                        bool undisclosed, int maxSelections) override;

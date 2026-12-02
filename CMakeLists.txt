@@ -4485,6 +4485,19 @@ if(BUILD_TESTING)
     target_link_libraries(saved-messages-test PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
     add_test(NAME saved-messages COMMAND saved-messages-test)
 
+    # One search-normalization corpus for the shared textfold policy every
+    # surface uses, so multilingual queries behave the same everywhere.
+    qt_add_executable(search-normalization-corpus-test
+        tests/SearchNormalizationCorpusTest.cpp
+    )
+    target_include_directories(search-normalization-corpus-test PRIVATE src)
+    target_link_libraries(search-normalization-corpus-test
+        PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME search-normalization-corpus
+             COMMAND search-normalization-corpus-test)
+    set_tests_properties(search-normalization-corpus PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     qt_add_executable(reminders-controller-test
         tests/RemindersControllerTest.cpp
         src/app/RemindersController.h

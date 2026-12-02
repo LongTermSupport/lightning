@@ -541,6 +541,9 @@ public:
     Q_INVOKABLE QFont textFontWithEmoji(const QString &family, int pixelSize,
                                         bool italic = false) const;
 
+    // The shared matching fold for QML text surfaces (textfold::foldForSearch).
+    Q_INVOKABLE QString foldForSearch(const QString &text) const;
+
     // Custom application icon. The file is validated and normalized by
     // appicon::normalizeIconBytes (raster only, SVG refused) and a copy is
     // stored under app data. Returns "" on success or a translated error.

@@ -543,11 +543,9 @@ Popup {
             if (!list[i].isActive) return true
         return false
     }
+    // The native textfold policy, shared with Settings search and the models.
     function foldForSearch(text) {
-        var t = String(text || "").toLowerCase()
-        if (typeof t.normalize === "function")
-            t = t.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-        return t.replace(/[\s.,:;!?&|\/\\()\[\]{}<>"'`´“”„‟‘’‚‹›«»…·•\-–—_+=*#@~^%$]+/g, " ").trim()
+        return app.foldForSearch(text)
     }
     function queryTokens(text) {
         var folded = foldForSearch(text)

@@ -3019,17 +3019,17 @@ quint64 MockMatrixClient::createPoll(const QString &roomId,
     return op;
 }
 
-void MockMatrixClient::sendPollResponse(const QString &roomId,
-                                        const QString &threadRootId,
-                                        const QString &pollStartEventId,
-                                        const QStringList &answerIds)
+quint64 MockMatrixClient::sendPollResponse(const QString &roomId,
+                                           const QString &threadRootId,
+                                           const QString &pollStartEventId,
+                                           const QStringList &answerIds)
 {
     Q_UNUSED(threadRootId);
     if (!m_screenshotDemoMode)
-        return;
+        return 0;
     auto it = m_timelines.find(roomId);
     if (it == m_timelines.end())
-        return;
+        return 0;
     for (int i = 0; i < it->size(); ++i) {
         TimelineEvent &e = (*it)[i];
         if (e.eventId != pollStartEventId || e.type != TimelineEvent::Poll)
@@ -3040,9 +3040,14 @@ void MockMatrixClient::sendPollResponse(const QString &roomId,
             else if (!nowSelected && a.byMe) { a.count = qMax(0, a.count - 1);
                                                a.byMe = false; }
         }
+        const quint64 op = ++m_mediaOpCounter;
         Q_EMIT eventChangedAt(roomId, i, e);
-        return;
+        QTimer::singleShot(0, this, [this, op, roomId] {
+            Q_EMIT roomSendFinished(op, roomId, true, QString());
+        });
+        return op;
     }
+    return 0;
 }
 
 void MockMatrixClient::acceptInvite(const QString &roomId)

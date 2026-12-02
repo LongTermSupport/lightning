@@ -930,8 +930,8 @@ Item {
     readonly property var searchIndex:
         root.baseSearchIndex.concat(root.shortcutSearchIndex)
     readonly property var matchedSearchResults: {
-        var words = root.settingsSearchQuery.trim().toLowerCase().split(/\s+/)
-                        .filter(function(w) { return w.length > 0 })
+        var words = app.foldForSearch(root.settingsSearchQuery)
+                        .split(/\s+/).filter(function(w) { return w.length > 0 })
         if (words.length === 0) return []
         return root.searchIndex.filter(function(e) {
             if (e.platform !== undefined && e.platform !== Qt.platform.os)
@@ -941,8 +941,9 @@ Item {
             // The keywords are marked, not translated, in the index: the
             // haystack carries the translation AND the English source, so an
             // English term still finds the entry in any language.
-            var hay = (e.title + " " + qsTr(e.keywords) + " " + e.keywords
-                       + " " + e.breadcrumb).toLowerCase()
+            var hay = app.foldForSearch(
+                e.title + " " + qsTr(e.keywords) + " " + e.keywords
+                + " " + e.breadcrumb)
             for (var i = 0; i < words.length; ++i) {
                 var word = words[i]
                 // A plural also finds its singular: "Threads" must reach
