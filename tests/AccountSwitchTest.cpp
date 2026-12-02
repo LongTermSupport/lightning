@@ -7,6 +7,7 @@
 #include "app/AccountAvatarStore.h"
 #include "app/AppController.h"
 #include "app/SettingsManager.h"
+#include "matrix/CallSignal.h"
 #include "matrix/MatrixClient.h"
 #include "auth/AccountManager.h"
 #include "auth/AuthManager.h"
@@ -22,6 +23,7 @@
 #include "storage/InsecureFallbackSecretStore.h"
 #include "storage/SecretStore.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -826,11 +828,21 @@ private Q_SLOTS:
         const QString bobRoot = matrix::app_data::accountRoot(kBob);
         QVERIFY(QDir().mkpath(aliceRoot + QStringLiteral("/matrix-rust-sdk-store")));
         QVERIFY(QDir().mkpath(bobRoot + QStringLiteral("/matrix-rust-sdk-store")));
+        const QString aliceExpiry =
+            matrix::app_data::messageExpiryFile(aliceRoot);
+        const QString bobExpiry = matrix::app_data::messageExpiryFile(bobRoot);
+        for (const QString &path : { aliceExpiry, bobExpiry }) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("{}");
+        }
 
         app.removeAccount(kAlice);
 
         QVERIFY(!app.settings()->hasSavedAccount(kAlice));
         QVERIFY(app.settings()->accessTokenFor(kAlice).isEmpty());
+        QVERIFY(!QFileInfo::exists(aliceExpiry));
+        QVERIFY(QFileInfo::exists(bobExpiry));
         QVERIFY(!QDir(aliceRoot).exists());
         QCOMPARE(app.auth()->currentUserId(), kBob);
         QCOMPARE(app.settings()->activeAccountUserId(), kBob);
@@ -942,6 +954,99 @@ private Q_SLOTS:
         QTRY_COMPARE(app.auth()->currentUserId(), kBob);
 
         QVERIFY(QFile::exists(kept));
+        QDir(aliceRoot).removeRecursively();
+    }
+
+    void signingOutNeverRecursivelyDeletesADirectoryAtTheExpiryPath()
+    {
+        AppController app(AppController::MockBackend);
+        FakeSecretStore secrets;
+        app.settings()->setSecretStore(&secrets);
+        app.settings()->saveSession(kHsOne, kAlice,
+                                    QStringLiteral("ALICEDEV"),
+                                    QStringLiteral("alice-token-fixture"));
+        app.settings()->saveSession(kHsTwo, kBob,
+                                    QStringLiteral("BOBDEV"),
+                                    QStringLiteral("bob-token-fixture"));
+        const QString aliceRoot = matrix::app_data::accountRoot(kAlice);
+        const QString bobRoot = matrix::app_data::accountRoot(kBob);
+        const QString aliceExpiry =
+            matrix::app_data::messageExpiryFile(aliceRoot);
+        const QString bobExpiry = matrix::app_data::messageExpiryFile(bobRoot);
+        QVERIFY(QDir().mkpath(aliceExpiry));
+        const QString kept = aliceExpiry + QStringLiteral("/keep.txt");
+        {
+            QFile file(kept);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("not ours to recurse");
+        }
+        QVERIFY(QDir().mkpath(bobRoot));
+        {
+            QFile file(bobExpiry);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("{}");
+        }
+
+        app.switchToAccount(kAlice);
+        QTRY_VERIFY(!app.accountSwitching());
+        QTRY_COMPARE(app.auth()->currentUserId(), kAlice);
+
+        app.auth()->logout();
+        QTRY_VERIFY(!app.accountSwitching());
+        QTRY_COMPARE(app.auth()->currentUserId(), kBob);
+
+        QVERIFY(QDir(aliceExpiry).exists());
+        QVERIFY(QFile::exists(kept));
+        QVERIFY(QFile::exists(bobExpiry));
+        QDir(aliceRoot).removeRecursively();
+    }
+
+    void aRefusedExpiryRemovalKeepsTheExplicitRemovalIncomplete()
+    {
+        AppController app(AppController::MockBackend);
+        FakeSecretStore secrets;
+        app.settings()->setSecretStore(&secrets);
+        app.settings()->saveSession(kHsOne, kAlice,
+                                    QStringLiteral("ALICEDEV"),
+                                    QStringLiteral("alice-token-fixture"));
+        app.settings()->saveSession(kHsTwo, kBob,
+                                    QStringLiteral("BOBDEV"),
+                                    QStringLiteral("bob-token-fixture"));
+        app.switchToAccount(kBob);
+        QTRY_VERIFY(!app.accountSwitching());
+        QTRY_COMPARE(app.auth()->currentUserId(), kBob);
+
+        const QString aliceRoot = matrix::app_data::accountRoot(kAlice);
+        const QString bobRoot = matrix::app_data::accountRoot(kBob);
+        const QString aliceExpiry =
+            matrix::app_data::messageExpiryFile(aliceRoot);
+        const QString bobExpiry = matrix::app_data::messageExpiryFile(bobRoot);
+        QVERIFY(QDir().mkpath(aliceExpiry));
+        const QString kept = aliceExpiry + QStringLiteral("/keep.txt");
+        {
+            QFile file(kept);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("not a store");
+        }
+        QVERIFY(QDir().mkpath(bobRoot));
+        {
+            QFile file(bobExpiry);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("{}");
+        }
+
+        QSignalSpy errors(&app, &AppController::errorReported);
+        app.removeAccount(kAlice);
+
+        QVERIFY(app.settings()->hasSavedAccount(kAlice));
+        QVERIFY(QDir(aliceExpiry).exists());
+        QVERIFY(QFile::exists(kept));
+        QVERIFY(QFile::exists(bobExpiry));
+        QCOMPARE(app.auth()->currentUserId(), kBob);
+        QVERIFY(!errors.isEmpty());
+        QVERIFY2(errors.first().first().toString().contains(
+                     QStringLiteral("did not finish")),
+                 qPrintable(errors.first().first().toString()));
         QDir(aliceRoot).removeRecursively();
     }
 
@@ -1408,6 +1513,54 @@ private Q_SLOTS:
                  "all on this machine");
         QVERIFY2(folder.toLocalFile() != QStringLiteral("/"),
                  "the file dialog default folder is the filesystem root");
+    }
+
+    void oneIndexHoldAndReleasePerCallTransition()
+    {
+        AppController app(AppController::MockBackend);
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        auto *calls = app.calls();
+        QVERIFY(calls);
+        mock->indexAllHold = 0;
+        mock->indexAllHoldCalls = 0;
+
+        const auto start = [&](const QString &id) {
+            const int before = mock->indexAllHoldCalls;
+            CallSignal invite;
+            invite.kind = CallSignal::Kind::Invite;
+            invite.roomId = QStringLiteral("!call:mock.local");
+            invite.eventId = QStringLiteral("$invite-") + id;
+            invite.sender = QStringLiteral("@peer:mock.local");
+            invite.callId = id;
+            invite.partyId = QStringLiteral("peer-party");
+            invite.lifetimeMs = 60000;
+            invite.originServerTs = QDateTime::currentMSecsSinceEpoch();
+            invite.version = QStringLiteral("1");
+            invite.sessionType = QStringLiteral("offer");
+            invite.hasDescription = true;
+            mock->emitCallSignalForTest(invite);
+            QTRY_COMPARE(calls->stateInt(),
+                         int(CallController::State::Ringing));
+            QTRY_COMPARE(mock->indexAllHold,
+                         unsigned(MatrixClient::IndexAllHoldCall));
+            QCOMPARE(mock->indexAllHoldCalls, before + 1);
+            QTest::qWait(80);
+            QCOMPARE(mock->indexAllHoldCalls, before + 1);
+        };
+        const auto end = [&] {
+            const int before = mock->indexAllHoldCalls;
+            QVERIFY(calls->rejectIncoming());
+            QTRY_COMPARE(mock->indexAllHold, 0u);
+            QCOMPARE(mock->indexAllHoldCalls, before + 1);
+            QTest::qWait(80);
+            QCOMPARE(mock->indexAllHoldCalls, before + 1);
+        };
+
+        start(QStringLiteral("call-1"));
+        end();
+        start(QStringLiteral("call-2"));
+        end();
     }
 
 private:

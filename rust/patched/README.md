@@ -20,4 +20,4 @@ which cannot be recreated afterwards.
 MSC4354 sticky events are not patched here. matrix-sdk 0.20 provides the seam
 behind the `unstable-msc4354` feature, enabled through matrix-sdk-ui:
 `Room::sticky_events()`, `StickyEvents`, `Room::send_raw(..).with_sticky_duration`
-and `Client::supports_sticky_events()`.
+and `Client::supports_sticky_events()`. See `docs/matrixrtc-sdk-adapter.md`.

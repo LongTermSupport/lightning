@@ -1086,7 +1086,7 @@ impl RoomSendQueue {
 
                     queue.mark_as_not_being_sent(&txn_id).await;
 
-                    match queue.cancel_event(&txn_id, None).await {
+                    match queue.cancel_event(&txn_id, true, None).await {
                         Ok(true) => send_update(
                             &global_update_sender,
                             &update_sender,
@@ -1808,6 +1808,7 @@ impl QueueStorage {
     async fn cancel_event(
         &self,
         transaction_id: &TransactionId,
+        redact_if_in_flight: bool,
         reason: Option<String>,
     ) -> Result<bool, RoomSendQueueStorageError> {
         let guard = self.store.lock().await;
@@ -1815,6 +1816,9 @@ impl QueueStorage {
         if guard.being_sent.as_ref().map(|info| info.transaction_id.as_ref())
             == Some(transaction_id)
         {
+            if !redact_if_in_flight {
+                return Ok(false);
+            }
             // Save the intent to redact the event.
             guard
                 .client()?
@@ -3177,6 +3181,11 @@ pub struct SendHandle {
 }
 
 impl SendHandle {
+    /// The transaction ID assigned to this queued event.
+    pub fn transaction_id(&self) -> &TransactionId {
+        &self.transaction_id
+    }
+
     /// Creates a new [`SendHandle`].
     #[cfg(test)]
     pub(crate) fn new(
@@ -3208,6 +3217,11 @@ impl SendHandle {
         self.abort_with_reason(None).await
     }
 
+    /// Cancel a queued request or upload without scheduling an event redaction.
+    pub async fn abort_if_unsent(&self) -> Result<bool, RoomSendQueueStorageError> {
+        self.abort_inner(false, None).await
+    }
+
     /// Aborts the sending of the event, if it wasn't sent yet, with an optional
     /// reason.
     ///
@@ -3221,6 +3235,14 @@ impl SendHandle {
     #[instrument(skip(self), fields(room_id = %self.room.inner.room.room_id(), txn_id = %self.transaction_id))]
     pub async fn abort_with_reason(
         &self,
+        reason: Option<String>,
+    ) -> Result<bool, RoomSendQueueStorageError> {
+        self.abort_inner(true, reason).await
+    }
+
+    async fn abort_inner(
+        &self,
+        redact_if_in_flight: bool,
         reason: Option<String>,
     ) -> Result<bool, RoomSendQueueStorageError> {
         trace!("received an abort request");
@@ -3251,7 +3273,7 @@ impl SendHandle {
         // event hasn't been sent.
         let aborted =
             queue.remove_dependent_send_queue_request(&self.transaction_id.clone().into()).await?
-                || queue.cancel_event(&self.transaction_id, reason).await?;
+                || queue.cancel_event(&self.transaction_id, redact_if_in_flight, reason).await?;
 
         if aborted {
             trace!("successful abort");
