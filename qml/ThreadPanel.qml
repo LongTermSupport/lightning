@@ -1667,8 +1667,14 @@ Rectangle {
                     return true
                 }
                 Keys.onShortcutOverride: (event) => {
-                    if ((activeFocus && app.shortcuts.messageSelectionActionForKey(
-                            event.key, event.modifiers) !== "")
+                    var action = activeFocus
+                                 ? app.shortcuts.messageSelectionActionForKey(
+                                       event.key, event.modifiers) : ""
+                    // With nothing selected, Ctrl+C is not this view's copy
+                    // key: leave it for a window shortcut such as thread.close.
+                    if ((action !== ""
+                            && !(action === "timeline.copyMessageText"
+                                 && selectedEventId === ""))
                             || (threadDragSelection.active
                                 && (event.matches(StandardKey.Copy)
                                     || event.key === Qt.Key_Escape)))
