@@ -353,6 +353,7 @@ void AiEngineRegistry::finishHello(const QString &engineId, quint64 serial,
     if (accepted) {
         applyHelloFields(*it, hello);
     } else {
+        it->installed = false;
         it->verified = false;
         it->version.clear();
         it->capabilities.clear();

@@ -42,7 +42,8 @@ public:
     quint64 loadModels(const QStringList &modelPaths, Capability, int) override
     {
         ++loadCalls;
-        loadPaths.append(modelPaths);
+        for (const QString &path : modelPaths)
+            loadPaths.append(path);
         const quint64 id = ++m_nextLoadId;
         if (!autoLoad) {
             pendingLoads.append(qMakePair(id, modelPaths.value(0)));
