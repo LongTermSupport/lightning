@@ -2807,6 +2807,19 @@ if(BUILD_TESTING)
     set_tests_properties(resource-policy PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    qt_add_executable(ai-admission-policy-test
+        tests/AiAdmissionPolicyTest.cpp
+        src/app/ResourcePolicy.h
+        src/app/ResourcePolicy.cpp
+        src/ai/AiTypes.h
+    )
+    target_include_directories(ai-admission-policy-test PRIVATE src)
+    target_link_libraries(ai-admission-policy-test PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Test)
+    add_test(NAME ai-admission-policy COMMAND ai-admission-policy-test)
+    set_tests_properties(ai-admission-policy PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     qt_add_executable(log-color-test
         tests/LogColorTest.cpp
     )
