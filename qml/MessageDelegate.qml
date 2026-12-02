@@ -1700,21 +1700,19 @@ Item {
                     anchors.right: parent.right
                     anchors.top: parent.top
                     anchors.rightMargin: 5
-                    // The time follows the first line, clamped to the part of
-                    // the row the viewport still shows; centring it drew a tall
-                    // media row's time off screen.
                     anchors.topMargin: {
                         var top = root.bubblePad
                         var limit = parent.height
-                        if (root.timelineView
+                        if (active && root.timelineView
                                 && root.timelineView.contentY !== undefined) {
-                            // The row is drawn upside down in its own frame:
-                            // its first line sits at the largest content y.
-                            var visibleTop = root.y + root.height
-                                - root.timelineView.contentY
-                                - root.timelineView.height
-                            var visibleBottom = root.y + root.height
-                                - root.timelineView.contentY
+                            // Context rows are upright; the main timeline reverses them.
+                            var inverted = root.mapToItem(root.timelineView, 0, 0).y
+                                > root.mapToItem(root.timelineView, 0, root.height).y
+                            var visibleTop = inverted
+                                ? root.y + root.height - root.timelineView.contentY
+                                  - root.timelineView.height
+                                : root.timelineView.contentY - root.y
+                            var visibleBottom = visibleTop + root.timelineView.height
                             var offset = layout.y + bubbleRow.y
                             top = Math.max(top, visibleTop - offset)
                             limit = Math.min(limit, visibleBottom - offset)
