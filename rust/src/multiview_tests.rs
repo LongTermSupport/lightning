@@ -11,6 +11,8 @@ fn registry() -> Arc<TimelineRegistry> {
 
 fn room_view(room: &str, generation: u64) -> ActiveTimeline {
     ActiveTimeline {
+        hidden_reply_refresh: Vec::new(),
+        hidden_reply_notify: Arc::new(tokio::sync::Notify::new()),
         room_id: room.to_owned(),
         room_gen: generation,
         timeline: None,
