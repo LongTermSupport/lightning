@@ -67,8 +67,10 @@ enum class Settlement {
 struct Context {
     QString kind;
     QString roomId;
-    QString mediaKey;
-    int mediaKind = 0;
+    // Payload a generic terminal cannot carry, such as a media source or a
+    // space child and its suggested flag.
+    QString detail;
+    int value = 0;
     quint64 callerOpId = 0;
 };
 

@@ -1666,15 +1666,15 @@ pub(crate) fn add_room_to_space(
     op_id: u64,
 ) -> Result<(), String> {
     let client = require_client(bridge)?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let ok = add_space_child(&client, &space_id, &room_id).await.is_ok();
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        enqueue(&events, json!({
+        enqueue_terminal_routed(&terminal, None, None, json!({
             "type": "space_child_result",
             "op_id": op_id,
             "lifecycle": lifecycle,
@@ -1682,8 +1682,8 @@ pub(crate) fn add_room_to_space(
             "room_id": room_id,
             "ok": ok,
         }));
-    });
-    Ok(())
+    };
+    spawn_room_terminal(bridge, "add_room_to_space", op_id, action)
 }
 
 fn ordered_child_content(mut content: serde_json::Value, position: usize) -> Result<serde_json::Value, String> {
@@ -1778,17 +1778,18 @@ pub(crate) fn set_space_child_order(
         return Err("invalid child list".to_owned());
     }
     let client = require_client(bridge)?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let result = set_space_child_order_inner(&client, &space_id, &ids,
             || timelines.lifecycle_current(lifecycle)).await;
         if !timelines.lifecycle_current(lifecycle) { return; }
-        enqueue(&events, json!({"type": "space_child_order_result", "op_id": op_id,
+        enqueue_terminal_routed(&terminal, None, None,
+            json!({"type": "space_child_order_result", "op_id": op_id,
             "lifecycle": lifecycle, "space_id": space_id, "ok": result.is_ok()}));
-    });
-    Ok(())
+    };
+    spawn_room_terminal(bridge, "set_space_child_order", op_id, action)
 }
 
 async fn set_space_child_suggested_inner(
@@ -1834,10 +1835,10 @@ pub(crate) fn set_space_child_suggested(
     op_id: u64,
 ) -> Result<(), String> {
     let client = require_client(bridge)?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let ok =
             set_space_child_suggested_inner(&client, &space_id, &room_id, suggested)
                 .await
@@ -1845,7 +1846,7 @@ pub(crate) fn set_space_child_suggested(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        enqueue(&events, json!({
+        enqueue_terminal_routed(&terminal, None, None, json!({
             "type": "space_child_suggested_result",
             "op_id": op_id,
             "lifecycle": lifecycle,
@@ -1854,8 +1855,8 @@ pub(crate) fn set_space_child_suggested(
             "suggested": suggested,
             "ok": ok,
         }));
-    });
-    Ok(())
+    };
+    spawn_room_terminal(bridge, "set_space_child_suggested", op_id, action)
 }
 
 const INVITE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(40);
@@ -4249,11 +4250,11 @@ pub(crate) fn set_room_canonical_alias(
                 .map_err(|_| "invalid room alias".to_owned())?,
         )
     };
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
     let room_id_for_task = room_id.clone();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let result = async {
             let alt_aliases = room.alt_aliases();
             if let Some(alias) = parsed.as_deref() {
@@ -4283,11 +4284,12 @@ pub(crate) fn set_room_canonical_alias(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        emit_edit_result(
-            &events, op_id, lifecycle, &room_id, "canonical_alias", result,
+        enqueue_terminal_routed(
+            &terminal, None, None,
+            edit_result_event(op_id, lifecycle, &room_id, "canonical_alias", result),
         );
-    });
-    Ok(())
+    };
+    spawn_room_terminal(bridge, "set_room_canonical_alias", op_id, action)
 }
 
 pub(crate) fn set_room_history_visibility(
@@ -4464,11 +4466,11 @@ pub(crate) fn set_room_alt_aliases(
             parsed.push(id);
         }
     }
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
     let room_id_for_task = room_id.clone();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let result = async {
             for alias in &parsed {
                 let already_here = match client.resolve_room_alias(alias).await {
@@ -4494,9 +4496,12 @@ pub(crate) fn set_room_alt_aliases(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        emit_edit_result(&events, op_id, lifecycle, &room_id, "alt_aliases", result);
-    });
-    Ok(())
+        enqueue_terminal_routed(
+            &terminal, None, None,
+            edit_result_event(op_id, lifecycle, &room_id, "alt_aliases", result),
+        );
+    };
+    spawn_room_terminal(bridge, "set_room_alt_aliases", op_id, action)
 }
 
 pub(crate) fn request_room_versions(bridge: &RustClient) -> Result<(), String> {

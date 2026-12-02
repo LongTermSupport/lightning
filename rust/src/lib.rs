@@ -21243,6 +21243,165 @@ mod latest_event_preview_tests {
 }
 
 #[cfg(test)]
+mod room_outcome_adapter_tests {
+    use super::*;
+
+    fn bridge_with_sessionless_client() -> RustClient {
+        let bridge = RustClient::new(std::env::temp_dir().join(format!(
+            "lightning-room-outcome-adapter-{}",
+            std::process::id()
+        )))
+        .expect("bridge");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let client = runtime
+            .block_on(
+                matrix_sdk::Client::builder()
+                    .homeserver_url("http://127.0.0.1:9")
+                    .build(),
+            )
+            .expect("client");
+        *bridge.client.lock().expect("client slot") = Some(client);
+        bridge
+    }
+
+    fn fill_completion_ledger(
+        bridge: &RustClient,
+    ) -> Vec<opoutcome::CompletionGuard> {
+        let lifecycle = bridge.timelines.lifecycle();
+        let mut guards = Vec::new();
+        for op in 1..=COMMAND_QUEUE_CAP as u64 {
+            let key = opoutcome::OperationKey::new(bridge.bridge_id, lifecycle, op);
+            match bridge.completions.admit(key, opoutcome::Family::Rooms) {
+                opoutcome::Admission::Accepted(guard) => guards.push(guard),
+                opoutcome::Admission::Refused(refusal) => {
+                    panic!("ledger filled early: {refusal:?}")
+                }
+            }
+        }
+        guards
+    }
+
+    fn terminals_for_operation(
+        bridge: &RustClient,
+        op_id: u64,
+    ) -> Vec<(bool, serde_json::Value)> {
+        let mut terminals = Vec::new();
+        for (command, queue) in [(true, &bridge.command_events), (false, &bridge.events)] {
+            for raw in queue.lock().expect("events").iter() {
+                let event: serde_json::Value = serde_json::from_str(raw).expect("event JSON");
+                if event["op_id"] == op_id {
+                    terminals.push((command, event));
+                }
+            }
+        }
+        terminals
+    }
+
+    fn one_terminal(bridge: &RustClient, op_id: u64, kind: &str) -> serde_json::Value {
+        let tasks = std::mem::take(&mut *bridge.room_action_tasks.lock().expect("pool"));
+        bridge.runtime.block_on(async {
+            for task in tasks {
+                tokio::time::timeout(std::time::Duration::from_secs(10), task)
+                    .await.expect("room action timed out").expect("room action failed");
+            }
+        });
+        let mut terminals = terminals_for_operation(bridge, op_id);
+        assert_eq!(terminals.len(), 1, "operation {op_id}: {terminals:?}");
+        let (command, terminal) = terminals.pop().unwrap();
+        assert!(command, "the typed terminal did not use the reserved lane");
+        assert_eq!(terminal["type"], kind, "{terminal}");
+        terminal
+    }
+
+    #[test]
+    fn space_child_starts_refuse_before_mutating_when_the_ledger_is_full() {
+        let space = "!space:example.org".to_owned();
+        let room = "!room:example.org".to_owned();
+        for result in [
+            {
+                let bridge = bridge_with_sessionless_client();
+                let _guards = fill_completion_ledger(&bridge);
+                let op_id = COMMAND_QUEUE_CAP as u64 + 1;
+                let answer = rooms::add_room_to_space(
+                    &bridge, space.clone(), room.clone(), op_id,
+                );
+                assert!(bridge.room_action_tasks.lock().expect("pool").is_empty(),
+                        "a refused start still spawned a room action");
+                assert!(terminals_for_operation(&bridge, op_id).is_empty());
+                answer
+            },
+            {
+                let bridge = bridge_with_sessionless_client();
+                let _guards = fill_completion_ledger(&bridge);
+                let op_id = COMMAND_QUEUE_CAP as u64 + 2;
+                let answer = rooms::set_space_child_order(
+                    &bridge, space.clone(), vec![room.clone()], op_id,
+                );
+                assert!(bridge.room_action_tasks.lock().expect("pool").is_empty(),
+                        "a refused start still spawned a room action");
+                assert!(terminals_for_operation(&bridge, op_id).is_empty());
+                answer
+            },
+            {
+                let bridge = bridge_with_sessionless_client();
+                let _guards = fill_completion_ledger(&bridge);
+                let op_id = COMMAND_QUEUE_CAP as u64 + 3;
+                let answer = rooms::set_space_child_suggested(
+                    &bridge, space.clone(), room.clone(), true, op_id,
+                );
+                assert!(bridge.room_action_tasks.lock().expect("pool").is_empty(),
+                        "a refused start still spawned a room action");
+                assert!(terminals_for_operation(&bridge, op_id).is_empty());
+                answer
+            },
+        ] {
+            assert_eq!(result, Err("the operation queue is busy".to_owned()));
+        }
+    }
+
+    #[test]
+    fn space_child_failures_use_the_reserved_terminal_lane() {
+        let space = "!space:example.org".to_owned();
+        let room = "!room:example.org".to_owned();
+
+        let bridge = bridge_with_sessionless_client();
+        assert!(rooms::add_room_to_space(
+            &bridge, space.clone(), room.clone(), 211,
+        )
+        .is_ok());
+        let event = one_terminal(&bridge, 211, "space_child_result");
+        assert_eq!(event["op_id"].as_u64(), Some(211));
+        assert_eq!(event["space_id"].as_str(), Some(space.as_str()));
+        assert_eq!(event["room_id"].as_str(), Some(room.as_str()));
+        assert_eq!(event["ok"].as_bool(), Some(false));
+
+        let bridge = bridge_with_sessionless_client();
+        assert!(rooms::set_space_child_order(
+            &bridge, space.clone(), vec![room.clone()], 212,
+        )
+        .is_ok());
+        let event = one_terminal(&bridge, 212, "space_child_order_result");
+        assert_eq!(event["op_id"].as_u64(), Some(212));
+        assert_eq!(event["space_id"].as_str(), Some(space.as_str()));
+        assert_eq!(event["ok"].as_bool(), Some(false));
+
+        let bridge = bridge_with_sessionless_client();
+        assert!(rooms::set_space_child_suggested(
+            &bridge, space.clone(), room.clone(), true, 213,
+        )
+        .is_ok());
+        let event = one_terminal(&bridge, 213, "space_child_suggested_result");
+        assert_eq!(event["op_id"].as_u64(), Some(213));
+        assert_eq!(event["space_id"].as_str(), Some(space.as_str()));
+        assert_eq!(event["room_id"].as_str(), Some(room.as_str()));
+        assert_eq!(event["suggested"].as_bool(), Some(true));
+        assert_eq!(event["ok"].as_bool(), Some(false));
+    }
+}
+#[cfg(test)]
 mod live_space_order_tests {
     use super::*;
 
