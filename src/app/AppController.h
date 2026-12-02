@@ -263,6 +263,17 @@ class AppController : public QObject
     Q_PROPERTY(bool sessionVerificationWarning READ sessionVerificationWarning
                    NOTIFY sessionVerificationWarningChanged)
 
+    // Restart notice for a restore() the SDK call could not finish. The
+    // verdict comes from the same reconciliation state as the health facts.
+    Q_PROPERTY(QString recoveryInterruptedState READ recoveryInterruptedState
+                   NOTIFY recoveryInterruptedChanged)
+    Q_PROPERTY(bool recoveryInterruptedSessionVerified
+                   READ recoveryInterruptedSessionVerified
+                   NOTIFY recoveryInterruptedChanged)
+    Q_PROPERTY(bool recoveryInterruptedBackupUsable
+                   READ recoveryInterruptedBackupUsable
+                   NOTIFY recoveryInterruptedChanged)
+
     Q_PROPERTY(QString roomKeyImportState READ roomKeyImportState NOTIFY roomKeyImportStateChanged)
     /// Bumped whenever an input of `canStartCall()` changes. QML bindings
     /// that call `canStartCall()` must also read this, or they never
@@ -1073,6 +1084,11 @@ public:
     StagedImageStore *stagedImages() { return &m_stagedImages; }
 
     QString sessionTrustState() const { return m_sessionTrustState; }
+    QString recoveryInterruptedState() const { return m_recoveryInterruptedState; }
+    bool recoveryInterruptedSessionVerified() const
+    { return m_recoveryInterruptedSessionVerified; }
+    bool recoveryInterruptedBackupUsable() const
+    { return m_recoveryInterruptedBackupUsable; }
     bool sessionVerificationNeeded() const;
     bool sessionVerificationWarning() const;
     // Dismiss the verification badges for the active account (persisted).
@@ -1142,6 +1158,7 @@ Q_SIGNALS:
     void localSessionFailureChanged();
     void signInErrorExplainedByCardChanged();
     void recoveryStateChanged(const QString &state, const QString &message);
+    void recoveryInterruptedChanged();
 
     void localRustStoreResetResult(bool ok, const QString &message);
 
@@ -1342,6 +1359,11 @@ private:
     void wireExtraPane(ConversationPane *pane);
     bool masterMuteIsOn() const;
     void resetSessionNotificationState();
+    bool applyRecoveryInterruptedState(const QString &state);
+    void clearRecoveryInterruptedNotice();
+    QString m_recoveryInterruptedState;
+    bool m_recoveryInterruptedSessionVerified = false;
+    bool m_recoveryInterruptedBackupUsable = false;
     QSet<QString> m_memberHydratedRooms;
     QHash<QString, bool> m_bridgeReadRooms;
     BridgeLabelStore m_bridgeLabels;
