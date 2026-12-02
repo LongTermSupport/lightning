@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopeGuard>
@@ -42,6 +43,32 @@ QJsonObject genericOutcome(quint64 opId, const QString &family,
     if (!category.isEmpty())
         event.insert(QStringLiteral("category"), category);
     return event;
+}
+
+QJsonObject roomEditResult(quint64 opId, const QString &roomId,
+                           const QString &field, bool ok)
+{
+    return QJsonObject{
+        { QStringLiteral("type"), QStringLiteral("room_edit_result") },
+        { QStringLiteral("op_id"), static_cast<double>(opId) },
+        { QStringLiteral("room_id"), roomId },
+        { QStringLiteral("field"), field },
+        { QStringLiteral("ok"), ok },
+        { QStringLiteral("category"), ok ? QString() : QStringLiteral("forbidden") },
+    };
+}
+
+QJsonObject roomUpgradeResult(quint64 opId, const QString &roomId, bool ok,
+                              const QString &replacementRoomId)
+{
+    return QJsonObject{
+        { QStringLiteral("type"), QStringLiteral("room_upgrade_result") },
+        { QStringLiteral("op_id"), static_cast<double>(opId) },
+        { QStringLiteral("room_id"), roomId },
+        { QStringLiteral("ok"), ok },
+        { QStringLiteral("replacement_room_id"), replacementRoomId },
+        { QStringLiteral("category"), ok ? QString() : QStringLiteral("forbidden") },
+    };
 }
 
 } // namespace
@@ -626,6 +653,194 @@ private Q_SLOTS:
         QCOMPARE(joinDate.at(0).at(2).toString(),
                  QStringLiteral("@bob:example.org"));
         QCOMPARE(joinDate.at(0).at(3).toLongLong(), 0ll);
+    }
+
+    void roomPolicyGenericFailureReachesEveryEditField()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy finished(&client, &MatrixClient::roomEditFinished);
+        const QString room = QStringLiteral("!policy:example.org");
+        int expected = 0;
+        quint64 op = 50;
+        for (const QString &field : { QStringLiteral("join_rule"),
+                                      QStringLiteral("history_visibility"),
+                                      QStringLiteral("guest_access"),
+                                      QStringLiteral("directory_visibility") }) {
+            QCOMPARE(client.admitOperationForTest(
+                         op, matrix::operations::Family::Rooms, field, room),
+                     op);
+            deliver(client, genericOutcome(op, QStringLiteral("rooms"),
+                                           QStringLiteral("failed"),
+                                           QStringLiteral("network")));
+            QCOMPARE(finished.count(), ++expected);
+            QCOMPARE(finished.last().at(0).toULongLong(), op);
+            QCOMPARE(finished.last().at(1).toString(), room);
+            QCOMPARE(finished.last().at(2).toString(), field);
+            QCOMPARE(finished.last().at(3).toBool(), false);
+            QCOMPARE(finished.last().at(4).toString(),
+                     QStringLiteral("network"));
+            ++op;
+        }
+    }
+
+    void roomPolicyTypedTerminalSuppressesTheLaterGenericOutcome()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy finished(&client, &MatrixClient::roomEditFinished);
+        const QString room = QStringLiteral("!policy:example.org");
+        QCOMPARE(client.admitOperationForTest(
+                     70, matrix::operations::Family::Rooms,
+                     QStringLiteral("join_rule"), room),
+                 70ull);
+        deliver(client, roomEditResult(70, room, QStringLiteral("join_rule"),
+                                       true));
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.last().at(3).toBool(), true);
+        deliver(client, genericOutcome(70, QStringLiteral("rooms"),
+                                       QStringLiteral("failed"),
+                                       QStringLiteral("timeout")));
+        QCOMPARE(finished.count(), 1);
+        deliver(client, roomEditResult(70, room, QStringLiteral("join_rule"),
+                                       true));
+        QCOMPARE(finished.count(), 1);
+    }
+
+    void roomPolicyTypedTerminalAfterRetirementIsDropped()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy finished(&client, &MatrixClient::roomEditFinished);
+        const QString room = QStringLiteral("!policy:example.org");
+        QCOMPARE(client.admitOperationForTest(
+                     71, matrix::operations::Family::Rooms,
+                     QStringLiteral("guest_access"), room),
+                 71ull);
+        client.retireOperationsForTest();
+        deliver(client, roomEditResult(71, room,
+                                       QStringLiteral("guest_access"), true));
+        QCOMPARE(finished.count(), 0);
+        QCOMPARE(client.operationDiagnosticsForTest().stale, 1ull);
+    }
+
+    void roomUpgradeGenericPanicReachesTheUpgradeSignal()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy finished(&client, &MatrixClient::roomUpgradeFinished);
+        const QString room = QStringLiteral("!old:example.org");
+        QCOMPARE(client.admitOperationForTest(
+                     72, matrix::operations::Family::Rooms,
+                     QStringLiteral("room_upgrade"), room),
+                 72ull);
+        deliver(client, genericOutcome(72, QStringLiteral("rooms"),
+                                       QStringLiteral("panicked")));
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.last().at(0).toULongLong(), 72ull);
+        QCOMPARE(finished.last().at(1).toString(), room);
+        QCOMPARE(finished.last().at(2).toBool(), false);
+        QCOMPARE(finished.last().at(3).toString(), QString());
+        QCOMPARE(finished.last().at(4).toString(),
+                 QStringLiteral("panicked"));
+        deliver(client, roomUpgradeResult(72, room, true,
+                                          QStringLiteral("!new:example.org")));
+        QCOMPARE(finished.count(), 1);
+    }
+
+    void roomUpgradeTypedTerminalSettlesOnce()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy finished(&client, &MatrixClient::roomUpgradeFinished);
+        const QString room = QStringLiteral("!old:example.org");
+        QCOMPARE(client.admitOperationForTest(
+                     73, matrix::operations::Family::Rooms,
+                     QStringLiteral("room_upgrade"), room),
+                 73ull);
+        deliver(client, roomUpgradeResult(73, room, true,
+                                          QStringLiteral("!new:example.org")));
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.last().at(2).toBool(), true);
+        QCOMPARE(finished.last().at(3).toString(),
+                 QStringLiteral("!new:example.org"));
+        deliver(client, roomUpgradeResult(73, room, true,
+                                          QStringLiteral("!new:example.org")));
+        QCOMPARE(finished.count(), 1);
+    }
+
+    void ownedRoomTerminalsStayRejectedAfterTombstoneEviction()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy edited(&client, &MatrixClient::roomEditFinished);
+        QSignalSpy upgraded(&client, &MatrixClient::roomUpgradeFinished);
+        const QString room = QStringLiteral("!policy:example.org");
+        QList<QJsonObject> terminals;
+        quint64 op = 80;
+        for (const QString &field : { QStringLiteral("join_rule"),
+                                      QStringLiteral("history_visibility"),
+                                      QStringLiteral("guest_access"),
+                                      QStringLiteral("directory_visibility") }) {
+            QCOMPARE(client.admitOperationForTest(
+                         op, matrix::operations::Family::Rooms, field, room),
+                     op);
+            terminals.append(roomEditResult(op, room, field, true));
+            deliver(client, terminals.last());
+            ++op;
+        }
+        QCOMPARE(client.admitOperationForTest(
+                     op, matrix::operations::Family::Rooms,
+                     QStringLiteral("room_upgrade"), room),
+                 op);
+        terminals.append(roomUpgradeResult(
+            op, room, true, QStringLiteral("!replacement:example.org")));
+        deliver(client, terminals.last());
+        QCOMPARE(edited.count(), 4);
+        QCOMPARE(upgraded.count(), 1);
+
+        QList<quint64> evictionOps;
+        QElapsedTimer admissionBudget;
+        admissionBudget.start();
+        for (quint64 evictionOp = 1000; ; ++evictionOp) {
+            const quint64 admitted = client.admitOperationForTest(
+                evictionOp, matrix::operations::Family::Identity,
+                QStringLiteral("display_name"));
+            if (admitted == 0)
+                break;
+            QCOMPARE(admitted, evictionOp);
+            evictionOps.append(evictionOp);
+            QVERIFY2(admissionBudget.elapsed() < 10000,
+                     "the operation ledger did not reach its admission bound");
+        }
+        QVERIFY(!evictionOps.isEmpty());
+        for (quint64 evictionOp : evictionOps)
+            deliver(client, typedResult(QStringLiteral("own_display_name_result"),
+                                        evictionOp, true));
+        for (const QJsonObject &terminal : terminals)
+            deliver(client, terminal);
+        QCOMPARE(edited.count(), 4);
+        QCOMPARE(upgraded.count(), 1);
+    }
+
+    void anUnownedRoomEditTerminalStillReachesTheLegacyHandler()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy finished(&client, &MatrixClient::roomEditFinished);
+        const QString room = QStringLiteral("!legacy:example.org");
+        deliver(client, roomEditResult(74, room, QStringLiteral("topic"),
+                                       true));
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.last().at(0).toULongLong(), 74ull);
+        QCOMPARE(finished.last().at(2).toString(), QStringLiteral("topic"));
     }
 #endif
 };
