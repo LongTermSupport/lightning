@@ -2425,6 +2425,27 @@ if(BUILD_TESTING)
         Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
     add_test(NAME locale-follows-language COMMAND locale-follows-language-test)
 
+    # "Follow the system" takes the desktop's own clock preference (portal
+    # Settings, then COSMIC's cosmic-config) before LC_TIME. A fake portal on a
+    # private session bus proves both the initial read and SettingChanged.
+    if(TARGET Qt6::DBus AND NOT WIN32 AND NOT APPLE)
+        qt_add_executable(desktop-clock-test
+            tests/DesktopClockTest.cpp
+            src/app/SettingsManager.h
+            src/app/SettingsManager.cpp
+            src/storage/SecretStore.h
+            src/storage/AppDataPaths.cpp
+            src/storage/PortableMode.cpp
+        )
+        target_include_directories(desktop-clock-test PRIVATE src)
+        target_link_libraries(desktop-clock-test PRIVATE
+            Qt6::Core Qt6::Gui Qt6::DBus Qt6::Test)
+        target_compile_definitions(desktop-clock-test PRIVATE HAVE_QT_DBUS=1)
+        add_test(NAME desktop-clock COMMAND desktop-clock-test)
+        set_tests_properties(desktop-clock PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
     qt_add_executable(settings-session-test
         tests/SettingsSessionTest.cpp
         src/app/SettingsManager.h

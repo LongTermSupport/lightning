@@ -21,6 +21,7 @@
 #include <utility>
 
 class SecretStore;
+class DesktopClockSource;
 
 class SettingsManager : public QObject
 {
@@ -1375,6 +1376,7 @@ private:
                              const QString &deviceId);
 
     std::unique_ptr<QSettings> m_store;
+    DesktopClockSource *m_desktopClock = nullptr;
     QTimer m_flushTimer;
     QTimer m_holdTimer;
     bool m_writesHeld = false;
