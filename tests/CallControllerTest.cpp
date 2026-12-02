@@ -306,9 +306,12 @@ public:
     quint64 rtcPublishMembership(const QString &roomId,
                                  const QString &focusUrl,
                                  const QString &intent,
-                                 bool multiSfu = true) override
+                                 bool multiSfu = true,
+                                 bool freshSession = false,
+                                 const QString &protocol = QString()) override
     {
-        Q_UNUSED(focusUrl); Q_UNUSED(intent);
+        Q_UNUSED(focusUrl); Q_UNUSED(intent); Q_UNUSED(freshSession);
+        Q_UNUSED(protocol);
         publishedMultiSfu.append(multiSfu);
         publishes.append(roomId);
         lastPublishOp = ++opCounter;

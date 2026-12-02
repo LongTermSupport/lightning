@@ -215,6 +215,7 @@ struct RustClient {
     call_media_capable: Arc<std::sync::atomic::AtomicBool>,
     sfu: sfu::SfuState,
     rtc_membership_delays: Arc<tokio::sync::Mutex<rtc::MembershipDelayRegistry>>,
+    rtc_membership_operations: Arc<Mutex<rtc::MembershipOperations>>,
     sfu_generation: Arc<std::sync::atomic::AtomicU64>,
     room_list_service: Arc<Mutex<Option<Arc<RoomListService>>>>,
     // The dynamic adapter that owns the room-list index space; C++ indexes its
@@ -373,6 +374,7 @@ impl RustClient {
             identities: Arc::new(identities::Registry::new()),
             sfu: sfu::SfuState::default(),
             rtc_membership_delays: Arc::new(tokio::sync::Mutex::new(rtc::MembershipDelayRegistry::default())),
+            rtc_membership_operations: Arc::new(Mutex::new(rtc::MembershipOperations::default())),
             sfu_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         })
     }
@@ -11552,6 +11554,8 @@ pub unsafe extern "C" fn mx_rust_rtc_publish_membership(
     focus_url: *const c_char,
     intent: *const c_char,
     multi_sfu: bool,
+    fresh_session: bool,
+    protocol: *const c_char,
     op_id: u64,
 ) -> *mut c_char {
     ffi_string(|| {
@@ -11559,7 +11563,9 @@ pub unsafe extern "C" fn mx_rust_rtc_publish_membership(
         let room_id = unsafe { cstr_arg(room_id) }?;
         let focus_url = unsafe { cstr_arg(focus_url) }?;
         let intent = unsafe { cstr_arg(intent) }?;
-        rtc::publish_membership(bridge, room_id, focus_url, intent, multi_sfu, op_id)
+        let protocol = unsafe { cstr_arg(protocol) }?;
+        rtc::publish_membership(bridge, room_id, focus_url, intent, multi_sfu,
+                                fresh_session, &protocol, op_id)
             .map(|_| String::new())
     })
 }
