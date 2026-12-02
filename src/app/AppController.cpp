@@ -314,6 +314,9 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_panes->setPrimaryPane(m_primaryPane.get());
     m_panes->setClient(m_client.get());
     m_panes->setSettings(m_settings.get());
+    m_panes->setAccountContextProvider(
+        [this] { return m_client ? m_client->currentUserId() : QString(); },
+        [this] { return m_paneLifecycleGeneration; });
     m_panes->setReturnModeProvider([this] {
         return m_settings ? m_settings->conversationReturnMode() : 0;
     });

@@ -16,6 +16,18 @@ class ConversationPane;
 class MatrixClient;
 class SettingsManager;
 
+// The pane a delayed action (dialog, summary, local AI request) was started
+// from. isCurrent() refuses it once any field no longer matches.
+struct PaneSourceRef {
+    QString accountUserId;
+    quint64 generation = 0;
+    QString paneId;
+    QString roomId;
+    QString threadRootId;
+    quint64 composerGeneration = 0;
+    bool threadSource = false; // composerGeneration belongs to the thread
+};
+
 // Owns the panes of the active workspace: their order, focus, visibility and
 // the reference-counted backend views they hold. Extra panes are created and
 // destroyed with the workspace; the primary pane is never destroyed.
@@ -49,6 +61,8 @@ public:
     void setClient(MatrixClient *client);
     void setSettings(SettingsManager *settings);
     void setReturnModeProvider(std::function<int()> provider);
+    void setAccountContextProvider(std::function<QString()> userId,
+                                   std::function<quint64()> generation);
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -83,6 +97,11 @@ public:
     bool canOpenPane() const;
     QString paneLimitReason() const;
 
+    PaneSourceRef captureSource(const QString &paneId) const;
+    PaneSourceRef captureThreadSource(const QString &paneId) const;
+    ConversationPane *paneForSource(const PaneSourceRef &source) const;
+    bool isCurrent(const PaneSourceRef &source) const;
+
     void clearForAccountSwitch();
 
 Q_SIGNALS:
@@ -116,6 +135,8 @@ private:
     MatrixClient *m_client = nullptr;
     SettingsManager *m_settings = nullptr;
     std::function<int()> m_returnMode;
+    std::function<QString()> m_accountUserId;
+    std::function<quint64()> m_accountGeneration;
     QString m_focusedId;
     QHash<QString, int> m_roomRefs;
     QSet<QString> m_openRooms;

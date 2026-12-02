@@ -130,6 +130,15 @@ public:
     bool openThreadView(const QString &roomId, const QString &rootEventId) override;
     void closeThreadView(const QString &roomId, const QString &rootEventId) override;
     QStringList openRoomViews() const override { return m_openRoomViews; }
+    void clearViewCallLogForTest()
+    {
+        m_roomViewOpens = m_roomViewCloses = 0;
+        m_threadViewOpens = m_threadViewCloses = 0;
+    }
+    int roomViewOpensForTest() const { return m_roomViewOpens; }
+    int roomViewClosesForTest() const { return m_roomViewCloses; }
+    int threadViewOpensForTest() const { return m_threadViewOpens; }
+    int threadViewClosesForTest() const { return m_threadViewCloses; }
     QStringList openThreadViewsForTest() const
     {
         QStringList out;
@@ -501,6 +510,10 @@ private:
     QSet<QString> m_openThreadTimelineIds;
     QStringList m_openRoomViews;
     int m_maxRoomViewsForTest = 4;
+    int m_roomViewOpens = 0;
+    int m_roomViewCloses = 0;
+    int m_threadViewOpens = 0;
+    int m_threadViewCloses = 0;
     bool m_eventContextEnabled = false;
     bool m_holdEventContext = false;
     int m_contextRadius = kContextRadius;
