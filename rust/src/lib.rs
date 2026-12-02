@@ -107,6 +107,7 @@ mod mediastore;
 mod missingtrace;
 mod cachelayout;
 mod storelocking;
+mod storecrypt;
 mod sendrecovery;
 mod outbox;
 mod sessiontokens;
