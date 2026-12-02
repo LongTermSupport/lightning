@@ -816,6 +816,26 @@ QString RtcController::rtcIdentityFor(const QString &roomId,
     return {};
 }
 
+bool RtcController::hasMembershipDevice(const QString &roomId,
+                                        const QString &userId,
+                                        const QString &deviceId) const
+{
+    const auto it = m_sessions.constFind(roomId);
+    if (it == m_sessions.cend() || it->slotClosed)
+        return false;
+    if (userId.isEmpty() || deviceId.isEmpty())
+        return false;
+    for (const RtcParticipant &participant : it->participants) {
+        if (participant.userId != userId)
+            continue;
+        if (participant.deviceId == deviceId
+            || participant.deviceId.isEmpty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QVariantMap RtcController::participantForIdentity(
     const QString &roomId, const QString &identity) const
 {

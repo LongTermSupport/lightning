@@ -128,6 +128,10 @@ public:
     void setRoomEncrypted(const QString &roomId, bool encrypted);
     QString rtcIdentityFor(const QString &roomId, const QString &userId,
                            const QString &deviceId) const;
+    /// Whether the snapshot lists this user/device at all, even when its
+    /// identity metadata is missing (so absence cannot be concluded).
+    bool hasMembershipDevice(const QString &roomId, const QString &userId,
+                             const QString &deviceId) const;
 
     QVariantMap participantForIdentity(const QString &roomId,
                                       const QString &identity) const;
