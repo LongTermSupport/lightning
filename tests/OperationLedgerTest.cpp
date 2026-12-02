@@ -71,6 +71,19 @@ QJsonObject roomUpgradeResult(quint64 opId, const QString &roomId, bool ok,
     };
 }
 
+QJsonObject callSendResult(quint64 opId, bool ok, const QString &category,
+                           const QString &callId, const QString &eventId)
+{
+    return QJsonObject{
+        { QStringLiteral("type"), QStringLiteral("call_send_result") },
+        { QStringLiteral("op_id"), static_cast<double>(opId) },
+        { QStringLiteral("ok"), ok },
+        { QStringLiteral("category"), category },
+        { QStringLiteral("call_id"), callId },
+        { QStringLiteral("event_id"), eventId },
+    };
+}
+
 } // namespace
 
 class OperationLedgerTest : public QObject
@@ -301,6 +314,106 @@ private Q_SLOTS:
         deliver(client, typedResult(QStringLiteral("own_display_name_result"),
                                     46, false));
         QCOMPARE(changed.count(), 1);
+    }
+
+    void callSendSuccessSettlesOneTypedCompletion()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QCOMPARE(client.admitOperationForTest(
+                     60, matrix::operations::Family::Calls,
+                     QStringLiteral("invite"), QStringLiteral("!room:example.org")),
+                 60ull);
+        QSignalSpy finished(&client, &MatrixClient::callSendFinished);
+        deliver(client, callSendResult(60, true, QString(),
+                                       QStringLiteral("call-1"),
+                                       QStringLiteral("$event")));
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0).at(0).toULongLong(), 60ull);
+        QCOMPARE(finished.at(0).at(1).toBool(), true);
+        QCOMPARE(finished.at(0).at(3).toString(), QStringLiteral("call-1"));
+        QCOMPARE(finished.at(0).at(4).toString(), QStringLiteral("$event"));
+
+        deliver(client, callSendResult(60, true, QString(),
+                                       QStringLiteral("call-1"),
+                                       QStringLiteral("$event")));
+        QCOMPARE(finished.count(), 1);
+    }
+
+    void callSendFailureKeepsItsCategoryAndDropsALateGenericOutcome()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QCOMPARE(client.admitOperationForTest(
+                     61, matrix::operations::Family::Calls,
+                     QStringLiteral("answer"), QStringLiteral("!room:example.org")),
+                 61ull);
+        QSignalSpy finished(&client, &MatrixClient::callSendFinished);
+        deliver(client, callSendResult(61, false, QStringLiteral("network"),
+                                       QStringLiteral("call-1"), QString()));
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0).at(1).toBool(), false);
+        QCOMPARE(finished.at(0).at(2).toString(), QStringLiteral("network"));
+
+        deliver(client, genericOutcome(61, QStringLiteral("calls"),
+                                       QStringLiteral("failed"),
+                                       QStringLiteral("network")));
+        QCOMPARE(finished.count(), 1);
+    }
+
+    void lateCallSendResultAfterRetirementIsDropped()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QCOMPARE(client.admitOperationForTest(
+                     62, matrix::operations::Family::Calls,
+                     QStringLiteral("negotiate"),
+                     QStringLiteral("!room:example.org")),
+                 62ull);
+        QSignalSpy finished(&client, &MatrixClient::callSendFinished);
+        client.retireOperationsForTest();
+        deliver(client, callSendResult(62, true, QString(),
+                                       QStringLiteral("call-1"),
+                                       QStringLiteral("$event")));
+        QCOMPARE(finished.count(), 0);
+        QCOMPARE(client.operationDiagnosticsForTest().stale, 1ull);
+    }
+
+    void callSendPanicOutcomeReachesTheCallControllerOnce()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QCOMPARE(client.admitOperationForTest(
+                     63, matrix::operations::Family::Calls,
+                     QStringLiteral("reject"), QStringLiteral("!room:example.org")),
+                 63ull);
+        QSignalSpy finished(&client, &MatrixClient::callSendFinished);
+        deliver(client, genericOutcome(63, QStringLiteral("calls"),
+                                       QStringLiteral("panicked")));
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0).at(0).toULongLong(), 63ull);
+        QCOMPARE(finished.at(0).at(1).toBool(), false);
+        QCOMPARE(finished.at(0).at(2).toString(), QStringLiteral("panicked"));
+
+        deliver(client, genericOutcome(63, QStringLiteral("calls"),
+                                       QStringLiteral("panicked")));
+        QCOMPARE(finished.count(), 1);
+    }
+
+    void unadmittedCallSendResultStillReachesItsLegacyConsumer()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy finished(&client, &MatrixClient::callSendFinished);
+        deliver(client, callSendResult(64, true, QString(),
+                                       QStringLiteral("call-1"),
+                                       QStringLiteral("$event")));
+        QCOMPARE(finished.count(), 1);
     }
 
     void retirementDropsPendingOwnershipAndRejectsLaterTerminals()

@@ -261,38 +261,42 @@ fn intent_str(intent: Option<&CallIntent>) -> &'static str {
     }
 }
 
-fn spawn_call_send<F>(bridge: &RustClient, op_id: u64, call_id: String, send: F)
+fn spawn_call_send<F>(bridge: &RustClient, op_id: u64, call_id: String, send: F) -> bool
 where
     F: std::future::Future<
             Output = Result<matrix_sdk::ruma::OwnedEventId, matrix_sdk::Error>,
         > + Send
         + 'static,
 {
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
-        let result = tokio::time::timeout(CALL_SEND_TIMEOUT, send).await;
-        if !timelines.lifecycle_current(lifecycle) {
-            return;
-        }
-        let (ok, category, event_id) = match result {
-            Ok(Ok(event_id)) => (true, "", event_id.to_string()),
-            Ok(Err(err)) => {
-                (false, classify_room_error(&err.to_string()), String::new())
+    bridge.spawn_correlated_action_emitting(
+        crate::opoutcome::Family::Calls,
+        op_id,
+        async move {
+            let result = tokio::time::timeout(CALL_SEND_TIMEOUT, send).await;
+            if !timelines.lifecycle_current(lifecycle) {
+                return;
             }
-            Err(_) => (false, "network", String::new()),
-        };
-        enqueue(&events, json!({
-            "type": "call_send_result",
-            "op_id": op_id,
-            "lifecycle": lifecycle,
-            "ok": ok,
-            "category": category,
-            "call_id": call_id,
-            "event_id": event_id,
-        }));
-    });
+            let (ok, category, event_id) = match result {
+                Ok(Ok(event_id)) => (true, "", event_id.to_string()),
+                Ok(Err(err)) => {
+                    (false, classify_room_error(&err.to_string()), String::new())
+                }
+                Err(_) => (false, "network", String::new()),
+            };
+            crate::enqueue_terminal_routed(&terminal, None, None, json!({
+                "type": "call_send_result",
+                "op_id": op_id,
+                "lifecycle": lifecycle,
+                "ok": ok,
+                "category": category,
+                "call_id": call_id,
+                "event_id": event_id,
+            }));
+        },
+    )
 }
 
 fn is_fresh(origin_server_ts: matrix_sdk::ruma::MilliSecondsSinceUnixEpoch) -> bool {
@@ -365,10 +369,12 @@ pub(crate) fn send_invite(
     content.sdp_stream_metadata = parse_stream_metadata(&stream_metadata)?;
     let subscriptions = Arc::clone(&bridge.active_room_subscription);
     let room_list = Arc::clone(&bridge.room_list_service);
-    spawn_call_send(bridge, op_id, call_id, async move {
+    if !spawn_call_send(bridge, op_id, call_id, async move {
         subscribe_call_room(&subscriptions, &room_list, room.room_id()).await;
         room.send(content).await.map(|result| result.response.event_id)
-    });
+    }) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -396,9 +402,11 @@ pub(crate) fn send_answer(
         party,
     );
     content.sdp_stream_metadata = parse_stream_metadata(&stream_metadata)?;
-    spawn_call_send(bridge, op_id, call_id, async move {
+    if !spawn_call_send(bridge, op_id, call_id, async move {
         room.send(content).await.map(|result| result.response.event_id)
-    });
+    }) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -431,11 +439,13 @@ pub(crate) fn send_negotiate(
     );
     content.sdp_stream_metadata = parse_stream_metadata(&stream_metadata)?;
     let raw = with_explicit_metadata(&content, &stream_metadata)?;
-    spawn_call_send(bridge, op_id, call_id, async move {
+    if !spawn_call_send(bridge, op_id, call_id, async move {
         room.send_raw("m.call.negotiate", raw)
             .await
             .map(|result| result.response.event_id)
-    });
+    }) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -472,11 +482,13 @@ pub(crate) fn send_stream_metadata(
         call, party, VoipVersionId::V1, metadata,
     );
     let raw = with_explicit_metadata(&content, &stream_metadata)?;
-    spawn_call_send(bridge, op_id, call_id, async move {
+    if !spawn_call_send(bridge, op_id, call_id, async move {
         room.send_raw("m.call.sdp_stream_metadata_changed", raw)
             .await
             .map(|result| result.response.event_id)
-    });
+    }) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -492,9 +504,11 @@ pub(crate) fn send_reject(
     let call = parse_voip_id(&call_id, "call id")?;
     let party = parse_voip_id(&party_id, "party id")?;
     let content = CallRejectEventContent::version_1(call, party);
-    spawn_call_send(bridge, op_id, call_id, async move {
+    if !spawn_call_send(bridge, op_id, call_id, async move {
         room.send(content).await.map(|result| result.response.event_id)
-    });
+    }) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -512,9 +526,11 @@ pub(crate) fn send_hangup(
     let party = parse_voip_id(&party_id, "party id")?;
     let reason = reason_from_code(&reason_code)?;
     let content = CallHangupEventContent::version_1(call, party, reason);
-    spawn_call_send(bridge, op_id, call_id, async move {
+    if !spawn_call_send(bridge, op_id, call_id, async move {
         room.send(content).await.map(|result| result.response.event_id)
-    });
+    }) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -532,9 +548,11 @@ pub(crate) fn send_select_answer(
     let party = parse_voip_id(&party_id, "party id")?;
     let selected = parse_voip_id(&selected_party_id, "selected party id")?;
     let content = CallSelectAnswerEventContent::version_1(call, party, selected);
-    spawn_call_send(bridge, op_id, call_id, async move {
+    if !spawn_call_send(bridge, op_id, call_id, async move {
         room.send(content).await.map(|result| result.response.event_id)
-    });
+    }) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -548,13 +566,15 @@ pub(crate) fn rtc_decline(
     let room = joined_room(&client, &room_id)?;
     let event_id = EventId::parse(notification_event_id.trim())
         .map_err(|_| "invalid event id".to_owned())?;
-    spawn_call_send(bridge, op_id, String::new(), async move {
+    if !spawn_call_send(bridge, op_id, String::new(), async move {
         let content = room
             .make_decline_call_event(&event_id)
             .await
             .map_err(|err| matrix_sdk::Error::UnknownError(Box::new(err)))?;
         room.send(content).await.map(|result| result.response.event_id)
-    });
+    }) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -637,9 +657,11 @@ pub(crate) fn send_candidates(
         candidates.push(candidate);
     }
     let content = CallCandidatesEventContent::version_1(call, party, candidates);
-    spawn_call_send(bridge, op_id, call_id, async move {
+    if !spawn_call_send(bridge, op_id, call_id, async move {
         room.send(content).await.map(|result| result.response.event_id)
-    });
+    }) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -1510,5 +1532,149 @@ mod tests {
             10_000_000u64.clamp(MIN_INVITE_LIFETIME_MS, MAX_INVITE_LIFETIME_MS),
             MAX_INVITE_LIFETIME_MS
         );
+    }
+}
+
+#[cfg(test)]
+mod operation_outcome_tests {
+    use super::*;
+
+    fn events_of_type(bridge: &RustClient, kind: &str) -> Vec<serde_json::Value> {
+        [&bridge.events, &bridge.command_events]
+            .into_iter()
+            .flat_map(|queue| {
+                queue
+                    .lock()
+                    .expect("events")
+                    .iter()
+                    .map(|raw| serde_json::from_str::<serde_json::Value>(raw).expect("JSON"))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|event| event["type"] == kind)
+            .collect()
+    }
+
+    fn typed_results(bridge: &RustClient) -> Vec<serde_json::Value> {
+        events_of_type(bridge, "call_send_result")
+    }
+
+    fn generic_terminals(bridge: &RustClient) -> Vec<serde_json::Value> {
+        events_of_type(bridge, "op_outcome")
+    }
+
+    fn finish_call_send(bridge: &RustClient) {
+        let task = bridge
+            .room_action_tasks
+            .lock()
+            .expect("pool")
+            .pop()
+            .expect("admitted call send");
+        bridge.runtime.block_on(task).expect("call send task");
+    }
+
+    fn send_error() -> matrix_sdk::Error {
+        matrix_sdk::Error::UnknownError(Box::new(std::io::Error::other("test")))
+    }
+
+    #[test]
+    fn a_full_command_lane_refuses_a_call_send_before_its_mutation() {
+        let bridge = crate::tests::test_bridge();
+        for op in 1..=crate::COMMAND_QUEUE_CAP as u64 {
+            assert!(crate::reserve_terminal(&bridge.command_events, op));
+        }
+        let polled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&polled);
+        assert!(!spawn_call_send(&bridge, 9_001, "call-1".to_owned(), async move {
+            flag.store(true, Ordering::SeqCst);
+            Err(send_error())
+        }));
+        bridge.shutdown_managed_tasks();
+        assert!(
+            !polled.load(Ordering::SeqCst),
+            "a refused call send still ran its mutation"
+        );
+    }
+
+    #[test]
+    fn an_accepted_call_send_delivers_one_typed_result() {
+        let bridge = crate::tests::test_bridge();
+        let lifecycle = bridge.timelines.lifecycle();
+        let key = crate::opoutcome::OperationKey::new(bridge.bridge_id, lifecycle, 9_002);
+        let event_id = EventId::parse("$call").expect("event id").to_owned();
+        let _ = spawn_call_send(&bridge, 9_002, "call-1".to_owned(), async move {
+            Ok(event_id)
+        });
+        finish_call_send(&bridge);
+        let results = typed_results(&bridge);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["op_id"].as_u64(), Some(9_002));
+        assert_eq!(results[0]["lifecycle"].as_u64(), Some(lifecycle));
+        assert_eq!(results[0]["ok"], true);
+        assert_eq!(results[0]["call_id"], "call-1");
+        assert_eq!(results[0]["event_id"], "$call");
+        assert!(generic_terminals(&bridge).is_empty());
+        assert_eq!(bridge.completions.state(&key), None);
+        assert_eq!(bridge.completions.reserved(), 0);
+    }
+
+    #[test]
+    fn a_failed_call_send_keeps_its_typed_failure_and_no_generic_terminal() {
+        let bridge = crate::tests::test_bridge();
+        let _ = spawn_call_send(&bridge, 9_003, "call-1".to_owned(), async move {
+            Err::<matrix_sdk::ruma::OwnedEventId, _>(send_error())
+        });
+        finish_call_send(&bridge);
+        let results = typed_results(&bridge);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["ok"], false);
+        assert!(results[0]["category"].as_str().is_some_and(|c| !c.is_empty()));
+        assert_eq!(results[0]["event_id"], "");
+        assert!(generic_terminals(&bridge).is_empty());
+    }
+
+    #[test]
+    fn an_accepted_call_send_terminal_survives_queue_pressure() {
+        let bridge = crate::tests::test_bridge();
+        let mutations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&mutations);
+        assert!(spawn_call_send(&bridge, 9_005, "call-1".to_owned(), async move {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(EventId::parse("$call").expect("event id").to_owned())
+        }));
+        finish_call_send(&bridge);
+        for _ in 0..crate::EVENT_QUEUE_CAP + 2 {
+            enqueue(&bridge.events, json!({ "type": "status" }));
+        }
+        for _ in 0..crate::COMMAND_QUEUE_CAP + 2 {
+            crate::enqueue_terminal_routed(
+                &bridge.command_events, None, None, json!({ "type": "legacy" }),
+            );
+        }
+        let results = typed_results(&bridge);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["op_id"], 9_005);
+        assert_eq!(results[0]["ok"], true);
+        assert_eq!(mutations.load(Ordering::SeqCst), 1);
+        assert!(generic_terminals(&bridge).is_empty());
+        assert!(bridge.command_events.lock().expect("command events").iter().any(|raw| {
+            let event: serde_json::Value = serde_json::from_str(raw).expect("JSON");
+            event["type"] == "call_send_result" && event["op_id"] == 9_005
+        }));
+    }
+
+    #[test]
+    fn a_panicking_call_send_settles_one_calls_terminal() {
+        let bridge = crate::tests::test_bridge();
+        let sentinel = "LIGHTNING_CALL_SEND_PANIC";
+        assert!(spawn_call_send(&bridge, 9_004, "call-1".to_owned(), async move {
+            panic!("{sentinel}");
+        }));
+        finish_call_send(&bridge);
+        let terminals = generic_terminals(&bridge);
+        assert_eq!(terminals.len(), 1);
+        assert_eq!(terminals[0]["family"], "calls");
+        assert_eq!(terminals[0]["outcome"], "panicked");
+        assert!(!terminals[0].to_string().contains(sentinel));
+        assert!(typed_results(&bridge).is_empty());
     }
 }
