@@ -411,6 +411,35 @@ char *mx_rust_confirm_qr_verification(void *client, const char *flow_id);
 char *mx_rust_start_own_verification(void *client);
 
 /*
+ * Start an explicit verification of a DIFFERENT Matrix account through its
+ * SDK UserIdentity. `user_id` is the intended peer, `expected_lifecycle` the
+ * account generation the caller saw when it showed the action, and `op_id` a
+ * C++-generated correlation identity (non-zero). The caller must have just
+ * explained that this may create a private DM or re-invite the peer: the SDK
+ * creates/invites the DM and sends the request inside
+ * `request_verification_with_methods`. Opening a profile or receiving a
+ * subscription never calls this.
+ *
+ * Returns "error: ..." synchronously (no flow, no request sent) for an invalid
+ * id or operation id, the signed-in account's own id, a stale lifecycle, an
+ * active flow, a logged-out client, or an unavailable task pool. After
+ * acceptance the poll queue gets one correlated start result:
+ *   { "type": "verification_request_started", "flow_id", "lifecycle",
+ *     "other_user_id", "is_self_verification": false, "op_id",
+ *     "target_user_id", "flow_tag": "outgoing-other-user" }
+ * then the usual verification_ready / verification_qr_* /
+ * verification_sas_ready / verification_done / verification_cancelled path.
+ * A target without a cross-signing identity answers verification_failed with
+ * category "user_identity_missing" and no DM request. A superseded start can
+ * answer verification_failed with category "cancelled_local". Retired
+ * account lifecycles do not project outcomes.
+ */
+char *mx_rust_start_user_verification(void *client,
+                                      const char *user_id,
+                                      unsigned long long expected_lifecycle,
+                                      unsigned long long op_id);
+
+/*
  * Report the current session's cross-signing trust state (v0.5.6).
  * Returns JSON:
  *   { "device_id": "...",
