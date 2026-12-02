@@ -6016,29 +6016,17 @@ pub(crate) fn send_attachment_bytes_to_room(
         &require_client(bridge)?,
         &room_id,
     )?;
-    let events = Arc::clone(&bridge.events);
-    bridge.spawn_room_action(async move {
-        let mut config = attachment::AttachmentConfig::new()
-            .caption(crate::timeline::caption_content(&caption))
-            .mentions(Some(matrix_sdk::ruma::events::Mentions::new()));
-        if let Some(info) = info {
-            config = config.info(info);
-        }
-        let result = room
-            .send_attachment(filename, &content_type, bytes, config)
-            .await;
-        enqueue(
-            &events,
-            json!({
-                "type": "attachment_send_result",
-                "op_id": op_id,
-                "room_id": room_id,
-                "ok": result.is_ok(),
-                "category": if result.is_ok() { "" } else { "rejected" },
-            }),
-        );
-    });
-    Ok(())
+    bridge.timelines.send_room_attachment_bytes(
+        &bridge.runtime,
+        room,
+        room_id,
+        bytes,
+        filename,
+        content_type,
+        Some(caption),
+        info,
+        op_id,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -9879,13 +9867,14 @@ mod member_freshness_tests {
     }
 
     #[test]
-    fn a_refused_direct_room_attachment_leaves_no_queued_job() {
-        use matrix_sdk::ruma::{mxc_uri, room_id};
+    fn a_room_attachment_after_a_5xx_keeps_one_transaction_and_is_accepted_once() {
+        use matrix_sdk::ruma::{event_id, mxc_uri, room_id};
+        use matrix_sdk::send_queue::RoomSendQueueUpdate;
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
 
-        let room = room_id!("!direct-refused:example.org");
+        let room = room_id!("!queued-attachment:example.org");
         let rt = tokio::runtime::Runtime::new().expect("runtime");
-        let (server, client) = rt.block_on(async {
+        let (server, client, mut updates) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
             server.mock_room_state_encryption().plain().mount().await;
@@ -9896,17 +9885,23 @@ mod member_freshness_tests {
                 .await;
             server
                 .mock_upload()
-                .ok(mxc_uri!("mxc://localhost/direct-refused"))
+                .ok(mxc_uri!("mxc://localhost/queued-once"))
                 .expect(1)
                 .mount()
                 .await;
-            server.mock_room_send().error500().expect(1).mount().await;
-            server.sync_joined_room(&client, room).await;
-            (server, client)
+            // short_retry sends the event three times, all under one transaction.
+            server.mock_room_send().error500().expect(3).mount().await;
+            let room = server.sync_joined_room(&client, room).await;
+            let (_queued, updates) = room
+                .send_queue()
+                .subscribe()
+                .await
+                .expect("queue snapshot");
+            (server, client, updates)
         });
 
         let dir = std::env::temp_dir()
-            .join(format!("lightning-direct-refused-{}", std::process::id()));
+            .join(format!("lightning-room-queued-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let bridge = crate::RustClient::new(dir).expect("bridge");
         *bridge.client.lock().unwrap() = Some(client.clone());
@@ -9914,88 +9909,132 @@ mod member_freshness_tests {
         send_attachment_bytes_to_room(
             &bridge,
             room.to_string(),
-            b"not an image".to_vec(),
-            "note.bin".to_owned(),
-            "application/octet-stream".to_owned(),
-            String::new(),
+            b"queued bytes".to_vec(),
+            "note.txt".to_owned(),
+            "text/plain".to_owned(),
+            "see this".to_owned(),
             0,
             0,
-            71,
+            73,
         )
         .expect("a joined room accepts the call");
 
-        let result = direct_attachment_result(&bridge, 71);
+        let result = direct_attachment_result(&bridge, 73);
+        assert_eq!(result["ok"], json!(true), "{result}");
+        assert_eq!(result["accepted"], json!(true), "{result}");
+        let transaction = result["transaction_id"]
+            .as_str()
+            .expect("a queued send reports its transaction")
+            .to_owned();
+        assert!(!transaction.is_empty(), "{result}");
+
+        let failed_transaction = rt.block_on(async {
+            let deadline = tokio::time::Instant::now()
+                + std::time::Duration::from_secs(30);
+            loop {
+                match tokio::time::timeout_at(deadline, updates.recv()).await {
+                    Ok(Ok(RoomSendQueueUpdate::SendError {
+                        transaction_id,
+                        is_recoverable,
+                        ..
+                    })) => break (transaction_id.to_string(), is_recoverable),
+                    Ok(Ok(_)) => continue,
+                    Ok(Err(_)) => panic!("the queue update channel closed"),
+                    Err(_) => panic!("no send error for the 5xx"),
+                }
+            }
+        });
+        assert!(failed_transaction.1, "a 5xx must stay retryable");
+        assert_eq!(
+            failed_transaction.0, transaction,
+            "the 5xx replaced the transaction"
+        );
+
+        let failed_requests = rt.block_on(server.server().received_requests()).expect("requests");
+        let failed_sends: Vec<_> = failed_requests
+            .iter()
+            .filter(|request| request.url.path().contains("/send/"))
+            .collect();
+        assert_eq!(failed_sends.len(), 3, "the failure phase did not exercise three attempts");
+        for request in failed_sends {
+            let failed_transaction = request.url.path_segments()
+                .and_then(|mut segments| segments.next_back())
+                .expect("a transaction in the failed send path");
+            assert_eq!(failed_transaction, transaction, "an HTTP retry replaced the transaction");
+        }
         let queued = direct_attachment_jobs(&rt, &client, room);
-        assert!(queued.is_empty(), "the direct route queued a job: {queued:?}");
-        assert_eq!(result["ok"], json!(false), "{result}");
-        assert_eq!(result["category"], json!("rejected"), "{result}");
-        drop(bridge);
-        drop(server);
-    }
+        assert_eq!(queued.len(), 1, "the failed send must retain exactly one local echo");
+        assert_eq!(queued[0].transaction_id.as_str(), transaction);
+        assert!(
+            !rt.block_on(async {
+                client
+                    .get_room(room)
+                    .expect("joined room")
+                    .send_queue()
+                    .is_enabled()
+            }),
+            "the failed send must stay paused until retry"
+        );
 
-    #[test]
-    fn an_accepted_direct_room_attachment_leaves_no_queued_job() {
-        use matrix_sdk::ruma::{event_id, mxc_uri, room_id};
-        use matrix_sdk::test_utils::mocks::MatrixMockServer;
-
-        let room = room_id!("!direct-sent:example.org");
-        let rt = tokio::runtime::Runtime::new().expect("runtime");
-        let (server, client) = rt.block_on(async {
-            let server = MatrixMockServer::new().await;
-            let client = server.client_builder().build().await;
-            server.mock_room_state_encryption().plain().mount().await;
-            server
-                .mock_authenticated_media_config()
-                .ok_default()
-                .mount()
-                .await;
-            server
-                .mock_upload()
-                .ok(mxc_uri!("mxc://localhost/direct-sent"))
-                .expect(1)
-                .mount()
-                .await;
+        // Reconnect: the same stored transaction is the only accepted event.
+        rt.block_on(server.verify_and_reset());
+        rt.block_on(async {
             server
                 .mock_room_send()
-                .ok(event_id!("$direct-sent"))
+                .ok(event_id!("$accepted-once"))
                 .expect(1)
                 .mount()
                 .await;
-            server.sync_joined_room(&client, room).await;
-            (server, client)
+            client
+                .get_room(room)
+                .expect("joined room")
+                .send_queue()
+                .set_enabled(true);
         });
+        let accepted_transaction = rt.block_on(async {
+            let deadline = tokio::time::Instant::now()
+                + std::time::Duration::from_secs(30);
+            loop {
+                match tokio::time::timeout_at(deadline, updates.recv()).await {
+                    Ok(Ok(RoomSendQueueUpdate::SentEvent {
+                        transaction_id,
+                        event_id,
+                    })) => break (transaction_id.to_string(), event_id.to_string()),
+                    Ok(Ok(_)) => continue,
+                    Ok(Err(_)) => panic!("the queue update channel closed"),
+                    Err(_) => panic!("the retried attachment was not sent"),
+                }
+            }
+        });
+        assert_eq!(
+            accepted_transaction.0, transaction,
+            "the accepted event used a different transaction"
+        );
+        assert_eq!(accepted_transaction.1, "$accepted-once");
 
-        let dir = std::env::temp_dir()
-            .join(format!("lightning-direct-sent-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let bridge = crate::RustClient::new(dir).expect("bridge");
-        *bridge.client.lock().unwrap() = Some(client.clone());
+        let requests = rt.block_on(server.server().received_requests()).expect("requests");
+        let sends: Vec<_> = requests
+            .iter()
+            .filter(|request| request.url.path().contains("/send/"))
+            .collect();
+        assert_eq!(sends.len(), 1, "the accepted event was sent more than once");
+        let sent_transaction = sends[0]
+            .url
+            .path_segments()
+            .and_then(|mut segments| segments.next_back())
+            .expect("a transaction in the send path");
+        assert_eq!(sent_transaction, transaction);
+        let body: serde_json::Value = sends[0].body_json().expect("event body");
+        assert_eq!(body["body"], json!("see this"), "the caption is the body");
+        assert_eq!(body["filename"], json!("note.txt"));
+        assert_eq!(body["msgtype"], json!("m.file"));
 
-        send_attachment_bytes_to_room(
-            &bridge,
-            room.to_string(),
-            b"not an image".to_vec(),
-            "note.bin".to_owned(),
-            "application/octet-stream".to_owned(),
-            String::new(),
-            0,
-            0,
-            72,
-        )
-        .expect("a joined room accepts the call");
-
-        let result = direct_attachment_result(&bridge, 72);
-        let queued = direct_attachment_jobs(&rt, &client, room);
-        assert!(queued.is_empty(), "the direct route queued a job: {queued:?}");
-        let echoes = rt
-            .block_on(client.send_queue().local_echoes())
-            .expect("local echoes");
-        assert!(echoes.values().all(Vec::is_empty), "{echoes:?}");
-        assert_eq!(result["ok"], json!(true), "{result}");
-        assert_eq!(result["category"], json!(""), "{result}");
+        let echoes = direct_attachment_jobs(&rt, &client, room);
+        assert!(echoes.is_empty(), "the sent echo is still local: {echoes:?}");
         drop(bridge);
         drop(server);
     }
+
 }
 
 #[cfg(test)]

@@ -3021,6 +3021,63 @@ impl TimelineRegistry {
         Ok(())
     }
 
+    /// Queues a raw-bytes attachment in a room without requiring an open
+    /// timeline; ordered on the room's send lane like the timeline sends.
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_room_attachment_bytes(
+        self: &Arc<Self>,
+        runtime: &tokio::runtime::Runtime,
+        room: matrix_sdk::Room,
+        room_id: String,
+        bytes: Vec<u8>,
+        filename: String,
+        mime: mime::Mime,
+        caption: Option<String>,
+        info: Option<AttachmentInfo>,
+        op_id: u64,
+    ) -> Result<(), String> {
+        let events = Arc::clone(&self.events);
+        let lifecycle = self.lifecycle_gen.load(Ordering::SeqCst);
+        let registry = Arc::clone(self);
+        let lane = send_lane_key(&room_id, "");
+        self.spawn_ordered(runtime, lane, async move {
+            if !registry.lifecycle_current(lifecycle) {
+                return;
+            }
+            let transaction_id = TransactionId::new();
+            let mut config = matrix_sdk::attachment::AttachmentConfig::new()
+                .caption(caption_content(caption.as_deref().unwrap_or("")))
+                .mentions(Some(Mentions::new()))
+                .txn_id(transaction_id.clone());
+            if let Some(info) = info {
+                config = config.info(info);
+            }
+            let queue = room.send_queue();
+            queue.set_enabled(true);
+            let accepted = queue
+                .send_attachment(filename, mime, bytes, config)
+                .await
+                .is_ok();
+            if !registry.lifecycle_current(lifecycle) {
+                return;
+            }
+            enqueue(
+                &events,
+                json!({
+                    "type": "attachment_send_result",
+                    "op_id": op_id,
+                    "room_id": room_id,
+                    "lifecycle": lifecycle,
+                    "ok": accepted,
+                    "accepted": accepted,
+                    "transaction_id": if accepted { transaction_id.to_string() } else { String::new() },
+                    "category": if accepted { "" } else { "rejected" },
+                }),
+            );
+        });
+        Ok(())
+    }
+
     pub fn send_reply(
         self: &Arc<Self>,
         runtime: &tokio::runtime::Runtime,
@@ -9608,6 +9665,7 @@ mod tests {
             "pub fn send_text(",
             "pub fn send_reply(",
             "pub fn send_attachment(",
+            "pub fn send_room_attachment_bytes(",
             "pub fn send_thread_text(",
             "pub fn send_thread_attachment(",
             "fn send_content_to_timeline(",
@@ -9626,6 +9684,97 @@ mod tests {
             );
             assert!(body.contains("self.spawn_ordered("), "{name} bypasses the lane");
         }
+    }
+
+    #[test]
+    fn a_room_attachment_waiting_on_its_lane_is_not_enqueued_after_lifecycle_change() {
+        use matrix_sdk::ruma::room_id;
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let rid = room_id!("!stale-attachment:example.org");
+        let (server, _client, room, queue, mut updates) = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            server.mock_authenticated_media_config().ok_default().mount().await;
+            let room = server.sync_joined_room(&client, rid).await;
+            room.latest_encryption_state()
+                .await
+                .expect("room encryption state");
+            let queue = room.send_queue();
+            queue.set_enabled(false);
+            let (echoes, updates) = queue.subscribe().await.expect("queue snapshot");
+            assert!(echoes.is_empty());
+            (server, client, room, queue, updates)
+        });
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+        let lane = super::send_lane_key(rid.as_str(), "");
+        let (release, blocked) = tokio::sync::oneshot::channel::<()>();
+        let (started, running) = tokio::sync::oneshot::channel::<()>();
+        registry.spawn_ordered(&runtime, lane.clone(), async move {
+            let _ = started.send(());
+            let _ = blocked.await;
+        });
+        runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), running)
+                .await
+                .expect("the preceding send starts")
+                .expect("the preceding send signals readiness");
+        });
+        registry
+            .send_room_attachment_bytes(
+                &runtime,
+                room,
+                rid.to_string(),
+                b"stale bytes".to_vec(),
+                "note.txt".to_owned(),
+                mime::TEXT_PLAIN,
+                None,
+                None,
+                741,
+            )
+            .expect("the current session accepts dispatch");
+        assert_eq!(registry.send_lanes.lock().unwrap()[&lane].jobs.len(), 1);
+        registry.advance_lifecycle();
+        release.send(()).expect("release the preceding send");
+        runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while !registry.send_lanes.lock().unwrap().is_empty() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the old lane finishes");
+            assert!(!queue.is_enabled(), "the ended session re-enabled the queue");
+            let (echoes, _) = queue.subscribe().await.expect("queue snapshot");
+            assert!(echoes.is_empty(), "the ended session enqueued an attachment");
+            assert!(
+                matches!(
+                    updates.try_recv(),
+                    Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+                ),
+                "the ended session emitted a queue update"
+            );
+            let requests = server.server().received_requests().await.expect("requests");
+            let attachment_requests: Vec<_> = requests
+                .iter()
+                .map(|request| request.url.path())
+                .filter(|path| {
+                    (path.contains("/rooms/") && path.contains("/send/"))
+                        || (path.contains("/media/") && path.contains("/upload"))
+                })
+                .collect();
+            assert!(
+                attachment_requests.is_empty(),
+                "the ended session sent attachment data: {attachment_requests:?}"
+            );
+        });
+        assert!(events.lock().unwrap().is_empty(), "a stale result escaped");
     }
 
     #[test]
@@ -12074,14 +12223,7 @@ mod poll_queue_tests {
         });
         let events = Arc::new(Mutex::new(VecDeque::new()));
         let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
-        *registry.active.lock().unwrap() = Some(ActiveTimeline {
-            room_id: ROOM.to_owned(),
-            room_gen: 0,
-            timeline: Some(timeline),
-            task: None,
-            pagination_busy: Arc::new(AtomicBool::new(false)),
-            reached_start: Arc::new(AtomicBool::new(false)),
-        });
+        registry.set_active_timeline_for_test(ROOM, timeline);
         registry
             .send_poll_response(
                 &runtime, client.clone(), ROOM.to_owned(), String::new(),
@@ -12131,14 +12273,7 @@ mod poll_queue_tests {
         });
         let events = Arc::new(Mutex::new(VecDeque::new()));
         let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
-        *registry.active.lock().unwrap() = Some(ActiveTimeline {
-            room_id: ROOM.to_owned(),
-            room_gen: 0,
-            timeline: Some(timeline),
-            task: None,
-            pagination_busy: Arc::new(AtomicBool::new(false)),
-            reached_start: Arc::new(AtomicBool::new(false)),
-        });
+        registry.set_active_timeline_for_test(ROOM, timeline);
         registry
             .send_poll_response(
                 &runtime, client.clone(), ROOM.to_owned(), String::new(),
@@ -12175,6 +12310,124 @@ mod poll_queue_tests {
         assert!(!echoes.is_empty(), "the uncertain vote was withdrawn from the queue");
         assert!(deps.is_empty(), "the uncertain vote queued a redaction");
         registry.shutdown(&runtime);
+    }
+}
+
+#[cfg(test)]
+mod attachment_handoff_tests {
+    use super::{ActiveTimeline, TimelineRegistry};
+    use matrix_sdk::ruma::{event_id, mxc_uri, room_id};
+    use matrix_sdk::send_queue::RoomSendQueueUpdate;
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk_ui::timeline::{AttachmentSource, TimelineBuilder};
+    use serde_json::Value;
+    use std::collections::VecDeque;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    const ROOM: &str = "!attach:localhost";
+
+    fn results(events: &Mutex<VecDeque<String>>, kind: &str) -> Vec<Value> {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| serde_json::from_str::<Value>(e).ok())
+            .filter(|e| e["type"] == kind)
+            .collect()
+    }
+
+    #[test]
+    fn attachment_send_result_carries_the_local_echo_transaction_id() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let (_server, client, room, timeline) = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            client.event_cache().subscribe().unwrap();
+            server.mock_room_state_encryption().plain().mount().await;
+            server
+                .mock_authenticated_media_config()
+                .ok_default()
+                .mount()
+                .await;
+            server
+                .mock_upload()
+                .ok(mxc_uri!("mxc://localhost/handoff"))
+                .mount()
+                .await;
+            server
+                .mock_room_send()
+                .ok(event_id!("$handoff"))
+                .mount()
+                .await;
+            let room = server
+                .sync_joined_room(&client, room_id!("!attach:localhost"))
+                .await;
+            room.latest_encryption_state().await.unwrap();
+            let timeline = TimelineBuilder::new(&room)
+                .build()
+                .await
+                .expect("timeline");
+            (server, client, room, Arc::new(timeline))
+        });
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+        registry.set_active_timeline_for_test(ROOM, timeline);
+        let (echoes, mut updates) = runtime
+            .block_on(async { room.send_queue().subscribe().await })
+            .expect("queue snapshot");
+        assert!(echoes.is_empty());
+        registry
+            .send_attachment(
+                &runtime,
+                ROOM.to_owned(),
+                AttachmentSource::Data {
+                    bytes: b"reviewed bytes".to_vec(),
+                    filename: "note.txt".to_owned(),
+                },
+                "text/plain".to_owned(),
+                None,
+                None,
+                None,
+                None,
+                9,
+            )
+            .expect("a live timeline takes the attachment");
+        let (echoed, reported) = runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                let echoed = loop {
+                    if let RoomSendQueueUpdate::NewLocalEvent(echo) =
+                        updates.recv().await.expect("queue update")
+                    {
+                        break echo.transaction_id.to_string();
+                    }
+                };
+                let reported = loop {
+                    let reported = results(&events, "attachment_send_result");
+                    if !reported.is_empty() {
+                        break reported;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                };
+                (echoed, reported)
+            })
+            .await
+            .expect("the attachment must produce a local echo and a result")
+        });
+        assert_eq!(reported.len(), 1);
+        let result = &reported[0];
+        assert_eq!(result["op_id"], 9);
+        assert_eq!(result["accepted"], true);
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["transaction_id"], echoed);
+        assert_eq!(result["category"], "");
+        registry.shutdown(&runtime);
+        let _ = client;
     }
 }
 
