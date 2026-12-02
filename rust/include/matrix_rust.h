@@ -606,8 +606,11 @@ char *mx_rust_timeline_close(void *client);
  * ownership, reload_at_live retires a room it closes, and the last close or an
  * account change cancels the stream and discards its queued events. It emits
  * {type:"identity_warnings", room_id, view_generation, lifecycle, revision,
- *  state:"ready"|"update"|"failed", complete, warnings:[{user_id, kind}],
- *  added:[{user_id, kind}], removed:[user_id]}.
+ *  state:"ready"|"update"|"failed", complete,
+ *  warnings:[{user_id, kind, fingerprint}],
+ *  added:[{user_id, kind, fingerprint}], removed:[user_id]}.
+ * `fingerprint` is the reviewed identity's public master-key fingerprint and is
+ * what the pin/withdraw commands must receive back; never a private key.
  * state:"ready" with complete:true is the initial snapshot and may be empty;
  * no event yet means loading. kind is "pin_violation" or
  * "verification_violation" only; Pinned/Verified/leave remove an entry and
@@ -615,6 +618,28 @@ char *mx_rust_timeline_close(void *client);
  * sanitized category. */
 char *mx_rust_timeline_view_open(void *client, const char *room_id);
 char *mx_rust_timeline_view_close(void *client, const char *room_id);
+/* Pin or withdraw the identity the user reviewed. Both re-fetch the user's
+ * identity immediately before acting and compare its public master-key
+ * fingerprint with `expected_fingerprint`; a mismatch refuses with category
+ * "invalid" and performs no SDK action. `expected_lifecycle` is the lifecycle
+ * from the identity_warnings event; a stale account is refused synchronously.
+ *
+ * Returns "" when accepted. Exactly one correlated event follows:
+ *   {"type":"identity_action_result","op_id","lifecycle",
+ *    "action":"pin"|"withdraw_verification","user_id","ok":true,
+ *    "facts_known", "verified"?, "verification_violation"?}
+ *   or {"type":"op_outcome","op_id","lifecycle","family":"identity",
+ *       "outcome":"failed","category"}.
+ * Facts come from the SDK after the action; pin never means verified and
+ * withdraw performs no verification. */
+char *mx_rust_identity_pin(void *client, const char *user_id,
+                           const char *expected_fingerprint,
+                           uint64_t expected_lifecycle, uint64_t op_id);
+char *mx_rust_identity_withdraw_verification(void *client,
+                                             const char *user_id,
+                                             const char *expected_fingerprint,
+                                             uint64_t expected_lifecycle,
+                                             uint64_t op_id);
 char *mx_rust_timeline_paginate_back(void *client,
                                      const char *room_id,
                                      unsigned short count);
