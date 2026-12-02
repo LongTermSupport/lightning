@@ -1180,6 +1180,9 @@ private:
                                           quint64 opId,
                                           matrix::operations::Outcome outcome,
                                           matrix::operations::Category category);
+    quint64 startLedgerOperation(matrix::operations::Family family,
+                                 const matrix::operations::Context &context,
+                                 const std::function<QString(quint64)> &start);
     void retireOperationLifecycle(quint64 lifecycle);
 
     struct ProductOperationContext {
@@ -1432,6 +1435,9 @@ private:
     SessionLifecycleGuard m_lifecycle;
     quint64 m_handleGeneration = 0;
     matrix::operations::OperationLedger m_operations;
+#ifdef LIGHTNING_OPERATION_LEDGER_TEST
+    std::function<QString(quint64)> m_operationStartForTest;
+#endif
     QHash<quint64, ProductOperationContext> m_productOperations;
     struct ProductEventView {
         quint64 generation = 0;

@@ -810,6 +810,10 @@ impl Delivery {
         Route::Legacy
     }
 
+    pub(crate) fn is_reserved(&self, op_id: u64) -> bool {
+        self.reserved.contains(&op_id)
+    }
+
     pub(crate) fn is_undelivered(&self, op_id: u64) -> bool {
         self.is_undelivered_key(DeliveryKey::Request(op_id))
     }

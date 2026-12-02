@@ -58,6 +58,7 @@ enum class Settlement {
     Duplicate,
     Stale,
     ForeignFamily,
+    ForeignContext,
     Tentative,
     Unknown,
 };
@@ -72,12 +73,14 @@ struct Context {
     QString detail;
     int value = 0;
     quint64 callerOpId = 0;
+    QString terminalType;
 };
 
 struct Diagnostics {
     quint64 duplicate = 0;
     quint64 stale = 0;
     quint64 foreignFamily = 0;
+    quint64 foreignContext = 0;
     quint64 refusedBusy = 0;
     quint64 refusedDuplicate = 0;
     quint64 refusedRetired = 0;

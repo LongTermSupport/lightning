@@ -2104,6 +2104,9 @@ if(BUILD_TESTING)
     qt_add_library(lightning-app-testlib STATIC ${APP_LIB_SOURCES})
     _lightning_configure_qml_module(lightning-app-testlib PUBLIC)
     target_link_libraries(lightning-app-testlib PUBLIC Qt6::Test)
+    if(ENABLE_RUST_SDK_BACKEND)
+        target_compile_definitions(lightning-app-testlib PUBLIC LIGHTNING_OPERATION_LEDGER_TEST=1)
+    endif()
 
     # Blanked so every `${APP_LIB_SOURCES}` in the test targets below expands
     # to nothing; they link lightning-app-testlib instead.

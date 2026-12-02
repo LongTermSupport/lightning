@@ -188,7 +188,7 @@ bool OperationLedger::accept(quint64 opId)
 bool OperationLedger::refuse(quint64 opId)
 {
     const auto it = m_entries.find(opId);
-    if (it == m_entries.end())
+    if (it == m_entries.end() || it->state != State::Tentative)
         return false;
     const quint64 lifecycle = it->lifecycle;
     m_entries.erase(it);
@@ -243,6 +243,12 @@ Settled OperationLedger::settle(quint64 opId, quint64 lifecycle, Family family,
         || (!expected.roomId.isEmpty() && it->context.roomId != expected.roomId)) {
         ++m_diagnostics.foreignFamily;
         result.verdict = Settlement::ForeignFamily;
+        return result;
+    }
+    if (!expected.terminalType.isEmpty() && !it->context.terminalType.isEmpty()
+        && it->context.terminalType != expected.terminalType) {
+        ++m_diagnostics.foreignContext;
+        result.verdict = Settlement::ForeignContext;
         return result;
     }
     if (it->state == State::Tentative) {
