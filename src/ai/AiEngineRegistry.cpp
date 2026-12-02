@@ -13,6 +13,32 @@ namespace {
 
 constexpr char kRuntimePrefix[] = "lightning-ai-";
 
+std::optional<QList<Capability>> contractCapabilities(const QString &engineId)
+{
+    if (engineId == QLatin1String("whisper"))
+        return QList<Capability>{Capability::Transcription, Capability::Dictation};
+    if (engineId == QLatin1String("tesseract"))
+        return QList<Capability>{Capability::Ocr};
+    if (engineId == QLatin1String("bergamot"))
+        return QList<Capability>{Capability::Translation};
+    if (engineId == QLatin1String("llama"))
+        return QList<Capability>{Capability::Summarization};
+    return std::nullopt;
+}
+
+bool advertisedCapabilitiesMatchContract(const QString &engineId, const QJsonArray &caps)
+{
+    const std::optional<QList<Capability>> contract = contractCapabilities(engineId);
+    if (!contract)
+        return true;
+    for (const QJsonValue &value : caps) {
+        const std::optional<Capability> capability = capabilityFromId(value.toString());
+        if (!capability || !contract->contains(*capability))
+            return false;
+    }
+    return true;
+}
+
 void applyHelloFields(EngineInfo &info, const QJsonObject &hello)
 {
     info.version = hello.value(QStringLiteral("engineVersion")).toString();
@@ -109,7 +135,6 @@ void AiEngineRegistry::refresh()
                 info = cached.answer;
                 info.id = id;
                 info.path = file.absoluteFilePath();
-                info.installed = true;
             }
             found.insert(id, info);
         }
@@ -155,6 +180,8 @@ void AiEngineRegistry::ensureHello(const QString &engineId,
             callback(cached.answer);
         return;
     }
+    if (cached.helloDone)
+        discardPublishedAnswer(engineId);
 
     m_pending[engineId].append(std::move(callback));
     if (m_inFlight.value(engineId).serial != 0)
@@ -169,6 +196,23 @@ void AiEngineRegistry::clearHelloConnections(const QString &engineId)
         QObject::disconnect(connection);
     if (const QMetaObject::Connection connection = m_runtimeConnections.take(engineId))
         QObject::disconnect(connection);
+}
+
+void AiEngineRegistry::discardPublishedAnswer(const QString &engineId)
+{
+    m_cache.remove(engineId);
+    auto it = m_engines.find(engineId);
+    if (it == m_engines.end())
+        return;
+    const bool published = it->installed || !it->version.isEmpty()
+        || !it->capabilities.isEmpty() || !it->modelFormats.isEmpty();
+    if (!published)
+        return;
+    it->installed = false;
+    it->version.clear();
+    it->capabilities.clear();
+    it->modelFormats.clear();
+    emit enginesChanged();
 }
 
 void AiEngineRegistry::settlePending(const QString &engineId)
@@ -204,20 +248,20 @@ void AiEngineRegistry::startHello(const QString &engineId, bool retried)
 
     const quint64 serial = ++m_helloSerial;
     clearHelloConnections(engineId);
-    m_inFlight.insert(engineId, InFlightHello{serial, it->path, file.size(),
+    m_inFlight.insert(engineId, InFlightHello{serial, 0, it->path, file.size(),
                                               file.lastModified(), retried});
     ++m_spawnCount;
     AiRuntime *runtime = m_factory ? m_factory->runtimeFor(engineId, it->path) : nullptr;
     if (!runtime) {
-        finishHello(engineId, serial, false, {});
+        finishHello(engineId, serial, 0, false, {});
         return;
     }
 
     m_helloConnections.insert(
         engineId, connect(runtime, &AiRuntime::helloFinished, this,
-                          [this, engineId, serial](bool ok,
+                          [this, engineId, serial](quint64 request, bool ok,
                                                    const QJsonObject &hello) {
-                              finishHello(engineId, serial, ok, hello);
+                              finishHello(engineId, serial, request, ok, hello);
                           }));
     m_runtimeConnections.insert(
         engineId, connect(runtime, &QObject::destroyed, this,
@@ -225,19 +269,25 @@ void AiEngineRegistry::startHello(const QString &engineId, bool retried)
                               runtimeDestroyed(engineId, serial);
                           }));
     QTimer::singleShot(m_helloTimeoutMs, this, [this, engineId, serial] {
-        finishHello(engineId, serial, false, {});
+        finishHello(engineId, serial, 0, false, {});
     });
 
     runtime->restart();
-    if (m_inFlight.value(engineId).serial == serial)
-        runtime->hello();
+    if (m_inFlight.value(engineId).serial == serial) {
+        const quint64 request = runtime->hello();
+        auto current = m_inFlight.find(engineId);
+        if (current != m_inFlight.end() && current->serial == serial)
+            current->request = request;
+    }
 }
 
-void AiEngineRegistry::finishHello(const QString &engineId, quint64 serial, bool ok,
-                                   const QJsonObject &hello)
+void AiEngineRegistry::finishHello(const QString &engineId, quint64 serial,
+                                   quint64 request, bool ok, const QJsonObject &hello)
 {
     const InFlightHello inFlight = m_inFlight.value(engineId);
     if (serial == 0 || inFlight.serial != serial)
+        return;
+    if (request != 0 && inFlight.request != 0 && request != inFlight.request)
         return;
 
     auto it = m_engines.find(engineId);
@@ -251,6 +301,7 @@ void AiEngineRegistry::finishHello(const QString &engineId, quint64 serial, bool
     const QFileInfo file(it->path);
     if (inFlight.path != it->path || inFlight.size != file.size()
         || inFlight.modified != file.lastModified()) {
+        discardPublishedAnswer(engineId);
         startHello(engineId, inFlight.retried);
         return;
     }
@@ -270,7 +321,19 @@ void AiEngineRegistry::finishHello(const QString &engineId, quint64 serial, bool
 
     m_inFlight.remove(engineId);
     clearHelloConnections(engineId);
-    applyHelloFields(*it, hello);
+    const bool accepted =
+        hello.value(QStringLiteral("protocol")).toInt() == 1
+        && hello.value(QStringLiteral("engine")).toString() == engineId
+        && advertisedCapabilitiesMatchContract(
+            engineId, hello.value(QStringLiteral("capabilities")).toArray());
+    if (accepted) {
+        applyHelloFields(*it, hello);
+    } else {
+        it->installed = false;
+        it->version.clear();
+        it->capabilities.clear();
+        it->modelFormats.clear();
+    }
 
     CacheEntry cache;
     cache.path = it->path;

@@ -9,6 +9,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
+#include <limits>
 #include <mutex>
 #include <thread>
 
@@ -40,6 +41,16 @@ bool writeFrame(const OutputPtr &output, const QJsonObject &header,
         != size_t(frame.size()))
         return false;
     std::fflush(stdout);
+    return true;
+}
+
+bool requestIdValue(const QJsonValue &value, qint64 *id)
+{
+    constexpr qint64 invalid = std::numeric_limits<qint64>::min();
+    const qint64 parsed = value.toInteger(invalid);
+    if (parsed == invalid || parsed <= 0)
+        return false;
+    *id = parsed;
     return true;
 }
 
@@ -127,6 +138,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
     auto runActive = std::make_shared<std::atomic_bool>(false);
     const auto queue = std::make_shared<WorkQueue>();
     FrameReader reader;
+    qint64 lastRequestId = 0;
     char buffer[64 * 1024];
 
     // One backend worker keeps probe/load/unload/run ordered; the reader thread
@@ -184,8 +196,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                         std::chrono::steady_clock::now() - std::chrono::milliseconds(1000));
                 auto progress = [output, job = item.job, lastProgress](double fraction) {
                     const auto now = std::chrono::steady_clock::now();
-                    if (fraction < 1.0
-                        && now - *lastProgress < std::chrono::milliseconds(100))
+                    if (now - *lastProgress < std::chrono::milliseconds(100))
                         return;
                     *lastProgress = now;
                     writeFrame(output,
@@ -259,6 +270,21 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                     object.insert(QStringLiteral("re"), requestId);
                 writeFrame(output, object, payload);
             };
+
+            if (!requestId.isUndefined()) {
+                qint64 id = 0;
+                if (!requestIdValue(requestId, &id)) {
+                    reply(QJsonObject{{QStringLiteral("ok"), false},
+                           {QStringLiteral("error"), QStringLiteral("invalid_request")}});
+                    continue;
+                }
+                if (id <= lastRequestId) {
+                    reply(QJsonObject{{QStringLiteral("ok"), false},
+                           {QStringLiteral("error"), QStringLiteral("duplicate_request")}});
+                    continue;
+                }
+                lastRequestId = id;
+            }
 
             if (op == QLatin1String("hello")) {
                 reply(backendPtr->hello());

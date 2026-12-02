@@ -24,24 +24,22 @@ class AiRegistryFakeRuntime : public AiRuntime
 public:
     using AiRuntime::AiRuntime;
 
-    void hello() override
+    quint64 hello() override
     {
         ++helloCalls;
-        if (replayCached && !cachedReply.isEmpty()) {
-            outstanding = true;
-            if (autoHello) {
-                outstanding = false;
-                emit helloFinished(true, cachedReply);
-            }
-            return;
-        }
-        cachedReply = replyFor(version, capabilities);
-        replayCached = true;
+        const quint64 request = ++m_nextHelloRequest;
+        m_lastHelloRequest = request;
         outstanding = true;
+        if (!replayCached || cachedReply.isEmpty())
+            cachedReply = replyFor(version, capabilities);
+        replayCached = true;
+        m_issued.append(request);
         if (autoHello) {
             outstanding = false;
-            emit helloFinished(true, cachedReply);
+            m_issued.removeAll(request);
+            emit helloFinished(request, true, cachedReply);
         }
+        return request;
     }
 
     void restart() override
@@ -52,7 +50,7 @@ public:
         if (emitRestartFailure && !restartFailureEmitted && outstanding) {
             restartFailureEmitted = true;
             outstanding = false;
-            emit helloFinished(false, {});
+            emit helloFinished(m_lastHelloRequest, false, {});
         }
     }
 
@@ -61,7 +59,7 @@ public:
     {
         QJsonObject info;
         info.insert(QStringLiteral("protocol"), 1);
-        info.insert(QStringLiteral("engine"), QStringLiteral("fake"));
+        info.insert(QStringLiteral("engine"), engineId);
         info.insert(QStringLiteral("engineVersion"), engineVersion);
         QJsonArray caps;
         for (const QString &id : capabilityIds)
@@ -80,20 +78,32 @@ public:
         cachedReply = replyFor(replyVersion, replyCapabilities);
         replayCached = true;
         outstanding = false;
-        emit helloFinished(true, cachedReply);
+        emit helloFinished(nextIssued(), true, cachedReply);
     }
 
     void completeCachedHello()
     {
         if (cachedReply.isEmpty())
             cachedReply = replyFor(version, capabilities);
-        emit helloFinished(true, cachedReply);
+        emit helloFinished(nextIssued(), true, cachedReply);
     }
 
-    void failHello()
+    void completeRequest(quint64 request, const QString &engineVersion,
+                         const QStringList &capabilityIds = QStringList{})
     {
+        const QStringList replyCapabilities =
+            capabilityIds.isEmpty() ? capabilities : capabilityIds;
         outstanding = false;
-        emit helloFinished(false, {});
+        emit helloFinished(request, true, replyFor(engineVersion, replyCapabilities));
+    }
+
+    void failHello() { emit helloFinished(nextIssued(), false, {}); }
+
+    quint64 nextIssued()
+    {
+        if (m_issued.isEmpty())
+            return m_lastHelloRequest;
+        return m_issued.takeFirst();
     }
 
     quint64 probe(const QString &, Capability) override { return 0; }
@@ -103,6 +113,8 @@ public:
     void shutdown() override {}
 
     QString version = QStringLiteral("1.0.0");
+    QString engineId = QStringLiteral("foo");
+    bool reportRequestedId = true;
     QStringList capabilities = {QStringLiteral("transcription")};
     QJsonObject cachedReply;
     int helloCalls = 0;
@@ -112,6 +124,9 @@ public:
     bool outstanding = false;
     bool emitRestartFailure = false;
     bool restartFailureEmitted = false;
+    QList<quint64> m_issued;
+    quint64 m_lastHelloRequest = 0;
+    quint64 m_nextHelloRequest = 0;
 };
 
 class AiRegistryFakeFactory : public AiRuntimeFactory
@@ -124,6 +139,8 @@ public:
             result = byEngine.value(engineId);
         else if (!sequence.isEmpty())
             result = sequence.value(qMin(calls, sequence.size() - 1));
+        if (result->reportRequestedId)
+            result->engineId = engineId;
         ++calls;
         return result;
     }
@@ -170,6 +187,11 @@ private Q_SLOTS:
     void deferredHelloRepliesArrivePerEngine();
     void destroyedRuntimeSettlesPendingHelloAndALaterProbeSucceeds();
     void unresponsiveRuntimeTimesOutAndALaterProbeSucceeds();
+    void helloWithAForeignEngineIdIsRefused();
+    void helloWithAForeignCapabilityIsRefused();
+    void transientHelloFailureIsRetriedOnTheSameExecutable();
+    void helloFromASupersededRequestIsIgnored();
+    void replacedExecutableDropsItsPublishedAnswer();
     void timedOutHelloIgnoresTheStaleChildReply();
     void replacedExecutableDropsCapabilitiesUntilAValidHello();
 };
@@ -571,6 +593,231 @@ void AiEngineRegistryTest::unresponsiveRuntimeTimesOutAndALaterProbeSucceeds()
     QCOMPARE(callbacks, 2);
     QCOMPARE(version, QStringLiteral("1.0"));
     QCOMPARE(registry.spawnCountForTest(), 3);
+}
+
+void AiEngineRegistryTest::helloWithAForeignEngineIdIsRefused()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY(writeFile(directory.filePath(QStringLiteral("lightning-ai-foo"))));
+
+    AiRegistryFakeFactory factory;
+    factory.runtime.reportRequestedId = false;
+    factory.runtime.engineId = QStringLiteral("bar");
+    AiEngineRegistry registry(&factory);
+    registry.setSearchDirectoriesForTest({directory.path()});
+    registry.refresh();
+
+    EngineInfo answer;
+    int callbacks = 0;
+    registry.ensureHello(QStringLiteral("foo"), [&](const EngineInfo &info) {
+        ++callbacks;
+        answer = info;
+    });
+
+    QCOMPARE(callbacks, 1);
+    QCOMPARE(registry.spawnCountForTest(), 1);
+    QVERIFY(!answer.installed);
+    QVERIFY(answer.version.isEmpty());
+    QVERIFY(answer.capabilities.isEmpty());
+    QVERIFY(registry.engines(Capability::Transcription).isEmpty());
+    QVERIFY(!registry.engine(QStringLiteral("foo"))->installed);
+
+    registry.ensureHello(QStringLiteral("foo"), [&](const EngineInfo &info) {
+        ++callbacks;
+        answer = info;
+    });
+    QCOMPARE(callbacks, 2);
+    QCOMPARE(registry.spawnCountForTest(), 1);
+    QVERIFY(!answer.installed);
+}
+
+void AiEngineRegistryTest::helloWithAForeignCapabilityIsRefused()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY(writeFile(directory.filePath(QStringLiteral("lightning-ai-whisper"))));
+
+    AiRegistryFakeFactory factory;
+    factory.runtime.capabilities = {QStringLiteral("ocr")};
+    AiEngineRegistry registry(&factory);
+    registry.setSearchDirectoriesForTest({directory.path()});
+    registry.refresh();
+
+    EngineInfo answer;
+    int callbacks = 0;
+    registry.ensureHello(QStringLiteral("whisper"), [&](const EngineInfo &info) {
+        ++callbacks;
+        answer = info;
+    });
+
+    QCOMPARE(callbacks, 1);
+    QCOMPARE(registry.spawnCountForTest(), 1);
+    QVERIFY(!answer.installed);
+    QVERIFY(answer.capabilities.isEmpty());
+    QVERIFY(registry.engines(Capability::Ocr).isEmpty());
+    QVERIFY(registry.engines(Capability::Transcription).isEmpty());
+    QVERIFY(!registry.engine(QStringLiteral("whisper"))->installed);
+
+    registry.ensureHello(QStringLiteral("whisper"), [&](const EngineInfo &info) {
+        ++callbacks;
+        answer = info;
+    });
+    QCOMPARE(callbacks, 2);
+    QCOMPARE(registry.spawnCountForTest(), 1);
+    QVERIFY(!answer.installed);
+    QVERIFY(answer.capabilities.isEmpty());
+}
+
+void AiEngineRegistryTest::transientHelloFailureIsRetriedOnTheSameExecutable()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QVERIFY(writeFile(directory.filePath(QStringLiteral("lightning-ai-foo"))));
+
+    AiRegistryFakeRuntime runtime;
+    runtime.autoHello = false;
+    AiRegistryFakeFactory factory;
+    factory.sequence = {&runtime};
+    AiEngineRegistry registry(&factory);
+    registry.setSearchDirectoriesForTest({directory.path()});
+    registry.refresh();
+
+    EngineInfo answer;
+    int callbacks = 0;
+    registry.ensureHello(QStringLiteral("foo"), [&](const EngineInfo &info) {
+        ++callbacks;
+        answer = info;
+    });
+    QCOMPARE(callbacks, 0);
+    QCOMPARE(registry.spawnCountForTest(), 1);
+
+    runtime.failHello();
+    QCOMPARE(callbacks, 0);
+    QCOMPARE(registry.spawnCountForTest(), 2);
+
+    runtime.completeHello(QStringLiteral("2.0.0"));
+    QCOMPARE(callbacks, 1);
+    QVERIFY(answer.installed);
+    QVERIFY(answer.capabilities.contains(Capability::Transcription));
+    QCOMPARE(registry.engine(QStringLiteral("foo"))->version, QStringLiteral("2.0.0"));
+}
+
+void AiEngineRegistryTest::helloFromASupersededRequestIsIgnored()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("lightning-ai-foo"));
+    QVERIFY(writeFile(path));
+
+    AiRegistryFakeRuntime runtime;
+    runtime.autoHello = false;
+    runtime.version = QStringLiteral("1.0");
+    AiRegistryFakeFactory factory;
+    factory.sequence = {&runtime};
+    AiEngineRegistry registry(&factory);
+    registry.setSearchDirectoriesForTest({directory.path()});
+    registry.refresh();
+
+    int firstCallbacks = 0;
+    int secondCallbacks = 0;
+    QString firstVersion;
+    QString secondVersion;
+    registry.ensureHello(QStringLiteral("foo"), [&](const EngineInfo &info) {
+        ++firstCallbacks;
+        firstVersion = info.version;
+    });
+    QCOMPARE(firstCallbacks, 0);
+    QCOMPARE(runtime.helloCalls, 1);
+
+    QVERIFY(writeFile(path, QByteArrayLiteral("changed-size")));
+    registry.refresh();
+    runtime.version = QStringLiteral("2.0");
+    registry.ensureHello(QStringLiteral("foo"), [&](const EngineInfo &info) {
+        ++secondCallbacks;
+        secondVersion = info.version;
+    });
+    QCOMPARE(secondCallbacks, 0);
+    QCOMPARE(runtime.helloCalls, 1);
+    QCOMPARE(registry.spawnCountForTest(), 1);
+
+    runtime.completeRequest(1, QStringLiteral("1.0"));
+    QCOMPARE(firstCallbacks, 0);
+    QCOMPARE(secondCallbacks, 0);
+    QCOMPARE(runtime.helloCalls, 2);
+    QCOMPARE(registry.spawnCountForTest(), 2);
+    QVERIFY(registry.engine(QStringLiteral("foo"))->version.isEmpty());
+
+    runtime.completeRequest(1, QStringLiteral("1.0"));
+    QCOMPARE(firstCallbacks, 0);
+    QCOMPARE(secondCallbacks, 0);
+    QVERIFY(registry.engine(QStringLiteral("foo"))->version.isEmpty());
+
+    runtime.completeRequest(2, QStringLiteral("2.0"));
+    QCOMPARE(firstCallbacks, 1);
+    QCOMPARE(secondCallbacks, 1);
+    QCOMPARE(firstVersion, QStringLiteral("2.0"));
+    QCOMPARE(secondVersion, QStringLiteral("2.0"));
+    QCOMPARE(registry.engine(QStringLiteral("foo"))->version, QStringLiteral("2.0"));
+
+    registry.ensureHello(QStringLiteral("foo"), [&](const EngineInfo &info) {
+        Q_UNUSED(info);
+        ++secondCallbacks;
+    });
+    QCOMPARE(secondCallbacks, 2);
+    QCOMPARE(runtime.helloCalls, 2);
+    QCOMPARE(registry.spawnCountForTest(), 2);
+}
+
+void AiEngineRegistryTest::replacedExecutableDropsItsPublishedAnswer()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("lightning-ai-foo"));
+    QVERIFY(writeFile(path, QByteArrayLiteral("first")));
+
+    AiRegistryFakeRuntime runtime;
+    runtime.autoHello = false;
+    AiRegistryFakeFactory factory;
+    factory.sequence = {&runtime};
+    AiEngineRegistry registry(&factory);
+    registry.setSearchDirectoriesForTest({directory.path()});
+    registry.refresh();
+
+    EngineInfo first;
+    registry.ensureHello(QStringLiteral("foo"),
+                         [&](const EngineInfo &info) { first = info; });
+    runtime.completeHello(QStringLiteral("1.0"));
+    QCOMPARE(first.version, QStringLiteral("1.0"));
+    QCOMPARE(registry.engines(Capability::Transcription).size(), 1);
+
+    QVERIFY(writeFile(path, QByteArrayLiteral("second-executable")));
+    runtime.version = QStringLiteral("2.0");
+
+    int callbacks = 0;
+    EngineInfo answer;
+    registry.ensureHello(QStringLiteral("foo"), [&](const EngineInfo &info) {
+        ++callbacks;
+        answer = info;
+    });
+
+    QVERIFY(registry.engines(Capability::Transcription).isEmpty());
+    QVERIFY(registry.engine(QStringLiteral("foo"))->version.isEmpty());
+    QVERIFY(registry.engine(QStringLiteral("foo"))->capabilities.isEmpty());
+    QCOMPARE(callbacks, 0);
+    QCOMPARE(runtime.helloCalls, 2);
+
+    runtime.failHello();
+    QCOMPARE(callbacks, 0);
+    QCOMPARE(runtime.helloCalls, 3);
+
+    runtime.failHello();
+    QCOMPARE(callbacks, 1);
+    QVERIFY(answer.version.isEmpty());
+    QVERIFY(answer.capabilities.isEmpty());
+    QVERIFY(registry.engines(Capability::Transcription).isEmpty());
+    QVERIFY(registry.engine(QStringLiteral("foo"))->version.isEmpty());
+    QVERIFY(registry.engine(QStringLiteral("foo"))->capabilities.isEmpty());
 }
 
 void AiEngineRegistryTest::timedOutHelloIgnoresTheStaleChildReply()
