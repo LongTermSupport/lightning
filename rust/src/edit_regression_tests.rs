@@ -388,7 +388,6 @@ async fn a_shown_reply_in_the_open_thread_refreshes_the_root_preview_immediately
         })
         .build()
         .await;
-    client.event_cache().expect("event cache").subscribe().unwrap();
     let in_thread = |mut event: serde_json::Value| {
         event["content"]["m.relates_to"] = json!({"rel_type":"m.thread", "event_id":"$sroot",
             "is_falling_back":true, "m.in_reply_to":{"event_id":"$sroot"}});
@@ -521,7 +520,6 @@ async fn a_resolved_root_preview_is_not_reread_for_every_thread_diff() {
         })
         .build()
         .await;
-    client.event_cache().expect("event cache").subscribe().unwrap();
     let in_thread = |mut event: serde_json::Value| {
         event["content"]["m.relates_to"] = json!({"rel_type":"m.thread", "event_id":"$nroot",
             "is_falling_back":true, "m.in_reply_to":{"event_id":"$nroot"}});
@@ -858,7 +856,6 @@ async fn a_delayed_room_key_reveals_the_corpus_original_under_the_same_id() {
         .encryption()
         .wait_for_e2ee_initialization_tasks()
         .await;
-    client.event_cache().expect("event cache").subscribe().unwrap();
     let receiver = client.olm_machine_for_testing().await;
     let receiver = receiver.as_ref().unwrap();
     let sender =
@@ -1558,7 +1555,6 @@ async fn a_file_swap_edit_gives_the_row_a_media_key_naming_the_new_file() {
 async fn successive_edits_report_their_effective_replacement_id() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().expect("event cache").subscribe().unwrap();
     let original = json!({"type":"m.room.message", "event_id":"$same", "sender":SENDER,
         "origin_server_ts":1000, "content":{"msgtype":"m.image",
         "body":"same.png", "url":"mxc://localhost/same"}});
@@ -2152,7 +2148,6 @@ async fn timeline_matches_derived_fixtures() {
     let timeline_cases: Vec<_> = scenarios().iter().filter(|case| case.timeline).collect();
     for (index, case) in timeline_cases.iter().enumerate() {
         let client = server.client_builder().build().await;
-        client.event_cache().expect("event cache").subscribe().unwrap();
         let original = case.original.as_ref().expect("timeline case has an original");
         sync_room(&client, FIXTURE_ROOM, vec![original.clone()], "1").await;
         let timeline = build_in_room(&client, FIXTURE_ROOM).await;

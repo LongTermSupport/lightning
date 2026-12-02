@@ -4,10 +4,12 @@ use std::sync::Arc;
 use matrix_sdk::{
     config::RequestConfig,
     ruma::{
-        api::client::{
+        api::{
+            client::{
+                reporting::report_user,
+                room::{report_content, report_room},
+            },
             error::ErrorKind,
-            reporting::report_user,
-            room::{report_content, report_room},
         },
         events::ignored_user_list::IgnoredUserListEventContent, EventId, RoomId,
         UserId,
@@ -16,7 +18,7 @@ use matrix_sdk::{
 use serde_json::json;
 
 use crate::rooms::{classify_room_error, joined_room, require_client};
-use crate::{opoutcome, RustClient};
+use crate::{enqueue, opoutcome, RustClient};
 
 /// Reports run on the room-action pool (joined during sign-out): bounded.
 const REPORT_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);

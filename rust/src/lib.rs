@@ -10136,7 +10136,7 @@ pub unsafe extern "C" fn mx_rust_media_history_page(
                 "encrypted_room": encrypted_room,
             }));
         };
-        if !bridge.spawn_correlated_action(
+        if !bridge.spawn_correlated_action_emitting(
             opoutcome::Family::Media, op_id, action) {
             return Err("the operation queue is busy".to_owned());
         }
@@ -10341,7 +10341,7 @@ pub unsafe extern "C" fn mx_rust_room_widgets(
                 "ok": true, "can_manage": can_manage, "widgets": payloads,
             }));
         };
-        if !bridge.spawn_correlated_action(
+        if !bridge.spawn_correlated_action_emitting(
             opoutcome::Family::RoomWidgets, op_id, action) {
             return Err("the operation queue is busy".to_owned());
         }
@@ -10379,7 +10379,7 @@ pub unsafe extern "C" fn mx_rust_room_bridges(
                 "ok": true, "bridges": payloads,
             }));
         };
-        if !bridge.spawn_correlated_action(
+        if !bridge.spawn_correlated_action_emitting(
             opoutcome::Family::Rooms, op_id, action) {
             return Err("the operation queue is busy".to_owned());
         }
@@ -10700,7 +10700,7 @@ pub unsafe extern "C" fn mx_rust_room_search_coverage(
         let terminal = Arc::clone(&bridge.command_events);
         let timelines = Arc::clone(&bridge.timelines);
         let lifecycle = timelines.lifecycle();
-        if !bridge.spawn_correlated_action(
+        if !bridge.spawn_correlated_action_emitting(
             opoutcome::Family::Search,
             op_id,
             async move {
@@ -21379,6 +21379,19 @@ mod room_outcome_adapter_tests {
         terminals
     }
 
+    fn terminal_of_type(bridge: &RustClient, kind: &str) -> Vec<serde_json::Value> {
+        let mut found = Vec::new();
+        for queue in [&bridge.command_events, &bridge.events] {
+            for raw in queue.lock().expect("events").iter() {
+                let event: serde_json::Value = serde_json::from_str(raw).expect("event JSON");
+                if event["type"] == kind {
+                    found.push(event);
+                }
+            }
+        }
+        found
+    }
+
     fn one_terminal(bridge: &RustClient, op_id: u64, kind: &str) -> serde_json::Value {
         let tasks = std::mem::take(&mut *bridge.room_action_tasks.lock().expect("pool"));
         bridge.runtime.block_on(async {
@@ -22868,7 +22881,7 @@ mod event_lookup_outcome_tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+    use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
     use matrix_sdk::ruma::events::StateEventType;
     use matrix_sdk::ruma::{event_id, mxc_uri, room_id, RoomId};
     use matrix_sdk::test_utils::mocks::{MatrixMockServer, RoomMessagesResponseTemplate};
@@ -24631,8 +24644,12 @@ mod index_job_control_tests {
         let bridge = state(handle);
         let lifecycle = bridge.timelines.lifecycle();
         let mut jobs = bridge.index_jobs.lock().expect("jobs");
-        let admit = |op_id| super::admit_correlated_read(
-            bridge, super::opoutcome::Family::Search, op_id).expect("admit");
+        let admit = |op_id| {
+            let key = super::opoutcome::OperationKey::new(
+                bridge.bridge_id, bridge.timelines.lifecycle(), op_id);
+            super::admit_correlated_key(
+                bridge, super::opoutcome::Family::Search, key).expect("admit")
+        };
         jobs.start_job(8190, lifecycle,
             super::admit_index_job(bridge, lifecycle, 8190).expect("admit job"));
         assert!(jobs.queue_pause(8191, lifecycle, admit(8191),
@@ -25068,7 +25085,9 @@ mod index_job_control_tests {
         let (handle, dir) = bridge("index-control-capacity");
         let bridge = state(handle);
         let blockers = (1..super::COMMAND_QUEUE_CAP as u64).map(|id| {
-            super::admit_correlated_read(bridge, super::opoutcome::Family::Search, id)
+            let key = super::opoutcome::OperationKey::new(bridge.bridge_id, lifecycle, id);
+            super::admit_correlated_key(
+                bridge, super::opoutcome::Family::Search, key)
                 .expect("reserve all but one slot")
         }).collect::<Vec<_>>();
         let result = super::start_index_all(bridge, 0, 8340, one_encrypted_room,
@@ -25301,6 +25320,7 @@ mod media_family_outcome_tests {
 
     fn remember_media(bridge: &super::RustClient, key: &str, name: &str) {
         bridge.timelines.remember_media(
+            "!media:localhost",
             key.to_owned(),
             StoredMedia {
                 source: MediaSource::Plain(
@@ -25703,7 +25723,7 @@ mod media_family_outcome_tests {
                     panic!("media family panic payload");
                 })
             } else {
-                bridge.spawn_correlated_action(label, family, op_id, async {
+                bridge.spawn_correlated_action_emitting(family, op_id, async {
                     panic!("media family panic payload");
                 })
             };
@@ -25745,7 +25765,7 @@ mod media_family_outcome_tests {
             let accepted = if abortable {
                 bridge.spawn_correlated_media_fetch(label, family, op_id, async {})
             } else {
-                bridge.spawn_correlated_action(label, family, op_id, async {})
+                bridge.spawn_correlated_action_emitting(family, op_id, async {})
             };
             assert!(accepted, "{label} was not admitted");
             let terminals = unsafe { drain(handle, true) };
@@ -30757,8 +30777,8 @@ mod utd_recovery_tests {
     use matrix_sdk_base::crypto::types::requests::AnyOutgoingRequest;
     use matrix_sdk_base::crypto::{
         Account, CollectStrategy, DecryptionSettings, DeviceData, EncryptionSettings,
-        EncryptionSyncChanges, LocalTrust, OlmMachine, RoomEventDecryptionResult,
-        TrustRequirement,
+        EncryptionSyncChanges, LocalTrust, OlmMachine, OlmMachineBuilder,
+        RoomEventDecryptionResult, TrustRequirement,
     };
     use matrix_sdk_base::RequestedRequiredStates;
     use serde_json::json;
@@ -30915,7 +30935,6 @@ mod utd_recovery_tests {
         sessions: &[&str],
     ) -> Arc<Timeline> {
         let room = room_id!("!DovneieKSTkdHKpIXy:morpheus.localhost");
-        client.event_cache().expect("event cache").subscribe().expect("event cache");
         let mut response = v5::Response::new("pos-utd".to_owned());
         let mut entry = v5::response::Room::default();
         entry.required_state = vec![Raw::from_json_string(
@@ -31557,7 +31576,9 @@ mod utd_recovery_tests {
             let user_id = OwnedUserId::try_from(user_id).expect("user id");
             let device_id = OwnedDeviceId::from(device_id);
             let store = Arc::new(MemoryStore::new());
-            let machine = OlmMachine::with_store(&user_id, &device_id, Arc::clone(&store), None)
+            let machine = OlmMachineBuilder::new(&user_id, &device_id)
+                .with_crypto_store(Arc::clone(&store))
+                .build()
                 .await
                 .expect("olm machine");
             Self { machine, store, user_id, device_id }
@@ -32833,7 +32854,6 @@ mod utd_preview_relook_tests {
     }
 
     async fn cache_events(client: &matrix_sdk::Client, room: &OwnedRoomId, items: Vec<TimelineEvent>) {
-        client.event_cache().expect("event cache").subscribe().unwrap();
         client
             .event_cache_store()
             .lock()
@@ -32879,6 +32899,7 @@ mod utd_preview_relook_tests {
         let mut events = client
             .latest_events()
             .await
+            .expect("latest events")
             .listen_and_subscribe_to_room(&id)
             .await
             .unwrap()
@@ -32924,6 +32945,7 @@ mod utd_preview_relook_tests {
         let mut events = client
             .latest_events()
             .await
+            .expect("latest events")
             .listen_and_subscribe_to_room(&id)
             .await
             .unwrap()
@@ -32937,12 +32959,12 @@ mod utd_preview_relook_tests {
         let latest = events.next_now().await;
         assert!(
             matches!(&latest, LatestEventValue::Remote(event)
-                if event.event_id() == Some(event_id!("$older:localhost").to_owned())),
+                if event.event_id() == Some(event_id!("$older:localhost"))),
             "the SDK skips the encrypted newest event: {latest:?}"
         );
         assert!(
             matches!(room.latest_event(), LatestEventValue::Remote(event)
-                if event.event_id() == Some(event_id!("$older:localhost").to_owned())),
+                if event.event_id() == Some(event_id!("$older:localhost"))),
             "the room payload sees the older event as its latest: {:?}",
             room.latest_event()
         );

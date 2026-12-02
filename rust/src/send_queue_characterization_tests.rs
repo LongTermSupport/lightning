@@ -477,7 +477,7 @@ async fn a_restarted_client_respawns_the_persisted_request() {
     let client = reopened_client(&server, &store).await;
     server
         .mock_room_send()
-        .ok_with_delay(event_id!("$respawned"), Duration::from_secs(5))
+        .with_delay(Duration::from_secs(5)).ok(event_id!("$respawned"))
         .mount()
         .await;
     // Nothing else opens the room queue: only the startup respawn may.

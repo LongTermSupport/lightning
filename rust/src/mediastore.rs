@@ -2763,7 +2763,9 @@ mod tests {
             .expect("open keyed crypto store");
         let user: matrix_sdk::ruma::OwnedUserId = "@u:hs".try_into().unwrap();
         let device: matrix_sdk::ruma::OwnedDeviceId = "DEV".into();
-        let machine = matrix_sdk_base::crypto::OlmMachine::with_store(&user, &device, crypto, None)
+        let machine = matrix_sdk_base::crypto::OlmMachineBuilder::new(&user, &device)
+            .with_crypto_store(crypto)
+            .build()
             .await
             .expect("plant account");
         drop(machine);

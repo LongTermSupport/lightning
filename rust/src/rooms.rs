@@ -4286,7 +4286,7 @@ pub(crate) fn set_room_canonical_alias(
         }
         enqueue_terminal_routed(
             &terminal, None, None,
-            edit_result_event(op_id, lifecycle, &room_id, "canonical_alias", result),
+            edit_result_payload(op_id, lifecycle, &room_id, "canonical_alias", result),
         );
     };
     spawn_room_terminal(bridge, "set_room_canonical_alias", op_id, action)
@@ -4498,7 +4498,7 @@ pub(crate) fn set_room_alt_aliases(
         }
         enqueue_terminal_routed(
             &terminal, None, None,
-            edit_result_event(op_id, lifecycle, &room_id, "alt_aliases", result),
+            edit_result_payload(op_id, lifecycle, &room_id, "alt_aliases", result),
         );
     };
     spawn_room_terminal(bridge, "set_room_alt_aliases", op_id, action)
@@ -4785,7 +4785,7 @@ pub(crate) fn event_at_timestamp(
             })),
         }
     };
-    if !bridge.spawn_correlated_action(
+    if !bridge.spawn_correlated_action_emitting(
         opoutcome::Family::Rooms, op_id, action) {
         return Err("the operation queue is busy".to_owned());
     }
@@ -4879,7 +4879,7 @@ pub(crate) fn request_event_source(
             "effective_content": effective, "edit_unreadable": edit_unreadable,
         }));
     };
-    if !bridge.spawn_correlated_action(
+    if !bridge.spawn_correlated_action_emitting(
         opoutcome::Family::Rooms, op_id, action) {
         return Err("the operation queue is busy".to_owned());
     }
@@ -10346,7 +10346,7 @@ mod rel_s04 {
 #[cfg(test)]
 mod product_event_send_tests {
     use super::*;
-    use matrix_sdk::ruma::{api::client::sync::sync_events::v5, device_id, event_id, room_id, user_id};
+    use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, device_id, event_id, room_id, user_id};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use matrix_sdk_base::RequestedRequiredStates;
     use std::time::{Duration, Instant};
@@ -10605,16 +10605,17 @@ mod product_event_send_tests {
         crate::install_event_handlers(
             &client,
             Arc::clone(&bridge.events),
-            Default::default(),
-            Default::default(),
-            Default::default(),
+            Arc::clone(&bridge.timelines),
+            Arc::new(std::sync::Mutex::new(None)),
+            Arc::new(std::sync::Mutex::new(None)),
+            Arc::new(std::sync::Mutex::new(None)),
             Arc::new(crate::syncnotify::SyncNotify::default()),
         );
         let me = client.user_id().unwrap().to_owned();
         rt.block_on(async {
             server
                 .mock_room_send()
-                .ok_with_delay(event_id!("$echo:localhost"), Duration::from_secs(1))
+                .with_delay(Duration::from_secs(1)).ok(event_id!("$echo:localhost"))
                 .mount()
                 .await;
         });

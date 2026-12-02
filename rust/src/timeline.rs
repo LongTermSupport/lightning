@@ -3075,7 +3075,7 @@ impl TimelineRegistry {
             if !registry.lifecycle_current(lifecycle) {
                 return;
             }
-            let transaction_id = TransactionId::new();
+            let transaction_id = matrix_sdk::ruma::TransactionId::new();
             let mut config = matrix_sdk::attachment::AttachmentConfig::new()
                 .caption(caption_content(caption.as_deref().unwrap_or("")))
                 .mentions(Some(Mentions::new()))
@@ -12881,7 +12881,6 @@ mod poll_queue_tests {
         let (_server, client, timeline) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().expect("event cache").subscribe().unwrap();
             let room = server.sync_joined_room(&client, room_id!("!poll:localhost")).await;
             server.mock_room_state_encryption().plain().mount().await;
             room.latest_encryption_state().await.unwrap();
@@ -12931,13 +12930,12 @@ mod poll_queue_tests {
         let (_server, client, room, timeline) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().expect("event cache").subscribe().unwrap();
             let room = server.sync_joined_room(&client, room_id!("!poll:localhost")).await;
             server.mock_room_state_encryption().plain().mount().await;
             room.latest_encryption_state().await.unwrap();
             server
                 .mock_room_send()
-                .ok_with_delay(event_id!("$late"), Duration::from_secs(3))
+                .with_delay(Duration::from_secs(3)).ok(event_id!("$late"))
                 .mount()
                 .await;
             let timeline = TimelineBuilder::new(&room).build().await.expect("timeline");
@@ -13020,7 +13018,6 @@ mod attachment_handoff_tests {
         let (_server, client, room, timeline) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().expect("event cache").subscribe().unwrap();
             server.mock_room_state_encryption().plain().mount().await;
             server
                 .mock_authenticated_media_config()

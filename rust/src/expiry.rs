@@ -166,7 +166,7 @@ mod tests {
     use matrix_sdk::config::RequestConfig;
     use matrix_sdk::deserialized_responses::TimelineEvent;
     use matrix_sdk::ruma::{
-        api::client::sync::sync_events::v5, api::MatrixVersion,
+        api::client::sync::sync_events::msc4186 as v5, api::MatrixVersion,
         event_id, room_id, serde::Raw,
     };
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
@@ -351,7 +351,6 @@ mod tests {
             .await
             .expect("test client");
         matrix_sdk::test_utils::set_client_session(&client).await;
-        client.event_cache().expect("event cache").subscribe().expect("event cache");
         let mut response = v5::Response::new("s".to_owned());
         response
             .rooms

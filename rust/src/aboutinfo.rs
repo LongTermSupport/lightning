@@ -1733,8 +1733,8 @@ mod profile_directory_outcome_tests {
         bridge.runtime.block_on(async {
             server
                 .mock_room_messages()
-                .ok(RoomMessagesResponseTemplate::default()
-                    .with_delay(Duration::from_millis(300)))
+                .with_delay(Duration::from_millis(300))
+                .ok(RoomMessagesResponseTemplate::default())
                 .mount()
                 .await;
         });
@@ -1977,7 +1977,7 @@ mod profile_directory_outcome_tests {
         use std::net::TcpListener;
 
         use matrix_sdk::authentication::matrix::MatrixSession;
-        use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+        use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
         use matrix_sdk::ruma::events::AnySyncStateEvent;
         use matrix_sdk::ruma::serde::Raw;
         use matrix_sdk::store::RoomLoadSettings;
