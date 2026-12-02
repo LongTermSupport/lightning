@@ -830,6 +830,24 @@ impl RustClient {
         true
     }
 
+    /// Runs a wrapper that publishes its typed result on the reserved lane.
+    fn spawn_correlated_action_emitting<F>(
+        &self, family: opoutcome::Family, op_id: u64, future: F,
+    ) -> bool
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let Some(mut action) = self.admit_correlated_action(family, op_id) else {
+            return false;
+        };
+        let _ = self.try_spawn_room_action(async move {
+            if CatchPanic::new(future).await.is_ok() {
+                action.finish_emitted();
+            }
+        });
+        true
+    }
+
     fn admit_correlated_action(
         &self,
         family: opoutcome::Family,
@@ -926,6 +944,14 @@ impl CorrelatedAction {
             }
             Ok(_) => self.complete(opoutcome::Terminal::Failed(opoutcome::Category::Internal), None),
             Err(()) => {}
+        }
+    }
+
+    fn finish_emitted(&mut self) {
+        if let Some(guard) = self.guard.take() {
+            let op_id = guard.key().op_id;
+            guard.finish_typed();
+            release_reserved_terminal(&self.command_events, op_id);
         }
     }
 
@@ -10424,8 +10450,7 @@ pub unsafe extern "C" fn mx_rust_search_index_sweep(
         let index = Arc::clone(&bridge.search_index);
         let stop = Arc::clone(&bridge.index_shutdown);
         let terminal = Arc::clone(&bridge.command_events);
-        if !bridge.spawn_correlated_action(
-            "search_index_sweep",
+        if !bridge.spawn_correlated_action_emitting(
             opoutcome::Family::Search,
             op_id,
             async move {
@@ -10468,8 +10493,7 @@ pub unsafe extern "C" fn mx_rust_search_index_deep(
         let stop = bridge.index_all.manual_gate(stop, op_id);
         let terminal = Arc::clone(&bridge.command_events);
         let mut walk = search::IndexWalk::new(Arc::clone(&bridge.index_jobs), op_id);
-        if !bridge.spawn_correlated_action(
-            "search_index_deep",
+        if !bridge.spawn_correlated_action_emitting(
             opoutcome::Family::Search,
             op_id,
             async move {
