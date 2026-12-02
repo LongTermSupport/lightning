@@ -1269,12 +1269,13 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             this, [this](const QString &accountUserId, const QString &roomId,
                          const QString &eventId, const QString &threadRootId) {
         if (!accountUserId.isEmpty()
-            && accountUserId != m_settings->activeAccountUserId()) {
+            && (accountUserId != m_settings->activeAccountUserId()
+                || m_accountSwitching || !m_client->isLoggedIn()
+                || accountUserId != m_client->currentUserId())) {
             qCInfo(lcApp) << "notification open for another account acct="
                           << matrix::app_data::safeUserSlug(accountUserId);
-            if (m_sessionPool)
-                claimCrossAccountOpen(accountUserId, roomId, eventId,
-                                      threadRootId);
+            claimAccountBoundOpen(accountUserId, roomId, eventId,
+                                  threadRootId);
         }
     });
     // A notification card outlives the account that raised it. Acting under
@@ -2966,6 +2967,8 @@ true, ringSeconds, acceptOffered,
         if (lightning::switchtrace::awaitingLogin())
             lightning::switchtrace::finish(lightning::switchtrace::Outcome::Failed);
         if (m_accountSwitching) {
+            if (m_sessionPool)
+                cancelParkedOpenFor(m_settings->activeAccountUserId());
             if (!m_switchFallbackUserId.isEmpty()) {
                 failAccountSwitch(tr("Could not switch accounts — returning "
                                      "to the previous account."));
@@ -3809,6 +3812,23 @@ bool AppController::notificationActionIsForCurrentAccount(
                "was sent. Switch back to that account and try again."));
     }
     return false;
+}
+
+bool AppController::claimAccountBoundOpen(const QString &accountUserId,
+                                          const QString &roomId,
+                                          const QString &eventId,
+                                          const QString &threadRootId)
+{
+    // Consume the following legacy signal even when the named account is refused.
+    m_claimedOpen = ClaimedOpen{ roomId, eventId, threadRootId };
+    if (!m_settings->hasSavedAccount(accountUserId)) {
+        Q_EMIT errorReported(tr("That account is not signed in on this device."));
+        return true;
+    }
+    if (m_sessionPool)
+        return claimCrossAccountOpen(accountUserId, roomId, eventId, threadRootId);
+    Q_EMIT errorReported(tr("Switch to that account and try again."));
+    return true;
 }
 
 void AppController::applyStrictDeviceTrust()
@@ -8581,8 +8601,13 @@ void AppController::setAccountSwitching(bool switching)
     if (!switching && !m_queuedSwitchTarget.isEmpty()) {
         const QString next = std::exchange(m_queuedSwitchTarget, QString{});
         const quint64 epoch = m_queuedSwitchEpoch;
-        QTimer::singleShot(0, this, [this, next, epoch] {
-            if (epoch == m_queuedSwitchEpoch)
+        const auto action = std::exchange(m_queuedAccountAction, std::nullopt);
+        QTimer::singleShot(0, this, [this, next, epoch, action] {
+            if (epoch != m_queuedSwitchEpoch)
+                return;
+            if (action)
+                dispatchAccountAction(*action);
+            else
                 switchToAccount(next);
         });
     }
@@ -8591,6 +8616,7 @@ void AppController::setAccountSwitching(bool switching)
 void AppController::clearQueuedAccountSwitch(const char *reason)
 {
     ++m_queuedSwitchEpoch;
+    m_queuedAccountAction.reset();
     if (m_queuedSwitchTarget.isEmpty())
         return;
     qCInfo(lcApp) << "queued account switch dropped reason=" << reason;
@@ -8941,11 +8967,21 @@ void AppController::processInviteNotices()
 
 void AppController::switchToAccount(const QString &userId)
 {
+    switchToAccountImpl(userId, nullptr);
+}
+
+void AppController::switchToAccountImpl(const QString &userId,
+                                        const ParkedOpen *action)
+{
     const QString target = userId.trimmed();
     if (target.isEmpty())
         return;
     lightning::switchtrace::noteIntent(target);
     if (m_accountSwitching) {
+        if (action)
+            m_queuedAccountAction = *action;
+        else
+            m_queuedAccountAction.reset();
         m_queuedSwitchTarget = target;
         qCInfo(lcApp) << "account switch queued behind the running one"
                       << "to=" << matrix::app_data::safeUserSlug(target);
@@ -8964,7 +9000,8 @@ void AppController::switchToAccount(const QString &userId)
         Q_EMIT errorReported(tr("That account is not signed in on this device."));
         return;
     }
-    if (m_sessionPool && beginLiveAccountSwitch(target))
+    if (m_sessionPool
+        && beginLiveAccountSwitch(target, action ? action->request : 0))
         return;
     const bool adopting = std::exchange(m_adoptTarget, QString{}) == target
         && m_sessionPool && m_client->supportsLiveAdoption()
@@ -9102,6 +9139,8 @@ AppController::signInStateFor(const QString &userId) const
 
 void AppController::failAccountSwitch(const QString &message)
 {
+    if (m_sessionPool)
+        cancelParkedOpenFor(m_settings->activeAccountUserId());
     lightning::switchtrace::finish(lightning::switchtrace::Outcome::Failed);
     const QString fallback = m_switchFallbackUserId;
     m_switchFallbackUserId.clear();
@@ -9930,6 +9969,7 @@ void AppController::stopLiveAccounts()
         return;
     m_liveAccountsStopping = true;
     noteLiveAccountsStep(QStringLiteral("labs:off"), QString());
+    m_accountActionRequest = 0;
     m_parkedOpen.reset();
     m_claimedOpen.reset();
     if (m_parkedOpenTimer)
@@ -10006,7 +10046,8 @@ void AppController::refreshLiveAccountCount()
     Q_EMIT liveAccountCountChanged();
 }
 
-bool AppController::beginLiveAccountSwitch(const QString &target)
+bool AppController::beginLiveAccountSwitch(const QString &target,
+                                           quint64 actionRequest)
 {
     namespace la = lightning::accounts;
     if (m_liveSwitchReleased == target) {
@@ -10015,8 +10056,12 @@ bool AppController::beginLiveAccountSwitch(const QString &target)
     }
     m_liveSwitchReleased.clear();
     if (!m_liveSwitchTarget.isEmpty()) {
-        if (m_liveSwitchTarget == target)
+        if (m_liveSwitchTarget == target) {
+            // A manual switch is not contingent on a notification's lifetime.
+            if (m_liveSwitchActionRequest != 0)
+                m_liveSwitchActionRequest = actionRequest;
             return true;
+        }
         cancelLiveSwitchRelease();
     }
     if (m_liveRemovals.contains(target)) {
@@ -10038,6 +10083,7 @@ bool AppController::beginLiveAccountSwitch(const QString &target)
         return false;
     noteLiveAccountsStep(QStringLiteral("switch:release"), target);
     m_liveSwitchTarget = target;
+    m_liveSwitchActionRequest = actionRequest;
     QPointer<AppController> self(this);
     m_liveSwitchTicket = m_sessionPool->releaseForForeground(
         target, [self, target](la::SessionPool::ReleaseResult result) {
@@ -10054,18 +10100,35 @@ void AppController::onLiveSwitchReleased(const QString &target, int result)
         return;
     m_liveSwitchTicket = 0;
     m_liveSwitchTarget.clear();
+    const quint64 actionRequest = std::exchange(m_liveSwitchActionRequest, 0);
     if (m_shuttingDown || m_liveAccountsQuitBegun)
         return;
+    // A release can finish after the navigation that requested it expired.
+    if (actionRequest != 0
+        && (actionRequest != m_accountActionRequest || !m_parkedOpen
+            || m_parkedOpen->request != actionRequest
+            || m_parkedOpen->userId != target)) {
+        abandonLiveRelease(target);
+        if (!m_parkedOpen)
+            endLiveSwitchWithoutSession();
+        return;
+    }
     switch (Release(result)) {
     case Release::Free:
         noteLiveAccountsStep(QStringLiteral("switch:free"), target);
         if (m_parkedOpen && m_parkedOpen->userId == target)
             m_parkedOpen->epoch = m_sessionPool->epochFor(target);
         m_liveSwitchReleased = target;
-        switchToAccount(target);
+        if (actionRequest != 0) {
+            const ParkedOpen action = *m_parkedOpen;
+            dispatchAccountAction(action);
+        } else {
+            switchToAccount(target);
+        }
         m_liveSwitchReleased.clear();
         if (m_sessionPool && !m_accountSwitching
             && m_settings->activeAccountUserId() != target) {
+            cancelParkedOpenFor(target);
             abandonLiveRelease(target);
             endLiveSwitchWithoutSession();
         }
@@ -10086,6 +10149,7 @@ void AppController::onLiveSwitchReleased(const QString &target, int result)
         return;
     case Release::Cancelled:
         noteLiveAccountsStep(QStringLiteral("switch:cancelled"), target);
+        cancelParkedOpenFor(target);
         endLiveSwitchWithoutSession();
         return;
     }
@@ -10099,7 +10163,11 @@ void AppController::cancelLiveSwitchRelease()
     // switch failing, which ended on the login screen while logged out and
     // flashed it under the newer click (§18 round 2, L-b).
     const quint64 ticket = std::exchange(m_liveSwitchTicket, 0);
-    m_liveSwitchTarget.clear();
+    const quint64 actionRequest = std::exchange(m_liveSwitchActionRequest, 0);
+    const QString target = std::exchange(m_liveSwitchTarget, QString{});
+    if (actionRequest != 0 && m_parkedOpen
+        && m_parkedOpen->request == actionRequest)
+        cancelParkedOpenFor(target);
     if (ticket != 0 && m_sessionPool)
         m_sessionPool->cancelRelease(ticket);
 }
@@ -10157,8 +10225,6 @@ bool AppController::claimCrossAccountOpen(const QString &accountUserId,
                                           const QString &eventId,
                                           const QString &threadRootId)
 {
-    if (!m_sessionPool || !m_settings->hasSavedAccount(accountUserId))
-        return false;
     // A thread reply is parked by its real room, never the composite id.
     QString targetRoom = roomId;
     QString targetRoot = threadRootId;
@@ -10167,13 +10233,14 @@ bool AppController::claimCrossAccountOpen(const QString &accountUserId,
         if (targetRoot.isEmpty())
             targetRoot = MatrixClient::threadTimelineRootId(roomId);
     }
-    m_claimedOpen = ClaimedOpen{ targetRoom, eventId, targetRoot };
     if (m_parkedOpen)
         cancelParkedOpenFor(m_parkedOpen->userId);
+    const quint64 request = ++m_accountActionSerial;
+    m_accountActionRequest = request;
+    ParkedOpen action{ accountUserId, targetRoom, eventId, targetRoot,
+                       m_sessionPool->epochFor(accountUserId), request };
+    m_parkedOpen = action;
     if (!targetRoom.isEmpty()) {
-        m_parkedOpen = ParkedOpen{ accountUserId, targetRoom, eventId,
-                                   targetRoot,
-                                   m_sessionPool->epochFor(accountUserId) };
         if (!m_parkedOpenTimer) {
             m_parkedOpenTimer = std::make_unique<QTimer>();
             m_parkedOpenTimer->setSingleShot(true);
@@ -10186,6 +10253,8 @@ bool AppController::claimCrossAccountOpen(const QString &accountUserId,
                               << matrix::app_data::safeUserSlug(open.userId);
                 noteLiveAccountsStep(QStringLiteral("open:expired"),
                                      open.userId);
+                if (m_accountActionRequest == open.request)
+                    m_accountActionRequest = 0;
                 m_parkedOpen.reset();
                 // Only the account still in front hears about its own failure;
                 // a stale or superseded request leaves the foreground alone.
@@ -10204,17 +10273,30 @@ bool AppController::claimCrossAccountOpen(const QString &accountUserId,
         noteLiveAccountsStep(QStringLiteral("open:parked"), accountUserId);
     }
     Q_EMIT notificationOpenRequested(QString(), QString(), QString());
-    QMetaObject::invokeMethod(this, [this, accountUserId] {
-        if (!m_sessionPool)
-            return;
-        switchToAccount(accountUserId);
-        if (!m_accountSwitching && m_liveSwitchTarget != accountUserId
-            && m_settings->activeAccountUserId() != accountUserId)
-            cancelParkedOpenFor(accountUserId);
-        else
-            tryFireParkedOpen();
+    QMetaObject::invokeMethod(this, [this, action] {
+        dispatchAccountAction(action);
     }, Qt::QueuedConnection);
     return true;
+}
+
+void AppController::dispatchAccountAction(const ParkedOpen &action)
+{
+    // A newer action replaced this one, or its account was cancelled/removed.
+    if (!m_sessionPool || action.request == 0
+        || action.request != m_accountActionRequest)
+        return;
+    if (!m_parkedOpen || m_parkedOpen->request != action.request)
+        return;
+    switchToAccountImpl(action.userId, &action);
+    if (m_accountSwitching || m_liveSwitchTarget == action.userId)
+        return;
+    if (!m_client->isLoggedIn()
+        || m_client->currentUserId() != action.userId
+        || m_settings->activeAccountUserId() != action.userId) {
+        cancelParkedOpenFor(action.userId);
+        return;
+    }
+    tryFireParkedOpen();
 }
 
 bool AppController::openUnifiedInboxEntry(const QString &accountUserId,
@@ -10223,12 +10305,14 @@ bool AppController::openUnifiedInboxEntry(const QString &accountUserId,
                                           const QString &threadRootId)
 {
     if (accountUserId.isEmpty() || roomId.isEmpty()
-        || accountUserId == m_settings->activeAccountUserId())
+        || (accountUserId == m_settings->activeAccountUserId()
+            && !m_accountSwitching && m_client->isLoggedIn()
+            && accountUserId == m_client->currentUserId()))
         return false;
     qCInfo(lcApp) << "unified inbox open for another account acct="
                   << matrix::app_data::safeUserSlug(accountUserId);
     const bool claimed =
-        claimCrossAccountOpen(accountUserId, roomId, eventId, threadRootId);
+        claimAccountBoundOpen(accountUserId, roomId, eventId, threadRootId);
     // No notification click follows this one for the claim to swallow.
     m_claimedOpen.reset();
     return claimed;
@@ -10240,7 +10324,10 @@ void AppController::setParkedOpenForTest(const QString &userId,
                                          const QString &threadRootId,
                                          quint64 epoch)
 {
-    m_parkedOpen = ParkedOpen{ userId, roomId, eventId, threadRootId, epoch };
+    const quint64 request = ++m_accountActionSerial;
+    m_accountActionRequest = request;
+    m_parkedOpen = ParkedOpen{ userId, roomId, eventId, threadRootId, epoch,
+                               request };
 }
 
 void AppController::tryFireParkedOpen()
@@ -10257,11 +10344,16 @@ void AppController::tryFireParkedOpen()
         cancelParkedOpenFor(open.userId);
         return;
     }
-    if (m_client->roomInfo(open.roomId).id.isEmpty())
+    if (!open.roomId.isEmpty()
+        && m_client->roomInfo(open.roomId).id.isEmpty())
         return;
+    if (m_accountActionRequest == open.request)
+        m_accountActionRequest = 0;
     m_parkedOpen.reset();
     if (m_parkedOpenTimer)
         m_parkedOpenTimer->stop();
+    if (open.roomId.isEmpty())
+        return;
     noteLiveAccountsStep(QStringLiteral("open:fired"), open.userId);
     routeNotificationOpen(open.roomId, open.eventId, open.threadRootId);
 }
@@ -10270,6 +10362,8 @@ void AppController::cancelParkedOpenFor(const QString &accountUserId)
 {
     if (!m_parkedOpen || m_parkedOpen->userId != accountUserId)
         return;
+    if (m_accountActionRequest == m_parkedOpen->request)
+        m_accountActionRequest = 0;
     m_parkedOpen.reset();
     if (m_parkedOpenTimer)
         m_parkedOpenTimer->stop();
