@@ -3917,10 +3917,14 @@ homeserver URL, window geometry or dismissal flag, and the tests assert it.
   that passed its switch check can still land after another device's "Turn off
   and remove"; the writer re-reads the switch after its PUT and empties the blob
   again when it went off, which narrows the window to the gap between that
-  re-read and its PUT's effect, it does not close it. Likewise two devices
-  writing the blob at once can lose one edit; the loser re-asserts it on its
-  next read (a key the server holds older than this device last synced is
-  pushed back).
+  re-read and its PUT's effect, it does not close it. If that emptying cannot
+  be verified, the stale-write cleanup stays pending and is retried; it never
+  claims the blob is gone, never writes the switch (consent is the user's), and
+  re-reads the switch before each clear, so a switch now on cancels it instead
+  of emptying the account's new upload. An explicit "Turn off and remove" is a
+  separate pending/confirmed/failed flow. Likewise two devices writing the blob
+  at once can lose one edit; the loser re-asserts it on its next read (a key the
+  server holds older than this device last synced is pushed back).
 - **Account scoping.** Local values are device-global while the sync state is
   per account. After a restart or an account switch, differences between the
   local values and that account's baseline that were not noticed live are
