@@ -1794,12 +1794,36 @@ Item {
                 Loader {
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.top: parent.top
                     anchors.rightMargin: 5
+                    anchors.topMargin: {
+                        var top = root.bubblePad
+                        var limit = parent.height
+                        if (active && root.timelineView
+                                && root.timelineView.contentY !== undefined) {
+                            // Context rows are upright; the main timeline reverses them.
+                            var inverted = root.mapToItem(root.timelineView, 0, 0).y
+                                > root.mapToItem(root.timelineView, 0, root.height).y
+                            var visibleTop = inverted
+                                ? root.y + root.height - root.timelineView.contentY
+                                  - root.timelineView.height
+                                : root.timelineView.contentY - root.y
+                            var visibleBottom = visibleTop + root.timelineView.height
+                            var offset = layout.y + bubbleRow.y
+                            top = Math.max(top, visibleTop - offset)
+                            limit = Math.min(limit, visibleBottom - offset)
+                        }
+                        return Math.max(0, Math.min(top,
+                                                   limit - implicitHeight))
+                    }
                     active: !root.showsIdentity && rowHover.hovered
                             && !root.selectionMode
                             && !root.compactMode && !root.smallAvatarMode
                             && !root.gutterAvatarsHidden
+                            || root.actionsVisible && !root.showsIdentity
+                               && !root.selectionMode && !root.compactMode
+                               && !root.smallAvatarMode
+                               && !root.gutterAvatarsHidden
                     sourceComponent: Label {
                         objectName: "continuationTimestamp"
                         text: root.timestampLabel(model.timestamp)
