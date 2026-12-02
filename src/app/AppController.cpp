@@ -870,10 +870,10 @@ AppController::AppController(Backend backend, bool screenshotDemo,
         [this](const QString &roomId, const QString &eventId)
             -> QList<ReportEvidenceItem> {
             QList<TimelineModel *> models;
-            if (m_timeline)
-                models.append(m_timeline.get());
-            if (m_thread)
-                models.append(m_thread->model());
+            if (primaryPane()->timeline())
+                models.append(primaryPane()->timeline());
+            if (primaryPane()->thread())
+                models.append(primaryPane()->thread()->model());
             if (m_eventContext)
                 models.append(m_eventContext->model());
             return report::collectEvidence(models, roomId, eventId);
