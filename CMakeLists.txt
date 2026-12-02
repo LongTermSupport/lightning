@@ -645,6 +645,8 @@ set(APP_SOURCES
     src/app/NotificationTroubleshooter.cpp
     src/app/RemindersController.h
     src/app/RemindersController.cpp
+    src/app/MessageExpiryPolicy.h
+    src/app/MessageExpiryPolicy.cpp
     src/app/FollowUpController.h
     src/app/FollowUpController.cpp
     src/app/MeetingNotesController.h
@@ -776,6 +778,8 @@ set(APP_SOURCES
 
     src/storage/AppDataPaths.h
     src/storage/AppDataPaths.cpp
+    src/storage/MessageExpiryStore.h
+    src/storage/MessageExpiryStore.cpp
     src/storage/BridgeLabelStore.h
     src/storage/BridgeLabelStore.cpp
     src/matrix/RoomActionError.h
@@ -4156,6 +4160,34 @@ if(BUILD_TESTING)
     target_include_directories(reminders-controller-test PRIVATE src)
     target_link_libraries(reminders-controller-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME reminders-controller COMMAND reminders-controller-test)
+
+    # Remove later: pure eligibility policy and its limitation copy.
+    qt_add_executable(message-expiry-policy-test
+        tests/MessageExpiryPolicyTest.cpp
+        src/app/MessageExpiryPolicy.h
+        src/app/MessageExpiryPolicy.cpp
+    )
+    target_include_directories(message-expiry-policy-test PRIVATE src)
+    target_link_libraries(message-expiry-policy-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME message-expiry-policy COMMAND message-expiry-policy-test)
+    set_tests_properties(message-expiry-policy PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Remove later: metadata-only schedule store and its fault handling.
+    qt_add_executable(message-expiry-store-test
+        tests/MessageExpiryStoreTest.cpp
+        src/storage/MessageExpiryStore.h
+        src/storage/MessageExpiryStore.cpp
+        src/storage/AppDataPaths.h
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.h
+        src/storage/PortableMode.cpp
+    )
+    target_include_directories(message-expiry-store-test PRIVATE src)
+    target_link_libraries(message-expiry-store-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME message-expiry-store COMMAND message-expiry-store-test)
+    set_tests_properties(message-expiry-store PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(room-knowledge-controller-test
         tests/RoomKnowledgeControllerTest.cpp
