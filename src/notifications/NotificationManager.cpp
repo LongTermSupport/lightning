@@ -1170,6 +1170,33 @@ void NotificationManager::forgetUndecryptableOf(const QString &accountKey)
 void NotificationManager::clearPendingFor(const QString &accountUserId)
 {
     const bool foreground = accountUserId.isEmpty();
+    if (!foreground) {
+        QList<quint32> selected;
+        for (auto it = m_tables.cbegin(); it != m_tables.cend(); ++it) {
+            if (it.key() == accountUserId)
+                continue;
+            for (auto payload = it->pendingPayloads.cbegin();
+                 payload != it->pendingPayloads.cend(); ++payload) {
+                if (payload.value().value(QStringLiteral("actionAccountUserId"))
+                        .toString() == accountUserId)
+                    selected.append(payload.key());
+            }
+        }
+        // A merged card may be owned by a different account than its reply.
+        for (const quint32 id : std::as_const(selected)) {
+            AccountTable *owner = tableHolding(id);
+            if (!owner)
+                continue;
+            const QString groupKey = owner->pendingPayloads.value(id)
+                                         .value(QStringLiteral("group")).toString();
+            const auto group = owner->groups.find(groupKey);
+            if (group != owner->groups.end() && group->id == id && group->inFlight)
+                group->withdrawn = true;
+            closeNotification(id);
+            forgetPayload(id);
+            tombstone(id, accountUserId);
+        }
+    }
     forgetLiveAccountsStateFor(accountUserId);
     m_held.removeIf([&accountUserId](decltype(m_held)::iterator it) {
         return it.value().accountUserId == accountUserId;
@@ -1567,11 +1594,15 @@ void NotificationManager::noteAccountUsed(const QString &userId)
 
 QString NotificationManager::openAccountFor(const QVariantMap &payload) const
 {
+    const QString selected =
+        payload.value(QStringLiteral("actionAccountUserId")).toString();
+    if (!selected.isEmpty())
+        return selected;
     const QString owner =
         payload.value(QStringLiteral("accountUserId")).toString();
     const QStringList accounts =
         payload.value(QStringLiteral("accountUserIds")).toStringList();
-    if (accounts.size() < 2)
+    if (!m_liveAccountsMode || accounts.size() < 2)
         return owner;
     if (!m_accountUserId.isEmpty() && accounts.contains(m_accountUserId))
         return m_accountUserId;
@@ -1832,7 +1863,22 @@ void NotificationManager::recordPayload(const QString &accountKey, quint32 id,
     AccountTable &own = table(accountKey);
     own.payloadOrder.removeOne(id);
     own.payloadOrder.append(id);
-    own.pendingPayloads.insert(id, payload);
+    const QVariantMap previous = own.pendingPayloads.value(id);
+    const QString selected =
+        previous.value(QStringLiteral("actionAccountUserId")).toString();
+    const QString previousRoom = previous.value(QStringLiteral("roomId")).toString();
+    const QString room = payload.value(QStringLiteral("roomId")).toString();
+    QVariantMap updated = payload;
+    if (!selected.isEmpty()
+        && previous.value(QStringLiteral("accountUserId"))
+               == payload.value(QStringLiteral("accountUserId"))
+        && routableRoomId(previousRoom) == routableRoomId(room)
+        && routableThreadRootId(
+               previousRoom, previous.value(QStringLiteral("threadRootId")).toString())
+               == routableThreadRootId(
+                   room, payload.value(QStringLiteral("threadRootId")).toString()))
+        updated.insert(QStringLiteral("actionAccountUserId"), selected);
+    own.pendingPayloads.insert(id, updated);
     while (own.payloadOrder.size() > kMaxPendingPayloads) {
         qsizetype index = 0;
         if (own.payloadOrder.first() == m_activeCallNotificationId
@@ -2879,9 +2925,7 @@ void NotificationManager::emitOpenFor(const QVariantMap &payload)
         payload.value(QStringLiteral("roomId")).toString(),
         payload.value(QStringLiteral("threadRootId")).toString());
     Q_EMIT openRequestedForAccount(
-        m_liveAccountsMode
-            ? openAccountFor(payload)
-            : payload.value(QStringLiteral("accountUserId")).toString(),
+        openAccountFor(payload),
         roomId, eventId, threadRootId);
     Q_EMIT openRequested(roomId, eventId, threadRootId);
 }
@@ -2948,14 +2992,21 @@ void NotificationManager::onActionInvoked(quint32 id, const QString &action)
         }
         forgetPayload(id);
         closeNotification(id);
+        const QString account = openAccountFor(payload);
         Q_EMIT markReadRequested(
-            payload.value(QStringLiteral("accountUserId")).toString(),
+            account,
             routableRoomId(payload.value(QStringLiteral("roomId")).toString()),
             payload.value(QStringLiteral("eventId")).toString());
         return;
     }
-    if (action == QLatin1String("inline-reply"))
+    if (action == QLatin1String("inline-reply")) {
+        if (AccountTable *own = tableHolding(id)) {
+            QVariantMap &payload = own->pendingPayloads[id];
+            payload.insert(QStringLiteral("actionAccountUserId"),
+                           openAccountFor(payload));
+        }
         return;
+    }
     if (action != QLatin1String("default"))
         return;
     const QVariantMap payload = payloadFor(id);
@@ -2982,8 +3033,9 @@ void NotificationManager::onNotificationReplied(quint32 id, const QString &text)
     const QString body = text.trimmed();
     if (body.isEmpty())
         return;
+    const QString account = openAccountFor(payload);
     Q_EMIT replyRequested(
-        payload.value(QStringLiteral("accountUserId")).toString(),
+        account,
         routableRoomId(payload.value(QStringLiteral("roomId")).toString()),
         routableThreadRootId(
             payload.value(QStringLiteral("roomId")).toString(),
@@ -3017,7 +3069,6 @@ void NotificationManager::handleStaleAction(quint32 id, const QString &action,
             Q_EMIT replyRequested(account, QString(), QString(), body);
         else
             Q_EMIT markReadRequested(account, QString(), QString());
-        return;
     }
     showStaleActionNotice();
 }
