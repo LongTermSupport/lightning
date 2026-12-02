@@ -1980,6 +1980,7 @@ mod live_delivery_tests {
         crate::install_event_handlers(
             &client,
             Arc::clone(&events),
+            Arc::new(crate::timeline::TimelineRegistry::new(Arc::clone(&events))),
             Default::default(),
             Default::default(),
             Default::default(),

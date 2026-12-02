@@ -10121,7 +10121,7 @@ pub unsafe extern "C" fn mx_rust_media_history_page(
                 "encrypted_room": encrypted_room,
             }));
         };
-        if !bridge.spawn_correlated_action(
+        if !bridge.spawn_correlated_action_emitting(
             opoutcome::Family::Media, op_id, action) {
             return Err("the operation queue is busy".to_owned());
         }
@@ -10326,7 +10326,7 @@ pub unsafe extern "C" fn mx_rust_room_widgets(
                 "ok": true, "can_manage": can_manage, "widgets": payloads,
             }));
         };
-        if !bridge.spawn_correlated_action(
+        if !bridge.spawn_correlated_action_emitting(
             opoutcome::Family::RoomWidgets, op_id, action) {
             return Err("the operation queue is busy".to_owned());
         }
@@ -10364,7 +10364,7 @@ pub unsafe extern "C" fn mx_rust_room_bridges(
                 "ok": true, "bridges": payloads,
             }));
         };
-        if !bridge.spawn_correlated_action(
+        if !bridge.spawn_correlated_action_emitting(
             opoutcome::Family::Rooms, op_id, action) {
             return Err("the operation queue is busy".to_owned());
         }
@@ -10685,7 +10685,7 @@ pub unsafe extern "C" fn mx_rust_room_search_coverage(
         let terminal = Arc::clone(&bridge.command_events);
         let timelines = Arc::clone(&bridge.timelines);
         let lifecycle = timelines.lifecycle();
-        if !bridge.spawn_correlated_action(
+        if !bridge.spawn_correlated_action_emitting(
             opoutcome::Family::Search,
             op_id,
             async move {
@@ -21431,9 +21431,10 @@ mod room_outcome_adapter_tests {
         let deadline = std::time::Instant::now()
             + std::time::Duration::from_secs(10);
         loop {
-            if let Some(found) = terminal_of_type(bridge, kind)
+            if let Some(found) = terminals_for_operation(bridge, op_id)
                 .into_iter()
-                .find(|event| event["op_id"].as_u64() == Some(op_id))
+                .map(|(_, event)| event)
+                .find(|event| event["type"] == kind)
             {
                 return found;
             }
@@ -21487,12 +21488,13 @@ mod room_outcome_adapter_tests {
             {
                 let bridge = bridge_with_sessionless_client();
                 let _guards = fill_completion_ledger(&bridge);
+                let op_id = COMMAND_QUEUE_CAP as u64 + 4;
                 let answer = rooms::remove_room_from_space(
-                    &bridge, space.clone(), room.clone(), 204,
+                    &bridge, space.clone(), room.clone(), op_id,
                 );
                 assert!(bridge.room_action_tasks.lock().expect("pool").is_empty(),
                         "a refused start still spawned a room action");
-                assert!(terminal_of_type(&bridge, "space_child_removed_result").is_empty());
+                assert!(terminals_for_operation(&bridge, op_id).is_empty());
                 answer
             },
         ] {
@@ -24663,8 +24665,8 @@ mod index_job_control_tests {
         let bridge = state(handle);
         let lifecycle = bridge.timelines.lifecycle();
         let mut jobs = bridge.index_jobs.lock().expect("jobs");
-        let admit = |op_id| super::admit_correlated_read(
-            bridge, super::opoutcome::Family::Search, op_id).expect("admit");
+        let admit = |op_id| super::admit_index_control(
+            bridge, lifecycle, op_id).expect("admit");
         jobs.start_job(8190, lifecycle,
             super::admit_index_job(bridge, lifecycle, 8190).expect("admit job"));
         assert!(jobs.queue_pause(8191, lifecycle, admit(8191),
@@ -25100,7 +25102,7 @@ mod index_job_control_tests {
         let (handle, dir) = bridge("index-control-capacity");
         let bridge = state(handle);
         let blockers = (1..super::COMMAND_QUEUE_CAP as u64).map(|id| {
-            super::admit_correlated_read(bridge, super::opoutcome::Family::Search, id)
+            super::admit_index_control(bridge, bridge.timelines.lifecycle(), id)
                 .expect("reserve all but one slot")
         }).collect::<Vec<_>>();
         let result = super::start_index_all(bridge, 0, 8340, one_encrypted_room,
@@ -25333,6 +25335,7 @@ mod media_family_outcome_tests {
 
     fn remember_media(bridge: &super::RustClient, key: &str, name: &str) {
         bridge.timelines.remember_media(
+            "!media:example.org",
             key.to_owned(),
             StoredMedia {
                 source: MediaSource::Plain(
@@ -25735,7 +25738,7 @@ mod media_family_outcome_tests {
                     panic!("media family panic payload");
                 })
             } else {
-                bridge.spawn_correlated_action(label, family, op_id, async {
+                bridge.spawn_correlated_action_emitting(family, op_id, async {
                     panic!("media family panic payload");
                 })
             };
@@ -25777,7 +25780,7 @@ mod media_family_outcome_tests {
             let accepted = if abortable {
                 bridge.spawn_correlated_media_fetch(label, family, op_id, async {})
             } else {
-                bridge.spawn_correlated_action(label, family, op_id, async {})
+                bridge.spawn_correlated_action_emitting(family, op_id, async {})
             };
             assert!(accepted, "{label} was not admitted");
             let terminals = unsafe { drain(handle, true) };

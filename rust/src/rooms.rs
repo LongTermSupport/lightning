@@ -4286,7 +4286,7 @@ pub(crate) fn set_room_canonical_alias(
         }
         enqueue_terminal_routed(
             &terminal, None, None,
-            edit_result_event(op_id, lifecycle, &room_id, "canonical_alias", result),
+            edit_result_payload(op_id, lifecycle, &room_id, "canonical_alias", result),
         );
     };
     spawn_room_terminal(bridge, "set_room_canonical_alias", op_id, action)
@@ -4498,7 +4498,7 @@ pub(crate) fn set_room_alt_aliases(
         }
         enqueue_terminal_routed(
             &terminal, None, None,
-            edit_result_event(op_id, lifecycle, &room_id, "alt_aliases", result),
+            edit_result_payload(op_id, lifecycle, &room_id, "alt_aliases", result),
         );
     };
     spawn_room_terminal(bridge, "set_room_alt_aliases", op_id, action)
@@ -4785,7 +4785,7 @@ pub(crate) fn event_at_timestamp(
             })),
         }
     };
-    if !bridge.spawn_correlated_action(
+    if !bridge.spawn_correlated_action_emitting(
         opoutcome::Family::Rooms, op_id, action) {
         return Err("the operation queue is busy".to_owned());
     }
@@ -4879,7 +4879,7 @@ pub(crate) fn request_event_source(
             "effective_content": effective, "edit_unreadable": edit_unreadable,
         }));
     };
-    if !bridge.spawn_correlated_action(
+    if !bridge.spawn_correlated_action_emitting(
         opoutcome::Family::Rooms, op_id, action) {
         return Err("the operation queue is busy".to_owned());
     }
@@ -7995,7 +7995,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn a_created_room_lets_ordinary_members_publish_call_membership() {
         let opts = CreateRoomOptions {
             name: "Call room".to_owned(),
@@ -10613,6 +10612,7 @@ mod product_event_send_tests {
         crate::install_event_handlers(
             &client,
             Arc::clone(&bridge.events),
+            Arc::clone(&bridge.timelines),
             Default::default(),
             Default::default(),
             Default::default(),

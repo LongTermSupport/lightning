@@ -3044,7 +3044,7 @@ impl TimelineRegistry {
             if !registry.lifecycle_current(lifecycle) {
                 return;
             }
-            let transaction_id = TransactionId::new();
+            let transaction_id = matrix_sdk::ruma::TransactionId::new();
             let mut config = matrix_sdk::attachment::AttachmentConfig::new()
                 .caption(caption_content(caption.as_deref().unwrap_or("")))
                 .mentions(Some(Mentions::new()))
