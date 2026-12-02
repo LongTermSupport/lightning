@@ -76,6 +76,29 @@ Item {
         { label: qsTr("On hover"), value: 1 },
         { label: qsTr("Hide"), value: 2 }
     ]
+    // One row per file in data/sounds; SoundRegistry resolves each to the
+    // user's converted copy or the bundled WAV.
+    readonly property var soundEventChoices: [
+        { event: "message", label: qsTr("Message notification") },
+        { event: "mention", label: qsTr("Mention") },
+        { event: "ring", label: qsTr("Incoming call ring") },
+        { event: "call-waiting", label: qsTr("Call waiting") },
+        { event: "ringback", label: qsTr("Outgoing call ringback") },
+        { event: "join", label: qsTr("Someone joined a call") },
+        { event: "leave", label: qsTr("Someone left a call") },
+        { event: "connected", label: qsTr("Call connected") },
+        { event: "disconnected", label: qsTr("Call disconnected") },
+        { event: "ended", label: qsTr("Call ended") },
+        { event: "mute", label: qsTr("Microphone muted") },
+        { event: "unmute", label: qsTr("Microphone unmuted") },
+        { event: "deafen", label: qsTr("Deafened") },
+        { event: "undeafen", label: qsTr("Undeafened") },
+        { event: "hand-raised", label: qsTr("Hand raised") },
+        { event: "share-start", label: qsTr("Screen share started") },
+        { event: "share-stop", label: qsTr("Screen share stopped") }
+    ]
+    property string soundImportError: ""
+    property int soundImportRequest: -1
     readonly property var baseSearchIndex: [
         { title: qsTr("Account"), keywords: QT_TR_NOOP("account profile"),
           section: "account", breadcrumb: qsTr("Account"),
@@ -532,6 +555,12 @@ Item {
           section: "sound",
           breadcrumb: qsTr("Sound & video · Call sounds"),
           anchor: "callSoundsEnabledCheck" },
+        { title: qsTr("Custom sound files"),
+          keywords: QT_TR_NOOP("custom sound sounds replace file ringtone message mention "
+                         + "notification wav mp3 flac ogg opus m4a aiff"),
+          section: "sound",
+          breadcrumb: qsTr("Sound & video · Sounds"),
+          anchor: "soundEventList" },
         { title: qsTr("Ringer volume"),
           keywords: QT_TR_NOOP("ringer ringtone ring volume incoming call loud"),
           section: "sound",
@@ -1137,6 +1166,7 @@ Item {
               anchors: ["mediaVolumeSettingSlider", "pauseOnDeviceLossCheck",
                         "voiceSkipSilenceCheck", "voiceLevelVolumeCheck"] },
             { label: qsTr("Call sounds"), anchors: ["callSoundsEnabledCheck"] },
+            { label: qsTr("Sound files"), anchors: ["soundEventList"] },
         ],
         "privacy": [
             { label: qsTr("Device trust"), anchors: ["strictDeviceTrustCheck"] },
@@ -8649,6 +8679,167 @@ Item {
                                     font.pixelSize: AppTheme.settingsHintSize
                                     text: qsTr("These sounds play only on this computer; nobody else in the call hears them. While you are deafened, only your own actions make a sound. Whether a call rings at all is set under Notifications.")
                                 }
+                            }
+                        }
+
+                        Label {
+                            text: qsTr("Sounds")
+                            color: AppTheme.stormText
+                            font.pixelSize: AppTheme.settingsOptionSize
+                            font.weight: AppTheme.weightBold
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            lineHeight: AppTheme.lineHeightBody
+                            lineHeightMode: Text.ProportionalHeight
+                            color: AppTheme.stormTextMuted
+                            font.pixelSize: AppTheme.settingsHintSize
+                            text: qsTr("Replace any sound with a file of your "
+                                       + "own. Files are converted on this "
+                                       + "computer to the format Lightning "
+                                       + "plays, and only the copy in "
+                                       + "Lightning's own folder is used. A "
+                                       + "custom notification sound overrides "
+                                       + "the style picked under "
+                                       + "Notifications.")
+                        }
+                        SettingsCard {
+                            objectName: "soundEventList"
+                            ColumnLayout {
+                                width: parent.width
+                                spacing: AppTheme.spacing8
+
+                                Repeater {
+                                    model: root.soundEventChoices
+                                    delegate: ColumnLayout {
+                                        objectName: "soundEventRow_"
+                                                    + modelData.event
+                                        Layout.fillWidth: true
+                                        spacing: 2
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: AppTheme.spacing8
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: modelData.label
+                                                textFormat: Text.PlainText
+                                                color: AppTheme.stormText
+                                                font.pixelSize:
+                                                    AppTheme.settingsOptionSize
+                                                font.weight:
+                                                    AppTheme.weightMedium
+                                            }
+                                            Label {
+                                                visible: resetSoundButton.isCustom
+                                                text: qsTr("Custom file")
+                                                color: AppTheme.stormTextMuted
+                                                font.pixelSize:
+                                                    AppTheme.settingsHintSize
+                                            }
+                                        }
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: AppTheme.spacing8
+                                            AppButton {
+                                                objectName: "soundPreview_"
+                                                            + modelData.event
+                                                storm: true
+                                                size: "sm"
+                                                text: qsTr("Play")
+                                                Accessible.name: qsTr(
+                                                    "Play the %1 sound")
+                                                    .arg(modelData.label)
+                                                onClicked:
+                                                    app.callSounds.preview(
+                                                        modelData.event)
+                                            }
+                                            AppButton {
+                                                objectName: "soundChoose_"
+                                                            + modelData.event
+                                                storm: true
+                                                size: "sm"
+                                                text: qsTr("Choose file…")
+                                                Accessible.name: qsTr(
+                                                    "Choose a file for the %1 "
+                                                    + "sound").arg(modelData.label)
+                                                onClicked: {
+                                                    soundFilePicker.targetEvent =
+                                                        modelData.event
+                                                    soundFilePicker.open()
+                                                }
+                                            }
+                                            AppButton {
+                                                id: resetSoundButton
+                                                objectName: "soundReset_"
+                                                            + modelData.event
+                                                storm: true
+                                                size: "sm"
+                                                text: qsTr("Reset to default")
+                                                Accessible.name: qsTr(
+                                                    "Reset the %1 sound to its "
+                                                    + "default").arg(modelData.label)
+                                                property bool isCustom:
+                                                    app.soundRegistry.revision >= 0
+                                                    && app.soundRegistry.hasCustom(
+                                                        modelData.event)
+                                                enabled: isCustom
+                                                onClicked:
+                                                    app.soundRegistry.resetSound(
+                                                        modelData.event)
+                                            }
+                                        }
+                                    }
+                                }
+                                Label {
+                                    objectName: "soundImportWaitingLabel"
+                                    visible: root.soundImportRequest >= 0
+                                    Layout.fillWidth: true
+                                    text: qsTr("Adding the sound…")
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                }
+                                Label {
+                                    objectName: "soundImportErrorLabel"
+                                    visible: root.soundImportError !== ""
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormDanger
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: root.soundImportError
+                                    textFormat: Text.PlainText
+                                }
+                            }
+                        }
+                        NativeFileDialog {
+                            id: soundFilePicker
+                            objectName: "soundFilePicker"
+                            property string targetEvent: ""
+                            purpose: "sound"
+                            fileMode: "open"
+                            title: qsTr("Choose a sound file")
+                            nameFilters: [
+                                qsTr("Audio files (*.wav *.mp3 *.flac *.ogg *.oga *.opus *.m4a *.aac *.aiff *.aif)")
+                            ]
+                            currentFolder: app.defaultFileDialogFolder()
+                            onAccepted: {
+                                root.soundImportError = ""
+                                root.soundImportRequest =
+                                    app.soundRegistry.importSound(
+                                        targetEvent, selectedFile)
+                            }
+                        }
+                        Connections {
+                            target: app.soundRegistry
+                            function onImportFinished(requestId, event,
+                                                      errorText) {
+                                if (requestId !== root.soundImportRequest)
+                                    return
+                                root.soundImportRequest = -1
+                                root.soundImportError = errorText
                             }
                         }
                         }

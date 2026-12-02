@@ -559,6 +559,11 @@ public:
     void setNotificationSoundSource(int source);
     int notificationSoundVolume() const;
     void setNotificationSoundVolume(int percent);
+    // The sound file name the user chose for an event, kept in the install's
+    // sounds directory; empty means the built-in sound.
+    QString customSoundFile(const QString &event) const;
+    void setCustomSoundFile(const QString &event, const QString &fileName);
+    void clearCustomSoundFile(const QString &event);
     static constexpr int kDefaultQuietHoursStart = 22 * 60;
     static constexpr int kDefaultQuietHoursEnd = 8 * 60;
     bool quietHoursEnabled() const;
@@ -1175,6 +1180,7 @@ Q_SIGNALS:
     void notificationSoundChanged();
     void notificationSoundSourceChanged();
     void notificationSoundVolumeChanged();
+    void customSoundsChanged();
     void quietHoursChanged();
     void ringForCallsChanged();
     void mutedSendersChanged();

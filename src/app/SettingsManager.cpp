@@ -2890,6 +2890,60 @@ void SettingsManager::setNotificationSoundVolume(int percent)
 }
 
 namespace {
+bool isSoundEventName(const QString &event)
+{
+    if (event.isEmpty() || event.size() > 32)
+        return false;
+    for (const QChar c : event) {
+        if (!(c >= QLatin1Char('a') && c <= QLatin1Char('z'))
+            && c != QLatin1Char('-'))
+            return false;
+    }
+    return true;
+}
+
+bool isSoundFileName(const QString &name)
+{
+    return !name.isEmpty() && name.size() <= 128 && name != QLatin1String(".")
+        && name != QLatin1String("..") && QFileInfo(name).fileName() == name
+        && !name.contains(QLatin1Char('\\'));
+}
+
+QString customSoundKey(const QString &event)
+{
+    return QStringLiteral("sounds/custom/") + event;
+}
+}
+
+QString SettingsManager::customSoundFile(const QString &event) const
+{
+    if (!isSoundEventName(event))
+        return {};
+    const QString name =
+        m_store->value(customSoundKey(event)).toString();
+    return isSoundFileName(name) ? name : QString();
+}
+
+void SettingsManager::setCustomSoundFile(const QString &event,
+                                         const QString &fileName)
+{
+    if (!isSoundEventName(event) || !isSoundFileName(fileName))
+        return;
+    if (customSoundFile(event) == fileName)
+        return;
+    m_store->setValue(customSoundKey(event), fileName);
+    Q_EMIT customSoundsChanged();
+}
+
+void SettingsManager::clearCustomSoundFile(const QString &event)
+{
+    if (!isSoundEventName(event) || !m_store->contains(customSoundKey(event)))
+        return;
+    m_store->remove(customSoundKey(event));
+    Q_EMIT customSoundsChanged();
+}
+
+namespace {
 int minuteOfDay(const QVariant &stored, int fallback)
 {
     bool ok = false;

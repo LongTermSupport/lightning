@@ -2575,6 +2575,10 @@ NotificationManager::SoundPlan NotificationManager::takeSoundPlan(
         }
     }
     SoundPlan plan = planSound(allowed, coalesced, m_soundSource);
+    if (plan.platformSound && m_ownSoundOverride
+        && m_ownSoundOverride(mention)) {
+        plan = planSound(true, false, SourceLightning);
+    }
     if (plan.platformSound && !pathCarriesSound) {
         plan = planSound(true, false, SourceLightning);
     }

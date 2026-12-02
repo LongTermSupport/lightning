@@ -152,7 +152,9 @@ fi
 for plugin in app applemedia audioconvert audiomixer audioresample audiotestsrc \
               autodetect compositor coreelements dtls level nice opus osxaudio \
               rtp rtpmanager sctp srtp videoconvertscale videorate videotestsrc \
-              volume vpx webrtc webrtcdsp; do
+              volume vpx webrtc webrtcdsp \
+              aiff audioparsers faad flac id3demux isomp4 mpg123 ogg playback \
+              typefindfunctions vorbis wavenc wavparse; do
     check "GStreamer plugin bundled: $plugin" \
         test -f "$GST_PLUGIN_DIR/libgst${plugin}.dylib"
 done
@@ -345,7 +347,9 @@ else
             vp8enc vp8dec rtpvp8pay rtpvp8depay videoconvert videoscale \
             videotestsrc videorate identity tee funnel level appsink appsrc \
             autovideosrc avfvideosrc osxaudiosrc osxaudiosink \
-            sctpenc sctpdec
+            sctpenc sctpdec \
+            decodebin filesrc wavparse wavenc mpg123audiodec flacdec \
+            oggdemux vorbisdec opusdec qtdemux faad aiffparse
         do
             if ! run_bounded 60 "${gst_probe_env[@]}" "$probe" "$element" >/dev/null 2>&1; then
                 printf '  missing element in the bundled plugins: %s\n' "$element" >&2
@@ -459,6 +463,16 @@ else
     printf '  FAIL: the bundled app cannot place calls
 ' >&2
     sed 's/^/        /' "$REPORT_DIR/call-media-status.txt" >&2 || true
+    failures=$((failures + 1))
+fi
+
+if run_bounded 120 "$CONTENTS/MacOS/$APP_NAME" --sound-formats-status >"$REPORT_DIR/sound-formats-status.txt" 2>&1; then
+    check "the bundled app can decode every advertised sound format" \
+        grep -qxF 'RESULT: every advertised sound format is decodable' \
+        "$REPORT_DIR/sound-formats-status.txt"
+else
+    printf '  FAIL: the bundled app cannot decode every advertised sound format\n' >&2
+    sed 's/^/        /' "$REPORT_DIR/sound-formats-status.txt" >&2 || true
     failures=$((failures + 1))
 fi
 

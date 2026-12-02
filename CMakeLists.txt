@@ -719,6 +719,13 @@ set(APP_SOURCES
     src/calls/CallSoundRebuild.h
     src/calls/CallSoundPcm.h
     src/calls/CallSoundPcm.cpp
+    src/calls/CallSoundFallback.h
+    src/calls/CallSoundWav.h
+    src/calls/SoundSourceSnapshot.h
+    src/calls/SoundSourceSnapshot.cpp
+    src/calls/SoundEvents.h
+    src/calls/SoundRegistry.h
+    src/calls/SoundRegistry.cpp
     src/calls/CallSoundMixer.h
     src/calls/CallSoundMixer.cpp
     src/calls/captions/CaptionTypes.h
@@ -2000,6 +2007,22 @@ qt_add_resources(lightning-matrix "lightning_call_sounds"
         data/sounds/ring.wav data/sounds/call-waiting.wav
         data/sounds/ringback.wav
         data/sounds/message.wav data/sounds/mention.wav)
+# Tiny encoded fixtures for --sound-formats-status. App target only: the
+# command decodes them through the same importer custom files use, so a
+# package that lost a decoder fails its validator.
+qt_add_resources(lightning-matrix "lightning_sound_fixtures"
+    PREFIX "/sound-fixtures"
+    BASE "data/sound-fixtures"
+    FILES
+        data/sound-fixtures/tone.wav
+        data/sound-fixtures/tone.mp3
+        data/sound-fixtures/tone.flac
+        data/sound-fixtures/tone.ogg
+        data/sound-fixtures/tone.opus
+        data/sound-fixtures/tone.m4a
+        data/sound-fixtures/tone.aac
+        data/sound-fixtures/tone.aiff)
+
 # Per-target (never on the shared mock-based test targets): drive the C++
 # #ifdef guards in AppController and the --build-info self-report.
 if(LIGHTNING_RUST_ONLY)
@@ -5293,6 +5316,9 @@ if(BUILD_TESTING)
         src/calls/CallSoundPcm.cpp
         src/calls/CallSoundMixer.h
         src/calls/CallSoundMixer.cpp
+        src/calls/CallSoundWav.h
+        src/calls/SoundSourceSnapshot.h
+        src/calls/SoundSourceSnapshot.cpp
         src/app/AsyncLogSink.h
         src/app/AsyncLogSink.cpp
     )
@@ -5344,6 +5370,21 @@ if(BUILD_TESTING)
     add_test(NAME call-caption-controller
              COMMAND call-caption-controller-test)
     set_tests_properties(call-caption-controller PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Custom sound files: resolution to the bundled WAV or the converted copy,
+    # import validation and conversion, reset, and settings persistence.
+    qt_add_executable(sound-registry-test
+        tests/SoundRegistryTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(sound-registry-test)
+    target_compile_definitions(sound-registry-test PRIVATE
+        SOUND_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/sounds"
+        QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml"
+        SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src")
+    add_test(NAME sound-registry COMMAND sound-registry-test)
+    set_tests_properties(sound-registry PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Call sounds wired to AppController / SfuCallController / CallController

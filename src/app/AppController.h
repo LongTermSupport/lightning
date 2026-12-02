@@ -128,6 +128,7 @@
 #include "calls/SfuCallController.h"
 #include "calls/CallSoundController.h"
 #include "presence/ActivityPause.h"
+#include "calls/SoundRegistry.h"
 #include "presence/PresenceManager.h"
 #include "presence/GameActivity.h"
 #include "presence/MusicActivity.h"
@@ -405,6 +406,7 @@ class AppController : public QObject
     Q_PROPERTY(QObject *callCaptions READ callCaptions CONSTANT)
     Q_PROPERTY(CallDeviceController* callDevices READ callDevices CONSTANT)
     Q_PROPERTY(CallSoundController* callSounds READ callSounds CONSTANT)
+    Q_PROPERTY(SoundRegistry* soundRegistry READ soundRegistry CONSTANT)
     Q_PROPERTY(AudioDeviceTester* audioTester READ audioTester CONSTANT)
     Q_PROPERTY(PinnedMessagesController* pinned READ pinned
                    NOTIFY focusedPaneChanged)
@@ -698,6 +700,7 @@ public:
     QObject *callCaptions();
     CallDeviceController *callDevices() const;
     CallSoundController *callSounds() const;
+    SoundRegistry *soundRegistry() const;
     AudioDeviceTester *audioTester() const;
     void enableCallSounds();
     void enableCallMediaEngine();
@@ -1524,6 +1527,9 @@ private:
     void updateCallCaptionContext();
     std::unique_ptr<SfuCallController> m_groupCall;
     std::unique_ptr<CallDeviceController> m_callDevices;
+    // Declared before the controller that plays through it, so the player is
+    // destroyed first.
+    std::unique_ptr<SoundRegistry> m_soundRegistry;
     std::unique_ptr<CallSoundController> m_callSounds;
     std::unique_ptr<AudioDeviceTester> m_audioTester;
     QString m_announcedCallId;

@@ -40,6 +40,7 @@
 #include "app/RoomInfoController.h"
 #include "app/SettingsManager.h"
 #include "app/ShortcutRegistry.h"
+#include "calls/SoundRegistry.h"
 #include "matrix/MockMatrixClient.h"
 #include "auth/AuthManager.h"
 #include "gif/GifSearchController.h"
@@ -1852,6 +1853,98 @@ private slots:
 
         clickItem(item("notificationSoundPreviewButton"));
         clickItem(item("notificationMentionPreviewButton"));
+    }
+
+    void theSoundSectionListsEverySoundFileWithPreviewChooseAndReset()
+    {
+        m_controller->showSettingsSection(QStringLiteral("sound"));
+        QCoreApplication::processEvents();
+
+        auto *list = item("soundEventList");
+        QVERIFY2(list, "the sound section has no custom sound file list");
+        QTRY_VERIFY(list->isVisible());
+
+        for (const QString &event : SoundRegistry::events()) {
+            const QByteArray rowName =
+                (QStringLiteral("soundEventRow_") + event).toUtf8();
+            auto *row = item(rowName.constData());
+            QVERIFY2(row, rowName.constData());
+            QTRY_VERIFY(row->isVisible());
+            for (const char *prefix : { "soundPreview_", "soundChoose_",
+                                        "soundReset_" }) {
+                const QByteArray name =
+                    (QLatin1String(prefix) + event).toUtf8();
+                QVERIFY2(item(name.constData()), name.constData());
+            }
+        }
+
+        auto *reset = item("soundReset_message");
+        QVERIFY(reset);
+        QVERIFY(!reset->property("enabled").toBool());
+        m_controller->settings()->setCustomSoundFile(QStringLiteral("message"),
+                                                     QStringLiteral("message.wav"));
+        QTRY_VERIFY(reset->property("enabled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(reset, "clicked"));
+        QTRY_VERIFY(!reset->property("enabled").toBool());
+        QVERIFY(m_controller->settings()->customSoundFile(QStringLiteral("message"))
+                    .isEmpty());
+
+        auto *picker = m_window->findChild<QObject *>(
+            QStringLiteral("soundFilePicker"));
+        QVERIFY2(picker, "the sound section has no file chooser");
+        const QString filter =
+            picker->property("nameFilters").toStringList().join(QLatin1Char(' '));
+        for (const char *extension : { "wav", "mp3", "flac", "ogg", "opus",
+                                       "m4a", "aac", "aiff" }) {
+            QVERIFY2(filter.contains(QString::fromLatin1(extension)), extension);
+        }
+    }
+
+    void aResetCancelsThePendingSoundImportWithoutRestoringIt()
+    {
+        m_controller->showSettingsSection(QStringLiteral("sound"));
+        QCoreApplication::processEvents();
+        auto *registry = m_controller->soundRegistry();
+        auto *root = item("settingsScreenRoot");
+        auto *reset = item("soundReset_message");
+        auto *waiting = item("soundImportWaitingLabel");
+        QVERIFY(registry);
+        QVERIFY(root);
+        QVERIFY(reset);
+        QVERIFY(waiting);
+
+        const QString source = QStringLiteral(QML_DIR "/../data/sounds/connected.wav");
+        QCOMPARE(registry->importFile(QStringLiteral("message"),
+                                      QUrl::fromLocalFile(source)),
+                 SoundRegistry::ImportError::None);
+        QTRY_VERIFY(reset->property("enabled").toBool());
+        QVERIFY(!waiting->isVisible());
+
+        SoundRegistry::setImportDelayForTest(400);
+        const int oldRequest = registry->importSound(
+            QStringLiteral("message"), QUrl::fromLocalFile(source));
+        SoundRegistry::setImportDelayForTest(600);
+        root->setProperty("soundImportRequest", oldRequest);
+        QTRY_VERIFY(waiting->isVisible());
+
+        QVERIFY(QMetaObject::invokeMethod(reset, "clicked"));
+        QTRY_VERIFY(!waiting->isVisible());
+        QTRY_VERIFY(!reset->property("enabled").toBool());
+
+        const int newer = registry->importSound(
+            QStringLiteral("mention"), QUrl::fromLocalFile(source));
+        root->setProperty("soundImportRequest", newer);
+        QTRY_VERIFY(waiting->isVisible());
+        QTest::qWait(500);
+        QVERIFY2(waiting->isVisible(),
+                 "the cancelled import cleared the newer import's progress");
+        QVERIFY(!registry->hasCustom(QStringLiteral("message")));
+        QCOMPARE(registry->sourcePath(QStringLiteral("message")),
+                 QStringLiteral(":/sounds/message.wav"));
+        QTRY_VERIFY(!waiting->isVisible());
+        QVERIFY(registry->hasCustom(QStringLiteral("mention")));
+        SoundRegistry::setImportDelayForTest(0);
+        registry->resetSound(QStringLiteral("mention"));
     }
 
     void searchingForAMicrophoneFindsTheSoundSection()
