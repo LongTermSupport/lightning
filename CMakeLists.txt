@@ -993,6 +993,8 @@ set(APP_SOURCES
     src/backdrop/ChatBackdropController.cpp
     src/media/StagedImageStore.h
     src/media/StagedImageStore.cpp
+    src/media/AttachmentArtifact.h
+    src/media/AttachmentArtifact.cpp
     src/media/StagedImageProvider.h
     src/media/StagedImageProvider.cpp
     src/media/ImageCropper.h
@@ -3985,6 +3987,20 @@ if(BUILD_TESTING)
     target_link_libraries(attachment-order-test PRIVATE
         Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Test)
     add_test(NAME attachment-order COMMAND attachment-order-test)
+
+    # Immutable attachment artifacts: bounded worker copies, cancellation,
+    # revision lifetimes and per-account lookup.
+    qt_add_executable(attachment-artifact-test
+        tests/AttachmentArtifactTest.cpp
+        src/media/AttachmentArtifact.h
+        src/media/AttachmentArtifact.cpp
+        src/storage/PortableMode.cpp
+    )
+    target_include_directories(attachment-artifact-test PRIVATE src)
+    target_link_libraries(attachment-artifact-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME attachment-artifact COMMAND attachment-artifact-test)
+    set_tests_properties(attachment-artifact PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Poster extraction runs on its own thread: the first QVideoSink in a
     # process costs ~1 s of Qt Multimedia initialisation. This suite does
