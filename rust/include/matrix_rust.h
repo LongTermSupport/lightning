@@ -2339,6 +2339,12 @@ char *mx_rust_rtc_send_media_key(void *client,
                                  unsigned char key_index,
                                  const char *targets_json,
                                  unsigned long long op_id);
+/* Test seam for the media-key policy boundary: parses one inbound envelope
+ * with the same gate the ingress handlers use, but with no client. Returns
+ * {"ok":true,"protocol":"stable4143|legacy3401","index":N} or
+ * {"ok":false,"error":"..."}. Never returns key material.
+ * Free with mx_rust_free_cstring. */
+char *mx_rust_rtc_check_media_key_envelope(const char *json);
 /* MatrixRTC phase 2 — LiveKit SFU signalling. Media stays on the C++
  * GStreamer engine; this is signalling only. Authorization uses a Matrix
  * OpenID token, so the access token never reaches the SFU, and the SFU's

@@ -3982,24 +3982,63 @@ pub(crate) fn send_call_reaction(
 }
 
 pub(crate) const EV_CALL_KEYS: &str = "io.element.call.encryption_keys";
-/// Media keys we send are 16 raw bytes, the length matrix-js-sdk,
-/// element-call and sable-core mint; LiveKit's HKDF turns them into
-/// AES-128-GCM. HKDF takes any length, but sable-core drops a key that is not
-/// 16 bytes, so one of 32 left Sable unable to hear us.
-const MEDIA_KEY_BYTES: usize = 16;
+/// The media-key wire contract follows the call protocol: stable MSC4143
+/// sends one 32-byte key (matrix-js-sdk PR 5649); the legacy lane stays at 16
+/// until measured interoperability permits a migration, because sable-core
+/// drops any key that is not 16 bytes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum MediaKeyProtocol {
+    Legacy,
+    Stable,
+}
 
-pub(crate) fn outbound_media_key_ok(key_base64: &str) -> bool {
+const MEDIA_KEY_BYTES_LEGACY: usize = 16;
+const MEDIA_KEY_BYTES_STABLE: usize = 32;
+
+pub(crate) fn outbound_media_key_ok_for(
+    protocol: MediaKeyProtocol,
+    key_base64: &str,
+) -> bool {
     use base64::Engine as _;
+    let expected = match protocol {
+        MediaKeyProtocol::Legacy => MEDIA_KEY_BYTES_LEGACY,
+        MediaKeyProtocol::Stable => MEDIA_KEY_BYTES_STABLE,
+    };
     base64::engine::general_purpose::STANDARD
         .decode(key_base64)
-        .is_ok_and(|raw| raw.len() == MEDIA_KEY_BYTES)
+        .is_ok_and(|raw| raw.len() == expected)
 }
+
+#[allow(dead_code)]
+pub(crate) fn outbound_media_key_ok(key_base64: &str) -> bool {
+    outbound_media_key_ok_for(MediaKeyProtocol::Legacy, key_base64)
+}
+
 /// Highest key index our sender stamps (SfuCallController allocates
-/// `(index + 1) % 16`).
+/// `(index + 1) % 16` on the legacy lane).
 ///
 /// Received keys are not held to this: matrix-js-sdk rotates modulo 256 and
 /// element-call's ring holds 256, so the received index is a whole `u8`.
 const MAX_SEND_KEY_INDEX: u8 = 15;
+
+pub(crate) fn max_send_key_index(protocol: MediaKeyProtocol) -> u8 {
+    match protocol {
+        MediaKeyProtocol::Legacy => MAX_SEND_KEY_INDEX,
+        MediaKeyProtocol::Stable => u8::MAX,
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn next_send_key_index(
+    protocol: MediaKeyProtocol,
+    current: u8,
+) -> u8 {
+    if current >= max_send_key_index(protocol) {
+        0
+    } else {
+        current + 1
+    }
+}
 
 pub(crate) const DEVICE_REFRESH_TTL_SECS: u64 = 60;
 
@@ -4277,10 +4316,11 @@ where
 {
     let client = require_client(bridge)?;
     let room = joined_room(&client, &room_id)?;
-    if key_index > MAX_SEND_KEY_INDEX {
+    let protocol = MediaKeyProtocol::Legacy;
+    if key_index > max_send_key_index(protocol) {
         return Err("key index out of range".to_owned());
     }
-    if !outbound_media_key_ok(&key_base64) {
+    if !outbound_media_key_ok_for(protocol, &key_base64) {
         return Err("media key must be 16 bytes".to_owned());
     }
     let rows = serde_json::from_str::<Vec<serde_json::Value>>(&targets_json)
@@ -4646,6 +4686,24 @@ fn media_key_material_ok(value: &str, stable: bool) -> bool {
         Ok(raw) if stable => (32..=64).contains(&raw.len()),
         Ok(raw) => raw.len() == 16 || raw.len() == 32,
         Err(_) => false,
+    }
+}
+
+/// Runs one inbound media-key envelope through the same parse gate the ingress
+/// handlers use, without a client. Returns only acceptance, protocol and
+/// index; key material never crosses back.
+pub(crate) fn media_key_envelope_policy(json: &str) -> serde_json::Value {
+    let value: serde_json::Value = match serde_json::from_str(json) {
+        Ok(value) => value,
+        Err(_) => return json!({ "ok": false, "error": "not json" }),
+    };
+    match MediaKeyEnvelope::parse(&value) {
+        Ok(envelope) => json!({
+            "ok": true,
+            "protocol": envelope.protocol(),
+            "index": envelope.index(),
+        }),
+        Err(reason) => json!({ "ok": false, "error": reason }),
     }
 }
 
@@ -5769,6 +5827,73 @@ mod tests {
     }
 
     #[test]
+    fn outbound_media_key_policy_is_explicit_per_protocol() {
+        use base64::Engine as _;
+        let b64 = |n: usize| {
+            base64::engine::general_purpose::STANDARD.encode(vec![7u8; n])
+        };
+        for size in [0usize, 15, 16, 17, 31, 32, 33, 64, 65] {
+            assert_eq!(
+                outbound_media_key_ok_for(MediaKeyProtocol::Legacy, &b64(size)),
+                size == 16,
+                "legacy sender accepted {size} bytes"
+            );
+            assert_eq!(
+                outbound_media_key_ok_for(MediaKeyProtocol::Stable, &b64(size)),
+                size == 32,
+                "stable sender accepted {size} bytes"
+            );
+        }
+        for bad in ["", "not base64!"] {
+            assert!(!outbound_media_key_ok_for(MediaKeyProtocol::Legacy, bad));
+            assert!(!outbound_media_key_ok_for(MediaKeyProtocol::Stable, bad));
+        }
+        assert!(
+            !outbound_media_key_ok_for(
+                MediaKeyProtocol::Stable,
+                &b64(16)
+            ),
+            "a stable sender must never put a 16-byte key on the wire"
+        );
+    }
+
+    #[test]
+    fn send_key_index_policy_wraps_in_its_own_ring() {
+        assert_eq!(max_send_key_index(MediaKeyProtocol::Legacy), 15);
+        assert_eq!(max_send_key_index(MediaKeyProtocol::Stable), u8::MAX);
+        assert_eq!(next_send_key_index(MediaKeyProtocol::Legacy, 15), 0);
+        assert_eq!(next_send_key_index(MediaKeyProtocol::Legacy, 0), 1);
+        assert_eq!(next_send_key_index(MediaKeyProtocol::Stable, 255), 0);
+        assert_eq!(next_send_key_index(MediaKeyProtocol::Stable, 0), 1);
+
+        let mut seen = std::collections::HashSet::new();
+        let mut index = 0u8;
+        for _ in 0..=u8::MAX {
+            assert!(index <= max_send_key_index(MediaKeyProtocol::Stable));
+            seen.insert(index);
+            index = next_send_key_index(MediaKeyProtocol::Stable, index);
+        }
+        assert_eq!(seen.len(), 256, "stable must address the whole index byte");
+        assert_eq!(index, 0);
+
+        let mut legacy = std::collections::HashSet::new();
+        let mut index = 0u8;
+        for _ in 0..16 {
+            assert!(index <= max_send_key_index(MediaKeyProtocol::Legacy));
+            legacy.insert(index);
+            index = next_send_key_index(MediaKeyProtocol::Legacy, index);
+        }
+        assert_eq!(legacy.len(), 16, "legacy keeps its existing index cycle");
+        assert_eq!(index, 0);
+        for index in 0u8..=u8::MAX {
+            assert_eq!(
+                index <= max_send_key_index(MediaKeyProtocol::Legacy),
+                index <= 15
+            );
+        }
+    }
+
+    #[test]
     fn received_media_key_index_is_bounded_by_its_type() {
         let content = |index: serde_json::Value| {
             json!({
@@ -5957,6 +6082,29 @@ mod tests {
             "keys": { "index": 0, "key": media_key_b64(16) },
         });
         assert!(MediaKeyEnvelope::parse(&ambiguous).is_err());
+    }
+
+    #[test]
+    fn the_envelope_policy_seam_returns_only_acceptance_protocol_and_index() {
+        let stable = json!({
+            "room_id": "!r:x",
+            "member_id": "member-1",
+            "media_key": { "index": 255, "key": media_key_b64(64) },
+        });
+        let decision = media_key_envelope_policy(&stable.to_string());
+        assert_eq!(decision["ok"], json!(true));
+        assert_eq!(decision["protocol"], json!("stable4143"));
+        assert_eq!(decision["index"], json!(255));
+        assert!(decision.get("key").is_none());
+
+        let legacy = json!({
+            "room_id": "!r:x",
+            "keys": { "index": 0, "key": media_key_b64(33) },
+            "member": { "id": "@a:x:DEV", "claimed_device_id": "DEV" },
+        });
+        let decision = media_key_envelope_policy(&legacy.to_string());
+        assert_eq!(decision["ok"], json!(false));
+        assert!(decision.get("error").is_some());
     }
 
     #[test]

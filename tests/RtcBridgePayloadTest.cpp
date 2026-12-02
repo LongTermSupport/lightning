@@ -2,6 +2,7 @@
 #include "app/SettingsManager.h"
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
 #include <QScopeGuard>
@@ -17,6 +18,10 @@
 #include "matrix/MockMatrixClient.h"
 #include "matrix/RustSdkMatrixClient.h"
 #include "matrix_rust.h"
+#ifdef HAVE_LIGHTNING_WEBRTC
+#include "calls/CallFrameCryptor.h"
+#include "calls/SfuMediaEngine.h"
+#endif
 
 namespace {
 class BridgeRosterClient : public MockMatrixClient
@@ -105,6 +110,45 @@ private:
         out.insert(QStringLiteral("delay_id"), delayId);
         out.insert(QStringLiteral("delayed_category"), delayedCategory);
         return out;
+    }
+
+    static QJsonObject mediaKeyEnvelope(bool stable, int index,
+                                        const QByteArray &raw)
+    {
+        const QString key = QString::fromLatin1(raw.toBase64());
+        QJsonObject out;
+        out.insert(QStringLiteral("room_id"),
+                   QStringLiteral("!r:example.org"));
+        if (stable) {
+            out.insert(QStringLiteral("member_id"),
+                       QStringLiteral("member-1"));
+            QJsonObject entry;
+            entry.insert(QStringLiteral("index"), index);
+            entry.insert(QStringLiteral("key"), key);
+            out.insert(QStringLiteral("media_key"), entry);
+        } else {
+            QJsonObject keys;
+            keys.insert(QStringLiteral("index"), index);
+            keys.insert(QStringLiteral("key"), key);
+            out.insert(QStringLiteral("keys"), keys);
+            QJsonObject member;
+            member.insert(QStringLiteral("id"),
+                          QStringLiteral("@a:example.org:DEV"));
+            member.insert(QStringLiteral("claimed_device_id"),
+                          QStringLiteral("DEV"));
+            out.insert(QStringLiteral("member"), member);
+        }
+        return out;
+    }
+
+    static QJsonObject rustEnvelopePolicy(const QByteArray &json)
+    {
+        char *raw = mx_rust_rtc_check_media_key_envelope(json.constData());
+        if (!raw)
+            return {};
+        const QByteArray bytes(raw);
+        mx_rust_free_cstring(raw);
+        return QJsonDocument::fromJson(bytes).object();
     }
 #endif
 
@@ -680,6 +724,83 @@ private slots:
         const QList<QVariant> args = spy.takeFirst();
         QCOMPARE(args.at(4).toString(), QStringLiteral("delay-1"));
         QVERIFY(args.at(5).toString().isEmpty());
+#endif
+    }
+
+    void mediaKeyEnvelopePolicyAndTheReceivePathAgree()
+    {
+#if !defined(ENABLE_RUST_SDK_BACKEND) || !defined(HAVE_LIGHTNING_WEBRTC)
+        QSKIP("needs the Rust backend and WebRTC");
+#else
+        struct Case {
+            const char *name;
+            bool stable;
+            int index;
+            int bytes;
+            bool accepted;
+        };
+        const Case cases[] = {
+            { "stable-33-index-255", true, 255, 33, true },
+            { "stable-64-index-255", true, 255, 64, true },
+            { "legacy-16-index-15", false, 15, 16, true },
+            { "legacy-33-index-0", false, 0, 33, false },
+        };
+        SfuMediaEngine engine;
+        for (const Case &c : cases) {
+            const QByteArray raw(c.bytes, char('a' + c.index % 26));
+            const QByteArray json =
+                QJsonDocument(mediaKeyEnvelope(c.stable, c.index, raw))
+                    .toJson(QJsonDocument::Compact);
+            const QJsonObject decision = rustEnvelopePolicy(json);
+            QVERIFY2(!decision.isEmpty(), c.name);
+            QCOMPARE(decision.value(QStringLiteral("ok")).toBool(),
+                     c.accepted);
+            const auto protocol = c.stable
+                ? CallFrameCryptor::MediaKeyProtocol::Stable
+                : CallFrameCryptor::MediaKeyProtocol::Legacy;
+            const QString ring =
+                QStringLiteral("@%1:example.org/DEV")
+                    .arg(QString::fromLatin1(c.name));
+            if (!c.accepted) {
+                QVERIFY2(!engine.setInboundKeyForProtocol(ring, c.index, raw,
+                                                          protocol),
+                         c.name);
+                QVERIFY2(!engine.recvCryptorFor(ring)->hasKey(c.index),
+                         c.name);
+                continue;
+            }
+            QCOMPARE(decision.value(QStringLiteral("protocol")).toString(),
+                     c.stable ? QStringLiteral("stable4143")
+                              : QStringLiteral("legacy3401"));
+            QCOMPARE(decision.value(QStringLiteral("index")).toInt(),
+                     c.index);
+            QVERIFY2(engine.setInboundKeyForProtocol(ring, c.index, raw,
+                                                      protocol),
+                     c.name);
+            QVERIFY2(engine.recvCryptorFor(ring)->hasKey(c.index), c.name);
+
+            // The production overload carries no protocol; Rust's gate is
+            // what lets a stable 33/64-byte key reach its union bound.
+            const QString prodRing = ring + QStringLiteral("/prod");
+            engine.setInboundKey(prodRing, c.index, raw);
+            QVERIFY2(engine.recvCryptorFor(prodRing)->hasKey(c.index),
+                     c.name);
+
+            CallFrameCryptor sender;
+            QVERIFY(sender.setKeyForProtocol(c.index, raw, protocol));
+            sender.setCurrentKeyIndex(c.index);
+            const QByteArray payload =
+                QByteArray("\x01") + QByteArray(c.name);
+            const QByteArray wire = sender.encryptFrame(
+                payload, CallFrameCryptor::FrameKind::Audio, 9,
+                1000 + c.index);
+            QCOMPARE(engine.recvCryptorFor(ring)->decryptFrame(
+                         wire, CallFrameCryptor::FrameKind::Audio),
+                     payload);
+            QCOMPARE(engine.recvCryptorFor(prodRing)->decryptFrame(
+                         wire, CallFrameCryptor::FrameKind::Audio),
+                     payload);
+        }
 #endif
     }
 };

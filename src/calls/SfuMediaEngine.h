@@ -19,6 +19,7 @@
 #include <QTimer>
 #include <QVariantList>
 
+#include "calls/CallFrameCryptor.h"
 #include "calls/ReceiveVideoCodecs.h"
 #include "calls/StreamInfoStats.h"
 #include "calls/captions/CaptionTypes.h"
@@ -766,6 +767,11 @@ public:
     /// LiveKit key indices are per participant.
     void setInboundKey(const QString &senderName, int index,
                        const QByteArray &rawKey);
+    /// Protocol-explicit receive path for the policy boundary. Production
+    /// still uses the union overload until the bridge carries the protocol.
+    bool setInboundKeyForProtocol(const QString &senderName, int index,
+                                  const QByteArray &rawKey,
+                                  CallFrameCryptor::MediaKeyProtocol protocol);
     void noteParticipantIdentity(const QString &streamId,
                                  const QString &senderName);
     std::shared_ptr<CallFrameCryptor> recvCryptorFor(const QString &name);
@@ -831,6 +837,9 @@ Q_SIGNALS:
 private:
     friend class SfuMediaEngineTest;
     void emitCameraCaptureReleased(const QString &cid);
+    bool installInboundKey(const QString &senderName, int index,
+                           const QByteArray &rawKey,
+                           std::optional<CallFrameCryptor::MediaKeyProtocol> protocol);
     bool publishShareBackup(const QString &cid, GstElement *primary, bool glMemory);
     static QString offerForSfu(const QString &sdp, bool multiCodec);
     static QString offerIdentity(const QString &sdp);

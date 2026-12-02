@@ -139,17 +139,10 @@ constexpr int kRetractRetryMaxDelayMs = 60 * 1000;
 constexpr int kUseKeyDelayMs = 5000;
 constexpr int kKeySwitchFallbackMs = 15000;
 constexpr int kJoinKeyGraceMs = 10000;
-/// Our key indices wrap here. LiveKit rings hold 16 by default
-/// (livekit-client KEY_PROVIDER_DEFAULTS) and index frames by the raw byte;
-/// the bridge refuses anything above 15.
-constexpr int kSendKeyIndices = 16;
-/// Length of the media keys we mint: 16 raw bytes, what matrix-js-sdk
-/// (RTCEncryptionManager.generateRandomKey), element-call and sable-core
-/// mint. HKDF derives the same AES-128 key from any length, but receivers
-/// may insist on 16: sable-core drops any other length ("not 16 bytes"),
-/// which left Sable unable to hear us while Element could. We still accept
-/// 16 or 32 (CallFrameCryptor::isSupportedRawKeyLength()).
-constexpr int kMintedKeyBytes = 16;
+/// This sender is on the legacy lane until stable publication is enabled; the
+/// length and index cycle come from the same explicit policy the cryptor
+/// enforces rather than a constant that could drift from it.
+constexpr auto kMediaKeyProtocol = CallFrameCryptor::MediaKeyProtocol::Legacy;
 constexpr int kMaxParticipants = 64;
 constexpr int kMaxPendingAnnotations = kMaxParticipants;
 
@@ -4226,16 +4219,19 @@ void SfuCallController::rotateMediaKey(const QList<KeyTarget> &targets,
     const bool first = (m_adoptedKeySerial == 0);
     const bool switchNow = first || !someonePresentHoldsAdoptedKey(targets);
 
-    // kMintedKeyBytes from the system CSPRNG; never the generic PRNG for keys.
-    // A multiple of 4, as generate() fills whole quint32s.
-    static_assert(kMintedKeyBytes % 4 == 0);
-    QByteArray key(kMintedKeyBytes, Qt::Uninitialized);
+    // From the system CSPRNG; never the generic PRNG for keys. A multiple of
+    // 4, as generate() fills whole quint32s.
+    constexpr int keyBytes = CallFrameCryptor::sendKeyBytes(kMediaKeyProtocol);
+    static_assert(keyBytes % 4 == 0);
+    QByteArray key(keyBytes, Qt::Uninitialized);
     QRandomGenerator::system()->generate(
         reinterpret_cast<quint32 *>(key.data()),
         reinterpret_cast<quint32 *>(key.data() + key.size()));
-    m_keyCursor = (m_keyCursor + 1) % kSendKeyIndices;
+    m_keyCursor = CallFrameCryptor::nextSendKeyIndex(kMediaKeyProtocol,
+                                                     m_keyCursor);
     if (m_adoptedKeySerial != 0 && m_keyCursor == m_adoptedKeyIndex)
-        m_keyCursor = (m_keyCursor + 1) % kSendKeyIndices;
+        m_keyCursor = CallFrameCryptor::nextSendKeyIndex(kMediaKeyProtocol,
+                                                         m_keyCursor);
 
     m_useKeyTimer.stop();
     m_keySwitchFallbackTimer.stop();

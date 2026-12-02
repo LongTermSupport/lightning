@@ -11614,6 +11614,19 @@ pub unsafe extern "C" fn mx_rust_rtc_send_media_key(
     })
 }
 
+/// Test seam: runs one inbound envelope through the ingress parse gate with
+/// no client. Returns {"ok","protocol","index"} or {"ok":false,"error"},
+/// never key material.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_rtc_check_media_key_envelope(
+    json: *const c_char,
+) -> *mut c_char {
+    ffi_string(|| {
+        let json = unsafe { cstr_arg(json) }?;
+        Ok(rtc::media_key_envelope_policy(&json).to_string())
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_rtc_notify(
     ptr: *mut c_void,
