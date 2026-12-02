@@ -31503,6 +31503,7 @@ mod utd_recovery_tests {
             Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
         let registry = Arc::new(TimelineRegistry::new(events));
         let room = "!DovneieKSTkdHKpIXy:morpheus.localhost";
+        registry.set_active_timeline_for_test(room, Arc::clone(&timeline));
         registry.set_active_room_for_test("!active:aaa.localhost");
         let key = format!("{room}\u{1f}{STALE_SESSION_A}");
         crate::timeline::recover_keys_for_utds_for_test(
