@@ -6065,6 +6065,13 @@ if(BUILD_TESTING)
             COMMAND sfu-share-declaration-test)
         set_tests_properties(sfu-share-declaration PROPERTIES TIMEOUT 120)
 
+        # The finite two-peer driver; its self-test is registered below even
+        # without the opt-in peer.
+        qt_add_executable(legacy-call-live-scenario tests/LegacyCallLivePeer.cpp)
+        target_compile_definitions(legacy-call-live-scenario PRIVATE
+            LIGHTNING_LIVE_SCENARIO_MAIN)
+        target_link_libraries(legacy-call-live-scenario PRIVATE Qt6::Core)
+
         # Opt-in: one end of a live legacy call, driven by a scenario script.
         option(LIGHTNING_BUILD_LEGACY_CALL_PEER "Build the legacy call live peer" OFF)
         if(LIGHTNING_BUILD_LEGACY_CALL_PEER AND ENABLE_RUST_SDK_BACKEND)
@@ -6072,6 +6079,26 @@ if(BUILD_TESTING)
             lightning_configure_qml_test(legacy-call-live-peer)
             target_include_directories(legacy-call-live-peer PRIVATE src)
             target_compile_definitions(legacy-call-live-peer PRIVATE
+                HAVE_LIGHTNING_WEBRTC)
+            # argv[1] is the peer built above. Without LIGHTNING_LIVE_* it
+            # exits 77, so a default run is a SKIP.
+            add_test(NAME legacy-call-live-peer-scenario
+                COMMAND legacy-call-live-scenario $<TARGET_FILE:legacy-call-live-peer>)
+            set_tests_properties(legacy-call-live-peer-scenario PROPERTIES
+                LABELS live
+                SKIP_RETURN_CODE 77
+                TIMEOUT 240
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        endif()
+
+        # The opt-in peer's reporter is otherwise only compiled when the live
+        # test is enabled; keep that translation unit building in the test tree.
+        if(ENABLE_RUST_SDK_BACKEND)
+            add_library(legacy-call-live-peer-compile OBJECT
+                tests/LegacyCallLivePeer.cpp)
+            lightning_configure_qml_test(legacy-call-live-peer-compile)
+            target_include_directories(legacy-call-live-peer-compile PRIVATE src)
+            target_compile_definitions(legacy-call-live-peer-compile PRIVATE
                 HAVE_LIGHTNING_WEBRTC)
         endif()
 
@@ -6114,6 +6141,25 @@ if(BUILD_TESTING)
         # A real ICE+DTLS handshake needs a little longer than unit suites.
         set_tests_properties(call-media-loopback PROPERTIES TIMEOUT 120)
     endif()
+
+    # The fake-child self-test of the scenario driver; no homeserver,
+    # GStreamer or credentials.
+    qt_add_executable(legacy-call-live-harness-test
+        tests/LegacyCallLivePeer.cpp)
+    target_compile_definitions(legacy-call-live-harness-test PRIVATE
+        LIGHTNING_LIVE_HARNESS_TEST)
+    target_link_libraries(legacy-call-live-harness-test PRIVATE Qt6::Core)
+    foreach(_case IN ITEMS missing-env env-nonregular env-oversize env-replaced
+                          store-alias store-parent-alias store-nonempty
+                          store-overlap readiness-timeout malformed-output
+                          failed-call stuck-peer unclean-exit local-end
+                          exit-budget unrelated-call outbound-identity
+                          wrong-participant success)
+        add_test(NAME legacy-call-live-harness-${_case}
+            COMMAND legacy-call-live-harness-test --case ${_case})
+        set_tests_properties(legacy-call-live-harness-${_case} PROPERTIES
+            TIMEOUT 30)
+    endforeach()
 
     # SDK thread foundation: lifecycle, root/reply identity via the composite
     # timeline id, failure states, thread-only send path, encrypted threads.

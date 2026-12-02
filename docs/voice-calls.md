@@ -327,6 +327,74 @@ that have the engine.
   engine and the handshake, not the network or another client; see
   `docs/element-interop-checklist.md`.
 
+### Live legacy-call scenario harness
+
+`legacy-call-live-harness-*` is the fake-child self-test of the finite
+scenario driver; it always builds and needs no server. The driver itself,
+`legacy-call-live-scenario`, is registered as the CTest
+`legacy-call-live-peer-scenario` only when `-DLIGHTNING_BUILD_LEGACY_CALL_PEER=ON`
+and `ENABLE_RUST_SDK_BACKEND=ON`; it is `LABELS live`, `SKIP_RETURN_CODE 77`
+and `TIMEOUT 240`. Passing `-L live` to `ctest -N` lists it without running
+anything; a default run, or one without the environment below, is a SKIP.
+The driver spawns two peers from the same binary, in test-tone mode, runs
+call→ring→answer→media→hangup with one global deadline, and exits 0 only
+after both stay active through the media sample, both sides report received
+audio packets and a non-zero tone peak, the answerer reports
+`EndReason::RemoteHangup` (a local end is a failure), and both exit 0 after
+quit. It never sends the answering peer a compensating hangup: remote
+teardown must arrive through the call itself. Decoded video frames are also
+required when `LIGHTNING_LIVE_VIDEO=1`; any other outcome is exit 1. Each
+peer reports ready when the client's initial sync completes, and the driver
+bounds that wait with the same deadline. The peers are the only processes it
+starts and they write their configured stores (also used as XDG cache); the
+harness deletes nothing.
+Run it under a private session bus and private HOME/XDG directories like
+any other live test, so the keyring and caches stay off the operator's
+desktop.
+
+Credentials and configuration are read from `LIGHTNING_LIVE_*` in the
+environment or, when `LIGHTNING_LIVE_ENV_FILE` names one, from a
+`KEY=VALUE` text file (`#` comments allowed) that must be a private regular
+file: not group- or world-readable, not a FIFO or other special file, and at
+most 64 KiB. The driver opens it non-blocking and close-on-exec, validates
+that open descriptor, and reads at most one byte past the limit; replacing
+the pathname after the open cannot redirect the parse. A non-regular or
+oversized file is refused with fixed error text. Both accounts are
+needed:
+`LIGHTNING_LIVE_HOMESERVER`, `LIGHTNING_LIVE_ROOM`,
+`LIGHTNING_LIVE_USER`, `LIGHTNING_LIVE_PASSWORD`, `LIGHTNING_LIVE_STORE`,
+and the `_B` forms of the last three for the answering account. The two
+stores must be distinct after symlinks and `..` are resolved (including an
+absent leaf below a symlinked parent), must not be nested, and must be fresh:
+absent, or an existing empty directory. A path
+that holds another account's data, a non-empty directory or an alias of the
+other store is refused with the skip exit and is never deleted. Each run
+takes an exclusive advisory lock on a sidecar file next to each resolved
+store (`<resolved path>.lightning-live.lock`) before either peer starts and
+holds it until both have exited; a concurrent invocation fails with exit 1
+instead of sharing the store. The lock file is left in place, so the parent
+directory of a store must exist and be writable, and peers receive only the
+resolved paths acquired for the run.
+`LIGHTNING_LIVE_USER_B` is the caller's invite target, so both user values
+must be full `@user:server` Matrix IDs in a room both accounts have joined.
+The driver captures the caller's room and call ID and requires the answerer's
+ring, both active reports and the answerer's teardown to carry that same
+room/call. The caller correlates on the invitee it was verified against
+(outbound sessions have no invite sender), the answerer on the real invite
+sender. Reported IDs are used only inside the harness correlation and are
+never copied into the printed result or error text.
+`LIGHTNING_LIVE_PEER_BIN` (or the driver's first argument) names the
+peer executable. Values are put only into each peer's
+environment; they are never placed on a command line or printed, and a
+malformed helper line is reported by its peer label rather than content.
+`LIGHTNING_LIVE_TIMEOUT_MS` (default 120000, capped at 230000 so the 240 s
+CTest timeout leaves room for bounded cleanup) bounds every startup,
+readiness, sample, teardown and exit wait; each exit wait uses whatever time
+is left rather than a fresh per-peer budget. `LIGHTNING_LIVE_HOLD_MS`
+(default 5000) sets the media-sampling window.
+A successful run prints one JSON line with each side's counters; those
+counters are the evidence, not the exit status alone.
+
 ## Round 6: frame encryption actually attached, and LiveKit wire corrections
 
 Until this round the frame cryptor was a tested library nothing called, and
