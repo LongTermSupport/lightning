@@ -145,6 +145,18 @@ QString PaneManager::paneIdForRoom(const QString &roomId) const
     return {};
 }
 
+int PaneManager::paneIndex(const QString &paneId) const
+{
+    return indexOfEntry(paneId);
+}
+
+QString PaneManager::paneIdAt(int index) const
+{
+    if (index < 0 || index >= m_entries.size())
+        return {};
+    return m_entries.at(index).id;
+}
+
 QList<ConversationPane *> PaneManager::panes() const
 {
     QList<ConversationPane *> out;
@@ -522,6 +534,27 @@ bool PaneManager::focusPane(const QString &paneId)
     Q_EMIT dataChanged(idx, idx, { FocusedRole });
     Q_EMIT focusedPaneChanged();
     return true;
+}
+
+bool PaneManager::focusNextPane()
+{
+    if (m_entries.size() < 2)
+        return false;
+    const int index = indexOfEntry(m_focusedId);
+    if (index < 0)
+        return false;
+    return focusPane(m_entries.at((index + 1) % m_entries.size()).id);
+}
+
+bool PaneManager::focusPreviousPane()
+{
+    if (m_entries.size() < 2)
+        return false;
+    const int index = indexOfEntry(m_focusedId);
+    if (index < 0)
+        return false;
+    return focusPane(
+        m_entries.at((index - 1 + m_entries.size()) % m_entries.size()).id);
 }
 
 void PaneManager::setPaneTarget(const QString &paneId, const QString &room,

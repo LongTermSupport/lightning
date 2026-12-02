@@ -1752,6 +1752,44 @@ Rectangle {
                                              pane.roomId,
                                              root.currentRoom.name || "")
                         }
+                        AppMenuSeparator {
+                            visible: app.panes.count > 1
+                        }
+                        AppMenuItem {
+                            objectName: "overflowClosePane"
+                            visible: app.panes.count > 1
+                            iconName: "close"
+                            text: qsTr("Close pane")
+                            onTriggered: app.workspaces.closePane(pane.paneId)
+                        }
+                        AppMenuItem {
+                            objectName: "overflowMovePaneLeft"
+                            visible: app.panes.count > 1
+                            readonly property int paneIndex:
+                                app.panes.paneIndex(pane.paneId)
+                            enabled: app.localization.rightToLeft
+                                     ? paneIndex < app.panes.count - 1
+                                     : paneIndex > 0
+                            iconName: "arrow_back"
+                            text: qsTr("Move pane left")
+                            onTriggered: app.workspaces.movePane(
+                                pane.paneId,
+                                app.localization.rightToLeft ? 1 : -1)
+                        }
+                        AppMenuItem {
+                            objectName: "overflowMovePaneRight"
+                            visible: app.panes.count > 1
+                            readonly property int paneIndex:
+                                app.panes.paneIndex(pane.paneId)
+                            enabled: app.localization.rightToLeft
+                                     ? paneIndex > 0
+                                     : paneIndex < app.panes.count - 1
+                            iconName: "arrow_forward"
+                            text: qsTr("Move pane right")
+                            onTriggered: app.workspaces.movePane(
+                                pane.paneId,
+                                app.localization.rightToLeft ? -1 : 1)
+                        }
                     }
                     ChatBackgroundDialog {
                         id: roomChatBackgroundDialog

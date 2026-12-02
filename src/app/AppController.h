@@ -623,13 +623,13 @@ public:
     WidgetController *widgets() const { return m_widgets.get(); }
     QuickSwitcherModel *quickSwitcher() const;
     ConversationPane *primaryPane() const { return m_primaryPane.get(); }
-    // Test-only: a second pane sharing the live client, settings and drafts.
-    Q_INVOKABLE ConversationPane *createDetachedPaneForTest();
     ConversationPane *focusedPane() const;
     PaneManager *panes() const;
     WorkspaceController *workspaces() const;
     quint64 accountLifecycleGeneration() const
     { return m_paneLifecycleGeneration; }
+    // Test-only: a second pane sharing the live client, settings and drafts.
+    Q_INVOKABLE ConversationPane *createDetachedPaneForTest();
     TimelineModel *timeline() const { return focusedPane()->timeline(); }
     QAbstractItemModel *timelineView() const
     { return focusedPane()->timelineView(); }

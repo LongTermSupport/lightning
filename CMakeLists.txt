@@ -1270,6 +1270,8 @@ set(APP_QML_FILES
     # The one leave-room confirmation, shared by the room list and the info panel.
     qml/LeaveRoomConfirmDialog.qml
     qml/TimelinePane.qml
+    qml/WorkspacePanes.qml
+    qml/SplitHandleLine.qml
     qml/RoomDelegate.qml
     # The room row context menu, shared by both navigation layouts.
     qml/RoomActionsMenu.qml
@@ -1392,6 +1394,8 @@ set(APP_QML_FILES
     qml/AddWidgetDialog.qml
     qml/QrLoginDialog.qml
     qml/QuickSwitcher.qml
+    qml/WorkspaceNameDialog.qml
+    qml/WorkspaceDeleteDialog.qml
     qml/ImageViewerOverlay.qml
     qml/AccountMenu.qml
     qml/MemberProfilePopover.qml
@@ -7431,6 +7435,18 @@ if(BUILD_TESTING)
     add_test(NAME narrow-shell-layout COMMAND narrow-shell-layout-test)
     set_tests_properties(narrow-shell-layout PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Workspace pane row, focus, resize, reordering and the workspace controls
+    # on a real AppController (mock backend).
+    qt_add_executable(workspace-panes-qml-test
+        tests/WorkspacePanesQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(workspace-panes-qml-test)
+    target_link_libraries(workspace-panes-qml-test PRIVATE Qt6::Test)
+    add_test(NAME workspace-panes-qml COMMAND workspace-panes-qml-test)
+    set_tests_properties(workspace-panes-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/lightning-no-daemon")
 
     # Small windows (a quarter of a screen): every Settings section and the
     # composer-anchored pickers stay inside the surface that holds them, on

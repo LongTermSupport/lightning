@@ -42,6 +42,13 @@ Rectangle {
             ? why : qsTr("You do not have permission to post in this room.")
     }
     function toggleComposerHeight() { composerExpanded = !composerExpanded }
+    function openThreadInNewPane() {
+        if (!pane.thread.active || !app.workspaces.canOpenPane)
+            return
+        app.workspaces.openInNewPane(pane.thread.roomId,
+                                     pane.thread.rootEventId)
+        pane.thread.close()
+    }
     readonly property int editorCornerReserve: 26
     property string richTextAtLeave: ""
     // Vim-style editing: same keymap and Esc order as MessageComposerBar,
@@ -396,6 +403,7 @@ Rectangle {
                 + (backToListButton.visible ? backToListButton.implicitWidth + AppTheme.headerActionSpacing : 0)
                 + threadGlyph.implicitWidth + threadTitle.implicitWidth
                 + 3 * AppTheme.headerActionSpacing
+                + (openInNewPaneButton.visible ? openInNewPaneButton.implicitWidth + AppTheme.headerActionSpacing : 0)
                 + (pane.thread.followSupported ? followButton.implicitWidth + AppTheme.headerActionSpacing : 0)
                 + 2 * (AppTheme.headerActionSize + AppTheme.headerActionSpacing)
             readonly property bool foldActions: pane.thread.active
@@ -447,6 +455,19 @@ Rectangle {
                 ToolTip.visible: roomNameHover.hovered && truncated
                 ToolTip.delay: 500
                 ToolTip.text: text
+            }
+            IconButton {
+                id: openInNewPaneButton
+                objectName: "threadOpenInNewPaneButton"
+                visible: pane.thread.active && app.workspaces.canOpenPane
+                         && !threadHeader.foldActions
+                iconName: "open_in_full"
+                iconSize: 18
+                Accessible.name: qsTr("Open in new pane")
+                ToolTip.text: Accessible.name
+                ToolTip.visible: hovered
+                ToolTip.delay: 500
+                onClicked: panel.openThreadInNewPane()
             }
             AppButton {
                 id: followButton
@@ -527,6 +548,13 @@ Rectangle {
                         text: placementButton.Accessible.name
                         onTriggered: app.settings.threadPlacement =
                                          panel.inMainView ? 0 : 1
+                    }
+                    AppMenuItem {
+                        objectName: "threadOpenInNewPaneItem"
+                        visible: app.workspaces.canOpenPane
+                        iconName: "open_in_full"
+                        text: qsTr("Open in new pane")
+                        onTriggered: panel.openThreadInNewPane()
                     }
                 }
             }

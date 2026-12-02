@@ -73,6 +73,8 @@ public:
     ConversationPane *paneForId(const QString &paneId) const;
     ConversationPane *paneForRoom(const QString &roomId) const;
     QString paneIdForRoom(const QString &roomId) const;
+    Q_INVOKABLE int paneIndex(const QString &paneId) const;
+    Q_INVOKABLE QString paneIdAt(int index) const;
     QList<ConversationPane *> panes() const;
     bool isPaneVisible(const QString &paneId) const;
     bool isRendered(const QString &paneId) const;
@@ -84,11 +86,13 @@ public:
     QStringList visibleRoomsAtLatest() const;
 
     void applyWorkspace(const WorkspaceSet::Workspace &workspace);
-    bool focusPane(const QString &paneId);
+    Q_INVOKABLE bool focusPane(const QString &paneId);
+    Q_INVOKABLE bool focusNextPane();
+    Q_INVOKABLE bool focusPreviousPane();
     void setPaneTarget(const QString &paneId, const QString &room,
                        const QString &threadRoot);
     void setThreadPanel(const QString &paneId, const QString &root, bool open);
-    void setRenderedPanes(const QStringList &paneIds);
+    Q_INVOKABLE void setRenderedPanes(const QStringList &paneIds);
     void setMainScreenShown(bool shown);
     void setPaneAtLatest(const QString &paneId, bool atLatest);
     void setPaneHydrating(const QString &paneId, bool hydrating);
