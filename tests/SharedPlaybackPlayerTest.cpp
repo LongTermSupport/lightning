@@ -408,6 +408,21 @@ private Q_SLOTS:
         QVERIFY(h.player.player()->videoOutput() == nullptr);
     }
 
+    void aLateViewTeardownDoesNotRestoreTheClearedSink()
+    {
+        Harness h;
+        h.resolved = QUrl::fromLocalFile(m_wav).toString();
+        h.joinAndLoad();
+        auto *viewSink = new QVideoSink;
+        QVERIFY(h.player.attachSink(viewSink));
+        QVERIFY(h.player.player()->videoOutput() == viewSink);
+
+        h.player.unload();
+        QVERIFY(h.player.player()->videoOutput() == nullptr);
+        delete viewSink;
+        QVERIFY(h.player.player()->videoOutput() == nullptr);
+    }
+
     void attachedViewsStackAndReturnToTheOwnedSink()
     {
         Harness h;
