@@ -3259,10 +3259,10 @@ pub(crate) fn moderate_member(
     let client = require_client(bridge)?;
     let room = joined_room(&client, &room_id)?;
     let uid = UserId::parse(&user_id).map_err(|_| "invalid user id".to_owned())?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let reason_opt = (!reason.is_empty()).then_some(reason.as_str());
         let result = match mod_op {
             ModOp::Kick => room.kick_user(&uid, reason_opt).await,
@@ -3272,7 +3272,7 @@ pub(crate) fn moderate_member(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        enqueue(&events, json!({
+        enqueue_terminal_routed(&terminal, None, None, json!({
             "type": "room_moderation_result",
             "op_id": op_id,
             "lifecycle": lifecycle,
@@ -3285,7 +3285,11 @@ pub(crate) fn moderate_member(
                 .map(|err| classify_room_error(&err.to_string()))
                 .unwrap_or(""),
         }));
-    });
+    };
+    if !bridge.spawn_correlated_action(
+        "moderate_member", opoutcome::Family::Rooms, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -5320,6 +5324,24 @@ pub(crate) fn update_scheduled(
     Ok(())
 }
 
+fn edit_result_payload(
+    op_id: u64,
+    lifecycle: u64,
+    room_id: &str,
+    field: &str,
+    result: Result<(), String>,
+) -> serde_json::Value {
+    json!({
+        "type": "room_edit_result",
+        "op_id": op_id,
+        "lifecycle": lifecycle,
+        "room_id": room_id,
+        "field": field,
+        "ok": result.is_ok(),
+        "category": result.err().unwrap_or_default(),
+    })
+}
+
 fn emit_edit_result(
     events: &crate::EventQueueRef,
     op_id: u64,
@@ -5328,15 +5350,26 @@ fn emit_edit_result(
     field: &str,
     result: Result<(), String>,
 ) {
-    enqueue(events, json!({
-        "type": "room_edit_result",
-        "op_id": op_id,
-        "lifecycle": lifecycle,
-        "room_id": room_id,
-        "field": field,
-        "ok": result.is_ok(),
-        "category": result.err().unwrap_or_default(),
-    }));
+    enqueue(
+        events,
+        edit_result_payload(op_id, lifecycle, room_id, field, result),
+    );
+}
+
+fn emit_edit_terminal(
+    terminal: &crate::EventQueueRef,
+    op_id: u64,
+    lifecycle: u64,
+    room_id: &str,
+    field: &str,
+    result: Result<(), String>,
+) {
+    enqueue_terminal_routed(
+        terminal,
+        None,
+        None,
+        edit_result_payload(op_id, lifecycle, room_id, field, result),
+    );
 }
 
 pub(crate) fn set_room_name(
@@ -5350,10 +5383,10 @@ pub(crate) fn set_room_name(
     if name.trim().is_empty() {
         return Err("room name must not be empty".to_owned());
     }
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let result = room
             .set_name(name.trim().to_owned())
             .await
@@ -5362,8 +5395,12 @@ pub(crate) fn set_room_name(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        emit_edit_result(&events, op_id, lifecycle, &room_id, "name", result);
-    });
+        emit_edit_terminal(&terminal, op_id, lifecycle, &room_id, "name", result);
+    };
+    if !bridge.spawn_correlated_action(
+        "set_room_name", opoutcome::Family::Rooms, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -5375,10 +5412,10 @@ pub(crate) fn set_room_topic(
 ) -> Result<(), String> {
     let client = require_client(bridge)?;
     let room = joined_room(&client, &room_id)?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let result = room
             .set_room_topic(topic.trim())
             .await
@@ -5387,8 +5424,12 @@ pub(crate) fn set_room_topic(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        emit_edit_result(&events, op_id, lifecycle, &room_id, "topic", result);
-    });
+        emit_edit_terminal(&terminal, op_id, lifecycle, &room_id, "topic", result);
+    };
+    if !bridge.spawn_correlated_action(
+        "set_room_topic", opoutcome::Family::Rooms, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -5408,10 +5449,10 @@ pub(crate) fn set_room_avatar(
     if metadata.len() == 0 || metadata.len() > MAX_AVATAR_BYTES {
         return Err("avatar file size is out of range".to_owned());
     }
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let result = async {
             let data = tokio::fs::read(&local_path)
                 .await
@@ -5429,8 +5470,12 @@ pub(crate) fn set_room_avatar(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        emit_edit_result(&events, op_id, lifecycle, &room_id, "avatar", result);
-    });
+        emit_edit_terminal(&terminal, op_id, lifecycle, &room_id, "avatar", result);
+    };
+    if !bridge.spawn_correlated_action(
+        "set_room_avatar", opoutcome::Family::Rooms, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -5441,10 +5486,10 @@ pub(crate) fn remove_room_avatar(
 ) -> Result<(), String> {
     let client = require_client(bridge)?;
     let room = joined_room(&client, &room_id)?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let result = room
             .remove_avatar()
             .await
@@ -5453,8 +5498,12 @@ pub(crate) fn remove_room_avatar(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        emit_edit_result(&events, op_id, lifecycle, &room_id, "avatar", result);
-    });
+        emit_edit_terminal(&terminal, op_id, lifecycle, &room_id, "avatar", result);
+    };
+    if !bridge.spawn_correlated_action(
+        "remove_room_avatar", opoutcome::Family::Rooms, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
