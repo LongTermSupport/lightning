@@ -1334,7 +1334,7 @@ Item {
         purpose: "attach"
         title: qsTr("Send image")
         currentFolder: app.defaultFileDialogFolder()
-        nameFilters: [ qsTr("Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp)"),
+        nameFilters: [ ImageFormats.nameFilter(qsTr("Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp)")),
                        qsTr("All files (*)") ]
         onAccepted: app.media.sendPickedImage(pane.roomId, selectedFile)
     }

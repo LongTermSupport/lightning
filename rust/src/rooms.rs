@@ -181,6 +181,51 @@ pub(crate) fn event_source_retryable(category: &str) -> bool {
     !matches!(category, "not_found" | "forbidden")
 }
 
+fn ftyp_extent(bytes: &[u8]) -> Option<(usize, usize)> {
+    if bytes.len() < 16 || &bytes[4..8] != b"ftyp" {
+        return None;
+    }
+    let mut declared =
+        u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let mut payload = 8usize;
+    if declared == 1 {
+        let mut big = [0u8; 8];
+        big.copy_from_slice(&bytes[8..16]);
+        let size = u64::from_be_bytes(big);
+        declared = usize::try_from(size).ok()?;
+        payload = 16;
+    } else if declared == 0 {
+        return None;
+    }
+    if declared < payload + 8 || declared > bytes.len() {
+        return None;
+    }
+    Some((payload, declared))
+}
+
+fn is_avif(bytes: &[u8]) -> bool {
+    let Some((payload, end)) = ftyp_extent(bytes) else {
+        return false;
+    };
+    let brands = &bytes[payload..end];
+    if brands.len() < 8 {
+        return false;
+    }
+    if &brands[..4] == b"avif" || &brands[..4] == b"avis" {
+        return true;
+    }
+    let mut offset = 8;
+    while offset + 4 <= brands.len() {
+        if &brands[offset..offset + 4] == b"avif"
+            || &brands[offset..offset + 4] == b"avis"
+        {
+            return true;
+        }
+        offset += 4;
+    }
+    false
+}
+
 pub(crate) fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.len() < 12 {
         return None;
@@ -193,6 +238,8 @@ pub(crate) fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
         Some("image/gif")
     } else if bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
         Some("image/webp")
+    } else if is_avif(bytes) {
+        Some("image/avif")
     } else if bytes.starts_with(&[0x00, 0x00, 0x00, 0x0C, b'J', b'X', b'L', b' ', 0x0D, 0x0A, 0x87, 0x0A])
     {
         Some("image/jxl")
@@ -7711,6 +7758,16 @@ mod tests {
         webp.extend_from_slice(&[0; 4]);
         assert_eq!(sniff_image_mime(&webp), Some("image/webp"));
 
+        let mut avif = b"\x00\x00\x00\x18ftypavif\x00\x00\x00\x00mif1".to_vec();
+        avif.extend_from_slice(&[0; 4]);
+        assert_eq!(sniff_image_mime(&avif), Some("image/avif"));
+        let mut avis = b"\x00\x00\x00\x14ftypmif1\x00\x00\x00\x00avis".to_vec();
+        avis.extend_from_slice(&[0; 4]);
+        assert_eq!(sniff_image_mime(&avis), Some("image/avif"));
+        let mut mp4 = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00isom".to_vec();
+        mp4.extend_from_slice(&[0; 4]);
+        assert_eq!(sniff_image_mime(&mp4), None);
+
         let mut jxl_box =
             b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a\x00\x00\x00\x14ftypjxl ".to_vec();
         jxl_box.extend_from_slice(&[0; 4]);
@@ -7726,6 +7783,68 @@ mod tests {
 
         assert_eq!(sniff_image_mime(b"plain text, not an image"), None);
         assert_eq!(sniff_image_mime(b"tiny"), None);
+    }
+
+    #[test]
+    fn avif_sniff_reads_brands_only_within_a_valid_ftyp_extent() {
+        // Declared box shorter than the 16-byte minimum: a brand after it in
+        // the same buffer must not be read.
+        let mut undersized = b"\x00\x00\x00\x0cftypmif1\x00\x00\x00\x00".to_vec();
+        undersized.extend_from_slice(b"avif");
+        assert_eq!(sniff_image_mime(&undersized), None);
+
+        // Declared box longer than the buffer: the fallback used to scan the
+        // whole buffer and accept the major brand anyway.
+        let mut truncated = b"\x00\x00\x00\x20ftypavif\x00\x00\x00\x00".to_vec();
+        truncated.extend_from_slice(&[0; 4]);
+        assert_eq!(sniff_image_mime(&truncated), None);
+
+        // Size 0 makes the rest of the file the extent, where media data can
+        // contain the brand bytes.
+        let mut open_ended = b"\x00\x00\x00\x00ftypmif1\x00\x00\x00\x00".to_vec();
+        open_ended.extend_from_slice(&[0; 4]);
+        open_ended.extend_from_slice(b"avif");
+        assert_eq!(sniff_image_mime(&open_ended), None);
+
+        // A brand after a correctly sized ftyp box is outside its extent.
+        let mut outside = b"\x00\x00\x00\x10ftypmif1\x00\x00\x00\x00".to_vec();
+        outside.extend_from_slice(b"avif");
+        assert_eq!(sniff_image_mime(&outside), None);
+
+        // Static and sequence brands inside the extent are still accepted.
+        let mut still = b"\x00\x00\x00\x18ftypavif\x00\x00\x00\x00mif1".to_vec();
+        still.extend_from_slice(&[0; 4]);
+        assert_eq!(sniff_image_mime(&still), Some("image/avif"));
+        let mut sequence = b"\x00\x00\x00\x18ftypmif1\x00\x00\x00\x00avis".to_vec();
+        sequence.extend_from_slice(&[0; 4]);
+        assert_eq!(sniff_image_mime(&sequence), Some("image/avif"));
+
+        // An extended-size ftyp still needs its complete eight-byte fixed
+        // payload; a brand in the following bytes is not the box's brand.
+        let mut extended_short = vec![0, 0, 0, 1];
+        extended_short.extend_from_slice(b"ftyp");
+        extended_short.extend_from_slice(&16u64.to_be_bytes());
+        extended_short.extend_from_slice(b"avif");
+        assert_eq!(sniff_image_mime(&extended_short), None);
+
+        let mut extended_partial = vec![0, 0, 0, 1];
+        extended_partial.extend_from_slice(b"ftyp");
+        extended_partial.extend_from_slice(&20u64.to_be_bytes());
+        extended_partial.extend_from_slice(b"avif");
+        assert_eq!(sniff_image_mime(&extended_partial), None);
+
+        let mut extended_valid = vec![0, 0, 0, 1];
+        extended_valid.extend_from_slice(b"ftyp");
+        extended_valid.extend_from_slice(&24u64.to_be_bytes());
+        extended_valid.extend_from_slice(b"avif");
+        extended_valid.extend_from_slice(&[0; 4]);
+        assert_eq!(sniff_image_mime(&extended_valid), Some("image/avif"));
+
+        assert_eq!(
+            sniff_image_mime(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+            None
+        );
+        assert_eq!(sniff_image_mime(b"<html><body>no</body></html>"), None);
     }
 
     #[test]

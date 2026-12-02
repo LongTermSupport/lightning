@@ -38,6 +38,7 @@
 #include "matrix/MockMatrixClient.h"
 #endif
 #include "matrix/RoomUnreadRule.h"
+#include "media/ImageFormatSupport.h"
 #include "media/ImageMetadataSize.h"
 #include "media/MediaManager.h"
 #include "media/MprisServer.h"
@@ -6543,28 +6544,9 @@ void AppController::copyImageBytesToClipboard(const QList<quint64> &requestIds,
         report(false, tr("Couldn't load the image (%1).").arg(category));
         return;
     }
-    // Identify by magic bytes, never a claimed MIME, using the signatures
-    // rooms::sniff_image_mime accepts, so SVG never reaches the clipboard.
-    const auto starts = [&bytes](const char *magic, int len) {
-        return bytes.size() >= len
-            && std::memcmp(bytes.constData(), magic, len) == 0;
-    };
-    QString identified;
-    if (starts("\x89PNG\r\n\x1a\n", 8))
-        identified = QStringLiteral("image/png");
-    else if (starts("\xff\xd8\xff", 3))
-        identified = QStringLiteral("image/jpeg");
-    else if (starts("GIF87a", 6) || starts("GIF89a", 6))
-        identified = QStringLiteral("image/gif");
-    else if (bytes.size() >= 12
-             && std::memcmp(bytes.constData(), "RIFF", 4) == 0
-             && std::memcmp(bytes.constData() + 8, "WEBP", 4) == 0)
-        identified = QStringLiteral("image/webp");
-    else if (starts("BM", 2))
-        identified = QStringLiteral("image/bmp");
-    else if (starts("\x00\x00\x00\x0CJXL \r\n\x87\n", 12)
-             || starts("\xff\x0a", 2))
-        identified = QStringLiteral("image/jxl");
+    // Identify by magic bytes, never a claimed MIME, so SVG never reaches the
+    // clipboard.
+    const QString identified = lightning::imagefmt::sniffRasterMime(bytes);
     if (identified.isEmpty()) {
         report(false, tr("This isn't a copyable image."));
         return;
