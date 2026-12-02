@@ -255,6 +255,8 @@ struct RustClient {
     personal_switch_cache: bgsync::SwitchCache,
     pub(crate) media_fetch_aborts: Arc<Mutex<HashMap<u64, tokio::task::AbortHandle>>>,
     command_events: EventQueueRef,
+    // One terminal per correlated operation; a dropped guard settles a panic.
+    completions: opoutcome::Ledger,
     bootstrap_task: Mutex<Option<SyncTask>>,
     recovery_nudges: RecoveryNudgeSlot,
     sync_notify: Arc<syncnotify::SyncNotify>,
@@ -347,6 +349,7 @@ impl RustClient {
             personal_switch_cache: Arc::new(tokio::sync::Mutex::new(None)),
             media_fetch_aborts: Arc::new(Mutex::new(HashMap::new())),
             command_events,
+            completions: opoutcome::Ledger::new(COMMAND_QUEUE_CAP),
             bootstrap_task: Mutex::new(None),
             recovery_nudges: Arc::new(Mutex::new(None)),
             sync_notify: Arc::new(syncnotify::SyncNotify::default()),
@@ -646,9 +649,23 @@ impl RustClient {
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
-        if let Ok(mut tasks) = self.room_action_tasks.lock() {
-            tasks.retain(|task| !task.is_finished());
-            tasks.push(self.runtime.spawn(future));
+        let _ = self.try_spawn_room_action(future);
+    }
+
+    fn try_spawn_room_action<F>(&self, future: F) -> bool
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let Ok(mut tasks) = self.room_action_tasks.lock() else {
+            return false;
+        };
+        tasks.retain(|task| !task.is_finished());
+        match catch_unwind(AssertUnwindSafe(|| self.runtime.spawn(future))) {
+            Ok(handle) => {
+                tasks.push(handle);
+                true
+            }
+            Err(_) => false,
         }
     }
 
@@ -677,24 +694,18 @@ impl RustClient {
         }
     }
 
-    /// Run a detached FFI action on the tracked room-action pool, reporting a
-    /// panic as an `error` event.
+    /// Run a detached FFI action on the tracked room-action pool.
     ///
     /// Tracking matters for data at rest: an untracked thread owning a Client
     /// (e.g. `Recovery::recover()` importing Megolm sessions) could still be
-    /// writing the SQLite store while account removal deletes it. The panic
-    /// wrapper keeps a panicking action visible; a bare spawn would hand the
-    /// panic to `join_or_abort`, which discards it.
+    /// writing the SQLite store while account removal deletes it.
     fn spawn_reported_action<F>(&self, label: &'static str, future: F)
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
         let events = Arc::clone(&self.events);
-        let dropped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let claimed = std::sync::Arc::clone(&dropped);
         let report = Arc::clone(&events);
-        self.spawn_room_action(async move {
-            claimed.store(false, std::sync::atomic::Ordering::SeqCst);
+        if !self.try_spawn_room_action(async move {
             if CatchPanic::new(future).await.is_err() {
                 enqueue(
                     &report,
@@ -704,10 +715,7 @@ impl RustClient {
                     }),
                 );
             }
-        });
-        if dropped.load(std::sync::atomic::Ordering::SeqCst)
-            && self.room_action_tasks.lock().is_err()
-        {
+        }) {
             enqueue(
                 &events,
                 json!({
@@ -731,6 +739,130 @@ impl RustClient {
             .request(request)?;
         Ok(String::new())
     }
+
+    /// The future returns its one typed terminal for the reserved command lane.
+    #[allow(dead_code)]
+    fn spawn_correlated_action<F>(&self, family: opoutcome::Family, op_id: u64, future: F) -> bool
+    where
+        F: std::future::Future<Output = serde_json::Value> + Send + 'static,
+    {
+        let Some(action) = self.admit_correlated_action(family, op_id) else {
+            return false;
+        };
+        let _ = self.try_spawn_room_action(action.run(future));
+        true
+    }
+
+    fn admit_correlated_action(
+        &self,
+        family: opoutcome::Family,
+        op_id: u64,
+    ) -> Option<CorrelatedAction> {
+        if op_id == 0 || !reserve_terminal(&self.command_events, op_id) {
+            return None;
+        }
+        let key = opoutcome::OperationKey::new(self.bridge_id, self.timelines.lifecycle(), op_id);
+        let opoutcome::Admission::Accepted(guard) = self.completions.admit(key, family) else {
+            abandon_terminal(&self.command_events, op_id);
+            return None;
+        };
+        Some(CorrelatedAction {
+            guard: Some(guard),
+            family,
+            completions: self.completions.clone(),
+            timelines: Arc::clone(&self.timelines),
+            command_events: Arc::clone(&self.command_events),
+        })
+    }
+
+    fn consume_command_terminal(&self, event: &str) {
+        let Some((op_id, lifecycle)) = release_consumed_terminal(&self.command_events, event) else {
+            return;
+        };
+        let _ = self.completions.take_terminal(&opoutcome::OperationKey::new(
+            self.bridge_id,
+            lifecycle,
+            op_id,
+        ));
+    }
+}
+
+fn abandon_terminal(queue: &EventQueueRef, op_id: u64) {
+    if let LaneLookup::Lane(lane) = terminal_delivery(queue) {
+        if let Ok(mut lane) = lane.lock() {
+            lane.abandon(op_id);
+        }
+    }
+}
+
+struct CorrelatedAction {
+    guard: Option<opoutcome::CompletionGuard>,
+    family: opoutcome::Family,
+    completions: opoutcome::Ledger,
+    timelines: Arc<timeline::TimelineRegistry>,
+    command_events: EventQueueRef,
+}
+
+impl CorrelatedAction {
+    async fn run<F>(mut self, future: F)
+    where
+        F: std::future::Future<Output = serde_json::Value>,
+    {
+        match CatchPanic::new(future).await {
+            Ok(serde_json::Value::Object(event))
+                if event
+                    .get("type")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|kind| !kind.is_empty() && kind != "op_outcome") =>
+            {
+                self.complete(opoutcome::Terminal::Succeeded, Some(event));
+            }
+            Ok(_) => self.complete(opoutcome::Terminal::Failed(opoutcome::Category::Internal), None),
+            Err(()) => {}
+        }
+    }
+
+    fn complete(
+        &mut self,
+        terminal: opoutcome::Terminal,
+        event: Option<serde_json::Map<String, serde_json::Value>>,
+    ) {
+        let Some(guard) = self.guard.take() else {
+            return;
+        };
+        let key = guard.key();
+        if guard.finish(terminal) != opoutcome::Settlement::Won {
+            return;
+        }
+        if !self.timelines.lifecycle_current(key.lifecycle)
+            || (labs::active() && bgsession::refuses_command(&self.command_events))
+        {
+            let _ = self.completions.take_terminal(&key);
+            abandon_terminal(&self.command_events, key.op_id);
+            return;
+        }
+        let payload = if let Some(mut event) = event {
+            event.insert("op_id".to_owned(), json!(key.op_id));
+            event.insert("lifecycle".to_owned(), json!(key.lifecycle));
+            Some(serde_json::Value::Object(event))
+        } else {
+            opoutcome::TerminalRecord {
+                key,
+                family: self.family,
+                terminal,
+            }
+            .generic_exception_json()
+        };
+        if let Some(payload) = payload {
+            enqueue_terminal_routed(&self.command_events, None, None, payload);
+        }
+    }
+}
+
+impl Drop for CorrelatedAction {
+    fn drop(&mut self) {
+        self.complete(opoutcome::Terminal::Panicked, None);
+    }
 }
 
 struct CatchPanic<F> {
@@ -743,8 +875,8 @@ impl<F> CatchPanic<F> {
     }
 }
 
-impl<F: std::future::Future<Output = ()>> std::future::Future for CatchPanic<F> {
-    type Output = Result<(), ()>;
+impl<F: std::future::Future> std::future::Future for CatchPanic<F> {
+    type Output = Result<F::Output, ()>;
 
     fn poll(
         self: std::pin::Pin<&mut Self>,
@@ -758,9 +890,9 @@ impl<F: std::future::Future<Output = ()>> std::future::Future for CatchPanic<F> 
         let polled = catch_unwind(AssertUnwindSafe(|| future.as_mut().poll(cx)));
         match polled {
             Ok(Poll::Pending) => Poll::Pending,
-            Ok(Poll::Ready(())) => {
+            Ok(Poll::Ready(result)) => {
                 this.inner = None;
-                Poll::Ready(Ok(()))
+                Poll::Ready(Ok(result))
             }
             Err(_) => {
                 this.inner = None;
@@ -3412,7 +3544,9 @@ pub unsafe extern "C" fn mx_rust_poll_command_event(ptr: *mut c_void) -> *mut c_
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
         bridge.token_ledger.note_drain();
-        poll_terminal_event(&bridge.command_events)
+        let event = pop_terminal_event(&bridge.command_events)?;
+        bridge.consume_command_terminal(&event);
+        Ok(event)
     })
 }
 
@@ -15780,7 +15914,7 @@ pub(crate) fn enqueue_terminal_routed(
     guard.push_back(value.to_string());
 }
 
-fn poll_terminal_event(queue: &EventQueueRef) -> Result<String, String> {
+fn pop_terminal_event(queue: &EventQueueRef) -> Result<String, String> {
     let mut events = queue
         .lock()
         .map_err(|_| "Rust SDK command queue lock poisoned.".to_owned())?;
@@ -15791,26 +15925,33 @@ fn poll_terminal_event(queue: &EventQueueRef) -> Result<String, String> {
             }
         }
     }
-    let event = events.pop_front().unwrap_or_default();
-    release_consumed_terminal(queue, &event);
+    Ok(events.pop_front().unwrap_or_default())
+}
+
+#[cfg(test)]
+fn poll_terminal_event(queue: &EventQueueRef) -> Result<String, String> {
+    let event = pop_terminal_event(queue)?;
+    let _ = release_consumed_terminal(queue, &event);
     Ok(event)
 }
 
 /// Releases the reserved slot once its final record leaves the command lane.
-pub(crate) fn release_consumed_terminal(queue: &EventQueueRef, event: &str) {
+pub(crate) fn release_consumed_terminal(
+    queue: &EventQueueRef,
+    event: &str,
+) -> Option<(u64, u64)> {
     if event.is_empty() {
-        return;
+        return None;
     }
     let LaneLookup::Lane(lane) = terminal_delivery(queue) else {
-        return;
+        return None;
     };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(event) else {
-        return;
-    };
-    let Some(op) = terminal_op_id(&value) else { return };
-    if let Ok(mut lane) = lane.lock() {
-        lane.consumed(op);
-    };
+    let value = serde_json::from_str::<serde_json::Value>(event).ok()?;
+    let op_id = terminal_op_id(&value)?;
+    if !lane.lock().ok()?.consumed(op_id) {
+        return None;
+    }
+    Some((op_id, value.get("lifecycle")?.as_u64()?))
 }
 
 pub(crate) fn sync_trace_stamp_ms() -> Option<u64> {
@@ -17022,6 +17163,189 @@ mod tests {
                     && event["message"] == "Rust SDK test_action task panicked."
             });
         assert!(reported, "a panicking action produced no error event");
+    }
+
+
+    fn correlated_terminals(bridge: &super::RustClient) -> Vec<serde_json::Value> {
+        bridge
+            .command_events
+            .lock()
+            .expect("command events")
+            .iter()
+            .filter_map(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+            .filter(|event| event["type"] == "op_outcome")
+            .collect()
+    }
+
+    fn join_correlated_tasks(bridge: &super::RustClient) {
+        let tasks = std::mem::take(&mut *bridge.room_action_tasks.lock().expect("task pool"));
+        bridge.runtime.block_on(async {
+            for task in tasks {
+                task.await.expect("correlated task settled");
+            }
+        });
+    }
+
+    fn assert_one_panicked_terminal(
+        bridge: &super::RustClient, op_id: u64, lifecycle: u64, sentinel: &str,
+    ) {
+        let terminals = correlated_terminals(bridge);
+        assert_eq!(terminals.len(), 1, "exactly one terminal for op {op_id}");
+        assert_eq!(terminals[0]["op_id"].as_u64(), Some(op_id));
+        assert_eq!(terminals[0]["lifecycle"].as_u64(), Some(lifecycle));
+        assert_eq!(terminals[0]["family"].as_str(), Some("generic"));
+        assert_eq!(terminals[0]["outcome"].as_str(), Some("panicked"));
+        assert!(
+            !terminals[0].to_string().contains(sentinel),
+            "the raw panic payload reached the terminal"
+        );
+    }
+
+    #[test]
+    fn correlated_spawn_panic_on_first_poll_settles_one_terminal() {
+        let bridge = test_bridge();
+        let lifecycle = bridge.timelines.lifecycle();
+        let sentinel = "LIGHTNING_PANIC_PAYLOAD-before-poll";
+        assert!(bridge.spawn_correlated_action(
+            super::opoutcome::Family::Generic, 61,
+            async move { panic!("{sentinel}") },
+        ));
+        join_correlated_tasks(&bridge);
+        assert_one_panicked_terminal(&bridge, 61, lifecycle, sentinel);
+    }
+
+    #[test]
+    fn correlated_spawn_panic_after_yield_settles_one_terminal() {
+        let bridge = test_bridge();
+        let lifecycle = bridge.timelines.lifecycle();
+        let sentinel = "LIGHTNING_PANIC_PAYLOAD-after-yield";
+        assert!(bridge.spawn_correlated_action(
+            super::opoutcome::Family::Generic, 62,
+            async move {
+                tokio::task::yield_now().await;
+                panic!("{sentinel}");
+            },
+        ));
+        join_correlated_tasks(&bridge);
+        assert_one_panicked_terminal(&bridge, 62, lifecycle, sentinel);
+    }
+
+    #[test]
+    fn correlated_spawn_pool_failure_settles_one_terminal() {
+        let bridge = test_bridge();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _poison = bridge.room_action_tasks.lock().expect("fresh pool");
+            panic!("poison the room-action pool for the test");
+        }));
+        assert!(bridge.room_action_tasks.lock().is_err());
+        let lifecycle = bridge.timelines.lifecycle();
+        let sentinel = "LIGHTNING_PANIC_PAYLOAD-never-polled";
+        assert!(bridge.spawn_correlated_action(
+            super::opoutcome::Family::Generic, 63,
+            async move { panic!("{sentinel}") },
+        ));
+        assert_one_panicked_terminal(&bridge, 63, lifecycle, sentinel);
+    }
+
+    #[test]
+    fn correlated_spawn_drop_before_poll_delivers_the_reserved_terminal() {
+        let bridge = test_bridge();
+        let lifecycle = bridge.timelines.lifecycle();
+        let action = bridge
+            .admit_correlated_action(super::opoutcome::Family::Generic, 66)
+            .expect("reserved slot");
+        let task = action.run(async { panic!("LIGHTNING_PANIC_PAYLOAD-dropped") });
+        drop(task);
+        assert_one_panicked_terminal(&bridge, 66, lifecycle, "LIGHTNING_PANIC_PAYLOAD-dropped");
+        let raw = bridge.command_events.lock().unwrap().pop_front().unwrap();
+        bridge.consume_command_terminal(&raw);
+        assert_eq!(bridge.completions.reserved(), 0);
+    }
+
+    #[test]
+    fn correlated_spawn_normal_completion_emits_no_generic_terminal() {
+        let bridge = test_bridge();
+        let key = super::opoutcome::OperationKey::new(
+            bridge.bridge_id,
+            bridge.timelines.lifecycle(),
+            64,
+        );
+        assert!(bridge.spawn_correlated_action(
+            super::opoutcome::Family::Generic, 64,
+            async { serde_json::json!({"type": "test_typed_result", "ok": true}) },
+        ));
+        join_correlated_tasks(&bridge);
+        assert!(
+            correlated_terminals(&bridge).is_empty(),
+            "a typed success must not also emit a generic terminal"
+        );
+        assert_eq!(
+            bridge.completions.state(&key),
+            Some(super::opoutcome::State::Terminal),
+            "a typed result must retain its ledger slot until polled"
+        );
+        let raw = bridge.command_events.lock().unwrap().pop_front().unwrap();
+        let value: serde_json::Value = serde_json::from_str(&raw).expect("typed result");
+        assert_eq!(value["type"], "test_typed_result");
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["op_id"].as_u64(), Some(key.op_id));
+        assert_eq!(value["lifecycle"].as_u64(), Some(key.lifecycle));
+        assert!(bridge.command_events.lock().unwrap().is_empty());
+        bridge.consume_command_terminal(&raw);
+        assert_eq!(bridge.completions.state(&key), None);
+        assert_eq!(bridge.completions.reserved(), 0);
+    }
+
+    #[test]
+    fn correlated_spawn_retirement_suppresses_the_old_outcome_and_releases_capacity() {
+        let bridge = test_bridge();
+        let action = bridge
+            .admit_correlated_action(super::opoutcome::Family::Generic, 67)
+            .expect("reserved slot");
+        bridge.timelines.advance_lifecycle();
+        drop(action);
+        assert!(bridge.command_events.lock().unwrap().is_empty());
+        assert_eq!(bridge.completions.reserved(), 0);
+        let super::LaneLookup::Lane(lane) = super::terminal_delivery(&bridge.command_events) else {
+            panic!("missing command lane");
+        };
+        assert_eq!(lane.lock().unwrap().reserved(), 0);
+    }
+
+    #[test]
+    fn correlated_spawn_waits_for_its_writer_at_shutdown() {
+        let bridge = test_bridge();
+        let released = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = ReleaseFlag(std::sync::Arc::clone(&released));
+        let (release, hold) = tokio::sync::oneshot::channel::<()>();
+        assert!(bridge.spawn_correlated_action(
+            super::opoutcome::Family::Generic, 65,
+            async move {
+                let _flag = flag;
+                let _ = hold.await;
+                serde_json::json!({"type": "test_typed_result", "ok": true})
+            },
+        ));
+        assert_eq!(
+            bridge.room_action_tasks.lock().expect("pool").len(),
+            1,
+            "the correlated action left the tracked pool"
+        );
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let _ = release.send(());
+        });
+        let began = std::time::Instant::now();
+        bridge.shutdown_managed_tasks();
+        assert!(
+            released.load(std::sync::atomic::Ordering::SeqCst),
+            "shutdown returned before the correlated writer finished"
+        );
+        assert!(
+            began.elapsed() >= std::time::Duration::from_millis(200),
+            "shutdown did not wait for the correlated writer"
+        );
+        releaser.join().expect("releaser");
     }
 
     #[test]
