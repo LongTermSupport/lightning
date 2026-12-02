@@ -337,6 +337,18 @@ public:
     virtual void redactEvent(const QString &roomId,
                              const QString &eventId,
                              const QString &reason = QString()) = 0;
+    /// Queues a redaction of this account's own already-sent event without
+    /// needing the target room's timeline to be open. 0 means unsupported; an
+    /// accepted request answers with scheduledRedactionFinished, which may
+    /// still report a refusal.
+    virtual quint64 requestScheduledOwnRedaction(const QString &roomId,
+                                                 const QString &eventId)
+    {
+        Q_UNUSED(roomId);
+        Q_UNUSED(eventId);
+        return 0;
+    }
+    virtual bool supportsScheduledRedaction() const { return false; }
     virtual void toggleReaction(const QString &roomId,
                                 const QString &targetEventId,
                                 const QString &key) = 0;
@@ -1611,6 +1623,10 @@ Q_SIGNALS:
                            bool ok, const QString &category);
     void redactionRateLimited(const QString &roomId, const QString &eventId,
                               qint64 retryAfterMs);
+    void scheduledRedactionFinished(quint64 opId, const QString &roomId,
+                                    const QString &eventId, bool ok,
+                                    const QString &category,
+                                    qint64 retryAfterMs);
     void userRecentEventsReceived(quint64 opId, const QString &roomId,
                                   const QString &userId, bool ok,
                                   const QStringList &messageIds,

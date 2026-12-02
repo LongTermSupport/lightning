@@ -8441,7 +8441,7 @@ async fn own_can_redact_other(room: &matrix_sdk::Room) -> bool {
         .unwrap_or(false)
 }
 
-fn redaction_retry_after_ms(err: &matrix_sdk::HttpError) -> Option<u64> {
+pub(crate) fn redaction_retry_after_ms(err: &matrix_sdk::HttpError) -> Option<u64> {
     use matrix_sdk::ruma::api::error::{ErrorKind, LimitExceededErrorData};
     let ErrorKind::LimitExceeded(LimitExceededErrorData { retry_after, .. }) =
         err.client_api_error_kind()?

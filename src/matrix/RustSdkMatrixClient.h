@@ -230,6 +230,9 @@ public:
                      const QString &reason = QString()) override;
     void redactOthersEvent(const QString &roomId, const QString &eventId,
                            const QString &reason) override;
+    quint64 requestScheduledOwnRedaction(const QString &roomId,
+                                         const QString &eventId) override;
+    bool supportsScheduledRedaction() const override { return true; }
     quint64 requestUserRecentEvents(const QString &roomId,
                                     const QString &userId,
                                     const QString &from,
@@ -928,8 +931,16 @@ Q_SIGNALS:
     void localSessionCleanupFinished(bool ok, const QString &message);
 
 private:
+    struct PendingScheduledRedaction {
+        quint64 accountGeneration = 0;
+        quint64 handleGeneration = 0;
+        QString roomId;
+        QString eventId;
+    };
     void redactEventVia(bool others, const QString &roomId,
                         const QString &eventId, const QString &reason);
+    bool scheduledRedactionCurrent(
+        const PendingScheduledRedaction &pending) const;
     quint64 startIndexAll(unsigned mode);
     QString tokenOwnerForRunningSession() const;
     bool settleRetiringSignIn(const QString &userId);
@@ -1116,6 +1127,7 @@ private:
     friend class NotificationProducerTest;
     friend class RedactionSignalTest;
     friend class MultiViewClientTest;
+    friend class MessageExpiryBridgeTest;
     friend class RoomListDrainTest;
 
     void finishSignOut(const QString &serverResult, const QString &serverMessage);
@@ -1321,6 +1333,8 @@ private:
     quint64 m_redactionGeneration = 0;
     QSet<QString> m_recentRedactions;
     QList<QString> m_recentRedactionsOrder;
+    QHash<quint64, PendingScheduledRedaction> m_pendingScheduledRedactions;
+    quint64 m_scheduledRedactionFfiCalls = 0;
     QHash<QString, matrix::rust_timeline::TimelineGenerationTracker> m_threadTrackers;
     matrix::rust_timeline::TimelineGenerationTracker m_contextTracker;
     matrix::RecoveryReopenBudget m_recoveryReopens;

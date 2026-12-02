@@ -87,6 +87,7 @@ mod gifs;
 mod ignore;
 mod iotrace;
 mod ectrace;
+mod expiry;
 mod labs;
 mod bgsession;
 mod pushrules;
@@ -6498,6 +6499,46 @@ pub unsafe extern "C" fn mx_rust_timeline_redact_other(
             .redact(&bridge.runtime, client, room_id, target, reason, true)
             .map(|_| String::new())
     })
+}
+
+/// Queues a redaction of the session's own already-sent event without an
+/// open timeline. 0 when queued; non-zero for an immediate refusal (bad ids,
+/// no session) with no terminal event.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_room_redact_own_scheduled(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    event_id: *const c_char,
+    op_id: u64,
+) -> c_int {
+    match catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        if op_id == 0 {
+            return Err("invalid operation id".to_owned());
+        }
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let event_id = unsafe { cstr_arg(event_id) }?;
+        let room = matrix_sdk::ruma::RoomId::parse(&room_id)
+            .map_err(|_| "invalid room id".to_owned())?;
+        let event = matrix_sdk::ruma::EventId::parse(&event_id)
+            .map_err(|_| "invalid event id".to_owned())?;
+        let client = bridge.client.lock().ok().and_then(|guard| guard.clone())
+            .ok_or_else(|| "no active Matrix session".to_owned())?;
+        let lifecycle = bridge.timelines.lifecycle();
+        bridge.spawn_room_action(expiry::redact_own_scheduled(
+            client,
+            Arc::clone(&bridge.events),
+            Arc::clone(&bridge.timelines),
+            room.to_string(),
+            event.to_string(),
+            op_id,
+            lifecycle,
+        ));
+        Ok(())
+    })) {
+        Ok(Ok(())) => 0,
+        Ok(Err(_)) | Err(_) => 1,
+    }
 }
 
 #[no_mangle]
