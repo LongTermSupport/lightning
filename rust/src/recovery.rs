@@ -497,8 +497,32 @@ impl SetupMarker {
         self.advance(SetupPhase::ResultKnown, post_key_id)
     }
 
+    /// A settled record is only advanced or cleared by the attempt that still
+    /// owns it, never by a stale lookup or a newer operation.
+    pub(crate) fn is_current(&self) -> bool {
+        matches!(
+            read_marker(&self.store),
+            MarkerState::Recorded(current) if current.attempt == self.record.attempt
+        )
+    }
+
+    pub(crate) fn result_known_if_owned(
+        &mut self,
+        post_key_id: Option<SsssKeyId>,
+    ) -> io::Result<bool> {
+        if !self.is_current() {
+            return Ok(false);
+        }
+        self.advance(SetupPhase::ResultKnown, post_key_id)?;
+        Ok(true)
+    }
+
     pub(crate) fn attempt(&self) -> u64 {
         self.record.attempt
+    }
+
+    pub(crate) fn phase(&self) -> SetupPhase {
+        self.record.phase
     }
 
     fn advance(&mut self, phase: SetupPhase, post_key_id: Option<SsssKeyId>) -> io::Result<()> {
@@ -565,6 +589,12 @@ pub(crate) fn interrupted_setup_to_report(store: &Path, bridge: u64, lifecycle: 
     if !path.exists() {
         return false;
     }
+    if matches!(
+        read_marker(store),
+        MarkerState::Recorded(record) if record.phase == SetupPhase::ResultKnown
+    ) {
+        return false;
+    }
     let Ok(mut reported) = SETUP_REPORTED.lock() else {
         return true;
     };
@@ -576,12 +606,40 @@ pub(crate) fn interrupted_setup_to_report(store: &Path, bridge: u64, lifecycle: 
 }
 
 pub(crate) fn acknowledge_interrupted_setup(store: &Path) {
+    // Displaying an interruption prompt is not acknowledgement of a key.
+    if matches!(
+        read_marker(store),
+        MarkerState::Recorded(record) if record.phase == SetupPhase::ResultKnown
+    ) {
+        return;
+    }
     if let Some(path) = marker_path(store) {
         let _ = std::fs::remove_file(path);
     }
     if let Ok(mut reported) = SETUP_REPORTED.lock() {
         reported.remove(store);
     }
+}
+
+/// Clear a completed attempt only when reconciliation positively matched its
+/// identity; any other attempt, phase or legacy marker stays untouched.
+pub(crate) fn acknowledge_reconciled_attempt(store: &Path, attempt: u64) -> bool {
+    if !matches!(
+        read_marker(store),
+        MarkerState::Recorded(record)
+            if record.attempt == attempt && record.phase == SetupPhase::ResultKnown
+    ) {
+        return false;
+    }
+    if let Some(path) = marker_path(store) {
+        if fs::remove_file(path).is_err() {
+            return false;
+        }
+    }
+    if let Ok(mut reported) = SETUP_REPORTED.lock() {
+        reported.remove(store);
+    }
+    true
 }
 
 #[cfg(test)]
@@ -784,6 +842,36 @@ mod tests {
             matrix_sdk::Error::AuthenticationRequired
         )));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_completed_cross_signing_result_is_not_an_interruption_and_only_a_matching_reconciliation_clears_it() {
+        let store = test_store("result-known");
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        let attempt = marker.attempt();
+        marker.mutation_started().unwrap();
+        marker.result_known(None).unwrap();
+        drop(marker);
+        assert!(
+            !interrupted_setup_to_report(&store, next_bridge_id(), 1),
+            "a completed result is not an interrupted attempt"
+        );
+        assert_eq!(phase_on_disk(&store), Some(SetupPhase::ResultKnown));
+
+        acknowledge_interrupted_setup(&store);
+        assert!(
+            store.join(SETUP_MARKER).exists(),
+            "displaying a prompt never acknowledges a completed key"
+        );
+        assert!(
+            !acknowledge_reconciled_attempt(&store, attempt + 1),
+            "a non-matching attempt stays untouched"
+        );
+        assert!(store.join(SETUP_MARKER).exists());
+        assert!(acknowledge_reconciled_attempt(&store, attempt));
+        assert!(!store.join(SETUP_MARKER).exists());
+        let _ = std::fs::remove_dir_all(&store);
     }
 
     #[test]
