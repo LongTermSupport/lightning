@@ -2629,22 +2629,23 @@ Item {
                                             selectionColor: AppTheme.textSelection
                                             selectedTextColor: AppTheme.text
                                             selectByKeyboard: selectByMouse
-                                            Keys.onPressed: (event) => root.forwardTimelinePagingKey(event)
                                             onSelectedTextChanged: root.textSelectionTick++
                                             onLinkHovered: function(link) {}
                                             onLinkActivated: function(link) {
                                                 root.openMessageLink(link)
                                             }
                                             Keys.onPressed: (event) => {
-                                                if (!event.matches(StandardKey.Copy))
+                                                if (event.matches(StandardKey.Copy)) {
+                                                    if (segmentText.selectedText.length > 0) {
+                                                        segmentText.copy()
+                                                        if (typeof app !== "undefined"
+                                                                && typeof app.noteClipboardCopy === "function")
+                                                            app.noteClipboardCopy()
+                                                    }
+                                                    event.accepted = true
                                                     return
-                                                if (segmentText.selectedText.length > 0) {
-                                                    segmentText.copy()
-                                                    if (typeof app !== "undefined"
-                                                            && typeof app.noteClipboardCopy === "function")
-                                                        app.noteClipboardCopy()
                                                 }
-                                                event.accepted = true
+                                                root.forwardTimelinePagingKey(event)
                                             }
                                             ParagraphDirection {
                                                 document: segmentText.textDocument
