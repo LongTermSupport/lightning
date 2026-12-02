@@ -66,6 +66,19 @@ inline QList<ReceiveVideoCodec> receivableVideoCodecs(
     return out;
 }
 
+/// `encrypted` gates VP9: an unencrypted publisher has a VP8 backup, so VP9 is
+/// only answered on an encrypted call.
+inline QList<ReceiveVideoCodec> receivableVideoCodecs(
+    const std::function<bool(const QByteArray &)> &has, bool encrypted)
+{
+    auto codecs = receivableVideoCodecs(has);
+    if (!encrypted)
+        codecs.removeIf([](const ReceiveVideoCodec &codec) {
+            return codec.encoding == QLatin1String("VP9");
+        });
+    return codecs;
+}
+
 /// The codec to name when none of a track's codecs can be received, else
 /// empty. `mimes` are LiveKit's ("video/VP9").
 inline QString unsupportedVideoCodec(const QStringList &mimes,

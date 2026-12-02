@@ -6563,12 +6563,11 @@ QList<lightning::calls::ReceiveVideoCodec> SfuMediaEngine::receivableVideoCodecs
     auto codecs = lightning::calls::receivableVideoCodecs(
         [](const QByteArray &name) {
             return firstMissingElement({name}).isEmpty();
-        });
+        }, encrypted);
     const bool vp8Only = qEnvironmentVariable("LIGHTNING_RECEIVE_VIDEO_CODEC")
         == QLatin1String("vp8");
     codecs.removeIf([&](const lightning::calls::ReceiveVideoCodec &codec) {
-        return (vp8Only && codec.encoding != QLatin1String("VP8"))
-            || (!encrypted && codec.encoding == QLatin1String("VP9"));
+        return vp8Only && codec.encoding != QLatin1String("VP8");
     });
     return codecs;
 }
