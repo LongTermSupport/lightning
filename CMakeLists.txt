@@ -1505,6 +1505,7 @@ set(APP_QML_FILES
     qml/LabsConcurrentAccountsCard.qml
     qml/TrustCard.qml
     qml/RecoveryKeyEntry.qml
+    qml/RecoveryCenterSection.qml
     qml/CrossSigningSetupCard.qml
     qml/StormBand.qml
     qml/StormNode.qml
@@ -8309,6 +8310,18 @@ if(BUILD_TESTING)
     target_link_libraries(recovery-key-entry-test PRIVATE Qt6::Test)
     add_test(NAME recovery-key-entry COMMAND recovery-key-entry-test)
     set_tests_properties(recovery-key-entry PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # The recovery center links to the existing controls; opening, refreshing
+    # and following its links must never mutate backup or recovery state.
+    qt_add_executable(recovery-center-qml-test
+        tests/RecoveryCenterQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(recovery-center-qml-test)
+    target_link_libraries(recovery-center-qml-test PRIVATE Qt6::Test)
+    add_test(NAME recovery-center-qml COMMAND recovery-center-qml-test)
+    set_tests_properties(recovery-center-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # C56: stale state of RecoveryKeyEntry and CrossSigningSetupCard after a
