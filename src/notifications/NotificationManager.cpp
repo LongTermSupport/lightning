@@ -1159,6 +1159,33 @@ void NotificationManager::forgetUndecryptableOf(const QString &accountKey)
 void NotificationManager::clearPendingFor(const QString &accountUserId)
 {
     const bool foreground = accountUserId.isEmpty();
+    if (!foreground) {
+        QList<quint32> selected;
+        for (auto it = m_tables.cbegin(); it != m_tables.cend(); ++it) {
+            if (it.key() == accountUserId)
+                continue;
+            for (auto payload = it->pendingPayloads.cbegin();
+                 payload != it->pendingPayloads.cend(); ++payload) {
+                if (payload.value().value(QStringLiteral("actionAccountUserId"))
+                        .toString() == accountUserId)
+                    selected.append(payload.key());
+            }
+        }
+        // A merged card may be owned by a different account than its reply.
+        for (const quint32 id : std::as_const(selected)) {
+            AccountTable *owner = tableHolding(id);
+            if (!owner)
+                continue;
+            const QString groupKey = owner->pendingPayloads.value(id)
+                                         .value(QStringLiteral("group")).toString();
+            const auto group = owner->groups.find(groupKey);
+            if (group != owner->groups.end() && group->id == id && group->inFlight)
+                group->withdrawn = true;
+            closeNotification(id);
+            forgetPayload(id);
+            tombstone(id, accountUserId);
+        }
+    }
     forgetLiveAccountsStateFor(accountUserId);
     m_held.removeIf([&accountUserId](decltype(m_held)::iterator it) {
         return it.value().accountUserId == accountUserId;
@@ -1825,7 +1852,22 @@ void NotificationManager::recordPayload(const QString &accountKey, quint32 id,
     AccountTable &own = table(accountKey);
     own.payloadOrder.removeOne(id);
     own.payloadOrder.append(id);
-    own.pendingPayloads.insert(id, payload);
+    const QVariantMap previous = own.pendingPayloads.value(id);
+    const QString selected =
+        previous.value(QStringLiteral("actionAccountUserId")).toString();
+    const QString previousRoom = previous.value(QStringLiteral("roomId")).toString();
+    const QString room = payload.value(QStringLiteral("roomId")).toString();
+    QVariantMap updated = payload;
+    if (!selected.isEmpty()
+        && previous.value(QStringLiteral("accountUserId"))
+               == payload.value(QStringLiteral("accountUserId"))
+        && routableRoomId(previousRoom) == routableRoomId(room)
+        && routableThreadRootId(
+               previousRoom, previous.value(QStringLiteral("threadRootId")).toString())
+               == routableThreadRootId(
+                   room, payload.value(QStringLiteral("threadRootId")).toString()))
+        updated.insert(QStringLiteral("actionAccountUserId"), selected);
+    own.pendingPayloads.insert(id, updated);
     while (own.payloadOrder.size() > kMaxPendingPayloads) {
         qsizetype index = 0;
         if (own.payloadOrder.first() == m_activeCallNotificationId

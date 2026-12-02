@@ -227,6 +227,82 @@ private Q_SLOTS:
         QCOMPARE(sent.count(), 0);
     }
 
+    void anActionBehindAnotherCannotOutliveItsAccount()
+    {
+        for (const bool removeRecord : { true, false }) {
+            labstest::clearSettings();
+            labstest::LabsEnvScope env(false);
+            AppController app(AppController::MockBackend, false,
+                              labstest::inMemoryKeyring());
+            labstest::saveAccountsAndSignInAlice(app);
+            auto *client = mock(app);
+            QVERIFY(client);
+            const QVariantMap record = app.settings()->accountRecord(labstest::kBob);
+            const QString homeserver = record.value(QStringLiteral("homeserver")).toString();
+            const QString device = record.value(QStringLiteral("deviceId")).toString();
+            QVERIFY(!homeserver.isEmpty());
+            QVERIFY(!device.isEmpty());
+            const QString absent = QStringLiteral("!waiting:mock.local");
+            QVERIFY(client->roomInfo(absent).id.isEmpty());
+            app.setParkedOpenTimeoutMsForTest(60000);
+            app.settings()->setNotificationsEnabled(true);
+            auto *notices = app.notificationsForTest();
+            const int before = notices->genericNoticeCountForTest();
+            QStringList senders;
+            connect(client, &MatrixClient::eventAppended, this,
+                    [client, &senders](const QString &, const TimelineEvent &event) {
+                if (event.body == QStringLiteral("stale queued reply"))
+                    senders << client->currentUserId();
+            });
+
+            Q_EMIT notices->markReadRequested(labstest::kAlice, absent,
+                                             QStringLiteral("$waiting:mock.local"));
+            Q_EMIT notices->replyRequested(labstest::kBob, kRoom, QString(),
+                                           QStringLiteral("stale queued reply"));
+            QCOMPARE(notices->genericNoticeCountForTest(), before);
+            if (removeRecord) {
+                app.accounts()->removeAccount(labstest::kBob);
+                QVERIFY(!app.settings()->hasSavedAccount(labstest::kBob));
+            } else {
+                app.settings()->saveSession(homeserver, labstest::kBob,
+                                            device + QStringLiteral("-replacement"),
+                                            QStringLiteral("replacement-token-fixture"));
+            }
+            app.settings()->saveSession(homeserver, labstest::kBob, device,
+                                        QStringLiteral("restored-token-fixture"));
+            app.settings()->setActiveAccountUserId(labstest::kAlice);
+            app.accounts()->removeAccount(labstest::kAlice);
+
+            QTRY_COMPARE(notices->genericNoticeCountForTest(), before + 2);
+            QVERIFY(senders.isEmpty());
+            QCOMPARE(client->currentUserId(), labstest::kAlice);
+            QVERIFY(!app.accountSwitching());
+        }
+    }
+
+    void aNeverSavedCurrentAccountCanReply()
+    {
+        AppController app(AppController::MockBackend, false,
+                          labstest::inMemoryKeyring());
+        QVERIFY(login(app));
+        auto *client = mock(app);
+        QVERIFY(client);
+        const QString user = client->currentUserId();
+        QVERIFY(!app.settings()->hasSavedAccount(user));
+        QStringList senders;
+        connect(client, &MatrixClient::eventAppended, this,
+                [client, &senders](const QString &, const TimelineEvent &event) {
+            if (event.body == QStringLiteral("legacy current reply"))
+                senders << client->currentUserId();
+        });
+
+        Q_EMIT app.notificationsForTest()->replyRequested(
+            user, kRoom, QString(), QStringLiteral("legacy current reply"));
+
+        QTRY_COMPARE(senders, QStringList{ user });
+        QVERIFY(!app.accountSwitching());
+    }
+
     void aCancelledReleaseCannotReviveAnOldReply()
     {
         labstest::ScriptedLabsBridge bridge;

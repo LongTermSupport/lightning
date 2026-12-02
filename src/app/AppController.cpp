@@ -152,6 +152,7 @@ struct NotificationAction
     QString text;
     QString deviceId;
     bool attempted = false;
+    bool invalidated = false;
     quint64 releaseTicket = 0;
 };
 
@@ -1287,9 +1288,10 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 m_settings->accountRecord(action.accountUserId);
             const bool savedNow = !record.isEmpty();
             const bool wasSaved = actionQueue->wasSaved(action.accountUserId);
-            if (savedNow
-                && record.value(QStringLiteral("deviceId")).toString()
-                       != action.deviceId) {
+            if (action.invalidated
+                || (savedNow
+                    && record.value(QStringLiteral("deviceId")).toString()
+                           != action.deviceId)) {
                 actionQueue->drop(0);
                 failAction(action);
                 continue;
@@ -1346,6 +1348,17 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     connect(m_settings.get(), &SettingsManager::accountsChanged, actionQueue,
             [this, actionQueue] {
                 actionQueue->rememberSaved(m_settings->savedAccountUserIds());
+                // Record loss invalidates actions even while the queue head waits.
+                for (NotificationAction &action : actionQueue->actions()) {
+                    const QVariantMap record =
+                        m_settings->accountRecord(action.accountUserId);
+                    if ((record.isEmpty()
+                         && actionQueue->wasSaved(action.accountUserId))
+                        || (!record.isEmpty()
+                            && record.value(QStringLiteral("deviceId")).toString()
+                                   != action.deviceId))
+                        action.invalidated = true;
+                }
                 actionQueue->pumpNow();
             });
     connect(m_client.get(), &MatrixClient::roomsChanged, actionQueue,

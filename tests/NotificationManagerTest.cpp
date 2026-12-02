@@ -72,6 +72,8 @@ private Q_SLOTS:
     void readingARoomWithdrawsItsGhostNotifications();
     void anActionCarriesTheAccountTheCardWasRaisedFor();
     void aMergedCardActsForItsChosenAccount();
+    void anInlineReplyKeepsItsAccountAcrossPayloadReplacement();
+    void clearingTheChosenAccountInvalidatesAMergedReply();
     void anInlineReplyKeepsThePayloadUntilTheTextArrives();
     void anEmptyInlineReplySendsNothing();
     void withdrawingSparesTheIncomingCallRing();
@@ -1268,6 +1270,86 @@ void NotificationManagerTest::aMergedCardActsForItsChosenAccount()
                                       Q_ARG(QString, QStringLiteral("default"))));
     QCOMPARE(opens.count(), 1);
     QCOMPARE(opens.first().at(0).toString(), ann);
+}
+
+void NotificationManagerTest::anInlineReplyKeepsItsAccountAcrossPayloadReplacement()
+{
+    struct Replacement {
+        QString field;
+        QString value;
+        bool keepsChoice;
+    };
+    const Replacement replacements[] = {
+        { QString(), QString(), true },
+        { QStringLiteral("eventId"), QStringLiteral("$next:example.org"), true },
+        { QStringLiteral("roomId"), QStringLiteral("!other:example.org"), false },
+        { QStringLiteral("threadRootId"), QStringLiteral("$other:example.org"), false },
+        { QStringLiteral("accountUserId"), QStringLiteral("@cat:example.org"), false },
+    };
+    for (const Replacement &replacement : replacements) {
+        const QString ann = QStringLiteral("@ann:example.org");
+        const QString bea = QStringLiteral("@bea:example.org");
+        NotificationManager manager;
+        manager.setLiveAccountsMode(true);
+        manager.setAccountUserId(bea);
+        QVariantMap payload = messagePayload(QStringLiteral("!shared:example.org"),
+                                             QStringLiteral("$shared:example.org"),
+                                             QStringLiteral("$root:example.org"), ann);
+        payload.insert(QStringLiteral("accountUserIds"), QStringList{ ann, bea });
+        manager.recordPayloadForTest(26, payload);
+        QVERIFY(QMetaObject::invokeMethod(&manager, "onActionInvoked",
+                                          Q_ARG(quint32, 26u),
+                                          Q_ARG(QString, QStringLiteral("inline-reply"))));
+
+        manager.setAccountUserId(ann);
+        if (!replacement.field.isEmpty())
+            payload.insert(replacement.field, replacement.value);
+        manager.notifyReplyForTest(QString(), manager.deliveryGenerationForTest(QString()),
+                                   26u, payload);
+        QSignalSpy replies(&manager, &NotificationManager::replyRequested);
+        QVERIFY(QMetaObject::invokeMethod(&manager, "onNotificationReplied",
+                                          Q_ARG(quint32, 26u),
+                                          Q_ARG(QString, QStringLiteral("after replacement"))));
+
+        QCOMPARE(replies.count(), 1);
+        QCOMPARE(replies.first().at(0).toString(), replacement.keepsChoice ? bea : ann);
+        QCOMPARE(replies.first().at(1).toString(), payload.value(QStringLiteral("roomId")).toString());
+        QCOMPARE(replies.first().at(2).toString(), payload.value(QStringLiteral("threadRootId")).toString());
+        QCOMPARE(replies.first().at(3).toString(), QStringLiteral("after replacement"));
+    }
+}
+
+void NotificationManagerTest::clearingTheChosenAccountInvalidatesAMergedReply()
+{
+    const QString ann = QStringLiteral("@ann:example.org");
+    const QString bea = QStringLiteral("@bea:example.org");
+    NotificationManager manager;
+    manager.setLiveAccountsMode(true);
+    manager.setAccountUserId(bea);
+    QVariantMap payload = messagePayload(QStringLiteral("!shared:example.org"),
+                                         QStringLiteral("$shared:example.org"),
+                                         QString(), ann);
+    payload.insert(QStringLiteral("accountUserIds"), QStringList{ ann, bea });
+    manager.recordPayloadForTest(ann, 27, payload);
+    manager.recordPayloadForTest(
+        ann, 28, messagePayload(QStringLiteral("!other:example.org"),
+                                QStringLiteral("$other:example.org"), QString(), ann));
+    QVERIFY(QMetaObject::invokeMethod(&manager, "onActionInvoked",
+                                      Q_ARG(quint32, 27u),
+                                      Q_ARG(QString, QStringLiteral("inline-reply"))));
+
+    manager.clearPendingFor(bea);
+    QCOMPARE(manager.pendingPayloadCountForTest(ann), 1);
+    manager.setAccountUserId(bea);
+    const int before = manager.genericNoticeCountForTest();
+    QSignalSpy replies(&manager, &NotificationManager::replyRequested);
+    QVERIFY(QMetaObject::invokeMethod(&manager, "onNotificationReplied",
+                                      Q_ARG(quint32, 27u),
+                                      Q_ARG(QString, QStringLiteral("stale selection"))));
+
+    QCOMPARE(replies.count(), 0);
+    QCOMPARE(manager.genericNoticeCountForTest(), before + 1);
+    QCOMPARE(manager.pendingPayloadCountForTest(ann), 1);
 }
 
 void NotificationManagerTest::anInlineReplyKeepsThePayloadUntilTheTextArrives()
