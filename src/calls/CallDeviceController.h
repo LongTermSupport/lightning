@@ -92,6 +92,9 @@ public:
                                  const QString &id);
     bool noteCameraSwitchFailed(quint64 serial, quint64 callGeneration,
                                 const QString &category);
+    /// The camera was turned off during the call. Withdraws a switch that is
+    /// still pending; an accepted failure keeps its category.
+    void noteCameraSwitchedOff(quint64 callGeneration);
     void noteCameraCallEnded(quint64 callGeneration);
 
     using Selection = lightning::calls::DeviceChoice;
