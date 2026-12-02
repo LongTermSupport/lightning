@@ -2716,6 +2716,11 @@ pub struct SendHandle {
 }
 
 impl SendHandle {
+    /// The transaction ID assigned to this queued event.
+    pub fn transaction_id(&self) -> &TransactionId {
+        &self.transaction_id
+    }
+
     /// Creates a new [`SendHandle`].
     #[cfg(test)]
     pub(crate) fn new(

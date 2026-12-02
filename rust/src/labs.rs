@@ -653,6 +653,7 @@ const CLASSES: &[(&str, EventClass)] = {
         ("policy_rules", UiOnly),
         ("policy_rule_written", UiOnly),
         ("policy_subscriptions", UiOnly),
+        ("product_event_result", UiOnly),
         ("presence_batch", UiOnly),
         ("presence_publish_failed", UiOnly),
         ("presence_published", UiOnly),
