@@ -8916,6 +8916,48 @@ fn local_search_failure_event(op_id: u64) -> serde_json::Value {
     })
 }
 
+struct CorrelatedReadGuard<'a> {
+    completion: opoutcome::CompletionGuard,
+    bridge: &'a RustClient,
+    op_id: u64,
+}
+
+impl Drop for CorrelatedReadGuard<'_> {
+    fn drop(&mut self) {
+        // Synchronous unwinding returns an FFI error, so it must not reserve a later terminal.
+        self.completion.finish_typed();
+        release_reserved_terminal(&self.bridge.command_events, self.op_id);
+    }
+}
+
+/// Reserves delivery and admission for one correlated read before it can
+/// produce a result. A refusal here is the caller's synchronous error.
+fn admit_correlated_read(
+    bridge: &RustClient,
+    family: opoutcome::Family,
+    op_id: u64,
+) -> Result<CorrelatedReadGuard<'_>, String> {
+    if !reserve_terminal(&bridge.command_events, op_id) {
+        return Err("the operation queue is busy".to_owned());
+    }
+    let key = opoutcome::OperationKey::new(
+        bridge.bridge_id,
+        bridge.timelines.lifecycle(),
+        op_id,
+    );
+    match bridge.completions.admit(key, family) {
+        opoutcome::Admission::Accepted(completion) => Ok(CorrelatedReadGuard {
+            completion,
+            bridge,
+            op_id,
+        }),
+        opoutcome::Admission::Refused(_) => {
+            abandon_terminal(&bridge.command_events, op_id);
+            Err("the operation queue is busy".to_owned())
+        }
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_local_search(
     ptr: *mut c_void,
@@ -8931,54 +8973,54 @@ pub unsafe extern "C" fn mx_rust_local_search(
         let room_id = unsafe { cstr_arg(room_id) }?;
         if let Err(err) = ensure_search_index(bridge) {
             eprintln!("local search: index unavailable: {err}");
-            enqueue(&bridge.events, local_search_failure_event(op_id));
             return Err(err);
         }
 
-        if !localsearch::query_is_long_enough(&query) {
-            enqueue(&bridge.events, json!({
+        let guard = admit_correlated_read(bridge, opoutcome::Family::Search, op_id)?;
+        let result = if !localsearch::query_is_long_enough(&query) {
+            json!({
                 "type": "local_search_result", "op_id": op_id, "ok": false,
                 "category": "too_short",
                 "min_chars": localsearch::MIN_QUERY_CHARS,
                 "results": [],
-            }));
-            return Ok(String::new());
-        }
-
-        let searched = (|| -> Result<Vec<localsearch::Hit>, String> {
-            let guard = bridge.search_index.lock()
-                .map_err(|_| "search index unavailable".to_owned())?;
-            let index = guard.as_ref()
-                .ok_or_else(|| "search index unavailable".to_owned())?;
-            index.search(&query, &room_id, limit.max(1) as i64, offset.max(0) as i64)
-        })();
-        let hits = match searched {
-            Ok(hits) => hits,
-            Err(err) => {
-                eprintln!("local search: query failed: {err}");
-                enqueue(&bridge.events, local_search_failure_event(op_id));
-                return Ok(String::new());
+            })
+        } else {
+            let searched = (|| -> Result<Vec<localsearch::Hit>, String> {
+                let guard = bridge.search_index.lock()
+                    .map_err(|_| "search index unavailable".to_owned())?;
+                let index = guard.as_ref()
+                    .ok_or_else(|| "search index unavailable".to_owned())?;
+                index.search(&query, &room_id, limit.max(1) as i64, offset.max(0) as i64)
+            })();
+            match searched {
+                Ok(hits) => {
+                    let results: Vec<serde_json::Value> = hits
+                        .into_iter()
+                        .map(|hit| json!({
+                            "event_id": hit.event_id,
+                            "room_id": hit.room_id,
+                            "sender": hit.sender,
+                            "sender_name": hit.sender_name,
+                            "body": hit.body,
+                            "msgtype": hit.msgtype,
+                            "timestamp_ms": hit.ts,
+                            "filename": hit.filename,
+                            "edit_id": hit.edit_id,
+                        }))
+                        .collect();
+                    json!({
+                        "type": "local_search_result", "op_id": op_id, "ok": true,
+                        "category": "", "results": results,
+                    })
+                }
+                Err(err) => {
+                    eprintln!("local search: query failed: {err}");
+                    local_search_failure_event(op_id)
+                }
             }
         };
-
-        let results: Vec<serde_json::Value> = hits
-            .into_iter()
-            .map(|hit| json!({
-                "event_id": hit.event_id,
-                "room_id": hit.room_id,
-                "sender": hit.sender,
-                "sender_name": hit.sender_name,
-                "body": hit.body,
-                "msgtype": hit.msgtype,
-                "timestamp_ms": hit.ts,
-                "filename": hit.filename,
-                "edit_id": hit.edit_id,
-            }))
-            .collect();
-        enqueue(&bridge.events, json!({
-            "type": "local_search_result", "op_id": op_id, "ok": true,
-            "category": "", "results": results,
-        }));
+        enqueue_terminal_routed(&bridge.command_events, None, None, result);
+        drop(guard);
         Ok(String::new())
     })
 }
@@ -8998,10 +9040,12 @@ pub unsafe extern "C" fn mx_rust_search_index_stats(
                 .ok_or_else(|| "search index unavailable".to_owned())?
                 .stats()?
         };
-        enqueue(&bridge.events, json!({
+        let guard = admit_correlated_read(bridge, opoutcome::Family::Search, op_id)?;
+        enqueue_terminal_routed(&bridge.command_events, None, None, json!({
             "type": "search_index_stats", "op_id": op_id,
             "messages": stats.messages, "rooms": stats.rooms,
         }));
+        drop(guard);
         Ok(String::new())
     })
 }
@@ -9099,17 +9143,28 @@ pub unsafe extern "C" fn mx_rust_room_search_coverage(
         ensure_search_index(bridge)?;
         let index = Arc::clone(&bridge.search_index);
         let control = Arc::clone(&bridge.index_all);
-        let events = Arc::clone(&bridge.events);
-        let lifecycle = bridge.timelines.lifecycle();
-        bridge.spawn_room_action(async move {
-            let receipt = control.room_receipt(&room_id);
-            let count = index.lock().ok()
-                .and_then(|g| g.as_ref().and_then(|ix| ix.room_count(&room_id).ok()));
-            enqueue(&events, json!({
-                "type": "room_search_coverage", "op_id": op_id, "lifecycle": lifecycle,
-                "room_id": room_id, "receipt": receipt, "messages": count
-            }));
-        });
+        let terminal = Arc::clone(&bridge.command_events);
+        let timelines = Arc::clone(&bridge.timelines);
+        let lifecycle = timelines.lifecycle();
+        if !bridge.spawn_correlated_action(
+            "room_search_coverage",
+            opoutcome::Family::Search,
+            op_id,
+            async move {
+                let receipt = control.room_receipt(&room_id);
+                let count = index.lock().ok()
+                    .and_then(|g| g.as_ref().and_then(|ix| ix.room_count(&room_id).ok()));
+                if !timelines.lifecycle_current(lifecycle) {
+                    return;
+                }
+                enqueue_terminal_routed(&terminal, None, None, json!({
+                    "type": "room_search_coverage", "op_id": op_id, "lifecycle": lifecycle,
+                    "room_id": room_id, "receipt": receipt, "messages": count
+                }));
+            },
+        ) {
+            return Err("the operation queue is busy".to_owned());
+        }
         Ok(String::new())
     })
 }
@@ -9406,8 +9461,10 @@ pub unsafe extern "C" fn mx_rust_search_index_all_status(
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
         let status = bridge.index_all.status(None);
-        enqueue(&bridge.events, index_all_event(
+        let guard = admit_correlated_read(bridge, opoutcome::Family::Search, op_id)?;
+        enqueue_terminal_routed(&bridge.command_events, None, None, index_all_event(
             op_id, bridge.timelines.lifecycle(), &status, Some(&bridge.search_index)));
+        drop(guard);
         Ok(String::new())
     })
 }
@@ -19139,6 +19196,15 @@ mod live_e2ee_interop_tests {
     unsafe fn poll_all(handle: *mut c_void) -> Vec<serde_json::Value> {
         let mut out = Vec::new();
         loop {
+            let raw = take(super::mx_rust_poll_command_event(handle));
+            if raw.is_empty() {
+                break;
+            }
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                out.push(v);
+            }
+        }
+        loop {
             let raw = take(super::mx_rust_poll_event(handle));
             if raw.is_empty() {
                 break;
@@ -19941,7 +20007,7 @@ mod live_e2ee_interop_tests {
     }
 
     #[test]
-    fn a_search_whose_index_cannot_open_still_answers_its_op_id() {
+    fn a_search_whose_index_cannot_open_refuses_without_an_answer() {
         let dir = tempfile_dir("lightning-search-unopenable");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("store dir");
@@ -19956,19 +20022,12 @@ mod live_e2ee_interop_tests {
             let err = take(super::mx_rust_local_search(
                 handle, query.as_ptr(), any_room.as_ptr(), 10, 0, 77));
             assert!(!err.is_empty(), "the index opened, so this proves nothing");
-            let mut answered = None;
             for _ in 0..50 {
-                let ev = take(super::mx_rust_poll_event(handle));
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&ev) {
-                    if v["type"] == "local_search_result" && v["op_id"] == 77 {
-                        answered = Some(v);
-                        break;
-                    }
-                }
+                let command = take(super::mx_rust_poll_command_event(handle));
+                assert!(command.is_empty(), "a refused search queued {command}");
+                let ordinary = take(super::mx_rust_poll_event(handle));
+                assert!(ordinary.is_empty(), "a refused search queued {ordinary}");
             }
-            let ev = answered.expect("no local_search_result for a failed search");
-            assert_eq!(ev["ok"], false);
-            assert_eq!(ev["category"], "index_unavailable");
             super::mx_rust_destroy(handle);
         }
         let _ = std::fs::remove_file(&dir);
@@ -19981,6 +20040,393 @@ mod live_e2ee_interop_tests {
         ));
         std::fs::create_dir_all(&base).expect("temp dir");
         base
+    }
+}
+
+#[cfg(test)]
+mod search_read_outcome_tests {
+    use std::ffi::{c_void, CStr, CString};
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    use serde_json::Value;
+
+    use super::opoutcome;
+
+    unsafe fn take(ptr: *mut std::ffi::c_char) -> String {
+        if ptr.is_null() {
+            return String::new();
+        }
+        let text = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+        unsafe { super::mx_rust_free_cstring(ptr) };
+        text
+    }
+
+    fn bridge(prefix: &str) -> (*mut c_void, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "lightning-{prefix}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("store dir");
+        let store = CString::new(dir.to_string_lossy().as_ref()).expect("store path");
+        let handle = unsafe { super::mx_rust_create(store.as_ptr()) };
+        assert!(!handle.is_null(), "bridge handle");
+        (handle, dir)
+    }
+
+    unsafe fn finish(handle: *mut c_void, dir: PathBuf) {
+        let _ = unsafe { take(super::mx_rust_shutdown_tasks(handle)) };
+        unsafe { super::mx_rust_destroy(handle) };
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn state(handle: *mut c_void) -> &'static super::RustClient {
+        unsafe { &*(handle as *const super::RustClient) }
+    }
+
+    fn delivery_reserved(bridge: &super::RustClient) -> usize {
+        if let super::LaneLookup::Lane(lane) =
+            super::terminal_delivery(&bridge.command_events)
+        {
+            lane.lock().map(|lane| lane.reserved()).unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    fn delivery_undelivered(bridge: &super::RustClient) -> usize {
+        if let super::LaneLookup::Lane(lane) =
+            super::terminal_delivery(&bridge.command_events)
+        {
+            lane.lock().map(|lane| lane.undelivered()).unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    unsafe fn drain(handle: *mut c_void, command: bool) -> Vec<Value> {
+        let mut out = Vec::new();
+        loop {
+            let raw = if command {
+                unsafe { take(super::mx_rust_poll_command_event(handle)) }
+            } else {
+                unsafe { take(super::mx_rust_poll_event(handle)) }
+            };
+            if raw.is_empty() {
+                return out;
+            }
+            out.push(serde_json::from_str(&raw).expect("queued JSON"));
+        }
+    }
+
+    unsafe fn wait_command(
+        handle: *mut c_void,
+        what: &str,
+        mut pred: impl FnMut(&Value) -> bool,
+    ) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut commands = Vec::new();
+        loop {
+            commands.extend(unsafe { drain(handle, true) });
+            let finished = state(handle).room_action_tasks.lock().expect("task pool")
+                .iter()
+                .all(|task| task.is_finished());
+            if finished && commands.iter().any(|value| pred(value)) {
+                commands.extend(unsafe { drain(handle, true) });
+                let found = commands.iter().find(|value| pred(value)).cloned().unwrap();
+                let op_id = found["op_id"].as_u64().expect("terminal operation id");
+                commands.extend(unsafe { drain(handle, false) });
+                assert_eq!(
+                    commands.iter()
+                        .filter(|value| value["op_id"].as_u64() == Some(op_id))
+                        .count(),
+                    1,
+                    "{what} emitted more than one terminal: {commands:?}",
+                );
+                return found;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn assert_settled(bridge: &super::RustClient, op_id: u64, lifecycle: u64) {
+        let key = opoutcome::OperationKey::new(bridge.bridge_id, lifecycle, op_id);
+        assert_eq!(bridge.completions.state(&key), None, "ledger entry left");
+        assert_eq!(bridge.completions.reserved(), 0, "ledger slot left");
+        assert_eq!(delivery_reserved(bridge), 0, "delivery slot left");
+        assert_eq!(delivery_undelivered(bridge), 0, "undelivered terminal left");
+    }
+
+    #[test]
+    fn a_synchronous_search_panic_releases_admission_without_a_terminal() {
+        let (handle, dir) = bridge("search-sync-panic");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let err = unsafe { take(super::ffi_string(|| {
+            let _guard = super::admit_correlated_read(
+                bridge, opoutcome::Family::Search, 7013,
+            )?;
+            panic!("synthetic synchronous search panic");
+        })) };
+        assert_eq!(err, "error: Rust SDK FFI panic was caught.");
+        assert!(unsafe { drain(handle, true) }.is_empty(), "refusal queued a terminal");
+        assert!(unsafe { drain(handle, false) }.is_empty(), "refusal queued an event");
+        assert_settled(bridge, 7013, lifecycle);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn local_search_empty_index_yields_one_successful_terminal() {
+        let (handle, dir) = bridge("search-empty");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let query = CString::new("quarterly deployment").unwrap();
+        let room = CString::new("").unwrap();
+        let err = unsafe { take(super::mx_rust_local_search(
+            handle, query.as_ptr(), room.as_ptr(), 10, 0, 7001)) };
+        assert!(err.is_empty(), "a valid search was refused: {err}");
+        let found = unsafe { wait_command(handle, "local search", |v| {
+            v["type"] == "local_search_result" && v["op_id"] == 7001
+        }) };
+        assert_eq!(found["ok"], true);
+        assert_eq!(found["category"], "");
+        assert_eq!(found["results"].as_array().map(Vec::len), Some(0));
+        assert!(unsafe { drain(handle, false) }.iter()
+            .all(|v| v["type"] != "op_outcome"),
+            "a successful read also emitted a generic terminal");
+        assert_settled(bridge, 7001, lifecycle);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn a_too_short_local_search_is_a_typed_terminal_not_a_refusal() {
+        let (handle, dir) = bridge("search-short");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let query = CString::new("ab").unwrap();
+        let room = CString::new("").unwrap();
+        let err = unsafe { take(super::mx_rust_local_search(
+            handle, query.as_ptr(), room.as_ptr(), 10, 0, 7002)) };
+        assert!(err.is_empty(), "a short query was refused: {err}");
+        let found = unsafe { wait_command(handle, "short search", |v| {
+            v["type"] == "local_search_result" && v["op_id"] == 7002
+        }) };
+        assert_eq!(found["ok"], false);
+        assert_eq!(found["category"], "too_short");
+        assert_eq!(
+            found["min_chars"].as_u64(),
+            Some(super::localsearch::MIN_QUERY_CHARS as u64),
+        );
+        assert_settled(bridge, 7002, lifecycle);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn search_index_stats_reports_one_correlated_terminal() {
+        let (handle, dir) = bridge("search-stats");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let err = unsafe { take(super::mx_rust_search_index_stats(handle, 7003)) };
+        assert!(err.is_empty(), "stats were refused: {err}");
+        let found = unsafe { wait_command(handle, "stats", |v| {
+            v["type"] == "search_index_stats" && v["op_id"] == 7003
+        }) };
+        assert_eq!(found["messages"].as_i64(), Some(0));
+        assert_eq!(found["rooms"].as_i64(), Some(0));
+        assert_settled(bridge, 7003, lifecycle);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn search_index_stats_without_a_store_refuses_before_admission() {
+        let dir = std::env::temp_dir().join(format!(
+            "lightning-search-stats-blocked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("store dir");
+        let store = CString::new(dir.to_string_lossy().as_ref()).unwrap();
+        let handle = unsafe { super::mx_rust_create(store.as_ptr()) };
+        assert!(!handle.is_null(), "bridge handle");
+        std::fs::remove_dir_all(&dir).expect("remove store");
+        std::fs::write(&dir, b"x").expect("blocker");
+        let err = unsafe { take(super::mx_rust_search_index_stats(handle, 7004)) };
+        assert!(!err.is_empty(), "the index opened, so this proves nothing");
+        assert!(unsafe { drain(handle, true) }.is_empty(), "refusal queued a terminal");
+        assert!(unsafe { drain(handle, false) }.is_empty(), "refusal queued an event");
+        let bridge = state(handle);
+        assert_eq!(bridge.completions.reserved(), 0);
+        assert_eq!(delivery_reserved(bridge), 0);
+        unsafe { super::mx_rust_destroy(handle) };
+        let _ = std::fs::remove_file(&dir);
+    }
+
+    #[test]
+    fn room_search_coverage_reports_one_correlated_terminal() {
+        let (handle, dir) = bridge("search-coverage");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let room = CString::new("!room:example.org").unwrap();
+        let err = unsafe { take(super::mx_rust_room_search_coverage(
+            handle, room.as_ptr(), 7005)) };
+        assert!(err.is_empty(), "coverage was refused: {err}");
+        let found = unsafe { wait_command(handle, "coverage", |v| {
+            v["type"] == "room_search_coverage" && v["op_id"] == 7005
+        }) };
+        assert_eq!(found["room_id"], "!room:example.org");
+        assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+        assert_settled(bridge, 7005, lifecycle);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn index_all_status_reports_one_correlated_terminal() {
+        let (handle, dir) = bridge("search-status");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let err = unsafe { take(super::mx_rust_search_index_all_status(handle, 7006)) };
+        assert!(err.is_empty(), "status was refused: {err}");
+        let found = unsafe { wait_command(handle, "index status", |v| {
+            v["type"] == "search_index_all" && v["op_id"] == 7006
+        }) };
+        assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+        assert_settled(bridge, 7006, lifecycle);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn search_messages_without_a_session_refuses_before_admission() {
+        let (handle, dir) = bridge("search-messages-logged-out");
+        let bridge = state(handle);
+        let term = CString::new("needle").unwrap();
+        let empty = CString::new("").unwrap();
+        let filters = CString::new("{}").unwrap();
+        let err = unsafe { take(super::mx_rust_search_messages(
+            handle, term.as_ptr(), empty.as_ptr(), empty.as_ptr(),
+            filters.as_ptr(), 10, 7007)) };
+        assert!(err.contains("no active Matrix session"), "{err}");
+        assert!(unsafe { drain(handle, true) }.is_empty(), "refusal queued a terminal");
+        assert_eq!(bridge.completions.reserved(), 0);
+        assert_eq!(delivery_reserved(bridge), 0);
+        unsafe { finish(handle, dir) };
+    }
+
+    fn attach_session_client(bridge: &super::RustClient) -> matrix_sdk::Client {
+        bridge.runtime.block_on(async {
+            let client = matrix_sdk::Client::builder()
+                .homeserver_url("http://127.0.0.1:1")
+                .build()
+                .await
+                .expect("test client");
+            let session = matrix_sdk::authentication::matrix::MatrixSession {
+                meta: matrix_sdk::SessionMeta {
+                    user_id: "@alice:example.org".parse().expect("user id"),
+                    device_id: "TESTDEVICE".to_owned().into(),
+                },
+                tokens: matrix_sdk::SessionTokens {
+                    access_token: "test-access-token".to_owned(),
+                    refresh_token: None,
+                },
+            };
+            client
+                .matrix_auth()
+                .restore_session(session, matrix_sdk::store::RoomLoadSettings::default())
+                .await
+                .expect("restore test session");
+            client
+        })
+    }
+
+    #[test]
+    fn search_messages_invalid_args_refuse_before_admission() {
+        let (handle, dir) = bridge("search-messages-invalid");
+        let bridge = state(handle);
+        let client = attach_session_client(bridge);
+        *bridge.client.lock().expect("client slot") = Some(client);
+        let term = CString::new("needle").unwrap();
+        let bad_room = CString::new("not-a-room").unwrap();
+        let empty = CString::new("").unwrap();
+        let filters = CString::new("{}").unwrap();
+        let err = unsafe { take(super::mx_rust_search_messages(
+            handle, term.as_ptr(), bad_room.as_ptr(), empty.as_ptr(),
+            filters.as_ptr(), 10, 7008)) };
+        assert_eq!(err, "error: invalid room id");
+        let bad_filters = CString::new("not json").unwrap();
+        let err = unsafe { take(super::mx_rust_search_messages(
+            handle, term.as_ptr(), empty.as_ptr(), empty.as_ptr(),
+            bad_filters.as_ptr(), 10, 7009)) };
+        assert_eq!(err, "error: invalid search filters");
+        assert!(unsafe { drain(handle, true) }.is_empty(), "refusal queued a terminal");
+        assert_eq!(bridge.completions.reserved(), 0);
+        assert_eq!(delivery_reserved(bridge), 0);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn search_messages_network_failure_is_one_typed_terminal() {
+        let (handle, dir) = bridge("search-messages-network");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let client = attach_session_client(bridge);
+        *bridge.client.lock().expect("client slot") = Some(client);
+        let term = CString::new("needle").unwrap();
+        let empty = CString::new("").unwrap();
+        let filters = CString::new("{}").unwrap();
+        let err = unsafe { take(super::mx_rust_search_messages(
+            handle, term.as_ptr(), empty.as_ptr(), empty.as_ptr(),
+            filters.as_ptr(), 10, 7010)) };
+        assert!(err.is_empty(), "a valid search was refused: {err}");
+        let found = unsafe { wait_command(handle, "network search", |v| {
+            v["type"] == "message_search_result" && v["op_id"] == 7010
+        }) };
+        assert_eq!(found["ok"], false);
+        assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+        assert!(!found["category"].as_str().unwrap_or_default().is_empty());
+        assert!(unsafe { drain(handle, false) }.iter()
+            .all(|v| v["type"] != "op_outcome"),
+            "a typed failure also emitted a generic terminal");
+        assert_settled(bridge, 7010, lifecycle);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn a_search_family_panic_settles_one_generic_terminal() {
+        let (handle, dir) = bridge("search-panic");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let sentinel = "LIGHTNING_SEARCH_PANIC_PAYLOAD";
+        assert!(bridge.spawn_correlated_action(
+            "search_messages", opoutcome::Family::Search, 7011,
+            async move { panic!("{sentinel}") },
+        ));
+        let found = unsafe { wait_command(handle, "search panic", |v| {
+            v["type"] == "op_outcome" && v["op_id"] == 7011
+        }) };
+        assert_eq!(found["family"], "search");
+        assert_eq!(found["outcome"], "panicked");
+        assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+        assert!(!found.to_string().contains(sentinel),
+                "the raw panic payload reached the terminal");
+        assert!(unsafe { drain(handle, false) }.iter()
+            .all(|v| v["type"] != "message_search_result"),
+            "a panic also emitted a typed result");
+        assert_settled(bridge, 7011, lifecycle);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn a_search_terminal_after_lifecycle_retirement_is_stale_and_unseen() {
+        let ledger = opoutcome::Ledger::new(8);
+        let key = opoutcome::OperationKey::new(1, 7, 7012);
+        let guard = match ledger.admit(key, opoutcome::Family::Search) {
+            opoutcome::Admission::Accepted(guard) => guard,
+            opoutcome::Admission::Refused(_) => panic!("search admission refused"),
+        };
+        assert_eq!(ledger.retire_lifecycle(1, 7), 1);
+        assert_eq!(
+            guard.finish(opoutcome::Terminal::Failed(opoutcome::Category::Network)),
+            opoutcome::Settlement::Stale,
+        );
+        assert_eq!(ledger.poll_terminal(), None, "a stale terminal was delivered");
+        assert_eq!(ledger.reserved(), 0);
     }
 }
 

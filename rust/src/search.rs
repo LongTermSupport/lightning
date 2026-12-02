@@ -15,7 +15,8 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::rooms::{classify_room_error, require_client};
-use crate::{enqueue, RustClient};
+use crate::opoutcome;
+use crate::{enqueue_terminal_routed, RustClient};
 
 const SEARCH_PAGE_CAP: u64 = 30;
 
@@ -67,10 +68,11 @@ pub(crate) fn search_messages(
                 .map_err(|_| "invalid search sender".to_owned())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    if !bridge.spawn_correlated_action(
+        "search_messages", opoutcome::Family::Search, op_id, async move {
         let mut criteria = Criteria::new(term);
         criteria.keys = Some(vec![SearchKeys::ContentBody]);
         criteria.order_by = Some(OrderBy::Recent);
@@ -223,7 +225,7 @@ pub(crate) fn search_messages(
                         "edit_target_event_id": edit_target_event_id,
                     }));
                 }
-                enqueue(&events, json!({
+                enqueue_terminal_routed(&terminal, None, None, json!({
                     "type": "message_search_result",
                     "op_id": op_id,
                     "lifecycle": lifecycle,
@@ -234,7 +236,7 @@ pub(crate) fn search_messages(
                 }));
             }
             Err(err) => {
-                enqueue(&events, json!({
+                enqueue_terminal_routed(&terminal, None, None, json!({
                     "type": "message_search_result",
                     "op_id": op_id,
                     "lifecycle": lifecycle,
@@ -244,6 +246,8 @@ pub(crate) fn search_messages(
                 }));
             }
         }
-    });
+    }) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
