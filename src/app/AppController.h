@@ -423,7 +423,7 @@ class AppController : public QObject
     Q_PROPERTY(ActivityPause* activityPause READ activityPause CONSTANT)
     Q_PROPERTY(PrivacyOverview* privacyOverview READ privacyOverview CONSTANT)
     Q_PROPERTY(TrustOnboarding* trustOnboarding READ trustOnboarding CONSTANT)
-    Q_PROPERTY(WorkspacePresets* workspaces READ workspaces CONSTANT)
+    Q_PROPERTY(WorkspacePresets* workspacePresets READ workspacePresets CONSTANT)
     Q_PROPERTY(CallController* calls READ calls CONSTANT)
     Q_PROPERTY(RtcController* rtc READ rtc CONSTANT)
     Q_PROPERTY(SfuCallController* groupCall READ groupCall CONSTANT)
@@ -719,7 +719,7 @@ public:
     ActivityPause *activityPause() const;
     PrivacyOverview *privacyOverview() const;
     TrustOnboarding *trustOnboarding() const;
-    WorkspacePresets *workspaces() const;
+    WorkspacePresets *workspacePresets() const;
     CallController *calls() const;
     Q_INVOKABLE bool startCall(const QString &roomId, bool withVideo = false);
     Q_INVOKABLE bool canStartCall(const QString &roomId) const;
@@ -1630,7 +1630,7 @@ private:
     std::unique_ptr<ActivityPause> m_activityPause;
     std::unique_ptr<PrivacyOverview> m_privacyOverview;
     std::unique_ptr<TrustOnboarding> m_trustOnboarding;
-    std::unique_ptr<WorkspacePresets> m_workspaces;
+    std::unique_ptr<WorkspacePresets> m_workspacePresets;
     std::unique_ptr<CallController> m_calls;
     int m_callGateRevision = 0;
     lightning::calls::LegacyFallbackArm m_legacyFallback;

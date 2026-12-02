@@ -50,7 +50,7 @@ Popup {
     function activeMetaText() {
         var parts = []
         if (app.workspaces && app.settings && app.settings.userId) {
-            var workspace = app.workspaces.displayNameFor(app.settings.userId)
+            var workspace = app.workspacePresets.displayNameFor(app.settings.userId)
             if (workspace.length > 0)
                 parts.push(workspace)
         }
