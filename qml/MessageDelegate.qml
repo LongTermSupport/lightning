@@ -176,6 +176,11 @@ Item {
                 parts.push(items[i].selectedText)
         return parts.join("\n")
     }
+    property int textSelectionTick: 0
+    readonly property bool textSelected: {
+        root.textSelectionTick
+        return root.dragSelectedText() !== ""
+    }
     Item {
         anchors.fill: parent
         z: 1001
@@ -184,7 +189,8 @@ Item {
         TapHandler {
             acceptedModifiers: Qt.ShiftModifier
             gesturePolicy: TapHandler.WithinBounds
-            enabled: root.rowActionsEnabled && !!root.timelineView
+            enabled: root.rowActionsEnabled && !root.textSelected
+                     && !!root.timelineView
                      && !!root.timelineView.extendMessageRangeTo
             onTapped: root.timelineView.extendMessageRangeTo(model.eventId)
         }
@@ -1064,7 +1070,40 @@ Item {
         border.color: AppTheme.focusRing
         z: 1000
     }
+    function isBodyTextItem(item) {
+        return !!item && (item.objectName === "messageBody"
+                          || item.objectName === "messageSegmentText")
+    }
+    // A read-only TextEdit with selectByKeyboard consumes Ctrl+Home/End as
+    // document moves; the timeline bindings own them.
+    function forwardTimelinePagingKey(event) {
+        if (event.key !== Qt.Key_Home && event.key !== Qt.Key_End)
+            return
+        const mask = Qt.ControlModifier | Qt.ShiftModifier
+                     | Qt.AltModifier | Qt.MetaModifier
+        if ((event.modifiers & mask) !== Qt.ControlModifier)
+            return
+        const view = root.timelineView
+        if (!view || !view.runKeyAction)
+            return
+        if (view.runKeyAction(event.key === Qt.Key_Home
+                              ? "timeline.jumpToStart" : "timeline.jumpToEnd"))
+            event.accepted = true
+    }
+    function clearFocusedTextSelection() {
+        const focused = root.Window.activeFocusItem
+        if (!root.isBodyTextItem(focused) || focused.selectedText === "")
+            return false
+        focused.deselect()
+        return true
+    }
     Keys.onPressed: (event) => {
+        if (event.key === Qt.Key_Escape && root.clearFocusedTextSelection()) {
+            if (root.timelineView && root.timelineView.leaveTextSelection)
+                root.timelineView.leaveTextSelection()
+            event.accepted = true
+            return
+        }
         if (root.activeFocus
                 && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                 && (model.isImage === true || model.isSticker === true)
@@ -2434,6 +2473,9 @@ Item {
                                                model.formattedBody || "")
                             selectionColor: AppTheme.textSelection
                             selectedTextColor: AppTheme.text
+                            selectByKeyboard: selectByMouse
+                            Keys.onPressed: (event) => root.forwardTimelinePagingKey(event)
+                            onSelectedTextChanged: root.textSelectionTick++
                             Accessible.name: model.body || ""
 
                             ParagraphDirection {
@@ -2572,6 +2614,9 @@ Item {
                                                                segmentRow.modelData.text || "")
                                             selectionColor: AppTheme.textSelection
                                             selectedTextColor: AppTheme.text
+                                            selectByKeyboard: selectByMouse
+                                            Keys.onPressed: (event) => root.forwardTimelinePagingKey(event)
+                                            onSelectedTextChanged: root.textSelectionTick++
                                             onLinkHovered: function(link) {}
                                             onLinkActivated: function(link) {
                                                 root.openMessageLink(link)

@@ -3238,6 +3238,11 @@ Rectangle {
                         selectionDetached = false
                     })
                 }
+                function leaveTextSelection() {
+                    messageDragSelection.clear()
+                    root.leaveKeyboardSelection()
+                    root.focusComposerForTyping()
+                }
 
                 function messageIntersectsViewport(row) {
                     var item = row >= 0 ? itemAtViewRow(row) : null

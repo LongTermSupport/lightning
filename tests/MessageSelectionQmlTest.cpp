@@ -1818,6 +1818,82 @@ Item {
         QTest::keyClick(m_window, Qt::Key_Escape);
     }
 
+    void escapeClearsAFocusedTextSelectionAndReturnsToTheComposer()
+    {
+        openJoinedRoom();
+        const QList<QQuickItem *> bodies = bodiesOnScreen();
+        QVERIFY(!bodies.isEmpty());
+        QQuickItem *body = bodies.first();
+        QVERIFY(body->property("length").toInt() >= 5);
+        body->forceActiveFocus();
+        QTRY_VERIFY(body->hasActiveFocus());
+        QVERIFY(QMetaObject::invokeMethod(body, "select", Q_ARG(int, 0),
+                                          Q_ARG(int, 5)));
+        QTRY_VERIFY(!body->property("selectedText").toString().isEmpty());
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTRY_VERIFY(item("composerInput")->hasActiveFocus());
+        QTRY_VERIFY(body->property("selectedText").toString().isEmpty());
+    }
+
+    void shiftClickOnSelectedTextExtendsTheSelection()
+    {
+        openJoinedRoom();
+        const QList<QQuickItem *> bodies = bodiesOnScreen();
+        QQuickItem *body = nullptr;
+        for (QQuickItem *candidate : bodies) {
+            if (candidate->property("length").toInt() > 17) {
+                body = candidate;
+                break;
+            }
+        }
+        QVERIFY2(body, "no on-screen message has enough text for the click");
+        body->forceActiveFocus();
+        QTRY_VERIFY(body->hasActiveFocus());
+        QVERIFY(QMetaObject::invokeMethod(body, "select", Q_ARG(int, 0),
+                                          Q_ARG(int, 5)));
+        QCOMPARE(body->property("selectedText").toString().size(), 5);
+
+        QRectF targetRect;
+        QVERIFY(QMetaObject::invokeMethod(body, "positionToRectangle",
+                                          Q_RETURN_ARG(QRectF, targetRect),
+                                          Q_ARG(int, 16)));
+        const QPointF scenePoint = body->mapToScene(targetRect.center());
+        const QPointF local = body->mapFromScene(scenePoint);
+        int expected = 0;
+        QVERIFY(QMetaObject::invokeMethod(body, "positionAt",
+                                          Q_RETURN_ARG(int, expected),
+                                          Q_ARG(qreal, local.x()),
+                                          Q_ARG(qreal, local.y())));
+        QVERIFY(expected > 5);
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::ShiftModifier,
+                          scenePoint.toPoint());
+        QTRY_COMPARE(body->property("selectionStart").toInt(), 0);
+        QTRY_COMPARE(body->property("selectionEnd").toInt(), expected);
+    }
+
+    void pageDownStillPagesWithAFocusedTextSelection()
+    {
+        openJoinedRoom();
+        auto *view = item("timelineListView");
+        const QList<QQuickItem *> bodies = bodiesOnScreen();
+        QVERIFY(!bodies.isEmpty());
+        QQuickItem *body = bodies.first();
+        QVERIFY(body->property("length").toInt() >= 5);
+        body->forceActiveFocus();
+        QTRY_VERIFY(body->hasActiveFocus());
+        QVERIFY(QMetaObject::invokeMethod(body, "select", Q_ARG(int, 0),
+                                          Q_ARG(int, 5)));
+        QTRY_VERIFY(!body->property("selectedText").toString().isEmpty());
+
+        const qreal atLatest = view->property("contentY").toReal();
+        QTest::keyClick(m_window, Qt::Key_PageUp);
+        QTRY_VERIFY(view->property("contentY").toReal() > atLatest + 1);
+        const qreal older = view->property("contentY").toReal();
+        QTest::keyClick(m_window, Qt::Key_PageDown);
+        QTRY_VERIFY(view->property("contentY").toReal() < older - 1);
+        QVERIFY(!body->property("selectedText").toString().isEmpty());
+    }
+
     void aRangeOfThreadRepliesCopiesTheSameWay()
     {
         const QString room = QStringLiteral("!dev:lightning.example");

@@ -1655,6 +1655,10 @@ Rectangle {
                     takeSelectionFocus()
                     setRangeEnd(function() { selectedEventId = eventId })
                 }
+                function leaveTextSelection() {
+                    threadDragSelection.clear()
+                    panel.focusComposer()
+                }
                 property bool outlineWithoutFocus: false
                 onActiveFocusChanged: outlineWithoutFocus = false
                 readonly property string keyboardSelectedEventId:
