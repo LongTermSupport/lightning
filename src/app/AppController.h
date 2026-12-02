@@ -85,6 +85,7 @@
 #include "media/StagedImageStore.h"
 #include "media/ImageCropper.h"
 #include "media/MediaPlaybackController.h"
+#include "media/SharedPlaybackController.h"
 #include "media/VoicePlaybackController.h"
 #include "media/MediaManager.h"
 #include "media/VoiceRecorder.h"
@@ -448,6 +449,8 @@ class AppController : public QObject
     Q_PROPERTY(MediaPlaybackController* playback READ playback CONSTANT)
     Q_PROPERTY(VoicePlaybackController* voicePlayback READ voicePlayback
                    CONSTANT)
+    Q_PROPERTY(SharedPlaybackController* sharedPlayback READ sharedPlayback
+                   CONSTANT)
     Q_PROPERTY(PaginationController* pagination READ pagination
                    NOTIFY focusedPaneChanged)
     Q_PROPERTY(ReadReceiptCoordinator* readReceipts READ readReceipts
@@ -805,6 +808,10 @@ public:
     VoicePlaybackController *voicePlayback() const
     {
         return m_voicePlayback.get();
+    }
+    SharedPlaybackController *sharedPlayback() const
+    {
+        return m_sharedPlayback.get();
     }
     QString voicePrefetchKey() const { return m_voicePrefetchKey; }
     int voicePrefetchDropsForTest() const { return m_voicePrefetchDrops; }
@@ -1572,6 +1579,7 @@ private:
     int m_lastConnectionState = -1;
     std::unique_ptr<MediaPlaybackController> m_playback;
     std::unique_ptr<VoicePlaybackController> m_voicePlayback;
+    std::unique_ptr<SharedPlaybackController> m_sharedPlayback;
     void updateVoicePrefetch();
     void scheduleVoicePrefetchUpdate();
     void resetVoicePrefetch();
