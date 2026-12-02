@@ -1270,7 +1270,7 @@ mod tests {
             assert_eq!(active, Active::Encrypted { admits_encrypted: false });
             let OpenedMedia::Sqlite(media) = media else { panic!("not opened") };
             media
-                .add_media_content(&request(URI), MARKER.to_vec(), IgnoreMediaRetentionPolicy::No)
+                .add_media_content(&request(URI), MARKER.to_vec(), IgnoreMediaRetentionPolicy::Yes)
                 .await
                 .unwrap();
         }
@@ -1283,6 +1283,15 @@ mod tests {
         assert!(!store.0.join(MEDIA_DB).exists(), "fell back to a plaintext file");
         assert_eq!(on_disk(&dir, &KEY_A), OnDisk::Matches, "the key record was touched");
         assert!(dir.join(MEDIA_DB).exists(), "the encrypted store was deleted");
+        set_key(14, &store.0, Some(KeyBytes(KEY_A)), false);
+        let (media, active) = open_media(&store.0, &plain).await.unwrap();
+        assert_eq!(active, Active::Encrypted { admits_encrypted: false });
+        let OpenedMedia::Sqlite(media) = media else { panic!("the preserved store did not reopen") };
+        assert_eq!(
+            media.get_media_content(&request(URI)).await.unwrap().as_deref(),
+            Some(MARKER),
+            "the keyless session discarded the pending payload",
+        );
         forget(14, &store.0);
     }
 
@@ -1804,6 +1813,74 @@ mod tests {
             assert_eq!(fs::read(legacy.join("marker")).unwrap(), MARKER);
             assert!(!store.0.join(DIR_NAME).exists(), "an encrypted store was created");
             forget(43, &store.0);
+        }
+    }
+
+    mod rel_s05 {
+        use super::*;
+
+        #[tokio::test]
+        async fn an_unreadable_legacy_store_is_preserved_and_the_session_stays_in_memory() {
+            let store = Store::new("rel-s05-unreadable-legacy");
+            let db = store.0.join(MEDIA_DB);
+            fs::create_dir(&db).unwrap();
+            fs::write(db.join("sealed"), MARKER).unwrap();
+            set_key(951, &store.0, Some(KeyBytes(KEY_A)), true);
+            let plain = SqliteStoreConfig::new(&store.0);
+            let (media, active) = open_media(&store.0, &plain).await.expect("the account opens");
+            assert_eq!(active, Active::UnreadablePreserved);
+            assert_eq!(active.state_name(), "unreadable_preserved");
+            assert!(!active.persists(), "an unreadable store was reported as kept");
+            assert!(matches!(media, OpenedMedia::Memory));
+            assert!(db.is_dir(), "the unreadable store was deleted");
+            assert_eq!(fs::read(db.join("sealed")).unwrap(), MARKER);
+            forget(951, &store.0);
+        }
+
+        #[tokio::test]
+        async fn a_locked_legacy_store_is_preserved_and_the_session_stays_in_memory() {
+            let store = Store::new("rel-s05-locked-legacy");
+            plaintext_store_with(&store.0, true).await;
+            let writer = rusqlite::Connection::open(store.0.join(MEDIA_DB)).unwrap();
+            writer.execute_batch("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;").unwrap();
+            set_key(952, &store.0, Some(KeyBytes(KEY_A)), true);
+            let plain = SqliteStoreConfig::new(&store.0);
+            let (media, active) = open_media(&store.0, &plain).await.expect("the account opens");
+            assert_eq!(active, Active::UnreadablePreserved);
+            assert_eq!(active.state_name(), "unreadable_preserved");
+            assert!(!active.persists());
+            assert!(matches!(media, OpenedMedia::Memory));
+            assert!(store.0.join(MEDIA_DB).is_file(), "the locked store was deleted");
+            assert!(contains(&bytes_of_every_file(&store.0), MARKER), "the pending bytes were lost");
+            drop(media);
+            drop(writer);
+            let (media, active) = open_media(&store.0, &plain).await.unwrap();
+            assert_eq!(active, Active::Legacy);
+            let OpenedMedia::Sqlite(media) = media else { panic!("the preserved store did not reopen") };
+            assert_eq!(
+                media.get_media_content(&request(URI)).await.unwrap().as_deref(),
+                Some(MARKER)
+            );
+            forget(952, &store.0);
+        }
+
+        #[tokio::test]
+        async fn a_pending_plaintext_store_is_never_reported_as_encrypted() {
+            let store = Store::new("rel-s05-legacy-not-encrypted");
+            plaintext_store_with(&store.0, true).await;
+            set_key(953, &store.0, Some(KeyBytes(KEY_A)), true);
+            let plain = SqliteStoreConfig::new(&store.0);
+            let (media, active) = open_media(&store.0, &plain).await.unwrap();
+            assert_eq!(active, Active::Legacy);
+            assert_eq!(active.state_name(), "migration_pending");
+            assert!(!active.admits_encrypted());
+            assert!(!active.state_name().starts_with("encrypted"));
+            let OpenedMedia::Sqlite(media) = media else { panic!("the pending store was not opened") };
+            assert_eq!(
+                media.get_media_content(&request(URI)).await.unwrap().as_deref(),
+                Some(MARKER)
+            );
+            forget(953, &store.0);
         }
     }
 }
