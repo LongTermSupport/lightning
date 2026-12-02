@@ -784,7 +784,11 @@ impl RustClient {
             }
         }
         let media_op = correlation.map(|(_, op_id)| op_id).unwrap_or(0);
-        let cleanup = track_media.then(|| (Arc::clone(&self.media_fetch_keys), media_op));
+        let cleanup = track_media.then(|| (
+            Arc::clone(&self.media_fetch_keys),
+            Arc::clone(&self.media_results),
+            media_op,
+        ));
         let report_admitted = admitted
             .as_ref()
             .map(|(guard, key, family)| (guard.clone(), *key, *family));
@@ -817,9 +821,14 @@ impl RustClient {
                 guard.finish_typed();
                 release_reserved_terminal(&terminal, key.op_id);
             }
-            if let Some((keys, op_id)) = cleanup {
+            if let Some((keys, results, op_id)) = cleanup {
                 if let Ok(mut keys) = keys.lock() {
-                    keys.remove(&op_id);
+                    // Cancellation can race with bytes parked after the last await.
+                    if keys.remove(&op_id).is_none() {
+                        if let Ok(mut results) = results.lock() {
+                            results.remove(&op_id);
+                        }
+                    }
                 }
             }
         };
@@ -20528,6 +20537,45 @@ mod media_family_outcome_tests {
         assert!(!ran.load(Ordering::SeqCst), "the aborted fetch kept running");
         unsafe {
             assert!(drain(handle, true).is_empty(), "a cancelled fetch queued a terminal");
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn cancellation_cleans_bytes_parked_after_the_abort_handle_is_removed() {
+        let (handle, dir) = bridge("ffi-media-cancel-late-payload");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        for (op_id, family) in [
+            (9804, opoutcome::Family::Media),
+            (9805, opoutcome::Family::LinkMedia),
+        ] {
+            let aborts = Arc::clone(&bridge.media_fetch_aborts);
+            let results = Arc::clone(&bridge.media_results);
+            let (start_tx, start_rx) = std::sync::mpsc::channel::<()>();
+            let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
+            let (resume_tx, resume_rx) = std::sync::mpsc::channel::<()>();
+            assert!(bridge.spawn_correlated_media_fetch(
+                "media_fetch", family, op_id, async move {
+                    start_rx.recv_timeout(Duration::from_secs(5)).expect("start");
+                    aborts.lock().expect("aborts").remove(&op_id);
+                    ready_tx.send(()).expect("ready");
+                    resume_rx.recv_timeout(Duration::from_secs(5)).expect("resume");
+                    results.lock().expect("media results").insert(op_id, vec![1, 2, 3]);
+                }));
+            start_tx.send(()).expect("start worker");
+            ready_rx.recv_timeout(Duration::from_secs(5)).expect("worker ready");
+            unsafe { super::mx_rust_media_cancel(handle, op_id) };
+            resume_tx.send(()).expect("finish worker");
+            join_actions(bridge);
+            assert!(bridge.media_results.lock().expect("media results").is_empty(),
+                    "cancelled worker retained its late payload");
+            assert!(bridge.media_fetch_keys.lock().expect("media keys").is_empty());
+            wait_settled(bridge, op_id, lifecycle);
+        }
+        unsafe {
+            assert!(drain(handle, true).is_empty());
+            assert!(drain(handle, false).is_empty());
             finish(handle, dir);
         }
     }
