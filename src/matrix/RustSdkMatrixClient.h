@@ -963,6 +963,9 @@ Q_SIGNALS:
                            int affectedRooms,
                            const QStringList &roomIds);
     void roomKeyImportFailed(const QString &category, const QString &message);
+    // The request was not admitted; an import already owns the bridge or the
+    // processwide key-derivation permit. Not a terminal for that import.
+    void roomKeyImportRefused(const QString &category, const QString &message);
 
     void roomKeysApplied(const QString &roomId, int sessionCount);
 
@@ -1275,6 +1278,7 @@ private:
     friend class RoomListDrainTest;
     friend class OperationLedgerTest;
     friend class ProductEventBridgeTest;
+    friend class RoomKeyImportTest;
 
     void finishSignOut(const QString &serverResult, const QString &serverMessage);
     bool clearPersistedAccount(const matrix::app_data::AccountIdentity &identity,

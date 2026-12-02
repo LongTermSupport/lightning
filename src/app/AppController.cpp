@@ -3459,10 +3459,19 @@ true, ringSeconds, acceptOffered,
             if (category == QLatin1String("bad_passphrase")) {
                 m_roomKeyImportMessage = tr(
                     "The passphrase is incorrect or the key export is corrupted.");
-            } else if (category == QLatin1String("invalid_file")) {
+            } else if (category == QLatin1String("invalid_file")
+                       || category == QLatin1String("file_too_large")) {
                 m_roomKeyImportMessage = tr(
                     "The selected file is not a supported encrypted Matrix "
                     "room-key export.");
+            } else if (category == QLatin1String("unsupported_work_factor")) {
+                m_roomKeyImportMessage = tr(
+                    "This key export asks for more key-derivation work than "
+                    "Lightning will perform.");
+            } else if (category == QLatin1String("indeterminate")) {
+                m_roomKeyImportMessage = tr(
+                    "The room-key import was interrupted before its result was "
+                    "known. It may still complete.");
             } else if (category == QLatin1String("read_failed")) {
                 m_roomKeyImportMessage = tr(
                     "Lightning could not read the selected file.");
@@ -3475,6 +3484,19 @@ true, ringSeconds, acceptOffered,
                 m_roomKeyImportMessage = tr("Room-key import failed.");
             }
             Q_UNUSED(message);
+            Q_EMIT roomKeyImportStateChanged();
+        });
+        connect(rust, &RustSdkMatrixClient::roomKeyImportRefused,
+                this, [this](const QString &category, const QString &message) {
+            m_roomKeyImportMessage =
+                category == QLatin1String("already_running")
+                    ? tr("A room-key import is already in progress.")
+                    : message;
+            // A refusal is not the terminal of the import that holds the
+            // bridge or the processwide permit; keep that import's UI running.
+            if (!m_roomKeyImportRunning) {
+                m_roomKeyImportState = QStringLiteral("failed");
+            }
             Q_EMIT roomKeyImportStateChanged();
         });
 

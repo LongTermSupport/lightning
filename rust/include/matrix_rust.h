@@ -492,22 +492,26 @@ char *mx_rust_request_missing_secrets(void *client);
  * buffers are zeroized after use (via `zeroize::Zeroizing` inside the
  * SDK).
  *
- * Poll-queue events:
- *   { "type": "room_key_import_started" }
+ * Poll-queue events, each scoped to the account lifecycle at dispatch:
+ *   { "type": "room_key_import_started", "lifecycle": N }
  *   { "type": "room_key_import_progress", "imported": N, "total": N }
  *      (currently emitted once at completion; the SDK does not surface
  *      intermediate progress in v0.18.)
  *   { "type": "room_key_import_done",
  *     "imported": N, "total": N, "affected_rooms": N,
- *     "room_ids": ["!...","!..."] }
+ *     "room_ids": ["!...","!..."], "lifecycle": N }
  *   { "type": "room_key_import_failed",
  *     "category": "not_signed_in|invalid_file|bad_passphrase|read_failed|
- *                  import_failed|already_running|generation_stale",
- *     "message": "..." }
+ *                  import_failed|unsupported_work_factor|indeterminate|
+ *                  cancelled|generation_stale",
+ *     "message": "...", "lifecycle": N }
+ *   { "type": "room_key_import_refused",
+ *     "category": "already_running", "message": "...", "lifecycle": N }
  *
  * Only one import may be active per client. Attempting a second while one
- * is running returns "already_running" via room_key_import_failed rather
- * than starting a second parallel task.
+ * is running or while another account holds the processwide key-derivation
+ * permit returns "already_running" via room_key_import_refused; that is a
+ * refusal of this request, not a terminal for the import that owns it.
  */
 char *mx_rust_import_room_keys(void *client,
                                const char *file_path,
