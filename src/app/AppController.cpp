@@ -671,6 +671,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 m_voicePlayback->pause();
             if (m_playback)
                 m_playback->stopAll();
+            if (m_moderation)
+                m_moderation->clearForLock();
             if (auto *clipboard = QGuiApplication::clipboard()) {
                 const QByteArray hash = clipboardContentHash();
                 if (m_appLock->shouldClearClipboard(hash)) {
@@ -864,6 +866,18 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_roomExport = std::make_unique<RoomExportController>(this);
     m_offlinePacks = std::make_unique<OfflinePackController>(this);
     m_moderation = std::make_unique<ModerationController>(this);
+    m_moderation->setEvidenceSource(
+        [this](const QString &roomId, const QString &eventId)
+            -> QList<ReportEvidenceItem> {
+            QList<TimelineModel *> models;
+            if (m_timeline)
+                models.append(m_timeline.get());
+            if (m_thread)
+                models.append(m_thread->model());
+            if (m_eventContext)
+                models.append(m_eventContext->model());
+            return report::collectEvidence(models, roomId, eventId);
+        });
     m_pushRules = std::make_unique<PushRulesController>(this);
     connect(m_pushRules.get(), &PushRulesController::stateChanged,
             this, [this] {
