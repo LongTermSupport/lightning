@@ -25085,7 +25085,8 @@ mod index_job_control_tests {
         let (handle, dir) = bridge("index-control-capacity");
         let bridge = state(handle);
         let blockers = (1..super::COMMAND_QUEUE_CAP as u64).map(|id| {
-            let key = super::opoutcome::OperationKey::new(bridge.bridge_id, lifecycle, id);
+            let key = super::opoutcome::OperationKey::new(
+                bridge.bridge_id, bridge.timelines.lifecycle(), id);
             super::admit_correlated_key(
                 bridge, super::opoutcome::Family::Search, key)
                 .expect("reserve all but one slot")
