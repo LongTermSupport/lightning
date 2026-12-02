@@ -845,6 +845,39 @@ struct KeyLaneCall {
         call.setCallStateForTest(SfuCallController::State::Connected);
         call.setOwnIdentityForTest(QStringLiteral("@me:example.org:MEDEV"));
     }
+    static RtcParticipant participant(const QString &userId,
+                                      const QString &device,
+                                      qint64 joinedAtMs = 0,
+                                      const QString &wireFormat =
+                                          QStringLiteral("session"))
+    {
+        RtcParticipant member;
+        member.userId = userId;
+        member.deviceId = device;
+        member.rtcIdentity = userId + QLatin1Char(':') + device;
+        member.intent = QStringLiteral("audio");
+        member.wireFormat = wireFormat;
+        member.joinedAtMs = joinedAtMs;
+        return member;
+    }
+    static RtcParticipant memberFor(const QString &device,
+                                    qint64 joinedAtMs = 0)
+    {
+        return participant(userFor(device), device, joinedAtMs);
+    }
+    void answerMembership(const QList<RtcParticipant> &members)
+    {
+        RtcSessionData session;
+        session.roomId = room;
+        for (const RtcParticipant &member : members)
+            session.participants.append(member);
+        rtc.refresh(room);
+        client.answerSession(client.lastSessionOp, session);
+    }
+    void answerMembership(const RtcParticipant &member)
+    {
+        answerMembership(QList<RtcParticipant>{ member });
+    }
     static QString userFor(const QString &device)
     {
         return QLatin1Char('@') + device.toLower()
@@ -2733,6 +2766,388 @@ private Q_SLOTS:
         QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("BDEV") });
         QCOMPARE(c.lastSend().index, first);
         QCOMPARE(c.newest(), first);
+    }
+
+    void aMembershipInstanceChangeResendsOnlyToTheAffectedDevice()
+    {
+        KeyLaneCall c({});
+        c.call.setKeyTimingForTest(100, 60000);
+        const QString alice = QStringLiteral("@alice:example.org");
+        QList<RtcParticipant> members{
+            KeyLaneCall::participant(alice, QStringLiteral("ALICE1"), 1000),
+            KeyLaneCall::participant(alice, QStringLiteral("ALICE2"), 1000),
+        };
+        c.answerMembership(members);
+        c.deliver({
+            sfuParticipant(members.at(0).rtcIdentity,
+                           QStringLiteral("PA_A1"), {}),
+            sfuParticipant(members.at(1).rtcIdentity,
+                           QStringLiteral("PA_A2"), {}),
+        });
+        c.call.startKeyLaneForTest();
+        QCOMPARE(c.client.keySends.size(), 1);
+        QCOMPARE(c.lastSend().devices,
+                 (QStringList{ QStringLiteral("ALICE1"),
+                               QStringLiteral("ALICE2") }));
+        const int first = c.newest();
+        const qsizetype before = c.client.keySends.size();
+
+        // Only ALICE1 was replaced; the SFU sid did not change.
+        members[0] =
+            KeyLaneCall::participant(alice, QStringLiteral("ALICE1"), 2000);
+        c.answerMembership(members);
+        QVERIFY2(c.client.keySends.size() == before + 1,
+                 "a replaced legacy membership on the same SFU sid never got "
+                 "the key");
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ALICE1") });
+        QCOMPARE(c.lastSend().index, first);
+
+        c.answerMembership(members);
+        c.deliver({ sfuParticipant(members.at(0).rtcIdentity,
+                                   QStringLiteral("PA_A1"), {}) });
+        QCOMPARE(c.client.keySends.size(), before + 1);
+
+        members[0].displayName = QStringLiteral("Renamed");
+        members[0].avatarMxc = QStringLiteral("mxc://example.org/avatar");
+        c.answerMembership(members);
+        QCOMPARE(c.client.keySends.size(), before + 1);
+
+        members[1] =
+            KeyLaneCall::participant(alice, QStringLiteral("ALICE2"), 3000);
+        c.answerMembership(members);
+        QCOMPARE(c.client.keySends.size(), before + 2);
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ALICE2") });
+        QCOMPARE(c.lastSend().index, first);
+        QCOMPARE(c.newest(), first);
+    }
+
+    void aMembershipInstanceBeyondThePresentationCapIsAuthoritative()
+    {
+        KeyLaneCall c({});
+        c.call.setKeyTimingForTest(100, 60000);
+        const QString alice = QStringLiteral("@alice:example.org");
+        QList<RtcParticipant> members;
+        for (int i = 0; i < 64; ++i) {
+            RtcParticipant filler;
+            filler.userId =
+                QStringLiteral("@filler%1:example.org").arg(i);
+            filler.deviceId = QStringLiteral("FILLER%1").arg(i);
+            filler.rtcIdentity =
+                filler.userId + QLatin1Char(':') + filler.deviceId;
+            filler.intent = QStringLiteral("audio");
+            filler.wireFormat = QStringLiteral("session");
+            filler.joinedAtMs = 100 + i;
+            members.append(filler);
+        }
+        members.append(
+            KeyLaneCall::participant(alice, QStringLiteral("ALICE1"), 1000));
+        c.answerMembership(members);
+        c.deliver({ sfuParticipant(members.last().rtcIdentity,
+                                   QStringLiteral("PA_A1"), {}) });
+        c.call.startKeyLaneForTest();
+        QCOMPARE(c.client.keySends.size(), 1);
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ALICE1") });
+        const qsizetype before = c.client.keySends.size();
+
+        // Past RtcController's 64-row presentation cap, only the
+        // per-participant lookup sees the join time.
+        members[64] =
+            KeyLaneCall::participant(alice, QStringLiteral("ALICE1"), 2000);
+        c.answerMembership(members);
+        QVERIFY2(c.client.keySends.size() == before + 1,
+                 "a membership instance beyond the presentation cap was not "
+                 "authoritative");
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ALICE1") });
+    }
+
+    void anObsoleteMembershipResultCannotUnsetTheReplacementHolder()
+    {
+        KeyLaneCall c({});
+        c.call.setKeyTimingForTest(100, 60000);
+        c.call.setKeyResendBackoffBaseMsForTest(10000);
+        RtcParticipant peer = KeyLaneCall::participant(
+            QStringLiteral("@peer:example.org"), QStringLiteral("PEER"),
+            1000);
+        c.answerMembership(peer);
+        c.deliver(
+            { sfuParticipant(peer.rtcIdentity, QStringLiteral("PA_PEER"), {}) });
+        c.call.startKeyLaneForTest();
+        QCOMPARE(c.client.keySends.size(), 1);
+        const KeyRecordingClient::KeySend oldSend = c.lastSend();
+
+        RtcParticipant replacement = peer;
+        replacement.joinedAtMs = 2000;
+        c.answerMembership(replacement);
+        QCOMPARE(c.client.keySends.size(), 2);
+        const KeyRecordingClient::KeySend newSend = c.lastSend();
+        QCOMPARE(newSend.index, oldSend.index);
+
+        c.client.answerKeySend(newSend, true);
+        QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
+        QCOMPARE(c.client.keySends.size(), 2);
+
+        // The older instance's miss must not clear the replacement's holder.
+        c.client.answerKeySendPartial(oldSend, { QStringLiteral("PEER") });
+        QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
+        QVERIFY2(c.client.keySends.size() == 2,
+                 "an obsolete instance's miss removed the replacement's "
+                 "holder state and forced another send");
+    }
+
+    void anObsoleteMembershipSuccessCannotClearTheReplacementBackoff()
+    {
+        KeyLaneCall c({});
+        c.call.setKeyTimingForTest(100, 60000);
+        c.call.setKeyResendBackoffBaseMsForTest(10000);
+        RtcParticipant peer = KeyLaneCall::participant(
+            QStringLiteral("@peer:example.org"), QStringLiteral("PEER"),
+            1000);
+        c.answerMembership(peer);
+        c.deliver(
+            { sfuParticipant(peer.rtcIdentity, QStringLiteral("PA_PEER"), {}) });
+        c.call.startKeyLaneForTest();
+        QCOMPARE(c.client.keySends.size(), 1);
+        const KeyRecordingClient::KeySend oldSend = c.lastSend();
+
+        RtcParticipant replacement = peer;
+        replacement.joinedAtMs = 2000;
+        c.answerMembership(replacement);
+        QCOMPARE(c.client.keySends.size(), 2);
+        const KeyRecordingClient::KeySend firstNew = c.lastSend();
+
+        // Two misses arm the real backoff for the replacement instance.
+        c.client.answerKeySendPartial(firstNew, { QStringLiteral("PEER") });
+        QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
+        QCOMPARE(c.client.keySends.size(), 3);
+        const KeyRecordingClient::KeySend secondNew = c.lastSend();
+        c.client.answerKeySendPartial(secondNew, { QStringLiteral("PEER") });
+        const qsizetype held = c.client.keySends.size();
+        QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
+        QCOMPARE(c.client.keySends.size(), held);
+
+        // Its success must not clear the replacement's backoff.
+        c.client.answerKeySend(oldSend, true);
+        QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
+        QVERIFY2(c.client.keySends.size() == held,
+                 "an obsolete instance's success cleared the replacement's "
+                 "backoff and forced another send");
+    }
+
+    void anObsoleteMembershipResultCannotFeedThePendingKeySwitch()
+    {
+        KeyLaneCall c({});
+        c.call.setKeyTimingForTest(100, 60000);
+        RtcParticipant peer = KeyLaneCall::participant(
+            QStringLiteral("@peer:example.org"), QStringLiteral("PEER"),
+            1000);
+        c.answerMembership(peer);
+        c.deliver(
+            { sfuParticipant(peer.rtcIdentity, QStringLiteral("PA_PEER"), {}) });
+        c.call.startKeyLaneForTest();
+        QCOMPARE(c.client.keySends.size(), 1);
+        const KeyRecordingClient::KeySend oldSend = c.lastSend();
+        QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
+
+        RtcParticipant replacement = peer;
+        replacement.joinedAtMs = 2000;
+        c.answerMembership(replacement);
+        QCOMPARE(c.client.keySends.size(), 2);
+
+        c.call.setKeyTimingForTest(100, 0);
+        replacement.joinedAtMs = 3000;
+        c.answerMembership(replacement);
+        QCOMPARE(c.client.keySends.size(), 3);
+        QVERIFY(c.call.pendingKeySwitchMsForTest() > 0);
+        QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
+
+        // The first instance's success must not report delivery for the key
+        // the pending switch is waiting on.
+        c.client.answerKeySend(oldSend, true);
+        QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
+        QVERIFY2(c.call.pendingKeySwitchMsForTest() > 0,
+                 "an obsolete instance's result disturbed the pending switch");
+    }
+
+    void anObsoleteHolderCannotAdoptAPendingKeyWhileALivePeerHoldsTheAdoptedOne()
+    {
+        KeyLaneCall c({ QStringLiteral("ADEV"), QStringLiteral("BDEV") });
+        c.call.setKeyTimingForTest(100, 0, 150);
+        c.answerMembership({
+            KeyLaneCall::memberFor(QStringLiteral("ADEV"), 1000),
+            KeyLaneCall::memberFor(QStringLiteral("BDEV"), 1000),
+        });
+        c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
+        c.sfuJoin(QStringLiteral("BDEV"), QStringLiteral("PA_B1"));
+        c.call.startKeyLaneForTest();
+        const int adopted = c.adopted();
+        QCOMPARE(c.client.keySends.size(), 1);
+
+        c.answerMembership({
+            KeyLaneCall::memberFor(QStringLiteral("ADEV"), 2000),
+            KeyLaneCall::memberFor(QStringLiteral("BDEV"), 1000),
+        });
+        QCOMPARE(c.client.keySends.size(), 2);
+        const KeyRecordingClient::KeySend pending = c.lastSend();
+        QVERIFY(pending.index != adopted);
+        QVERIFY(c.call.pendingKeySwitchMsForTest() > 0);
+
+        c.client.refuseSends = true;
+        c.answerMembership({
+            KeyLaneCall::memberFor(QStringLiteral("ADEV"), 3000),
+            KeyLaneCall::memberFor(QStringLiteral("BDEV"), 1000),
+        });
+        QCOMPARE(c.client.keySends.size(), 2);
+
+        // B never gets the pending key, so the only holder left is A's
+        // replaced instance.
+        c.client.answerKeySendPartial(pending,
+                                      { QStringLiteral("BDEV") });
+        QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
+        QTest::qWait(400);
+        QVERIFY2(c.adopted() == adopted,
+                 "an obsolete holder let the fallback adopt a key no live "
+                 "target holds");
+
+        c.call.setKeyTimingForTest(100, 60000, 150);
+        c.client.refuseSends = false;
+        QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
+        QCOMPARE(c.client.keySends.size(), 3);
+        QCOMPARE(c.lastSend().index, pending.index);
+        c.client.answerKeySend(c.lastSend(), true);
+        QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), pending.index, 3000);
+    }
+
+    void aRefusedReplacementResultCannotFeedThePendingKeySwitch()
+    {
+        KeyLaneCall c({ QStringLiteral("ADEV") });
+        c.call.setKeyTimingForTest(100, 0, 60000);
+        c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
+        c.call.startKeyLaneForTest();
+        const int first = c.newest();
+        QCOMPARE(c.client.keySends.size(), 1);
+
+        c.answerMembership(KeyLaneCall::memberFor(QStringLiteral("ADEV"), 2000));
+        QCOMPARE(c.client.keySends.size(), 2);
+        const KeyRecordingClient::KeySend oldSend = c.lastSend();
+        QCOMPARE(oldSend.devices, QStringList{ QStringLiteral("ADEV") });
+        QVERIFY(c.call.pendingKeySwitchMsForTest() > 0);
+
+        c.client.refuseSends = true;
+        c.answerMembership(KeyLaneCall::memberFor(QStringLiteral("ADEV"), 3000));
+        QCOMPARE(c.client.keySends.size(), 2);
+        QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
+
+        // The replaced instance's result must not publish delivery.
+        c.client.answerKeySend(oldSend, true);
+        QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
+        QVERIFY2(c.call.pendingKeySwitchMsForTest() > 1000,
+                 "a refused replacement's stale result changed the switch");
+        QCOMPARE(c.adopted(), first);
+
+        c.client.refuseSends = false;
+        QVERIFY(QMetaObject::invokeMethod(&c.call, "reconcileKeyLane"));
+        QCOMPARE(c.client.keySends.size(), 3);
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ADEV") });
+        QCOMPARE(c.lastSend().index, oldSend.index);
+        c.client.answerKeySend(c.lastSend(), true);
+        QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), oldSend.index, 3000);
+    }
+
+    void aStableMemberIdChangeOnTheSameSidSendsTheKeyOnce()
+    {
+        KeyLaneCall c({ QStringLiteral("ALICEDEV") });
+        c.call.setKeyTimingForTest(100, 60000);
+        const QString firstMember = QStringLiteral("member-one");
+        const QString secondMember = QStringLiteral("member-two");
+        RtcParticipant member =
+            KeyLaneCall::memberFor(QStringLiteral("ALICEDEV"), 1000);
+        member.rtcIdentity = firstMember;
+        member.wireFormat = QStringLiteral("rtc");
+        c.answerMembership(member);
+        c.deliver(
+            { sfuParticipant(firstMember, QStringLiteral("PA_SAME"), {}) });
+        c.call.startKeyLaneForTest();
+        const int first = c.newest();
+        const qsizetype before = c.client.keySends.size();
+
+        // The replacement member id is published alongside the old one before
+        // the SFU moves the participant, so the old target never disappears.
+        RtcParticipant rejoined = member;
+        rejoined.rtcIdentity = secondMember;
+        c.answerMembership(QList<RtcParticipant>{ member, rejoined });
+        QCOMPARE(c.client.keySends.size(), before);
+
+        // A stable rejoin keeps the SFU sid and mints a new member id, which
+        // changes the resolved identity hash.
+        QVariantMap gone =
+            sfuParticipant(firstMember, QStringLiteral("PA_SAME"), {});
+        gone.insert(QStringLiteral("state"), QStringLiteral("disconnected"));
+        c.deliver({ gone, sfuParticipant(secondMember,
+                                         QStringLiteral("PA_SAME"), {}) });
+
+        QVERIFY2(c.client.keySends.size() == before + 1,
+                 "a new stable member id on the same SFU sid never got our "
+                 "key");
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ALICEDEV") });
+        QCOMPARE(c.lastSend().index, first);
+        QCOMPARE(c.newest(), first);
+
+        c.deliver({ sfuParticipant(secondMember, QStringLiteral("PA_SAME"), {}) });
+        QCOMPARE(c.client.keySends.size(), before + 1);
+    }
+
+    void anAccountSwitchDropsStalePriorAccountMembership()
+    {
+        KeyLaneCall c({});
+        c.call.setKeyTimingForTest(100, 60000);
+        RtcParticipant peerA = KeyLaneCall::participant(
+            QStringLiteral("@peer:example.org"), QStringLiteral("PEERA"),
+            1000);
+        c.answerMembership(peerA);
+        c.deliver(
+            { sfuParticipant(peerA.rtcIdentity, QStringLiteral("PA_A"), {}) });
+        c.call.startKeyLaneForTest();
+        QCOMPARE(c.client.keySends.size(), 1);
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("PEERA") });
+        const qsizetype before = c.client.keySends.size();
+
+        RtcParticipant peerARejoined = peerA;
+        peerARejoined.joinedAtMs = 2000;
+        c.answerMembership(peerARejoined);
+        QCOMPARE(c.client.keySends.size(), before + 1);
+        c.deliver({ sfuParticipant(peerA.rtcIdentity,
+                                   QStringLiteral("PA_A"), {}) });
+        QCOMPARE(c.client.keySends.size(), before + 1);
+
+        // A real account switch reuses the client and controller: loggedOut
+        // clears every prior-account membership, and the call is torn down.
+        c.client.simulatedUserId = QStringLiteral("@bob:example.org");
+        c.client.emitLoggedOut();
+        c.call.setMembershipForTest(c.room, QString());
+        c.call.setCallStateForTest(SfuCallController::State::Connected);
+        c.call.setOwnIdentityForTest(
+            QStringLiteral("@bob:example.org:BDEV"));
+        const qsizetype afterSwitch = c.client.keySends.size();
+
+        // A stale SFU row from the previous account must not become a target.
+        c.deliver(
+            { sfuParticipant(peerA.rtcIdentity, QStringLiteral("PA_A"), {}) });
+        QCOMPARE(c.client.keySends.size(), afterSwitch);
+
+        // Only the new account's own membership is a recipient.
+        RtcParticipant peerB = KeyLaneCall::participant(
+            QStringLiteral("@peer-b:example.org"), QStringLiteral("PEERB"),
+            5000);
+        c.answerMembership(peerB);
+        c.deliver(
+            { sfuParticipant(peerB.rtcIdentity, QStringLiteral("PA_B"), {}) });
+        c.call.startKeyLaneForTest();
+        QCOMPARE(c.client.keySends.size(), afterSwitch + 1);
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("PEERB") });
+
+        c.deliver(
+            { sfuParticipant(peerA.rtcIdentity, QStringLiteral("PA_A"), {}) });
+        QCOMPARE(c.client.keySends.size(), afterSwitch + 1);
     }
 
     void aKeyThatReachedNobodyIsNeverSwitchedToWhileAPeerHoldsOurs()

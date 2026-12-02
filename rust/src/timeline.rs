@@ -478,6 +478,8 @@ impl MediaRegistry {
 }
 
 struct ActiveTimeline {
+    /// Thread roots whose hidden-reply answer must be re-read because a shown
+    /// reply just reached an open thread panel.
     hidden_reply_refresh: Vec<String>,
     hidden_reply_notify: Arc<tokio::sync::Notify>,
     room_id: String,
@@ -682,8 +684,6 @@ pub struct TimelineRegistry {
     threads_in_live: AtomicBool,
     unthreaded_receipts: AtomicBool,
     stable_poll_tallies: Mutex<HashMap<String, crate::stablepoll::Tally>>,
-    /// Thread roots whose hidden-reply answer must be re-read because a shown
-    /// reply just reached an open thread panel.
 }
 
 #[derive(Clone, Copy)]

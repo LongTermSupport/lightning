@@ -3956,6 +3956,30 @@ QString SfuCallController::streamIdForIdentity(const QString &identity) const
     return {};
 }
 
+namespace {
+/// The membership instance behind a resolved participant: stable member id,
+/// else legacy join time. A refresh keeps both; a rejoin replaces them.
+QString membershipInstanceFor(const QVariantMap &person,
+                              const QString &identity)
+{
+    if (person.value(QStringLiteral("wireFormat")).toString()
+        == QLatin1String("rtc")) {
+        const QString hashed =
+            person.value(QStringLiteral("hashedRtcIdentity")).toString();
+        const QString memberId = hashed.isEmpty()
+            ? person.value(QStringLiteral("rtcIdentity")).toString()
+            : hashed;
+        if (!memberId.isEmpty())
+            return QStringLiteral("stable:") + memberId;
+    }
+    const qint64 joinedAt =
+        person.value(QStringLiteral("joinedAtMs")).toLongLong();
+    if (joinedAt > 0)
+        return QStringLiteral("legacy:") + QString::number(joinedAt);
+    return identity;
+}
+} // namespace
+
 QList<SfuCallController::KeyTarget> SfuCallController::mediaKeyTargets() const
 {
     QList<KeyTarget> out;
@@ -3978,6 +4002,8 @@ QList<SfuCallController::KeyTarget> SfuCallController::mediaKeyTargets() const
         target.session = participant.value(QStringLiteral("sid")).toString();
         if (target.userId.isEmpty() || target.deviceId.isEmpty())
             continue;
+        // The SFU sid survives a rejoin; the membership instance does not.
+        target.memberInstance = membershipInstanceFor(person, identity);
         const QString device = keyTargetDevice(target);
         if (seen.contains(device))
             continue;
@@ -4002,6 +4028,11 @@ QString SfuCallController::mediaKeyTargetsJson(const QList<KeyTarget> &targets)
 QString SfuCallController::keyTargetDevice(const KeyTarget &target)
 {
     return target.userId + QChar(0x1f) + target.deviceId;
+}
+
+QString SfuCallController::keyTargetSession(const KeyTarget &target)
+{
+    return target.session + QChar(0x1f) + target.memberInstance;
 }
 
 QString SfuCallController::mediaKeyRingName(const QString &userId,
@@ -4169,7 +4200,8 @@ void SfuCallController::distributeKeyIfNeeded()
     for (const KeyTarget &t : targets) {
         const QString device = keyTargetDevice(t);
         const auto r = m_keyRecipients.constFind(device);
-        const bool isNew = r == m_keyRecipients.cend() || r.value() != t.session;
+        const bool isNew =
+            r == m_keyRecipients.cend() || r.value() != keyTargetSession(t);
         if (isNew) {
             ++joined;
             if (r != m_keyRecipients.cend())
@@ -4290,11 +4322,13 @@ void SfuCallController::sendNewestKeyTo(const QList<KeyTarget> &targets)
     send.serial = m_newestKey.serial;
     for (const KeyTarget &t : targets) {
         const QString device = keyTargetDevice(t);
+        const QString instance = keyTargetSession(t);
         send.devices.append(device);
+        send.instances.insert(device, instance);
         if (m_adoptedKeyRecipients.contains(device))
             send.keyInUseHolders.append(device);
-        m_keyRecipients.insert(device, t.session);
-        m_keyHolders.insert(device, t.session);
+        m_keyRecipients.insert(device, instance);
+        m_keyHolders.insert(device, instance);
         if (inUse)
             m_adoptedKeyRecipients.insert(device);
     }
@@ -4322,6 +4356,18 @@ void SfuCallController::onMediaKeySent(quint64 op, bool ok,
         if (!t.userId.isEmpty() && !t.deviceId.isEmpty())
             missed.insert(keyTargetDevice(t));
     }
+    // The recipient map holds the last dispatched send; a refused replacement
+    // leaves it on the old instance, so compare against the live one.
+    QHash<QString, QString> liveInstances;
+    if (thisCall) {
+        for (const KeyTarget &t : mediaKeyTargets())
+            liveInstances.insert(keyTargetDevice(t), keyTargetSession(t));
+    }
+    const auto currentInstance = [&liveInstances, &send](const QString &device) {
+        const auto sent = send.instances.constFind(device);
+        return sent != send.instances.cend()
+            && liveInstances.value(device) == sent.value();
+    };
     if (ok) {
         qCInfo(lcSfuCall) << "media key sent index=" << keyIndex
                           << "delivered=" << delivered
@@ -4330,6 +4376,8 @@ void SfuCallController::onMediaKeySent(quint64 op, bool ok,
         if (!thisCall)
             return;
         for (const QString &device : send.devices) {
+            if (!currentInstance(device))
+                continue;
             if (missed.contains(device))
                 noteKeyDeliveryFailed(device);
             else
@@ -4337,20 +4385,25 @@ void SfuCallController::onMediaKeySent(quint64 op, bool ok,
         }
         if (send.serial == m_newestKey.serial) {
             for (const QString &device : std::as_const(missed)) {
-                if (send.devices.contains(device))
+                if (send.devices.contains(device) && currentInstance(device))
                     m_keyHolders.remove(device);
             }
         }
         if (delivered <= 0)
             return;
-        m_deliveredKeyIndex = keyIndex;
+        // No per-device record: the delivered count is the only evidence.
+        bool currentDelivery = send.devices.isEmpty();
         bool reachesKeyInUse = false;
-        for (const QString &device : send.keyInUseHolders) {
-            if (!missed.contains(device)) {
+        for (const QString &device : send.devices) {
+            if (missed.contains(device) || !currentInstance(device))
+                continue;
+            currentDelivery = true;
+            if (send.keyInUseHolders.contains(device))
                 reachesKeyInUse = true;
-                break;
-            }
         }
+        if (!currentDelivery)
+            return;
+        m_deliveredKeyIndex = keyIndex;
         startUseKeyDelay(send.serial, reachesKeyInUse);
         return;
     }
@@ -4360,13 +4413,15 @@ void SfuCallController::onMediaKeySent(quint64 op, bool ok,
                          << "thisCall=" << thisCall;
     if (thisCall) {
         for (const QString &device : std::as_const(missed)) {
-            if (send.devices.contains(device))
+            if (send.devices.contains(device) && currentInstance(device))
                 noteKeyDeliveryFailed(device);
         }
     }
     if (thisCall && send.serial == m_newestKey.serial) {
-        for (const QString &device : send.devices)
-            m_keyHolders.remove(device);
+        for (const QString &device : send.devices) {
+            if (currentInstance(device))
+                m_keyHolders.remove(device);
+        }
     }
 }
 
@@ -4400,12 +4455,19 @@ void SfuCallController::adoptNewestKey()
         || m_newestKey.serial == m_adoptedKeySerial) {
         return;
     }
-    // Never encrypt under a key that reached nobody while somebody present
-    // can still decrypt the one in use: every later frame would be
-    // unreadable while looking healthy here.
-    // Applies to the use-key delay and the fallback alike.
-    if (m_keyHolders.isEmpty()
-        && someonePresentHoldsAdoptedKey(mediaKeyTargets())) {
+    const QList<KeyTarget> targets = mediaKeyTargets();
+    bool liveHolder = false;
+    for (const KeyTarget &t : targets) {
+        const auto holder = m_keyHolders.constFind(keyTargetDevice(t));
+        if (holder != m_keyHolders.cend()
+            && holder.value() == keyTargetSession(t)) {
+            liveHolder = true;
+            break;
+        }
+    }
+    // Never adopt a key no live target holds while a peer still holds the
+    // adopted one: later frames would be unreadable while looking healthy.
+    if (!liveHolder && someonePresentHoldsAdoptedKey(targets)) {
         qCWarning(lcSfuCall)
             << "media key NOT adopted index=" << m_newestKey.index
             << "— it reached nobody; still encrypting under index="
