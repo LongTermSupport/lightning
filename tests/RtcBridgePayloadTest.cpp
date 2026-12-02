@@ -146,6 +146,13 @@ private:
     static QJsonObject rustEnvelopePolicy(const QByteArray &json)
     {
         char *raw = mx_rust_rtc_check_media_key_envelope(json.constData());
+        if (!raw)
+            return {};
+        const QByteArray bytes(raw);
+        mx_rust_free_cstring(raw);
+        return QJsonDocument::fromJson(bytes).object();
+    }
+
     static QJsonObject takeRustEvent(void *handle)
     {
         char *raw = mx_rust_poll_event(handle);
