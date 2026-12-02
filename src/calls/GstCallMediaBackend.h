@@ -285,8 +285,6 @@ private:
     Q_SLOT void handleGatheringComplete(quintptr token);
     Q_SLOT void handleConnectionState(quintptr token, int state);
     void reportTransportHealth(quintptr token, int state);
-    Q_SLOT void handleCameraLost(quintptr token, const QString &category);
-    Q_SLOT void handleFailure(quintptr token, const QString &category);
     Q_SLOT void onCameraFrameTimeout();
     Q_SLOT void onCameraReleaseTimeout();
     bool tokenMatchesLiveSession(quintptr token) const;

@@ -2329,7 +2329,7 @@ void GstCallMediaBackend::noteMicrophoneFrontStarted(quint64 serial,
     qCWarning(lcCallMedia) << "the microphone never started; ending the "
                               "call rather than publishing silence";
     handleFailure(reinterpret_cast<quintptr>(m_session.pipeline),
-                  QStringLiteral("audio_source_failed"));
+                  m_session.serial, QStringLiteral("audio_source_failed"));
 }
 
 void GstCallMediaBackend::swapSpeakersLocked(const AudioDevicePlan &plan)
