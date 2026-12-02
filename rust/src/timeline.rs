@@ -12232,10 +12232,16 @@ mod live_tail_tests {
 
 #[cfg(test)]
 mod thread_read_tests {
-    use super::{cover_flips, thread_latest_reply_read, thread_receipt_type, TimelineRegistry};
+    use super::{
+        cover_flips, thread_latest_reply_read, thread_receipt_type, ActiveThread,
+        ActiveTimeline, TimelineRegistry,
+    };
     use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
     use std::collections::VecDeque;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex,
+    };
 
     #[test]
     fn an_unthreaded_receipt_at_or_after_the_latest_reply_reads_the_thread() {
@@ -12319,6 +12325,113 @@ mod thread_read_tests {
             "the lifecycle cleanup must forget the old view's receipts"
         );
         assert!(!registry.thread_read_covers(room, root.as_str(), "$new:x"));
+    }
+
+    #[tokio::test]
+    async fn a_receipt_completed_after_close_and_reopen_stays_out_of_the_new_views() {
+        use tokio::sync::oneshot;
+
+        let registry = Arc::new(TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new()))));
+        let lifecycle = registry.lifecycle();
+        let room = "!multi:x";
+        let root = matrix_sdk::ruma::EventId::parse("$root:x").unwrap();
+
+        registry.views.lock().unwrap().insert(
+            room.to_owned(),
+            ActiveTimeline {
+                hidden_reply_refresh: Vec::new(),
+                hidden_reply_notify: Arc::new(tokio::sync::Notify::new()),
+                room_id: room.to_owned(),
+                room_gen: 1,
+                timeline: None,
+                task: None,
+                pagination_busy: Arc::new(AtomicBool::new(false)),
+                reached_start: Arc::new(AtomicBool::new(false)),
+            },
+        );
+        registry.thread_views.lock().unwrap().insert(
+            (room.to_owned(), root.to_string()),
+            ActiveThread {
+                room_id: room.to_owned(),
+                root_event_id: root.to_string(),
+                thread_gen: 1,
+                timeline: None,
+                task: None,
+                pagination_busy: Arc::new(AtomicBool::new(false)),
+                reached_start: Arc::new(AtomicBool::new(false)),
+                clear_epoch: Arc::new(AtomicU64::new(0)),
+            },
+        );
+        assert_eq!(
+            registry.set_unthreaded_read_cover_current(room, 1, lifecycle, Some(5)),
+            Some(None)
+        );
+        assert!(registry.view_current(room, 1, lifecycle));
+        assert!(registry.thread_view_current(room, root.as_str(), 1, lifecycle));
+
+        let (loaded_tx, loaded_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let task = {
+            let registry = Arc::clone(&registry);
+            let task_root = root.clone();
+            tokio::spawn(async move {
+                let mut loaded_tx = Some(loaded_tx);
+                let mut release_rx = Some(release_rx);
+                super::publish_thread_read_targets(
+                    room,
+                    vec![task_root],
+                    &registry,
+                    || registry.view_current(room, 1, lifecycle),
+                    move |_| {
+                        let loaded_tx = loaded_tx.take();
+                        let release_rx = release_rx.take();
+                        async move {
+                            let _ = loaded_tx.unwrap().send(());
+                            let _ = release_rx.unwrap().await;
+                            vec!["$new:x".to_owned()]
+                        }
+                    },
+                )
+                .await
+            })
+        };
+
+        loaded_rx.await.unwrap();
+        registry.close_room_view(None, room);
+        assert!(!registry.view_current(room, 1, lifecycle));
+        assert!(!registry.thread_view_current(room, root.as_str(), 1, lifecycle));
+        assert_eq!(registry.unthreaded_read_cover_ms(room), None);
+        registry.views.lock().unwrap().insert(
+            room.to_owned(),
+            ActiveTimeline {
+                hidden_reply_refresh: Vec::new(),
+                hidden_reply_notify: Arc::new(tokio::sync::Notify::new()),
+                room_id: room.to_owned(),
+                room_gen: 2,
+                timeline: None,
+                task: None,
+                pagination_busy: Arc::new(AtomicBool::new(false)),
+                reached_start: Arc::new(AtomicBool::new(false)),
+            },
+        );
+        release_tx.send(()).unwrap();
+
+        assert!(!task.await.unwrap(), "a stale receipt reached the reopened room");
+        assert!(
+            !registry.thread_read_covers(room, root.as_str(), "$new:x"),
+            "the stale load must not publish into the new view"
+        );
+        assert_eq!(registry.unthreaded_read_cover_ms(room), None);
+        assert_eq!(
+            registry.set_unthreaded_read_cover_current(room, 1, lifecycle, Some(9)),
+            None
+        );
+        assert_eq!(registry.unthreaded_read_cover_ms(room), None);
+        assert_eq!(
+            registry.set_unthreaded_read_cover_current(room, 2, lifecycle, Some(9)),
+            Some(None)
+        );
+        assert_eq!(registry.unthreaded_read_cover_ms(room), Some(9));
     }
 
     #[test]
