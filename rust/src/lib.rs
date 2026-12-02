@@ -10324,12 +10324,12 @@ pub unsafe extern "C" fn mx_rust_local_search(
         let bridge = unsafe { bridge(ptr)? };
         let query = unsafe { cstr_arg(query) }?;
         let room_id = unsafe { cstr_arg(room_id) }?;
-        let guard = admit_correlated_read(bridge, opoutcome::Family::Search, op_id)?;
-        let lifecycle = guard.lifecycle();
         if let Err(err) = ensure_search_index(bridge) {
             eprintln!("local search: index unavailable: {err}");
             return Err(err);
         }
+        let guard = admit_correlated_read(bridge, opoutcome::Family::Search, op_id)?;
+        let lifecycle = guard.lifecycle();
         if !bridge.timelines.lifecycle_current(lifecycle) {
             return Ok(String::new());
         }

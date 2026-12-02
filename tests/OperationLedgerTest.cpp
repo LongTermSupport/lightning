@@ -1,8 +1,12 @@
 #include "app/SettingsManager.h"
 #include "matrix/OperationLedger.h"
 
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -10,6 +14,7 @@
 
 #ifdef ENABLE_RUST_SDK_BACKEND
 #include "matrix/RustSdkMatrixClient.h"
+#include "matrix_rust.h"
 #endif
 
 namespace {
@@ -95,6 +100,15 @@ private:
         const QByteArray raw =
             QJsonDocument(event).toJson(QJsonDocument::Compact);
         client.drainEventsForTest({ raw });
+    }
+
+    static QString takeRust(char *raw)
+    {
+        if (!raw)
+            return {};
+        const QString text = QString::fromUtf8(raw);
+        mx_rust_free_cstring(raw);
+        return text;
     }
 
 private Q_SLOTS:
@@ -311,6 +325,140 @@ private Q_SLOTS:
                                        QStringLiteral("failed"),
                                        QStringLiteral("network")));
         QCOMPARE(changed.count(), 2);
+    }
+
+    void refusedSessionReadsReturnZeroWithoutASecondFailure()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QTemporaryDir store;
+        QVERIFY(store.isValid());
+        client.m_rustHandle = mx_rust_create(store.path().toUtf8().constData());
+        QVERIFY(client.m_rustHandle);
+        const auto cleanup = qScopeGuard([&] {
+            mx_rust_destroy(client.m_rustHandle);
+            client.m_rustHandle = nullptr;
+        });
+        client.m_lifecycle.beginSession();
+
+        QSignalSpy source(&client, &MatrixClient::eventSourceReceived);
+        QSignalSpy timestamp(&client, &MatrixClient::eventAtTimestampReceived);
+        QSignalSpy profile(&client, &MatrixClient::roomProfileResult);
+        QSignalSpy media(&client, &MatrixClient::mediaHistoryFailed);
+        QSignalSpy widgets(&client, &MatrixClient::roomWidgetsReceived);
+        QSignalSpy bridges(&client, &MatrixClient::roomBridgesReceived);
+        QSignalSpy backup(&client, &MatrixClient::backupProgress);
+        QSignalSpy errors(&client, &MatrixClient::errorOccurred);
+        const QString room = QStringLiteral("!room:example.org");
+
+        QCOMPARE(client.requestEventSource(room, QStringLiteral("$event")), 0ull);
+        QCOMPARE(source.count(), 0);
+        QTRY_COMPARE(source.count(), 1);
+        QCOMPARE(source.at(0).at(0).toString(), room);
+        QCOMPARE(source.at(0).at(1).toString(), QStringLiteral("$event"));
+        QCOMPARE(source.at(0).at(2).toBool(), false);
+        QCOMPARE(source.at(0).at(4).toMap()
+                     .value(QStringLiteral("opId")).toULongLong(), 0ull);
+
+        QCOMPARE(client.eventAtTimestamp(room, 1), 0ull);
+        QCOMPARE(client.setRoomDisplayName(room, QStringLiteral("Name")), 0ull);
+        QCOMPARE(client.setRoomMemberAvatar(
+                     room, QStringLiteral("mxc://example.org/avatar")), 0ull);
+        QCOMPARE(client.requestMediaHistoryPage(room, 10, false), 0ull);
+        QCOMPARE(client.roomWidgets(room, QStringLiteral("light"),
+                                    QStringLiteral("en")), 0ull);
+        QCOMPARE(client.roomBridges(room, false), 0ull);
+        QCOMPARE(client.requestBackupProgress(), 0ull);
+
+        QCOMPARE(client.m_operations.pending(), 0);
+        QCOMPARE(source.count(), 1);
+        QCOMPARE(errors.count(), 0);
+        QCOMPARE(timestamp.count(), 0);
+        QCOMPARE(profile.count(), 0);
+        QCOMPARE(media.count(), 0);
+        QCOMPARE(widgets.count(), 0);
+        QCOMPARE(bridges.count(), 0);
+        QCOMPARE(backup.count(), 0);
+
+        QCOMPARE(client.requestEventSource(room, QStringLiteral("$stale")), 0ull);
+        client.m_lifecycle.invalidate();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        QCOMPARE(source.count(), 1);
+    }
+
+    void refusedIndexReadsReturnZeroWithoutPendingLedger()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QTemporaryDir store;
+        QVERIFY(store.isValid());
+        client.m_rustHandle = mx_rust_create(store.path().toUtf8().constData());
+        QVERIFY(client.m_rustHandle);
+        const auto cleanup = qScopeGuard([&] {
+            mx_rust_destroy(client.m_rustHandle);
+            client.m_rustHandle = nullptr;
+        });
+
+        QVERIFY(QDir(store.path()).removeRecursively());
+        QFile blocker(store.path());
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        QCOMPARE(blocker.write("x"), qint64(1));
+        blocker.close();
+
+        QSignalSpy search(&client, &MatrixClient::localSearchFinished);
+        QSignalSpy stats(&client, &MatrixClient::searchIndexStatsReceived);
+        QCOMPARE(client.localSearch(QStringLiteral("needle"), QString(), 10, 0), 0ull);
+        QCOMPARE(client.searchIndexStats(), 0ull);
+        QCOMPARE(client.m_operations.pending(), 0);
+        QCOMPARE(search.count(), 0);
+        QCOMPARE(stats.count(), 0);
+    }
+
+    void refusedIndexControlsReturnZeroAfterTeardown()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QTemporaryDir store;
+        QVERIFY(store.isValid());
+        client.m_rustHandle = mx_rust_create(store.path().toUtf8().constData());
+        QVERIFY(client.m_rustHandle);
+        const auto cleanup = qScopeGuard([&] {
+            mx_rust_destroy(client.m_rustHandle);
+            client.m_rustHandle = nullptr;
+        });
+
+        takeRust(mx_rust_shutdown_tasks(client.m_rustHandle));
+        QSignalSpy progress(&client, &MatrixClient::searchIndexAllProgress);
+        QCOMPARE(client.pauseIndexAll(), 0ull);
+        QCOMPARE(client.cancelIndexAll(), 0ull);
+        QCOMPARE(client.m_operations.pending(), 0);
+        QCOMPARE(progress.count(), 0);
+    }
+
+    void refusedIndexStatusReturnsZeroWhenDeliveryIsFull()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QTemporaryDir store;
+        QVERIFY(store.isValid());
+        client.m_rustHandle = mx_rust_create(store.path().toUtf8().constData());
+        QVERIFY(client.m_rustHandle);
+        const auto cleanup = qScopeGuard([&] {
+            mx_rust_destroy(client.m_rustHandle);
+            client.m_rustHandle = nullptr;
+        });
+
+        for (quint64 op = 1; op <= 512; ++op)
+            takeRust(mx_rust_search_index_stats(client.m_rustHandle, op));
+        client.m_opCounter = 512;
+        QSignalSpy progress(&client, &MatrixClient::searchIndexAllProgress);
+        QCOMPARE(client.requestIndexAllStatus(), 0ull);
+        QCOMPARE(client.m_operations.pending(), 0);
+        QCOMPARE(progress.count(), 0);
     }
 #endif
 };
