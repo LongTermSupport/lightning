@@ -19,6 +19,14 @@ ConversationPane::ConversationPane(QObject *parent)
     m_richComposer->setComposer(m_composer.get());
 }
 
+void ConversationPane::setVisible(bool visible)
+{
+    if (m_visible == visible)
+        return;
+    m_visible = visible;
+    Q_EMIT visibleChanged();
+}
+
 void ConversationPane::setTarget(const QString &roomId,
                                  const QString &threadRootId,
                                  bool applyLocalEffects)

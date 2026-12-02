@@ -408,6 +408,7 @@ private Q_SLOTS:
         QCOMPARE(asked, 1);
 
         client.m_recoveryReopens.clear();
+        client.closeRoomView(room);
         exhaust();
         client.m_timelineTrackers.remove(room);
         client.m_timelineTrackers[QStringLiteral("!other:example.org")].request(

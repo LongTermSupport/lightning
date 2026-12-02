@@ -661,6 +661,10 @@ set(APP_SOURCES
     src/app/WorkspaceSet.cpp
     src/app/ScratchpadController.h
     src/app/ScratchpadController.cpp
+    src/app/PaneManager.h
+    src/app/PaneManager.cpp
+    src/app/WorkspaceController.h
+    src/app/WorkspaceController.cpp
     src/app/RichComposerBridge.h
     src/app/RichComposerBridge.cpp
     src/app/SessionDiagnostics.h
@@ -3470,6 +3474,7 @@ if(BUILD_TESTING)
     foreach(_t removal-order:RemovalOrderTest revocation:RevocationTest
                quit-parallel:QuitParallelTest cross-account-open:CrossAccountOpenTest
                conversation-pane:ConversationPaneTest
+               pane-manager:PaneManagerTest
                flag-off-parity:FlagOffParityTest)
         string(REPLACE ":" ";" _p "${_t}")
         list(GET _p 0 _name)

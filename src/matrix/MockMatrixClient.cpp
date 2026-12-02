@@ -993,14 +993,20 @@ void MockMatrixClient::closeRoomView(const QString &roomId)
 bool MockMatrixClient::openThreadView(const QString &roomId,
                                       const QString &rootEventId)
 {
-    if (!m_timelines.contains(roomId))
+    if (!m_timelines.contains(roomId)) {
+        Q_EMIT threadTimelineFailed(roomId, rootEventId,
+                                    QStringLiteral("unknown_room"));
         return false;
+    }
     const auto &roomTimeline = m_timelines.value(roomId);
     const bool rootExists = std::any_of(
         roomTimeline.cbegin(), roomTimeline.cend(),
         [&](const TimelineEvent &e) { return e.eventId == rootEventId; });
-    if (!rootExists)
+    if (!rootExists) {
+        Q_EMIT threadTimelineFailed(roomId, rootEventId,
+                                    QStringLiteral("unknown_root"));
         return false;
+    }
     const QString timelineId = threadTimelineId(roomId, rootEventId);
     if (m_openThreadTimelineIds.contains(timelineId))
         return true;

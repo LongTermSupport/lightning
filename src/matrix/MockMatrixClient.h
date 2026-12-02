@@ -123,7 +123,8 @@ public:
     bool supportsThreadTimelines() const override { return true; }
     void openThread(const QString &roomId, const QString &rootEventId) override;
     void closeThread() override;
-    int maxRoomViews() const override { return 4; }
+    int maxRoomViews() const override { return m_maxRoomViewsForTest; }
+    void setMaxRoomViewsForTest(int count) { m_maxRoomViewsForTest = count; }
     bool openRoomView(const QString &roomId) override;
     void closeRoomView(const QString &roomId) override;
     bool openThreadView(const QString &roomId, const QString &rootEventId) override;
@@ -499,6 +500,7 @@ private:
     // timeline on open and kept in sync by sendThreadReply.
     QSet<QString> m_openThreadTimelineIds;
     QStringList m_openRoomViews;
+    int m_maxRoomViewsForTest = 4;
     bool m_eventContextEnabled = false;
     bool m_holdEventContext = false;
     int m_contextRadius = kContextRadius;
