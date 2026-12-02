@@ -726,7 +726,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_accountPrefs = std::make_unique<AccountPrefsController>(this);
     m_privacyOverview = std::make_unique<PrivacyOverview>(this);
     m_privacyOverview->setSettings(m_settings.get());
-    m_workspaces = std::make_unique<WorkspacePresets>(this);
+    m_workspacePresets = std::make_unique<WorkspacePresets>(this);
     m_trustOnboarding = std::make_unique<TrustOnboarding>(this);
     m_trustOnboarding->setHealth(m_cryptoHealth.get());
     m_trustOnboarding->setUserId(m_settings->userId());
@@ -870,10 +870,16 @@ AppController::AppController(Backend backend, bool screenshotDemo,
         [this](const QString &roomId, const QString &eventId)
             -> QList<ReportEvidenceItem> {
             QList<TimelineModel *> models;
-            if (m_timeline)
-                models.append(m_timeline.get());
-            if (m_thread)
-                models.append(m_thread->model());
+            if (m_panes) {
+                for (ConversationPane *pane : m_panes->panes()) {
+                    if (!pane)
+                        continue;
+                    if (pane->timeline())
+                        models.append(pane->timeline());
+                    if (pane->thread())
+                        models.append(pane->thread()->model());
+                }
+            }
             if (m_eventContext)
                 models.append(m_eventContext->model());
             return report::collectEvidence(models, roomId, eventId);
@@ -2719,7 +2725,7 @@ true, ringSeconds, acceptOffered,
         Q_UNUSED(timestampMs);
         const bool expected = m_pendingDateJumps.contains(opId);
         const matrix::pending::Settled settled = m_dateJumpPending.settle(
-            opId, m_currentRoomOpenSerial,
+            m_dateJumpPending.bridge(), opId, m_currentRoomOpenSerial,
             ok ? matrix::operations::Outcome::Succeeded
                : matrix::operations::Outcome::Failed);
         if (!expected)
@@ -5060,7 +5066,7 @@ MusicActivity *AppController::musicActivity() const { return m_musicActivity.get
 ActivityPause *AppController::activityPause() const { return m_activityPause.get(); }
 PrivacyOverview *AppController::privacyOverview() const { return m_privacyOverview.get(); }
 TrustOnboarding *AppController::trustOnboarding() const { return m_trustOnboarding.get(); }
-WorkspacePresets *AppController::workspaces() const { return m_workspaces.get(); }
+WorkspacePresets *AppController::workspacePresets() const { return m_workspacePresets.get(); }
 CallController *AppController::calls() const { return m_calls.get(); }
 
 QString AppController::preferredCallLane(const QString &roomId) const

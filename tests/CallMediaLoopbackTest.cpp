@@ -2258,6 +2258,8 @@ private Q_SLOTS:
         pair.caller.prepareCall(pair.callId, true, true);
         pair.callee.prepareCall(pair.callId, true, false);
         QSignalSpy cameraFailed(&pair.caller, &CallMediaBackend::cameraFailed);
+        QSignalSpy access(&pair.caller,
+                          &GstCallMediaBackend::cameraAccessNeeded);
         pair.caller.createOffer(pair.callId);
         QTRY_VERIFY2_WITH_TIMEOUT(pair.connected || !pair.failure.isEmpty(),
                                   "no connection", 45000);
@@ -2265,7 +2267,10 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(pair.callee.receivedAudioPacketsForTest() > 20,
                                  15000);
         QVERIFY(cameraFailed.isEmpty());
-        pair.caller.providePortalCamera(pair.callId, -1);
+        const quint64 serial =
+            access.isEmpty() ? 0 : access.last().at(1).toULongLong();
+        pair.caller.providePortalCamera(pair.callId, serial, -1,
+                                        QStringLiteral("cancelled"));
         QTRY_COMPARE_WITH_TIMEOUT(cameraFailed.count(), 1, 5000);
         QCOMPARE(cameraFailed.first().at(1).toString(),
                  QStringLiteral("camera_failed"));

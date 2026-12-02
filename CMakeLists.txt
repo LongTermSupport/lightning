@@ -5248,10 +5248,6 @@ if(BUILD_TESTING)
         src/threads/ForumView.cpp
         src/crypto/E2eeDiagnostics.h
         src/crypto/E2eeDiagnostics.cpp
-        src/media/ImageMetadata.h
-        src/media/ImageMetadata.cpp
-        src/media/ImageSendPrep.h
-        src/media/ImageSendPrep.cpp
         src/models/TimelineModel.h
         src/models/TimelineModel.cpp
         src/profile/UserProfileResolver.h

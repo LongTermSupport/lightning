@@ -10429,10 +10429,10 @@ Item {
                                         objectName: "workspaceNameField"
                                         Layout.fillWidth: true
                                         placeholderText: qsTr("e.g. Work")
-                                        text: app.workspaces
-                                              ? app.workspaces.displayNameFor(
+                                        text: app.workspacePresets
+                                              ? app.workspacePresets.displayNameFor(
                                                     app.settings.userId) : ""
-                                        onEditingFinished: app.workspaces.setPreset(
+                                        onEditingFinished: app.workspacePresets.setPreset(
                                             app.settings.userId, text,
                                             workspaceAccentCombo.currentValue)
                                     }
@@ -10452,10 +10452,10 @@ Item {
                                             { label: qsTr("Blue"), value: "blue" },
                                         ]
                                         Component.onCompleted: syncToValue(
-                                            app.workspaces
-                                            ? app.workspaces.accentFor(
+                                            app.workspacePresets
+                                            ? app.workspacePresets.accentFor(
                                                   app.settings.userId) : "")
-                                        onActivated: app.workspaces.setPreset(
+                                        onActivated: app.workspacePresets.setPreset(
                                             app.settings.userId,
                                             workspaceNameField.text,
                                             currentValue)
@@ -10466,7 +10466,7 @@ Item {
                                         size: "sm"
                                         text: qsTr("Clear")
                                         onClicked: {
-                                            app.workspaces.clearPreset(
+                                            app.workspacePresets.clearPreset(
                                                 app.settings.userId)
                                             workspaceNameField.text = ""
                                             workspaceAccentCombo.syncToValue("")
