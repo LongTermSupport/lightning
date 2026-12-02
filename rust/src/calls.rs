@@ -670,45 +670,67 @@ pub(crate) fn fetch_turn_servers(
     op_id: u64,
 ) -> Result<(), String> {
     let client = require_client(bridge)?;
-    let events = Arc::clone(&bridge.events);
-    let timelines = Arc::clone(&bridge.timelines);
-    let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
-        let config = RequestConfig::new()
-            .disable_retry()
-            .timeout(CALL_SEND_TIMEOUT);
-        let result = client
+    let config = RequestConfig::new()
+        .disable_retry()
+        .timeout(CALL_SEND_TIMEOUT);
+    if !spawn_turn_fetch(bridge, op_id, async move {
+        client
             .send(get_turn_server_info::v3::Request::new())
             .with_request_config(config)
-            .await;
-        if !timelines.lifecycle_current(lifecycle) {
-            return;
-        }
-        match result {
-            Ok(response) => {
-                enqueue(&events, json!({
-                    "type": "call_turn_servers",
-                    "op_id": op_id,
-                    "lifecycle": lifecycle,
-                    "ok": true,
-                    "username": response.username,
-                    "password": response.password,
-                    "uris": response.uris,
-                    "ttl_seconds": response.ttl.as_secs().min(86400),
-                }));
-            }
-            Err(err) => {
-                enqueue(&events, json!({
-                    "type": "call_turn_servers",
-                    "op_id": op_id,
-                    "lifecycle": lifecycle,
-                    "ok": false,
-                    "category": classify_turn_failure(&err),
-                }));
-            }
-        }
-    });
+            .await
+            .map_err(|err| classify_turn_failure(&err))
+    }) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
+}
+
+fn spawn_turn_fetch<F>(bridge: &RustClient, op_id: u64, fetch: F) -> bool
+where
+    F: std::future::Future<
+            Output = Result<
+                get_turn_server_info::v3::Response,
+                &'static str,
+            >,
+        > + Send
+        + 'static,
+{
+    let terminal = Arc::clone(&bridge.command_events);
+    let timelines = Arc::clone(&bridge.timelines);
+    let lifecycle = timelines.lifecycle();
+    bridge.spawn_correlated_action_emitting(
+        crate::opoutcome::Family::Calls,
+        op_id,
+        async move {
+            let result = fetch.await;
+            if !timelines.lifecycle_current(lifecycle) {
+                return;
+            }
+            match result {
+                Ok(response) => {
+                    crate::enqueue_terminal_routed(&terminal, None, None, json!({
+                        "type": "call_turn_servers",
+                        "op_id": op_id,
+                        "lifecycle": lifecycle,
+                        "ok": true,
+                        "username": response.username,
+                        "password": response.password,
+                        "uris": response.uris,
+                        "ttl_seconds": response.ttl.as_secs().min(86400),
+                    }));
+                }
+                Err(category) => {
+                    crate::enqueue_terminal_routed(&terminal, None, None, json!({
+                        "type": "call_turn_servers",
+                        "op_id": op_id,
+                        "lifecycle": lifecycle,
+                        "ok": false,
+                        "category": category,
+                    }));
+                }
+            }
+        },
+    )
 }
 
 /// Why `/voip/turnServer` gave no servers. Synapse without TURN answers 200
@@ -1572,8 +1594,50 @@ mod operation_outcome_tests {
         bridge.runtime.block_on(task).expect("call send task");
     }
 
+    fn operation_results(bridge: &RustClient, op_id: u64) -> Vec<(bool, serde_json::Value)> {
+        let mut results = Vec::new();
+        for (command, queue) in [(true, &bridge.command_events), (false, &bridge.events)] {
+            results.extend(queue.lock().expect("event queue").iter()
+                .map(|raw| serde_json::from_str::<serde_json::Value>(raw).expect("queued JSON"))
+                .filter(|event| event["op_id"].as_u64() == Some(op_id))
+                .map(|event| (command, event)));
+        }
+        results
+    }
+
     fn send_error() -> matrix_sdk::Error {
         matrix_sdk::Error::UnknownError(Box::new(std::io::Error::other("test")))
+    }
+
+    fn attach_session(bridge: &RustClient) -> matrix_sdk::Client {
+        let client = bridge.runtime.block_on(async {
+            let client = matrix_sdk::Client::builder()
+                .homeserver_url("http://127.0.0.1:1")
+                .build()
+                .await
+                .expect("test client");
+            let session = matrix_sdk::authentication::matrix::MatrixSession {
+                meta: matrix_sdk::SessionMeta {
+                    user_id: "@alice:example.org".parse().expect("user id"),
+                    device_id: "TESTDEVICE".to_owned().into(),
+                },
+                tokens: matrix_sdk::SessionTokens {
+                    access_token: "test-access-token".to_owned(),
+                    refresh_token: None,
+                },
+            };
+            client
+                .matrix_auth()
+                .restore_session(
+                    session,
+                    matrix_sdk::store::RoomLoadSettings::default(),
+                )
+                .await
+                .expect("restore test session");
+            client
+        });
+        *bridge.client.lock().expect("client slot") = Some(client.clone());
+        client
     }
 
     #[test]
@@ -1605,6 +1669,7 @@ mod operation_outcome_tests {
             Ok(event_id)
         });
         finish_call_send(&bridge);
+        assert_eq!(operation_results(&bridge, 9_002).len(), 1);
         let results = typed_results(&bridge);
         assert_eq!(results.len(), 1);
         assert_eq!(results[0]["op_id"].as_u64(), Some(9_002));
@@ -1624,6 +1689,7 @@ mod operation_outcome_tests {
             Err::<matrix_sdk::ruma::OwnedEventId, _>(send_error())
         });
         finish_call_send(&bridge);
+        assert_eq!(operation_results(&bridge, 9_003).len(), 1);
         let results = typed_results(&bridge);
         assert_eq!(results.len(), 1);
         assert_eq!(results[0]["ok"], false);
@@ -1676,5 +1742,96 @@ mod operation_outcome_tests {
         assert_eq!(terminals[0]["outcome"], "panicked");
         assert!(!terminals[0].to_string().contains(sentinel));
         assert!(typed_results(&bridge).is_empty());
+    }
+
+    #[test]
+    fn a_full_command_lane_refuses_a_turn_server_fetch_before_its_request() {
+        let bridge = crate::tests::test_bridge();
+        let _client = attach_session(&bridge);
+        for op in 1..=crate::COMMAND_QUEUE_CAP as u64 {
+            assert!(crate::reserve_terminal(&bridge.command_events, op));
+        }
+        let err = fetch_turn_servers(&bridge, 9_101)
+            .expect_err("a full command lane still admitted a turn fetch");
+        assert_eq!(err, "the operation queue is busy");
+        assert_eq!(bridge.completions.reserved(), 0);
+        assert_eq!(bridge.room_action_tasks.lock().expect("pool").len(), 0);
+    }
+
+    #[test]
+    fn a_successful_turn_fetch_preserves_its_typed_payload_on_the_reserved_lane() {
+        let bridge = crate::tests::test_bridge();
+        let lifecycle = bridge.timelines.lifecycle();
+        let response = get_turn_server_info::v3::Response::new(
+            "test-turn-user".to_owned(),
+            "test-turn-password".to_owned(),
+            vec!["turn:turn.example.org:3478?transport=udp".to_owned()],
+            Duration::from_secs(100_000),
+        );
+        assert!(spawn_turn_fetch(&bridge, 9_104, async move { Ok(response) }));
+        let task = bridge.room_action_tasks.lock().expect("pool")
+            .pop().expect("admitted TURN fetch");
+        bridge.runtime.block_on(task).expect("TURN fetch task");
+        let results = operation_results(&bridge, 9_104);
+        assert_eq!(results.len(), 1, "exactly one terminal across both lanes");
+        assert!(results[0].0, "TURN result must use the reserved command lane");
+        let event = &results[0].1;
+        assert_eq!(event["type"], "call_turn_servers");
+        assert_eq!(event["lifecycle"].as_u64(), Some(lifecycle));
+        assert_eq!(event["ok"], true);
+        assert_eq!(event["username"], "test-turn-user");
+        assert_eq!(event["password"], "test-turn-password");
+        assert_eq!(event["uris"], json!(["turn:turn.example.org:3478?transport=udp"]));
+        assert_eq!(event["ttl_seconds"], 86400);
+        assert_eq!(bridge.completions.reserved(), 0);
+    }
+
+    #[test]
+    fn a_failed_turn_fetch_preserves_one_reserved_terminal_under_pressure() {
+        let bridge = crate::tests::test_bridge();
+        let lifecycle = bridge.timelines.lifecycle();
+        let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&polls);
+        assert!(spawn_turn_fetch(&bridge, 9_102, async move {
+            count.fetch_add(1, Ordering::SeqCst);
+            Err("network")
+        }));
+        let task = bridge.room_action_tasks.lock().expect("pool")
+            .pop().expect("admitted TURN fetch");
+        bridge.runtime.block_on(task).expect("TURN fetch task");
+        assert_eq!(polls.load(Ordering::SeqCst), 1);
+        for op in 20_000..20_000 + 2 * crate::COMMAND_QUEUE_CAP as u64 {
+            crate::enqueue_terminal_routed(&bridge.command_events, None, None,
+                json!({ "type": "test_noise", "op_id": op }));
+        }
+        let results = operation_results(&bridge, 9_102);
+        assert_eq!(results.len(), 1, "exactly one terminal across both lanes");
+        assert!(results[0].0, "TURN result must use the reserved command lane");
+        let event = &results[0].1;
+        assert_eq!(event["type"], "call_turn_servers");
+        assert_eq!(event["lifecycle"].as_u64(), Some(lifecycle));
+        assert_eq!(event["ok"], false);
+        assert_eq!(event["category"], "network");
+        assert_eq!(bridge.completions.reserved(), 0);
+    }
+
+    #[test]
+    fn a_panicking_turn_fetch_emits_one_generic_terminal() {
+        let bridge = crate::tests::test_bridge();
+        let sentinel = "LIGHTNING_TURN_FETCH_PANIC";
+        assert!(spawn_turn_fetch(&bridge, 9_103, async move {
+            panic!("{sentinel}");
+        }));
+        let task = bridge.room_action_tasks.lock().expect("pool")
+            .pop().expect("admitted TURN fetch");
+        bridge.runtime.block_on(task).expect("TURN fetch task");
+        let results = operation_results(&bridge, 9_103);
+        assert_eq!(results.len(), 1, "exactly one terminal across both lanes");
+        assert!(results[0].0);
+        let event = &results[0].1;
+        assert_eq!(event["type"], "op_outcome");
+        assert_eq!(event["family"], "calls");
+        assert_eq!(event["outcome"], "panicked");
+        assert!(!event.to_string().contains(sentinel));
     }
 }
