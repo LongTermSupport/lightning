@@ -641,6 +641,34 @@ ApplicationWindow {
         verifyBackPathRestoresTheReadingPosition(BackHistory);
     }
 
+    void filterBarBackReturnsToTheRoomsReadingPosition()
+    {
+        BigRoom room = openScrolledThreadRoom();
+        const QString savedAnchor = QStringLiteral("$big40");
+        moveRoomToRow(savedAnchor);
+        auto *view = item("timelineListView");
+        QVERIFY(view);
+        QVERIFY(QMetaObject::invokeMethod(view, "captureViewAnchor"));
+        const QVariantList before = roomAnchor();
+        QVERIFY2(before.size() == 2, "no room anchor before narrowing");
+        QCOMPARE(before.at(0).toString(), savedAnchor);
+        const qreal savedOffset = before.at(1).toReal();
+
+        timeline()->setProperty("threadFilterRootId", room.root);
+        QTRY_COMPARE(timeline()->property("threadFilterRootId").toString(),
+                     room.root);
+        QTRY_VERIFY(item("threadFilterBar")->isVisible());
+        QTRY_COMPARE(rowHeight(savedAnchor), 0.0);
+        QTRY_VERIFY(rowHeight(room.anchor) > 0);
+
+        click(item("threadFilterClearButton"));
+        QTRY_COMPARE(timeline()->property("threadFilterRootId").toString(),
+                     QString());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            roomAnchor().value(0).toString() == savedAnchor, 4000);
+        QVERIFY(qAbs(roomAnchor().value(1).toReal() - savedOffset) <= 2.0);
+    }
+
     void openRootInRoomStillJumpsToTheThreadRoot()
     {
         BigRoom room = openScrolledThreadRoom();
