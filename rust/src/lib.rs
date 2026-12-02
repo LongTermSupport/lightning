@@ -269,6 +269,9 @@ struct RustClient {
     personal_background_results: bgsync::ParkedPictures,
     personal_switch_cache: bgsync::SwitchCache,
     pub(crate) media_fetch_aborts: Arc<Mutex<HashMap<u64, tokio::task::AbortHandle>>>,
+    // Admitted cleanup key for an abortable fetch; cancel settles it.
+    media_fetch_keys:
+        Arc<Mutex<HashMap<u64, (opoutcome::OperationKey, opoutcome::Family)>>>,
     command_events: EventQueueRef,
     // One terminal per correlated operation; a dropped guard settles a panic.
     completions: opoutcome::Ledger,
@@ -367,6 +370,7 @@ impl RustClient {
             personal_background_results: Arc::new(Mutex::new(HashMap::new())),
             personal_switch_cache: Arc::new(tokio::sync::Mutex::new(None)),
             media_fetch_aborts: Arc::new(Mutex::new(HashMap::new())),
+            media_fetch_keys: Arc::new(Mutex::new(HashMap::new())),
             command_events,
             completions: opoutcome::Ledger::new(COMMAND_QUEUE_CAP),
             bootstrap_task: Mutex::new(None),
@@ -711,6 +715,27 @@ impl RustClient {
         }
     }
 
+    fn try_spawn_room_action_media<F>(&self, op_id: u64, future: F) -> bool
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let Ok(mut tasks) = self.room_action_tasks.lock() else {
+            return false;
+        };
+        tasks.retain(|task| !task.is_finished());
+        match catch_unwind(AssertUnwindSafe(|| self.runtime.spawn(future))) {
+            Ok(handle) => {
+                if let Ok(mut aborts) = self.media_fetch_aborts.lock() {
+                    aborts.retain(|_, h| !h.is_finished());
+                    aborts.insert(op_id, handle.abort_handle());
+                }
+                tasks.push(handle);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
     fn spawn_verification_task<F>(&self, future: F)
     where
         F: std::future::Future<Output = ()> + Send + 'static,
@@ -845,6 +870,42 @@ impl RustClient {
                 action.finish_emitted();
             }
         });
+        true
+    }
+
+    /// The download stays abortable after command-lane admission.
+    fn spawn_correlated_media_fetch<F>(
+        &self, _label: &'static str, family: opoutcome::Family, op_id: u64, future: F,
+    ) -> bool
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let Some(mut action) = self.admit_correlated_action(family, op_id) else {
+            return false;
+        };
+        let key = action.guard.as_ref().expect("newly admitted").key();
+        if let Ok(mut keys) = self.media_fetch_keys.lock() {
+            keys.insert(op_id, (key, family));
+        }
+        let keys = Arc::clone(&self.media_fetch_keys);
+        let results = Arc::clone(&self.media_results);
+        let spawned = self.try_spawn_room_action_media(op_id, async move {
+            if CatchPanic::new(future).await.is_ok() {
+                action.finish_emitted();
+            }
+            if let Ok(mut keys) = keys.lock() {
+                if keys.remove(&op_id).is_none() {
+                    if let Ok(mut results) = results.lock() {
+                        results.remove(&op_id);
+                    }
+                }
+            }
+        });
+        if !spawned {
+            if let Ok(mut keys) = self.media_fetch_keys.lock() {
+                keys.remove(&op_id);
+            }
+        }
         true
     }
 
@@ -10272,7 +10333,7 @@ fn local_search_failure_event(op_id: u64, lifecycle: u64) -> serde_json::Value {
     })
 }
 
-struct CorrelatedReadGuard<'a> {
+pub(crate) struct CorrelatedReadGuard<'a> {
     completion: opoutcome::CompletionGuard,
     bridge: &'a RustClient,
     op_id: u64,
@@ -10292,7 +10353,7 @@ impl Drop for CorrelatedReadGuard<'_> {
 
 /// Reserves delivery and admission for one correlated read before it can
 /// produce a result. A refusal here is the caller's synchronous error.
-fn admit_correlated_read(
+pub(crate) fn admit_correlated_read(
     bridge: &RustClient,
     family: opoutcome::Family,
     op_id: u64,
@@ -12825,6 +12886,22 @@ pub unsafe extern "C" fn mx_rust_media_cancel(ptr: *mut c_void, op_id: u64) {
         let Ok(bridge) = (unsafe { bridge(ptr) }) else {
             return;
         };
+        let admitted = bridge
+            .media_fetch_keys
+            .lock()
+            .ok()
+            .and_then(|mut keys| keys.remove(&op_id));
+        // Settle before abort can drop the task's guard and claim a panic.
+        if let Some((key, family)) = admitted {
+            if bridge
+                .completions
+                .settle_event(key, family, opoutcome::Terminal::Cancelled)
+                == opoutcome::Settlement::Won
+            {
+                let _ = bridge.completions.take_terminal(&key);
+            }
+            release_reserved_terminal(&bridge.command_events, op_id);
+        }
         if let Some(handle) = bridge
             .media_fetch_aborts
             .lock()
@@ -24315,6 +24392,672 @@ mod index_job_control_tests {
                 "a start with no work owns job id 8103: {ordinary:?}");
         assert_clean(bridge);
         unsafe { finish(handle, dir) };
+    }
+}
+
+#[cfg(test)]
+mod media_family_outcome_tests {
+    use std::ffi::{c_void, CStr, CString};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use matrix_sdk::ruma::events::room::MediaSource;
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk::Client;
+    use serde_json::Value;
+
+    use super::opoutcome;
+    use super::timeline::StoredMedia;
+
+    unsafe fn take(ptr: *mut std::ffi::c_char) -> String {
+        if ptr.is_null() {
+            return String::new();
+        }
+        let text = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+        unsafe { super::mx_rust_free_cstring(ptr) };
+        text
+    }
+
+    fn bridge(prefix: &str) -> (*mut c_void, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "lightning-{prefix}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("store dir");
+        let store = CString::new(dir.to_string_lossy().as_ref()).expect("store path");
+        let handle = unsafe { super::mx_rust_create(store.as_ptr()) };
+        assert!(!handle.is_null(), "bridge handle");
+        (handle, dir)
+    }
+
+    unsafe fn finish(handle: *mut c_void, dir: PathBuf) {
+        let _ = unsafe { take(super::mx_rust_shutdown_tasks(handle)) };
+        unsafe { super::mx_rust_destroy(handle) };
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn state(handle: *mut c_void) -> &'static super::RustClient {
+        unsafe { &*(handle as *const super::RustClient) }
+    }
+
+    fn delivery_reserved(bridge: &super::RustClient) -> usize {
+        if let super::LaneLookup::Lane(lane) =
+            super::terminal_delivery(&bridge.command_events)
+        {
+            lane.lock().map(|lane| lane.reserved()).unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    fn delivery_undelivered(bridge: &super::RustClient) -> usize {
+        if let super::LaneLookup::Lane(lane) =
+            super::terminal_delivery(&bridge.command_events)
+        {
+            lane.lock().map(|lane| lane.undelivered()).unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    unsafe fn drain(handle: *mut c_void, command: bool) -> Vec<Value> {
+        let mut out = Vec::new();
+        loop {
+            let raw = if command {
+                unsafe { take(super::mx_rust_poll_command_event(handle)) }
+            } else {
+                unsafe { take(super::mx_rust_poll_event(handle)) }
+            };
+            if raw.is_empty() {
+                return out;
+            }
+            out.push(serde_json::from_str(&raw).expect("queued JSON"));
+        }
+    }
+
+    fn join_actions(bridge: &super::RustClient) {
+        let tasks = std::mem::take(&mut *bridge.room_action_tasks.lock().expect("tasks"));
+        bridge.runtime.block_on(async {
+            for task in tasks {
+                tokio::time::timeout(Duration::from_secs(20), task)
+                    .await.expect("action timeout").expect("action task");
+            }
+        });
+    }
+
+    unsafe fn wait_any(
+        handle: *mut c_void,
+        what: &str,
+        mut pred: impl FnMut(&Value) -> bool,
+    ) -> (bool, Value) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut observed = Vec::new();
+        loop {
+            for command in [true, false] {
+                observed.extend(unsafe { drain(handle, command) }
+                    .into_iter().map(|value| (command, value)));
+            }
+            if let Some((command, found)) = observed.iter()
+                .find(|(_, value)| pred(value)).cloned()
+            {
+                join_actions(state(handle));
+                for command in [true, false] {
+                    observed.extend(unsafe { drain(handle, command) }
+                        .into_iter().map(|value| (command, value)));
+                }
+                let op_id = found["op_id"].as_u64().expect("operation id");
+                let terminals = observed.iter().filter(|(_, value)| {
+                    value["op_id"].as_u64() == Some(op_id)
+                        && matches!(value["type"].as_str(), Some(
+                            "media_ready" | "media_failed" | "gif_response"
+                            | "gif_download_result" | "url_preview_result" | "op_outcome"))
+                }).count();
+                assert_eq!(terminals, 1, "duplicate terminal for {what}: {observed:?}");
+                return (command, found);
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn wait_settled(bridge: &super::RustClient, op_id: u64, lifecycle: u64) {
+        let key = opoutcome::OperationKey::new(bridge.bridge_id, lifecycle, op_id);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if bridge.completions.state(&key).is_none()
+                && bridge.completions.reserved() == 0
+                && delivery_reserved(bridge) == 0
+                && delivery_undelivered(bridge) == 0
+            {
+                return;
+            }
+            assert!(Instant::now() < deadline, "operation {op_id} did not settle");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn attach_session(bridge: &super::RustClient) -> Client {
+        let client = bridge.runtime.block_on(async {
+            let client = matrix_sdk::Client::builder()
+                .homeserver_url("http://127.0.0.1:1")
+                .build()
+                .await
+                .expect("test client");
+            let session = matrix_sdk::authentication::matrix::MatrixSession {
+                meta: matrix_sdk::SessionMeta {
+                    user_id: "@alice:example.org".parse().expect("user id"),
+                    device_id: "TESTDEVICE".to_owned().into(),
+                },
+                tokens: matrix_sdk::SessionTokens {
+                    access_token: "test-access-token".to_owned(),
+                    refresh_token: None,
+                },
+            };
+            client
+                .matrix_auth()
+                .restore_session(session, matrix_sdk::store::RoomLoadSettings::default())
+                .await
+                .expect("restore test session");
+            client
+        });
+        *bridge.client.lock().expect("client slot") = Some(client.clone());
+        client
+    }
+
+    fn attach_mock(bridge: &super::RustClient) -> MatrixMockServer {
+        let server = bridge.runtime.block_on(MatrixMockServer::new());
+        let client = bridge.runtime.block_on(server.client_builder().build());
+        *bridge.client.lock().expect("client slot") = Some(client);
+        server
+    }
+
+    fn remember_media(bridge: &super::RustClient, key: &str, name: &str) {
+        bridge.timelines.remember_media(
+            key.to_owned(),
+            StoredMedia {
+                source: MediaSource::Plain(
+                    format!("mxc://example.org/{name}").as_str().into()),
+                thumbnail: None,
+                filename: format!("{name}.png"),
+                mimetype: Some("image/png".to_owned()),
+                declared_size: None,
+            },
+        );
+    }
+
+    fn link_key(seed: char) -> String {
+        format!("link:{}", seed.to_string().repeat(40))
+    }
+
+    #[test]
+    fn the_media_wrappers_refuse_without_a_session_and_queue_nothing() {
+        let (handle, dir) = bridge("ffi-media-no-session");
+        let url = CString::new("https://example.org/page").unwrap();
+        let gif = CString::new("https://media.giphy.com/a.gif").unwrap();
+        let key = CString::new("$media").unwrap();
+        let link = CString::new(link_key('a')).unwrap();
+        unsafe {
+            let err = take(super::mx_rust_get_url_preview(handle, url.as_ptr(), 9001));
+            assert!(err.contains("no active Matrix session"), "{err}");
+            let err = take(super::mx_rust_gif_get(handle, url.as_ptr(), 9002));
+            assert!(err.contains("no active Matrix session"), "{err}");
+            let err = take(super::mx_rust_gif_download(handle, gif.as_ptr(), 9003));
+            assert!(err.contains("no active Matrix session"), "{err}");
+            let err = take(super::mx_rust_link_media_fetch(
+                handle, url.as_ptr(), link.as_ptr(), 0, 0, 9004));
+            assert!(err.contains("no active Matrix session"), "{err}");
+            let err = take(super::mx_rust_media_fetch(handle, key.as_ptr(), 0, 9005, 0));
+            assert!(err.contains("no active Matrix session"), "{err}");
+            let bridge = state(handle);
+            assert_eq!(bridge.completions.reserved(), 0);
+            assert_eq!(delivery_reserved(bridge), 0);
+            assert!(drain(handle, true).is_empty(), "a refusal queued a terminal");
+            assert!(drain(handle, false).is_empty(), "a refusal queued an event");
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn invalid_media_arguments_refuse_before_admission() {
+        let (handle, dir) = bridge("ffi-media-invalid");
+        let bridge = state(handle);
+        let _client = attach_session(bridge);
+        let plain = CString::new("http://example.org/page").unwrap();
+        let foreign = CString::new("https://evil.example/a.gif").unwrap();
+        let bad_link = CString::new("link:xyz").unwrap();
+        let unknown = CString::new("$not-in-the-media-registry").unwrap();
+        unsafe {
+            let err = take(super::mx_rust_get_url_preview(handle, plain.as_ptr(), 9101));
+            assert!(err.contains("unsupported or credentialed URL"), "{err}");
+            let err = take(super::mx_rust_gif_get(handle, plain.as_ptr(), 9102));
+            assert!(err.contains("unsupported or credentialed URL"), "{err}");
+            let err = take(super::mx_rust_gif_download(handle, foreign.as_ptr(), 9103));
+            assert!(err.contains("gif host not allowed"), "{err}");
+            let err = take(super::mx_rust_link_media_fetch(
+                handle, plain.as_ptr(), bad_link.as_ptr(), 0, 0, 9104));
+            assert!(err.contains("invalid link media key"), "{err}");
+            let err = take(super::mx_rust_media_fetch(
+                handle, unknown.as_ptr(), 0, 9105, 0));
+            assert!(err.contains("unknown media item"), "{err}");
+            assert_eq!(bridge.completions.reserved(), 0);
+            assert_eq!(delivery_reserved(bridge), 0);
+            assert!(drain(handle, true).is_empty(), "a refusal queued a terminal");
+            assert!(drain(handle, false).is_empty(), "a refusal queued an event");
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn media_fetch_success_is_one_reserved_typed_terminal() {
+        let (handle, dir) = bridge("ffi-media-success");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let server = attach_mock(bridge);
+        remember_media(bridge, "$ok", "success");
+        bridge.runtime.block_on(
+            server.mock_authed_media_download().ok_bytes(vec![1, 2, 3]).mount());
+        let key = CString::new("$ok").unwrap();
+        unsafe {
+            let err = take(super::mx_rust_media_fetch(handle, key.as_ptr(), 0, 9201, 0));
+            assert!(err.is_empty(), "media fetch refused: {err}");
+            let (command, found) = wait_any(handle, "media ready", |value| {
+                value["type"] == "media_ready" && value["op_id"] == 9201
+            });
+            assert!(command, "the typed result did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["key"], "$ok");
+            assert_eq!(found["size"].as_u64(), Some(3));
+            wait_settled(bridge, 9201, lifecycle);
+            let downloads = bridge.runtime.block_on(server.server().received_requests())
+                .unwrap_or_default()
+                .iter()
+                .filter(|request| request.url.path().contains("/media/download/"))
+                .count();
+            assert_eq!(downloads, 1, "one accepted read makes one backend request");
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn media_fetch_failure_is_one_reserved_typed_terminal() {
+        let (handle, dir) = bridge("ffi-media-failure");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let server = attach_mock(bridge);
+        remember_media(bridge, "$fail", "failure");
+        bridge.runtime.block_on(
+            server.mock_authed_media_download().error500().mount());
+        let key = CString::new("$fail").unwrap();
+        unsafe {
+            let err = take(super::mx_rust_media_fetch(handle, key.as_ptr(), 0, 9301, 0));
+            assert!(err.is_empty(), "media fetch refused: {err}");
+            let (command, found) = wait_any(handle, "media failure", |value| {
+                value["type"] == "media_failed" && value["op_id"] == 9301
+            });
+            assert!(command, "the typed failure did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["key"], "$fail");
+            assert_eq!(found["category"], "server_error");
+            wait_settled(bridge, 9301, lifecycle);
+            let downloads = bridge.runtime.block_on(server.server().received_requests())
+                .unwrap_or_default()
+                .iter()
+                .filter(|request| request.url.path().contains("/media/download/"))
+                .count();
+            assert_eq!(downloads, 1, "a rejected read is not retried");
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn link_media_failure_is_one_reserved_typed_terminal() {
+        let (handle, dir) = bridge("ffi-link-media-failure");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let _client = attach_session(bridge);
+        let url = CString::new("https://127.0.0.1/preview.png").unwrap();
+        let link = CString::new(link_key('b')).unwrap();
+        unsafe {
+            let err = take(super::mx_rust_link_media_fetch(
+                handle, url.as_ptr(), link.as_ptr(), 0, 0, 9401));
+            assert!(err.is_empty(), "link media fetch refused: {err}");
+            let (command, found) = wait_any(handle, "link media failure", |value| {
+                value["type"] == "media_failed" && value["op_id"] == 9401
+            });
+            assert!(command, "the typed failure did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["category"], "blocked");
+            wait_settled(bridge, 9401, lifecycle);
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn gif_get_failure_is_one_reserved_typed_terminal() {
+        let (handle, dir) = bridge("ffi-gif-get-failure");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let _client = attach_session(bridge);
+        let url = CString::new("https://127.0.0.1/gifs").unwrap();
+        unsafe {
+            let err = take(super::mx_rust_gif_get(handle, url.as_ptr(), 9501));
+            assert!(err.is_empty(), "gif request refused: {err}");
+            let (command, found) = wait_any(handle, "gif response", |value| {
+                value["type"] == "gif_response" && value["op_id"] == 9501
+            });
+            assert!(command, "the typed failure did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["ok"], false);
+            assert_eq!(found["category"], "blocked");
+            wait_settled(bridge, 9501, lifecycle);
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn gif_download_failure_is_one_reserved_typed_terminal() {
+        let (handle, dir) = bridge("ffi-gif-download-failure");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let _client = attach_session(bridge);
+        let url = CString::new("https://no-such-host.invalid.giphy.com/a.gif").unwrap();
+        unsafe {
+            let err = take(super::mx_rust_gif_download(handle, url.as_ptr(), 9601));
+            assert!(err.is_empty(), "gif download refused: {err}");
+            let (command, found) = wait_any(handle, "gif download result", |value| {
+                value["type"] == "gif_download_result" && value["op_id"] == 9601
+            });
+            assert!(command, "the typed failure did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["ok"], false);
+            assert_eq!(found["category"], "network");
+            wait_settled(bridge, 9601, lifecycle);
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn url_preview_failure_is_one_reserved_typed_terminal() {
+        let (handle, dir) = bridge("ffi-url-preview-failure");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let _server = attach_mock(bridge);
+        let url = CString::new("https://127.0.0.1/page").unwrap();
+        unsafe {
+            let err = take(super::mx_rust_get_url_preview(handle, url.as_ptr(), 9701));
+            assert!(err.is_empty(), "url preview refused: {err}");
+            let (command, found) = wait_any(handle, "url preview result", |value| {
+                value["type"] == "url_preview_result" && value["op_id"] == 9701
+            });
+            assert!(command, "the typed failure did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["ok"], false);
+            assert_eq!(found["category"], "blocked_destination");
+            wait_settled(bridge, 9701, lifecycle);
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn a_full_terminal_lane_refuses_a_media_read_before_it_starts() {
+        let (handle, dir) = bridge("ffi-media-busy");
+        let bridge = state(handle);
+        let _client = attach_session(bridge);
+        remember_media(bridge, "$busy", "busy");
+        for op_id in 10_000..10_512 {
+            assert!(
+                super::reserve_terminal(&bridge.command_events, op_id),
+                "the terminal lane refused a reservation below its capacity",
+            );
+        }
+        let url = CString::new("https://127.0.0.1/page").unwrap();
+        let gif = CString::new("https://media.giphy.com/a.gif").unwrap();
+        let key = CString::new("$busy").unwrap();
+        let link = CString::new(link_key('c')).unwrap();
+        unsafe {
+            for (label, err) in [
+                ("url preview", take(super::mx_rust_get_url_preview(
+                    handle, url.as_ptr(), 10_600))),
+                ("gif get", take(super::mx_rust_gif_get(
+                    handle, url.as_ptr(), 10_601))),
+                ("gif download", take(super::mx_rust_gif_download(
+                    handle, gif.as_ptr(), 10_602))),
+                ("link media", take(super::mx_rust_link_media_fetch(
+                    handle, url.as_ptr(), link.as_ptr(), 0, 0, 10_603))),
+                ("media fetch", take(super::mx_rust_media_fetch(
+                    handle, key.as_ptr(), 0, 10_604, 0))),
+            ] {
+                assert_eq!(
+                    err, "error: the operation queue is busy",
+                    "{label} started with no terminal capacity",
+                );
+            }
+            assert_eq!(bridge.completions.reserved(), 0);
+            assert_eq!(delivery_reserved(bridge), 512);
+            assert!(drain(handle, true).is_empty(), "a refusal queued a terminal");
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn cancelling_an_admitted_media_fetch_settles_its_slot() {
+        let (handle, dir) = bridge("ffi-media-cancel");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let ran = Arc::new(AtomicBool::new(false));
+        let marker = Arc::clone(&ran);
+        assert!(bridge.spawn_correlated_media_fetch(
+            "media_fetch", opoutcome::Family::Media, 9801, async move {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                marker.store(true, Ordering::SeqCst);
+            }));
+        assert_eq!(delivery_reserved(bridge), 1);
+        unsafe { super::mx_rust_media_cancel(handle, 9801) };
+        wait_settled(bridge, 9801, lifecycle);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!ran.load(Ordering::SeqCst), "the aborted fetch kept running");
+        unsafe {
+            assert!(drain(handle, true).is_empty(), "a cancelled fetch queued a terminal");
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn cancellation_cleans_bytes_parked_after_the_abort_handle_is_removed() {
+        let (handle, dir) = bridge("ffi-media-cancel-late-payload");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        for (op_id, family) in [
+            (9804, opoutcome::Family::Media),
+            (9805, opoutcome::Family::LinkMedia),
+        ] {
+            let aborts = Arc::clone(&bridge.media_fetch_aborts);
+            let results = Arc::clone(&bridge.media_results);
+            let (start_tx, start_rx) = std::sync::mpsc::channel::<()>();
+            let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
+            let (resume_tx, resume_rx) = std::sync::mpsc::channel::<()>();
+            assert!(bridge.spawn_correlated_media_fetch(
+                "media_fetch", family, op_id, async move {
+                    start_rx.recv_timeout(Duration::from_secs(5)).expect("start");
+                    aborts.lock().expect("aborts").remove(&op_id);
+                    ready_tx.send(()).expect("ready");
+                    resume_rx.recv_timeout(Duration::from_secs(5)).expect("resume");
+                    results.lock().expect("media results").insert(op_id, vec![1, 2, 3]);
+                }));
+            start_tx.send(()).expect("start worker");
+            ready_rx.recv_timeout(Duration::from_secs(5)).expect("worker ready");
+            unsafe { super::mx_rust_media_cancel(handle, op_id) };
+            resume_tx.send(()).expect("finish worker");
+            join_actions(bridge);
+            assert!(bridge.media_results.lock().expect("media results").is_empty(),
+                    "cancelled worker retained its late payload");
+            assert!(bridge.media_fetch_keys.lock().expect("media keys").is_empty());
+            wait_settled(bridge, op_id, lifecycle);
+        }
+        unsafe {
+            assert!(drain(handle, true).is_empty());
+            assert!(drain(handle, false).is_empty());
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn cancelling_settles_before_abort_drops_the_completion_guard() {
+        let (handle, dir) = bridge("ffi-media-cancel-order");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let key = opoutcome::OperationKey::new(bridge.bridge_id, lifecycle, 9802);
+        assert!(bridge.spawn_correlated_media_fetch(
+            "media_fetch", opoutcome::Family::Media, 9802, async {
+                std::future::pending::<()>().await;
+            }));
+        let task = bridge.room_action_tasks.lock().expect("tasks")
+            .pop().expect("media task");
+        let results = bridge.media_results.lock().expect("media results");
+        let address = handle as usize;
+        let cancellation = std::thread::spawn(move || unsafe {
+            super::mx_rust_media_cancel(address as *mut c_void, 9802);
+        });
+        let joined = bridge.runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), task).await
+        }).expect("cancel did not abort the task");
+        assert!(joined.expect_err("task must be aborted").is_cancelled());
+        let settled_before_cleanup = bridge.completions.state(&key).is_none();
+        drop(results);
+        cancellation.join().expect("cancel thread");
+        assert!(settled_before_cleanup, "abort claimed a panic before cancellation settled");
+        wait_settled(bridge, 9802, lifecycle);
+        unsafe {
+            assert!(drain(handle, true).is_empty());
+            assert!(drain(handle, false).is_empty());
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn a_failed_media_spawn_releases_its_cancellation_key() {
+        let (handle, dir) = bridge("ffi-media-spawn-failure");
+        let bridge = state(handle);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _tasks = bridge.room_action_tasks.lock().expect("tasks");
+            panic!("poison test task pool");
+        }));
+        assert!(bridge.spawn_correlated_media_fetch(
+            "media_fetch", opoutcome::Family::Media, 9803, async {}));
+        assert!(bridge.media_fetch_keys.lock().expect("media keys").is_empty());
+        unsafe {
+            let terminals = drain(handle, true);
+            assert_eq!(terminals.len(), 1);
+            assert_eq!(terminals[0]["op_id"], 9803);
+            assert_eq!(terminals[0]["outcome"], "panicked");
+            assert!(drain(handle, false).is_empty());
+            wait_settled(bridge, 9803, bridge.timelines.lifecycle());
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn a_media_family_panic_is_one_generic_exception_envelope() {
+        let (handle, dir) = bridge("ffi-media-family-panic");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let cases = [
+            ("url_preview", opoutcome::Family::Rooms, false),
+            ("gif_get", opoutcome::Family::Gifs, false),
+            ("gif_download", opoutcome::Family::Gifs, false),
+            ("link_media_fetch", opoutcome::Family::LinkMedia, true),
+            ("media_fetch", opoutcome::Family::Media, true),
+        ];
+        for (index, (label, family, abortable)) in cases.into_iter().enumerate() {
+            let op_id = 10_100 + index as u64;
+            let spawned = if abortable {
+                bridge.spawn_correlated_media_fetch(label, family, op_id, async {
+                    panic!("media family panic payload");
+                })
+            } else {
+                bridge.spawn_correlated_action(label, family, op_id, async {
+                    panic!("media family panic payload");
+                })
+            };
+            assert!(spawned, "{label} was not admitted");
+            let (command, found) = unsafe {
+                wait_any(handle, label, |value| {
+                    value["type"] == "op_outcome" && value["op_id"] == op_id
+                })
+            };
+            assert!(command, "{label} did not use the reserved terminal lane");
+            assert_eq!(found["family"], family.label());
+            assert_eq!(found["outcome"], "panicked");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert!(!found.to_string().contains("panic payload"),
+                    "the raw panic payload reached the terminal");
+            wait_settled(bridge, op_id, lifecycle);
+        }
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn a_failed_media_family_spawn_is_one_generic_exception_envelope() {
+        let (handle, dir) = bridge("ffi-media-family-spawn-failure");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _tasks = bridge.room_action_tasks.lock().expect("tasks");
+            panic!("poison test task pool");
+        }));
+        let cases = [
+            ("url_preview", opoutcome::Family::Rooms, false),
+            ("gif_get", opoutcome::Family::Gifs, false),
+            ("gif_download", opoutcome::Family::Gifs, false),
+            ("link_media_fetch", opoutcome::Family::LinkMedia, true),
+            ("media_fetch", opoutcome::Family::Media, true),
+        ];
+        for (index, (label, family, abortable)) in cases.into_iter().enumerate() {
+            let op_id = 10_200 + index as u64;
+            let accepted = if abortable {
+                bridge.spawn_correlated_media_fetch(label, family, op_id, async {})
+            } else {
+                bridge.spawn_correlated_action(label, family, op_id, async {})
+            };
+            assert!(accepted, "{label} was not admitted");
+            let terminals = unsafe { drain(handle, true) };
+            assert_eq!(terminals.len(), 1, "{label} terminals: {terminals:?}");
+            assert_eq!(terminals[0]["op_id"], op_id);
+            assert_eq!(terminals[0]["family"], family.label());
+            assert_eq!(terminals[0]["outcome"], "panicked");
+            assert_eq!(terminals[0]["lifecycle"].as_u64(), Some(lifecycle));
+            assert!(unsafe { drain(handle, false) }.is_empty());
+            wait_settled(bridge, op_id, lifecycle);
+        }
+        assert!(bridge.media_fetch_keys.lock().expect("media keys").is_empty());
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn a_stale_lifecycle_result_is_dropped_and_releases_its_slot() {
+        let (handle, dir) = bridge("ffi-media-stale");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let terminal = Arc::clone(&bridge.command_events);
+        let timelines = Arc::clone(&bridge.timelines);
+        assert!(bridge.spawn_correlated_action_emitting(
+            opoutcome::Family::Media, 9901, async move {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                if !timelines.lifecycle_current(lifecycle) {
+                    return;
+                }
+                super::enqueue_terminal_routed(&terminal, None, None, serde_json::json!({
+                    "type": "media_ready", "op_id": 9901, "lifecycle": lifecycle,
+                }));
+            }));
+        bridge.timelines.advance_lifecycle();
+        wait_settled(bridge, 9901, lifecycle);
+        unsafe {
+            assert!(drain(handle, true).is_empty(), "a stale result was delivered");
+            assert!(drain(handle, false).is_empty(), "a stale result was delivered");
+            finish(handle, dir);
+        }
     }
 }
 

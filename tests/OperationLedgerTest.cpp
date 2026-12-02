@@ -955,6 +955,271 @@ private Q_SLOTS:
         QCOMPARE(finished.last().at(0).toULongLong(), 74ull);
         QCOMPARE(finished.last().at(2).toString(), QStringLiteral("topic"));
     }
+
+    void mediaFamilyPanicBecomesOneTypedFailure()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy media(&client, &MatrixClient::mediaFailed);
+        QSignalSpy gif(&client, &MatrixClient::gifResponse);
+        QSignalSpy gifDownload(&client, &MatrixClient::gifDownloadFinished);
+        QSignalSpy preview(&client, &MatrixClient::urlPreviewFinished);
+
+        const QString linkKey = QStringLiteral("link:") + QString(40, QLatin1Char('a'));
+        QCOMPARE(client.admitOperationForTest(
+                     101, matrix::operations::Family::Media,
+                     QStringLiteral("media"), QString(), QStringLiteral("$media"), 1),
+                 101ull);
+        QCOMPARE(client.admitOperationForTest(
+                     102, matrix::operations::Family::LinkMedia,
+                     QStringLiteral("link_media"), QString(), linkKey, 0),
+                 102ull);
+        QCOMPARE(client.admitOperationForTest(
+                     103, matrix::operations::Family::Gifs,
+                     QStringLiteral("gif_get")),
+                 103ull);
+        QCOMPARE(client.admitOperationForTest(
+                     104, matrix::operations::Family::Gifs,
+                     QStringLiteral("gif_download")),
+                 104ull);
+        QCOMPARE(client.admitOperationForTest(
+                     105, matrix::operations::Family::Rooms,
+                     QStringLiteral("url_preview")),
+                 105ull);
+
+        deliver(client, genericOutcome(101, QStringLiteral("media"),
+                                       QStringLiteral("panicked")));
+        deliver(client, genericOutcome(102, QStringLiteral("link_media"),
+                                       QStringLiteral("cancelled")));
+        deliver(client, genericOutcome(103, QStringLiteral("gifs"),
+                                       QStringLiteral("panicked")));
+        deliver(client, genericOutcome(104, QStringLiteral("gifs"),
+                                       QStringLiteral("panicked")));
+        deliver(client, genericOutcome(105, QStringLiteral("rooms"),
+                                       QStringLiteral("panicked")));
+
+        QCOMPARE(media.count(), 2);
+        QCOMPARE(media.at(0).at(0).toULongLong(), 101ull);
+        QCOMPARE(media.at(0).at(1).toString(), QStringLiteral("$media"));
+        QCOMPARE(media.at(0).at(2).toInt(), 1);
+        QCOMPARE(media.at(0).at(3).toString(), QStringLiteral("panicked"));
+        QCOMPARE(media.at(1).at(0).toULongLong(), 102ull);
+        QCOMPARE(media.at(1).at(1).toString(), linkKey);
+        QCOMPARE(media.at(1).at(2).toInt(), 0);
+        QCOMPARE(media.at(1).at(3).toString(), QStringLiteral("cancelled"));
+
+        QCOMPARE(gif.count(), 1);
+        QCOMPARE(gif.at(0).at(0).toULongLong(), 103ull);
+        QCOMPARE(gif.at(0).at(1).toBool(), false);
+        QCOMPARE(gif.at(0).at(4).toString(), QStringLiteral("panicked"));
+
+        QCOMPARE(gifDownload.count(), 1);
+        QCOMPARE(gifDownload.at(0).at(0).toULongLong(), 104ull);
+        QCOMPARE(gifDownload.at(0).at(1).toBool(), false);
+        QCOMPARE(gifDownload.at(0).at(7).toString(), QStringLiteral("panicked"));
+
+        QCOMPARE(preview.count(), 1);
+        QCOMPARE(preview.at(0).at(0).toULongLong(), 105ull);
+        QCOMPARE(preview.at(0).at(1).toBool(), false);
+        QVERIFY(preview.at(0).at(2).toMap().isEmpty());
+        QCOMPARE(preview.at(0).at(3).toString(), QStringLiteral("panicked"));
+
+        // A repeated generic or a late typed result for the same operation is
+        // not a second completion.
+        deliver(client, genericOutcome(101, QStringLiteral("media"),
+                                       QStringLiteral("panicked")));
+        deliver(client, genericOutcome(105, QStringLiteral("rooms"),
+                                       QStringLiteral("panicked")));
+        QJsonObject late{
+            { QStringLiteral("type"), QStringLiteral("media_failed") },
+            { QStringLiteral("op_id"), 101.0 },
+            { QStringLiteral("key"), QStringLiteral("$media") },
+            { QStringLiteral("kind"), 1 },
+            { QStringLiteral("category"), QStringLiteral("network") },
+        };
+        deliver(client, late);
+        QCOMPARE(media.count(), 2);
+        QCOMPARE(preview.count(), 1);
+    }
+
+    void mediaFamilyBusyFailureBecomesOneTypedFailure()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy media(&client, &MatrixClient::mediaFailed);
+        QSignalSpy gif(&client, &MatrixClient::gifResponse);
+        QSignalSpy gifDownload(&client, &MatrixClient::gifDownloadFinished);
+        QSignalSpy preview(&client, &MatrixClient::urlPreviewFinished);
+
+        const QString linkKey = QStringLiteral("link:") + QString(40, QLatin1Char('b'));
+        QCOMPARE(client.admitOperationForTest(
+                     111, matrix::operations::Family::Media,
+                     QStringLiteral("media"), QString(), QStringLiteral("$busy"), 2),
+                 111ull);
+        QCOMPARE(client.admitOperationForTest(
+                     112, matrix::operations::Family::LinkMedia,
+                     QStringLiteral("link_media"), QString(), linkKey, 0),
+                 112ull);
+        QCOMPARE(client.admitOperationForTest(
+                     113, matrix::operations::Family::Gifs,
+                     QStringLiteral("gif_get")),
+                 113ull);
+        QCOMPARE(client.admitOperationForTest(
+                     114, matrix::operations::Family::Gifs,
+                     QStringLiteral("gif_download")),
+                 114ull);
+        QCOMPARE(client.admitOperationForTest(
+                     115, matrix::operations::Family::Rooms,
+                     QStringLiteral("url_preview")),
+                 115ull);
+
+        const QString busy = QStringLiteral("busy");
+        deliver(client, genericOutcome(111, QStringLiteral("media"),
+                                       QStringLiteral("failed"), busy));
+        deliver(client, genericOutcome(112, QStringLiteral("link_media"),
+                                       QStringLiteral("failed"), busy));
+        deliver(client, genericOutcome(113, QStringLiteral("gifs"),
+                                       QStringLiteral("failed"), busy));
+        deliver(client, genericOutcome(114, QStringLiteral("gifs"),
+                                       QStringLiteral("failed"), busy));
+        deliver(client, genericOutcome(115, QStringLiteral("rooms"),
+                                       QStringLiteral("failed"), busy));
+
+        QCOMPARE(media.count(), 2);
+        QCOMPARE(media.at(0).at(2).toInt(), 2);
+        QCOMPARE(media.at(0).at(3).toString(), busy);
+        QCOMPARE(media.at(1).at(1).toString(), linkKey);
+        QCOMPARE(media.at(1).at(2).toInt(), 0);
+        QCOMPARE(media.at(1).at(3).toString(), busy);
+        QCOMPARE(gif.count(), 1);
+        QCOMPARE(gif.at(0).at(4).toString(), busy);
+        QCOMPARE(gifDownload.count(), 1);
+        QCOMPARE(gifDownload.at(0).at(7).toString(), busy);
+        QCOMPARE(preview.count(), 1);
+        QCOMPARE(preview.at(0).at(3).toString(), busy);
+    }
+
+    void typedAndGenericDuplicatesSettleOnce()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy media(&client, &MatrixClient::mediaFailed);
+        QSignalSpy gif(&client, &MatrixClient::gifResponse);
+        QSignalSpy gifDownload(&client, &MatrixClient::gifDownloadFinished);
+        QSignalSpy preview(&client, &MatrixClient::urlPreviewFinished);
+
+        QCOMPARE(client.admitOperationForTest(
+                     201, matrix::operations::Family::Media,
+                     QStringLiteral("media"), QString(), QStringLiteral("$typed"), 0),
+                 201ull);
+        QJsonObject typedMedia{
+            { QStringLiteral("type"), QStringLiteral("media_failed") },
+            { QStringLiteral("op_id"), 201.0 },
+            { QStringLiteral("key"), QStringLiteral("$typed") },
+            { QStringLiteral("kind"), 0 },
+            { QStringLiteral("category"), QStringLiteral("network") },
+        };
+        deliver(client, typedMedia);
+        QCOMPARE(media.count(), 1);
+        QCOMPARE(media.at(0).at(3).toString(), QStringLiteral("network"));
+        deliver(client, genericOutcome(201, QStringLiteral("media"),
+                                       QStringLiteral("panicked")));
+        QCOMPARE(media.count(), 1);
+
+        QCOMPARE(client.admitOperationForTest(
+                     202, matrix::operations::Family::Rooms,
+                     QStringLiteral("url_preview")),
+                 202ull);
+        deliver(client, genericOutcome(202, QStringLiteral("rooms"),
+                                       QStringLiteral("panicked")));
+        QCOMPARE(preview.count(), 1);
+        deliver(client,
+                typedResult(QStringLiteral("url_preview_result"), 202, false));
+        QCOMPARE(preview.count(), 1);
+
+        QCOMPARE(client.admitOperationForTest(
+                     203, matrix::operations::Family::Gifs,
+                     QStringLiteral("gif_get")),
+                 203ull);
+        deliver(client, typedResult(QStringLiteral("gif_response"), 203, true));
+        QCOMPARE(gif.count(), 1);
+        QCOMPARE(gif.at(0).at(1).toBool(), true);
+        deliver(client, genericOutcome(203, QStringLiteral("gifs"),
+                                       QStringLiteral("panicked")));
+        QCOMPARE(gif.count(), 1);
+
+        QCOMPARE(client.admitOperationForTest(
+                     204, matrix::operations::Family::Gifs,
+                     QStringLiteral("gif_download")),
+                 204ull);
+        deliver(client,
+                typedResult(QStringLiteral("gif_download_result"), 204, false));
+        QCOMPARE(gifDownload.count(), 1);
+        deliver(client, genericOutcome(204, QStringLiteral("gifs"),
+                                       QStringLiteral("failed"),
+                                       QStringLiteral("network")));
+        QCOMPARE(gifDownload.count(), 1);
+    }
+
+    void cancellingAMediaFetchRetiresItsLedgerEntry()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy media(&client, &MatrixClient::mediaFailed);
+        QCOMPARE(client.admitOperationForTest(
+                     301, matrix::operations::Family::Media,
+                     QStringLiteral("media"), QString(), QStringLiteral("$cancel"), 1),
+                 301ull);
+        client.cancelMediaFetch(301);
+        QJsonObject late{
+            { QStringLiteral("type"), QStringLiteral("media_failed") },
+            { QStringLiteral("op_id"), 301.0 },
+            { QStringLiteral("key"), QStringLiteral("$cancel") },
+            { QStringLiteral("kind"), 1 },
+            { QStringLiteral("category"), QStringLiteral("network") },
+        };
+        deliver(client, late);
+        deliver(client, genericOutcome(301, QStringLiteral("media"),
+                                       QStringLiteral("cancelled")));
+        QCOMPARE(media.count(), 0);
+        QCOMPARE(client.admitOperationForTest(
+                     301, matrix::operations::Family::Media,
+                     QStringLiteral("media"), QString(), QStringLiteral("$cancel"), 1),
+                 0ull);
+    }
+
+    void retirementDropsLateMediaTypedAndGenericResults()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy media(&client, &MatrixClient::mediaFailed);
+        QCOMPARE(client.admitOperationForTest(
+                     401, matrix::operations::Family::Media,
+                     QStringLiteral("media"), QString(), QStringLiteral("$stale"), 0),
+                 401ull);
+        client.retireOperationsForTest();
+        QJsonObject typed{
+            { QStringLiteral("type"), QStringLiteral("media_failed") },
+            { QStringLiteral("op_id"), 401.0 },
+            { QStringLiteral("key"), QStringLiteral("$stale") },
+            { QStringLiteral("kind"), 0 },
+            { QStringLiteral("category"), QStringLiteral("network") },
+        };
+        deliver(client, typed);
+        deliver(client, genericOutcome(401, QStringLiteral("media"),
+                                       QStringLiteral("panicked")));
+        QCOMPARE(media.count(), 0);
+        QCOMPARE(client.operationDiagnosticsForTest().stale, 2ull);
+        QCOMPARE(client.admitOperationForTest(
+                     402, matrix::operations::Family::Media,
+                     QStringLiteral("media"), QString(), QStringLiteral("$next"), 0),
+                 0ull);
+    }
 #endif
 };
 

@@ -1172,6 +1172,8 @@ private:
                                 const std::function<QString(quint64)> &start);
     void emitIdentityOperationTerminal(const QString &kind, quint64 opId,
                                        bool ok, const QString &error);
+    bool beginOperation(quint64 opId, matrix::operations::Family family,
+                        const matrix::operations::Context &context);
     void handleGenericOperationOutcome(const QJsonObject &event,
                                        quint64 eventGeneration);
     void dispatchGenericOperationTerminal(const matrix::operations::Settled &settled,
@@ -1220,13 +1222,16 @@ private:
     quint64 admitOperationForTest(quint64 opId,
                                   matrix::operations::Family family,
                                   const QString &kind = QString(),
-                                  const QString &roomId = QString())
+                                  const QString &roomId = QString(),
+                                  const QString &mediaKey = QString(),
+                                  int mediaKind = 0)
     {
         const quint64 generation = m_lifecycle.acceptsActive(
                                        m_lifecycle.activeGeneration())
             ? m_lifecycle.activeGeneration()
             : m_lifecycle.beginSession();
-        if (m_operations.begin(opId, generation, family, { kind, roomId })
+        if (m_operations.begin(opId, generation, family,
+                               { kind, roomId, mediaKey, mediaKind })
             != matrix::operations::Admission::Accepted)
             return 0;
         return m_operations.accept(opId) ? opId : 0;

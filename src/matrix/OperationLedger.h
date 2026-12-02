@@ -63,10 +63,12 @@ enum class Settlement {
 };
 
 // Opaque per-operation facts captured when the caller admits it; a generic
-// exception envelope has no room id or operation kind of its own.
+// exception envelope has no room id, media key or operation kind of its own.
 struct Context {
     QString kind;
     QString roomId;
+    QString mediaKey;
+    int mediaKind = 0;
     quint64 callerOpId = 0;
 };
 
@@ -119,6 +121,10 @@ public:
 
     Settled settle(quint64 opId, quint64 lifecycle, Family family,
                    Outcome outcome, const Context &expected = {});
+    // For typed results that do not name their family; the family admitted
+    // for the operation is authoritative. Unknown means the event belongs to
+    // an untracked legacy path.
+    Settled settleTyped(quint64 opId, quint64 lifecycle, Outcome outcome);
 
     // Drops every record for one ended generation and refuses it for the rest
     // of the bridge.
