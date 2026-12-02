@@ -36,6 +36,15 @@ void  mx_rust_destroy(void *client);
  * Only this handle's own client builds are waited for. Names and counts only,
  * never a path. Free with mx_rust_free_cstring. */
 char *mx_rust_destroy_and_report(void *client);
+/* Same bounded retirement, plus: if the store did not close within the budget,
+ * keep this handle's own store probes under close_token so the caller can
+ * release its store-ownership record only after those exact probes are gone.
+ * The token is opaque to Rust. Free the report with mx_rust_free_cstring. */
+char *mx_rust_destroy_and_report_owned(void *client, unsigned long long close_token);
+/* 1 = every probe for this token is gone and the record is consumed;
+ * 0 = still held; -1 = no deferred record. Never derived from an export
+ * terminal or any other operation result. */
+int mx_rust_store_release_state(unsigned long long close_token);
 
 /*
  * Optional smoke-only MatrixSession sidecar. This lets

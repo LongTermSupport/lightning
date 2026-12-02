@@ -900,8 +900,12 @@ void RustSdkMatrixClient::retireRustHandleAsync(void *handle,
             }
         }
         void *ledger = tracked ? mx_rust_token_ledger_retain(handle) : nullptr;
+        const quint64 rustSerial = mx_rust_handle_serial(handle);
+        const bool owned = storeRegistry && storeOwnershipSerial != 0 && rustSerial != 0;
         teardown.restart();
-        const QString released = takeRustString(mx_rust_destroy_and_report(handle));
+        const QString released = takeRustString(
+            owned ? mx_rust_destroy_and_report_owned(handle, rustSerial)
+                  : mx_rust_destroy_and_report(handle));
         const qint64 destroyMs = teardown.elapsed();
         bool rotatedWhileClosing = false;
         if (ledger) {
@@ -950,9 +954,20 @@ void RustSdkMatrixClient::retireRustHandleAsync(void *handle,
                                  "account store closed; a sign-out or reset that "
                                  "deletes the store now may not finish on Windows"
                               << released;
-        if (storeRegistry && storeOwnershipSerial != 0)
-            storeRegistry->noteClosed(storeOwnershipSerial,
-                                      released.startsWith(QLatin1String("store_closed=true")));
+        if (storeRegistry && storeOwnershipSerial != 0) {
+            const bool storeClosed =
+                released.startsWith(QLatin1String("store_closed=true"));
+            if (storeClosed || rustSerial == 0) {
+                storeRegistry->noteClosed(storeOwnershipSerial, storeClosed);
+            } else {
+                // Keep the record blocked until the exact owner's store
+                // probes are gone; an export result is not that proof.
+                storeRegistry->noteClosedWhenReleased(
+                    storeOwnershipSerial, [rustSerial] {
+                        return mx_rust_store_release_state(rustSerial);
+                    });
+            }
+        }
         if (tracked) {
             QMutexLocker lock(&retiredSignIns().mutex);
             auto &retiring = retiredSignIns().retiring;

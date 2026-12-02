@@ -1083,7 +1083,44 @@ pub unsafe extern "C" fn mx_rust_destroy_and_report(ptr: *mut c_void) -> *mut c_
     })
 }
 
+/// Bounded retirement that also keeps the exact owner's probes for an
+/// unconfirmed close, so the caller can release its store-ownership record
+/// only after those stores are positively gone.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_destroy_and_report_owned(
+    ptr: *mut c_void,
+    close_token: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        if ptr.is_null() {
+            return Ok(String::new());
+        }
+        let retired = retire_bridge_tagged(
+            unsafe { Box::from_raw(ptr as *mut RustClient) },
+            Some(close_token),
+        );
+        Ok(retired.summary())
+    })
+}
+
+/// 1: every build for this owner token is gone; 0: still held; -1: no deferred
+/// record. Does not consult any export result, only the store probes.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_store_release_state(close_token: u64) -> c_int {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        storeclose::release_state(close_token)
+    }))
+    .unwrap_or(-1)
+}
+
 fn retire_bridge(bridge: Box<RustClient>) -> storeclose::Released {
+    retire_bridge_tagged(bridge, None)
+}
+
+fn retire_bridge_tagged(
+    bridge: Box<RustClient>,
+    close_token: Option<u64>,
+) -> storeclose::Released {
     let owner = &*bridge as *const RustClient as usize;
     let probes = storeclose::snapshot_for(&bridge.store_path, owner, Some(bridge.serial));
     let background_queues = bridge
@@ -1110,11 +1147,15 @@ fn retire_bridge(bridge: Box<RustClient>) -> storeclose::Released {
     if let Some((events, commands)) = background_queues {
         bgsession::unregister(&events, &commands);
     }
-    storeclose::wait_released(
+    let released = storeclose::wait_released(
         &probes,
         std::time::Duration::from_millis(RETIRE_STORE_RELEASE_WAIT_MS),
         shutdown,
-    )
+    );
+    if let (false, Some(token)) = (released.closed, close_token) {
+        storeclose::defer_release(token, probes);
+    }
+    released
 }
 
 #[no_mangle]

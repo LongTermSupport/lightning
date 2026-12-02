@@ -1902,15 +1902,25 @@ mod tests {
         let target = scratch.0.join("keys.txt");
         std::fs::write(&target, "previous export").unwrap();
 
+        let store = scratch.0.join("store");
         let client = {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .expect("client runtime");
-            runtime.block_on(client_on_store(&scratch.0.join("client"), "RETIRED"))
+            runtime.block_on(client_on_store(&store, "RETIRED"))
         };
-        let handle = RustClient::new(scratch.0.join("handle")).expect("handle");
-        *handle.client.lock().unwrap() = Some(client);
+        let handle = Box::new(RustClient::new(store.clone()).expect("handle"));
+        *handle.client.lock().unwrap() = Some(client.clone());
+        {
+            // The writer's Client clone is what keeps this owner's store open.
+            let mut probe = crate::storeclose::StoreProbe::default();
+            probe.set_owner(Some(&*handle as *const RustClient as usize));
+            probe.attach_client(&client);
+            crate::storeclose::register(&store, probe);
+        }
+        drop(client);
+        let token = handle.serial;
 
         let op_id = 9_300_017;
         let (started_tx, started_rx) = std::sync::mpsc::channel();
@@ -1945,13 +1955,30 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "previous export");
 
         // Retiring the handle shuts its own runtime down. The writer owns a
-        // different thread and runtime, so it keeps running and reports nothing.
-        let _ = crate::retire_bridge(Box::new(handle));
+        // different thread and runtime, so it keeps running past the bounded
+        // store wait, and its store ownership stays unresolved until the
+        // probes actually die.
+        let released = crate::retire_bridge_tagged(handle, Some(token));
+        assert!(!released.closed);
+        assert!(
+            released.waited_ms >= crate::RETIRE_STORE_RELEASE_WAIT_MS,
+            "the retire wait must be bounded and past its budget: {released:?}"
+        );
         assert!(take_export_terminal(op_id).is_empty());
         assert_eq!(
             partial_files(&stage_dir).len(),
             1,
             "staging survives the retired handle"
+        );
+        assert_eq!(
+            crate::storeclose::release_state(token),
+            0,
+            "the owner stays held while its writer runs"
+        );
+        assert_eq!(
+            crate::storeclose::any_held_path(&store),
+            1,
+            "deletion stays blocked while the store is held"
         );
 
         let _ = release_tx.send(());
@@ -1979,6 +2006,28 @@ mod tests {
         assert!(
             take_export_terminal(op_id).is_empty(),
             "the terminal is durable and taken exactly once"
+        );
+
+        // Only the actual probe death releases the owner record; the terminal
+        // above is never used as the proof.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match crate::storeclose::release_state(token) {
+                1 => break,
+                0 => {}
+                other => panic!("unexpected release state {other}"),
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the owner record was never released after the store closed"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(crate::storeclose::release_state(token), -1);
+        assert_eq!(
+            crate::storeclose::any_held_path(&store),
+            0,
+            "authorized deletion can proceed after the real close"
         );
     }
 

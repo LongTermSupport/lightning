@@ -58,6 +58,8 @@ private Q_SLOTS:
     void enforcementIsOneWay();
     void anUnreadableIdentityIsComparedByPathUnderEnforcement();
     void holdOnTellsAPendingCloseFromAnUnconfirmedOne();
+    void aDeferredCloseReleasesTheOwnerOnlyAfterTheStoreActuallyCloses();
+    void aDeferredCloseDoesNotReleaseAnotherOwnersRecord();
 
 private:
     QTemporaryDir m_dir;
@@ -486,6 +488,64 @@ void StoreOwnershipRegistryTest::holdOnTellsAPendingCloseFromAnUnconfirmedOne()
     registry.noteClosed(closing, true);
     QCOMPARE(registry.holdOn(path(QStringLiteral("accounts/c/rust-sdk")), QStringLiteral("c")),
              Hold::None);
+}
+
+void StoreOwnershipRegistryTest::aDeferredCloseReleasesTheOwnerOnlyAfterTheStoreActuallyCloses()
+{
+    StoreOwnershipRegistry registry{CaseInsensitiveFake{}};
+    registry.setEnforced(true);
+    const QString store = path(QStringLiteral("accounts/deferred/rust-sdk"));
+    const QString slug = QStringLiteral("deferred");
+    quint64 serial = 0;
+    QCOMPARE(registry.claimOpen(store, slug, Role::Foreground, &serial), Verdict::Granted);
+    registry.noteReleasing(serial);
+    QAtomicInt closed{0};
+    registry.noteClosedWhenReleased(serial, [&closed] { return closed.loadAcquire(); });
+
+    QCOMPARE(registry.claimForDeletion(store), Verdict::RefusedRetiring);
+    QCOMPARE(registry.claimOpen(store, slug, Role::Foreground, nullptr),
+             Verdict::RefusedRetiring);
+    QTest::qWait(150);
+    QCOMPARE(registry.records().size(), 1);
+
+    closed.storeRelease(1);
+    QTRY_VERIFY_WITH_TIMEOUT(registry.records().isEmpty(), 3000);
+    QCOMPARE(registry.claimForDeletion(store), Verdict::Granted);
+    quint64 reopened = 0;
+    QCOMPARE(registry.claimOpen(store, slug, Role::Foreground, &reopened), Verdict::Granted);
+    QVERIFY(reopened > serial);
+}
+
+void StoreOwnershipRegistryTest::aDeferredCloseDoesNotReleaseAnotherOwnersRecord()
+{
+    StoreOwnershipRegistry registry{CaseInsensitiveFake{}};
+    registry.setEnforced(true);
+    const QString storeA = path(QStringLiteral("accounts/deferred-a/rust-sdk"));
+    const QString storeB = path(QStringLiteral("accounts/deferred-b/rust-sdk"));
+    quint64 serialA = 0;
+    quint64 serialB = 0;
+    QCOMPARE(registry.claimOpen(storeA, QStringLiteral("a"), Role::Foreground, &serialA),
+             Verdict::Granted);
+    QCOMPARE(registry.claimOpen(storeB, QStringLiteral("b"), Role::Foreground, &serialB),
+             Verdict::Granted);
+    registry.noteReleasing(serialA);
+    registry.noteReleasing(serialB);
+    QAtomicInt closedA{0};
+    QAtomicInt closedB{0};
+    registry.noteClosedWhenReleased(serialA,
+                                    [&closedA] { return closedA.loadAcquire(); });
+    registry.noteClosedWhenReleased(serialB,
+                                    [&closedB] { return closedB.loadAcquire(); });
+
+    closedA.storeRelease(1);
+    QTRY_COMPARE_WITH_TIMEOUT(registry.records().size(), 1, 3000);
+    QCOMPARE(registry.records().first().serial, serialB);
+    QCOMPARE(registry.claimForDeletion(storeA), Verdict::Granted);
+    QCOMPARE(registry.claimForDeletion(storeB), Verdict::RefusedRetiring);
+
+    closedB.storeRelease(1);
+    QTRY_VERIFY_WITH_TIMEOUT(registry.records().isEmpty(), 3000);
+    QCOMPARE(registry.claimForDeletion(storeB), Verdict::Granted);
 }
 
 QTEST_GUILESS_MAIN(StoreOwnershipRegistryTest)
