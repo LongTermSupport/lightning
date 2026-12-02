@@ -805,6 +805,12 @@ AppController::AppController(Backend backend, bool screenshotDemo,
         return !m_callSounds || m_callSounds->policy().allowsNotificationSound();
     });
     m_reminders = std::make_unique<RemindersController>(this);
+    m_messageExpiry = std::make_unique<MessageExpiryController>(this);
+    m_messageExpiry->setEnabled(m_settings->labsMessageExpiry());
+    connect(m_settings.get(), &SettingsManager::labsMessageExpiryChanged, this,
+            [this] {
+                m_messageExpiry->setEnabled(m_settings->labsMessageExpiry());
+            });
     m_roomCards->setReminders(m_reminders.get());
     m_followUps = std::make_unique<FollowUpController>(this);
     m_roomKnowledge = std::make_unique<RoomKnowledgeController>(this);
@@ -1417,6 +1423,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 // (onLoggedOut() and removeAccount()).
                 m_gif->closeStarredStore();
                 m_reminders->close();
+                m_messageExpiry->close();
                 m_followUps->close();
                 m_messageSearch->closeSavedSearches();
                 m_savedMessages->closeMetaStore();
@@ -2149,6 +2156,7 @@ true, ringSeconds, acceptOffered,
     primaryPane()->pinned()->setClient(m_client.get());
     m_savedMessages->setClient(m_client.get());
     m_reminders->setClient(m_client.get());
+    m_messageExpiry->setClient(m_client.get());
     m_notificationTroubleshooter->setClient(m_client.get());
     m_roomUpgrade->setClient(m_client.get());
     primaryPane()->openRoomPermissions()->setClient(m_client.get());
@@ -2796,8 +2804,11 @@ true, ringSeconds, acceptOffered,
                 [this](Qt::ApplicationState state) {
                     refreshMainWindowState();
                     refreshAnimationsSuspended();
-                    if (state == Qt::ApplicationActive)
+                    if (state == Qt::ApplicationActive) {
                         refreshOwnProfile(kOwnProfileActivationRefreshMs);
+                        if (m_messageExpiry)
+                            m_messageExpiry->recheck();
+                    }
                 });
         connect(guiApp, &QGuiApplication::focusWindowChanged, this,
                 [this](QWindow *) { refreshMainWindowState(); });
@@ -8100,6 +8111,8 @@ void AppController::onLoginSucceeded()
     m_bridgeLabels.openFor(
         matrix::app_data::bridgeLabelsFile(m_sessionAccountRoot));
     m_reminders->openFor(matrix::app_data::remindersFile(m_sessionAccountRoot));
+    m_messageExpiry->openFor(
+        uid, matrix::app_data::messageExpiryFile(m_sessionAccountRoot));
     m_followUps->openFor(matrix::app_data::followUpsFile(m_sessionAccountRoot));
     m_messageSearch->openSavedSearches(
         matrix::app_data::savedSearchesFile(m_sessionAccountRoot));
@@ -9081,6 +9094,7 @@ constexpr AccountFileFn kAccountFiles[] = {
     &matrix::app_data::scrollPositionsFile,
     &matrix::app_data::personalBackgroundsDir,
     &matrix::app_data::remindersFile,
+    &matrix::app_data::messageExpiryFile,
     &matrix::app_data::followUpsFile,
     &matrix::app_data::savedSearchesFile,
     &matrix::app_data::savedMessageMetaFile,
@@ -9113,6 +9127,7 @@ void AppController::removeSignedOutAccountFiles(const QString &userId)
 {
     m_gif->closeStarredStore(); // never delete a directory still "open"
     m_reminders->close();
+    m_messageExpiry->close();
     m_followUps->close();
     m_messageSearch->closeSavedSearches();
     m_savedMessages->closeMetaStore();
@@ -9133,14 +9148,28 @@ void AppController::removeSignedOutAccountFiles(const QString &userId)
             const QFileInfo info(target);
             const bool existed = info.exists() || info.isSymLink();
             bool removed = true;
-            if (path == &matrix::app_data::bridgeLabelsFile)
+            if (path == &matrix::app_data::bridgeLabelsFile) {
                 removed = BridgeLabelStore::removeStore(target);
-            else if (!existed)
+            } else if (path == &matrix::app_data::messageExpiryFile) {
+                // A scoped removal never recurses into this path.
+                switch (MessageExpiryStore::removeStore(root, target)) {
+                case StoreRemoval::Deleted:
+                    ++deleted;
+                    continue;
+                case StoreRemoval::Absent:
+                    continue;
+                case StoreRemoval::Refused:
+                case StoreRemoval::Failed:
+                    ++failed;
+                    continue;
+                }
+            } else if (!existed) {
                 continue;
-            else if (info.isDir() && !info.isSymLink())
+            } else if (info.isDir() && !info.isSymLink()) {
                 removed = QDir(target).removeRecursively();
-            else
+            } else {
                 removed = QFile::remove(target);
+            }
             if (!removed)
                 ++failed;
             else if (existed)
@@ -9208,6 +9237,24 @@ bool AppController::removeAccountLocalStateFiles(
                 *refused = true;
             return false;
         }
+    }
+    const QString expiryFile =
+        matrix::app_data::messageExpiryFile(identity.accountRoot);
+    if (m_messageExpiry->filePath() == expiryFile)
+        m_messageExpiry->close();
+    const StoreRemoval expiryOutcome =
+        MessageExpiryStore::removeStore(identity.accountRoot, expiryFile);
+    if (expiryOutcome == StoreRemoval::Refused
+        || expiryOutcome == StoreRemoval::Failed) {
+        qCWarning(lcApp) << "removing account remove-later store FAILED"
+                         << "slug=" << identity.slug
+                         << "outcome="
+                         << (expiryOutcome == StoreRemoval::Refused
+                                 ? "refused"
+                                 : "failed");
+        if (refused)
+            *refused = true;
+        return false;
     }
     const auto removed = matrix::app_data::removeAccountRustState(identity);
     if (m_accountAvatars)
