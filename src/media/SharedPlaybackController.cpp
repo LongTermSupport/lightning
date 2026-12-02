@@ -115,12 +115,15 @@ void SharedPlaybackController::updatePlayback()
 {
     const bool shouldPlay = m_state == State::Following && m_followArmed
         && m_leaseLive && m_remotePlaying && !m_localPaused && !m_ended;
+    const qint64 at = now();
     if (shouldPlay && !m_playing) {
         m_playing = true;
+        m_syncClock.setLocalPosition(m_positionMs, true, at);
         Q_EMIT playbackChanged();
         Q_EMIT startRequested(m_positionMs);
     } else if (!shouldPlay && m_playing) {
         m_playing = false;
+        m_syncClock.setLocalPlaying(false, at);
         Q_EMIT playbackChanged();
         Q_EMIT pauseRequested();
     }
@@ -137,10 +140,12 @@ void SharedPlaybackController::revokeConsent()
     const bool hadLease = m_leaseLive;
     m_leaseLive = false;
     m_leaseUntil = 0;
+    m_syncClock.reset();
     if (wasArmed || hadChallenge)
         Q_EMIT consentChanged();
     if (hadLease)
         Q_EMIT leaseChanged();
+    Q_EMIT synchronizationChanged();
 }
 
 void SharedPlaybackController::clearLease()
@@ -149,8 +154,10 @@ void SharedPlaybackController::clearLease()
     m_leaseLive = false;
     m_leaseUntil = 0;
     m_outstanding.reset();
+    m_syncClock.reset();
     if (hadLease)
         Q_EMIT leaseChanged();
+    Q_EMIT synchronizationChanged();
 }
 
 void SharedPlaybackController::clearSession()
@@ -185,6 +192,7 @@ void SharedPlaybackController::clearSession()
     m_lastSampleEvent.clear();
     m_lastError.clear();
     m_viewGeneration = 0;
+    m_syncClock = SharedPlaybackClock();
     if (m_timer)
         m_timer->stop();
 }
@@ -247,6 +255,8 @@ quint64 SharedPlaybackController::join(const QString &roomId,
     m_lastSampleEvent.clear();
     m_lastError.clear();
     m_viewGeneration = 0;
+    m_syncClock = SharedPlaybackClock();
+    m_syncClock.setDurationMs(qint64(m_maxDurationMs));
     startTimer();
     Q_EMIT sessionChanged();
     Q_EMIT consentChanged();
@@ -303,6 +313,11 @@ bool SharedPlaybackController::armFollow()
         || m_disconnected) {
         return false;
     }
+    if (!m_syncClock.seekable()) {
+        m_lastError = QStringLiteral("nonseekable");
+        Q_EMIT synchronizationChanged();
+        return false;
+    }
     if (m_followArmed)
         return true;
     m_followArmed = true;
@@ -313,8 +328,10 @@ bool SharedPlaybackController::armFollow()
     m_leaseUntil = 0;
     m_bootstrapAttempts = 0;
     m_lastRequestAt = -1;
+    m_syncClock.reset();
     Q_EMIT consentChanged();
     Q_EMIT leaseChanged();
+    Q_EMIT synchronizationChanged();
     refreshState();
     issueRequest(now());
     return true;
@@ -332,7 +349,9 @@ void SharedPlaybackController::resync()
     m_leaseUntil = 0;
     m_bootstrapAttempts = 0;
     m_lastRequestAt = -1;
+    m_syncClock.reset();
     Q_EMIT leaseChanged();
+    Q_EMIT synchronizationChanged();
     refreshState();
     updatePlayback();
     issueRequest(now());
@@ -434,7 +453,7 @@ void SharedPlaybackController::setViewGeneration(quint64 generation)
 bool SharedPlaybackController::issueRequest(qint64 nowMs)
 {
     if (!m_followArmed || m_sessionId.isEmpty() || m_outstanding
-        || m_bootstrapAttempts >= kMaxBootstrapAttempts) {
+        || (!m_leaseLive && m_bootstrapAttempts >= kMaxBootstrapAttempts)) {
         return false;
     }
     if (m_lastRequestAt >= 0
@@ -452,7 +471,8 @@ bool SharedPlaybackController::issueRequest(qint64 nowMs)
     outstanding.consentGeneration = m_consentGeneration;
     outstanding.sentAt = nowMs;
     m_outstanding = outstanding;
-    ++m_bootstrapAttempts;
+    if (!m_leaseLive)
+        ++m_bootstrapAttempts;
     m_lastRequestAt = nowMs;
     Q_EMIT consentChanged();
     Q_EMIT sampleRequested(m_roomId, m_sessionId, m_sourceRevision,
@@ -491,12 +511,11 @@ void SharedPlaybackController::tick(qint64 nowMs)
     expireDeadlines(nowMs);
     if (m_sessionId.isEmpty() || m_loading || m_ended || m_error || m_disconnected)
         return;
-    if (m_followArmed && !m_leaseLive && !m_outstanding
-        && m_bootstrapAttempts < kMaxBootstrapAttempts
-        && (m_lastRequestAt < 0
-            || nowMs - m_lastRequestAt >= kRequestIntervalMs)) {
-        issueRequest(nowMs);
-    }
+    issueRequest(nowMs);
+    if (m_leaseLive && m_playing)
+        applyCorrection(nowMs);
+    if (m_leaseLive)
+        Q_EMIT synchronizationChanged();
 }
 
 bool SharedPlaybackController::acceptReply(const QString &requestId,
@@ -530,6 +549,7 @@ bool SharedPlaybackController::acceptReply(const QString &requestId,
         m_bootstrapAttempts = 0;
         *renewed = true;
         Q_EMIT leaseChanged();
+        Q_EMIT synchronizationChanged();
         return true;
     }
     return !(requester == m_accountId);
@@ -538,7 +558,8 @@ bool SharedPlaybackController::acceptReply(const QString &requestId,
 void SharedPlaybackController::applySample(const QString &eventId,
                                            const QString &senderId,
                                            const QVariantMap &content,
-                                           bool fromHistory, qint64 nowMs)
+                                           bool fromHistory, qint64 nowMs,
+                                           std::optional<qint64> eventAgeMs)
 {
     const Control *winner = winningControl();
     if (!winner || winner->end)
@@ -549,6 +570,12 @@ void SharedPlaybackController::applySample(const QString &eventId,
     stamp.sender = senderId;
     if (senderId != winner->stamp.sender || !(stamp == winner->stamp))
         return;
+    if (m_leaseLive && nowMs >= m_leaseUntil) {
+        revokeConsent();
+        refreshState();
+        updatePlayback();
+        return;
+    }
 
     const QVariantList replies = content.value(QStringLiteral("replies")).toList();
     if (replies.size() > kMaxReplies)
@@ -583,20 +610,25 @@ void SharedPlaybackController::applySample(const QString &eventId,
         if (apply) {
             const qint64 position =
                 content.value(QStringLiteral("position_ms")).toLongLong();
-            const qint64 clamped =
-                qBound<qint64>(0, position, qint64(m_maxDurationMs));
-            if (clamped != m_positionMs) {
-                m_positionMs = clamped;
+            const bool playing =
+                content.value(QStringLiteral("playing")).toBool();
+            m_syncClock.observe(position, playing, eventAgeMs, nowMs);
+            const qint64 current =
+                m_syncClock.interpolatedPositionMs(nowMs);
+            if (current != m_positionMs) {
+                m_positionMs = current;
                 Q_EMIT positionChanged();
             }
-            m_remotePlaying =
-                content.value(QStringLiteral("playing")).toBool();
+            m_remotePlaying = playing;
             m_lastSampleSeq = seq;
             m_lastSampleEvent = eventId;
+            applyCorrection(nowMs);
         }
     }
     refreshState();
     updatePlayback();
+    applyCorrection(nowMs);
+    Q_EMIT synchronizationChanged();
 }
 
 void SharedPlaybackController::applyControl(const Stamp &stamp,
@@ -625,7 +657,7 @@ void SharedPlaybackController::applyControl(const Stamp &stamp,
     clearLease();
     m_lastSampleSeq.reset();
     m_lastSampleEvent.clear();
-    m_positionMs = qBound<qint64>(0, after->positionMs, qint64(m_maxDurationMs));
+    m_positionMs = m_syncClock.clampPositionMs(after->positionMs);
     m_remotePlaying = after->playing;
     Q_EMIT positionChanged();
     if (after->end) {
@@ -646,7 +678,8 @@ void SharedPlaybackController::applyControl(const Stamp &stamp,
 void SharedPlaybackController::handlePlaybackEvent(
     const QString &roomId, const QString &sessionId, const QString &eventId,
     const QString &senderId, const QVariantMap &content, bool encrypted,
-    bool fromHistory, quint64 viewGeneration)
+    bool fromHistory, quint64 viewGeneration,
+    std::optional<qint64> eventAgeMs)
 {
     Q_UNUSED(encrypted)
     if (viewGeneration != m_viewGeneration)
@@ -699,8 +732,84 @@ void SharedPlaybackController::handlePlaybackEvent(
     } else if (kind == QLatin1String("sample")) {
         if (!content.value(QStringLiteral("sample_seq")).isValid())
             return;
-        applySample(eventId, senderId, content, fromHistory, nowMs);
+        applySample(eventId, senderId, content, fromHistory, nowMs,
+                    eventAgeMs);
     }
+}
+
+void SharedPlaybackController::applyCorrection(qint64 nowMs)
+{
+    if (!m_leaseLive || !m_playing)
+        return;
+    const std::optional<qint64> target = m_syncClock.correctionTarget(nowMs);
+    if (!target) {
+        const qint64 position = m_syncClock.interpolatedPositionMs(nowMs);
+        if (position != m_positionMs) {
+            m_positionMs = position;
+            Q_EMIT positionChanged();
+        }
+        return;
+    }
+    m_syncClock.noteCorrection(*target, nowMs);
+    if (*target != m_positionMs) {
+        m_positionMs = *target;
+        Q_EMIT positionChanged();
+    }
+    Q_EMIT seekRequested(*target);
+}
+
+void SharedPlaybackController::setSourceDuration(qint64 durationMs)
+{
+    const qint64 at = now();
+    const qint64 before = m_positionMs;
+    const qint64 cap = m_maxDurationMs > 0
+        ? qint64(m_maxDurationMs)
+        : SharedPlaybackClock::kMaxPositionMs;
+    m_syncClock.setDurationMs(durationMs > 0 ? qMin(durationMs, cap) : cap);
+    const qint64 clamped = m_syncClock.clampPositionMs(before);
+    if (clamped != before) {
+        m_positionMs = clamped;
+        if (m_playing) {
+            m_syncClock.noteCorrection(clamped, at);
+            Q_EMIT seekRequested(clamped);
+        } else {
+            m_syncClock.setLocalPosition(clamped, false, at);
+        }
+        Q_EMIT positionChanged();
+    }
+    applyCorrection(at);
+    Q_EMIT synchronizationChanged();
+}
+
+void SharedPlaybackController::setSourceSeekable(bool seekable)
+{
+    if (seekable == m_syncClock.seekable())
+        return;
+    m_syncClock.setSeekable(seekable);
+    if (!seekable && (m_followArmed || m_leaseLive)) {
+        m_lastError = QStringLiteral("nonseekable");
+        revokeConsent();
+        refreshState();
+        updatePlayback();
+    }
+    Q_EMIT synchronizationChanged();
+}
+
+void SharedPlaybackController::reportSeekResult(bool ok)
+{
+    m_syncClock.noteCorrectionResult(ok);
+    if (!ok && m_syncClock.followingStopped()) {
+        m_lastError = QStringLiteral("synchronization-failed");
+        revokeConsent();
+        refreshState();
+        updatePlayback();
+    }
+    Q_EMIT synchronizationChanged();
+}
+
+qint64 SharedPlaybackController::synchronizationUncertaintyMs() const
+{
+    return m_syncClock.uncertaintyMs(now());
 }
 
 bool SharedPlaybackController::parseStamp(const QVariantMap &content,

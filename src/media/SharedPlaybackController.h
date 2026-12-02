@@ -1,5 +1,7 @@
 #pragma once
 
+#include "media/SharedPlaybackClock.h"
+
 #include <QObject>
 #include <QSet>
 #include <QString>
@@ -27,6 +29,8 @@ class SharedPlaybackController : public QObject
     Q_PROPERTY(QString accountId READ accountId NOTIFY sessionChanged)
     Q_PROPERTY(bool followArmed READ followArmed NOTIFY consentChanged)
     Q_PROPERTY(bool leaseLive READ leaseLive NOTIFY leaseChanged)
+    Q_PROPERTY(qint64 synchronizationUncertaintyMs READ synchronizationUncertaintyMs NOTIFY synchronizationChanged)
+    Q_PROPERTY(bool disconnected READ disconnected NOTIFY stateChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY playbackChanged)
     Q_PROPERTY(qint64 positionMs READ positionMs NOTIFY positionChanged)
     Q_PROPERTY(int bootstrapAttempts READ bootstrapAttempts NOTIFY consentChanged)
@@ -67,6 +71,8 @@ public:
     QString accountId() const { return m_accountId; }
     bool followArmed() const { return m_followArmed; }
     bool leaseLive() const { return m_leaseLive; }
+    qint64 synchronizationUncertaintyMs() const;
+    bool disconnected() const { return m_disconnected; }
     bool playing() const { return m_playing; }
     qint64 positionMs() const { return m_positionMs; }
     int bootstrapAttempts() const { return m_bootstrapAttempts; }
@@ -81,6 +87,9 @@ public:
                  quint64 maxDurationMs);
     void sourceReady(quint64 joinGeneration);
     void sourceFailed(quint64 joinGeneration, const QString &category);
+    void setSourceDuration(qint64 durationMs);
+    void setSourceSeekable(bool seekable);
+    void reportSeekResult(bool ok);
     Q_INVOKABLE void leave();
     Q_INVOKABLE bool armFollow();
     Q_INVOKABLE void resync();
@@ -97,7 +106,8 @@ public:
     void handlePlaybackEvent(const QString &roomId, const QString &sessionId,
                              const QString &eventId, const QString &senderId,
                              const QVariantMap &content, bool encrypted,
-                             bool fromHistory, quint64 viewGeneration);
+                             bool fromHistory, quint64 viewGeneration,
+                             std::optional<qint64> eventAgeMs = std::nullopt);
 
     // Test seam: production uses steady_clock milliseconds.
     void setMonotonicClockForTest(std::function<qint64()> clock);
@@ -108,10 +118,12 @@ Q_SIGNALS:
     void sessionChanged();
     void consentChanged();
     void leaseChanged();
+    void synchronizationChanged();
     void playbackChanged();
     void positionChanged();
     void startRequested(qint64 positionMs);
     void pauseRequested();
+    void seekRequested(qint64 positionMs);
     void subscriptionRequested(const QString &roomId,
                                const QString &sessionId);
     void subscriptionReleased(quint64 viewGeneration);
@@ -163,7 +175,9 @@ private:
     void applyControl(const Stamp &stamp, const QString &eventId,
                       qint64 positionMs, bool playing, bool end, qint64 nowMs);
     void applySample(const QString &eventId, const QString &senderId,
-                     const QVariantMap &content, bool fromHistory, qint64 nowMs);
+                     const QVariantMap &content, bool fromHistory, qint64 nowMs,
+                     std::optional<qint64> eventAgeMs);
+    void applyCorrection(qint64 nowMs);
     static QString randomHex32();
     static bool isLowerHex(const QString &value, int length);
     static bool isEventId(const QString &value);
@@ -202,6 +216,7 @@ private:
     QStringList m_seenOrder;
     QSet<QString> m_usedNonces;
     QStringList m_usedNonceOrder;
+    SharedPlaybackClock m_syncClock;
     std::function<qint64()> m_clock;
     QTimer *m_timer = nullptr;
 };

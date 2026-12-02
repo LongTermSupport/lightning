@@ -89,6 +89,7 @@ struct Harness {
                        &SharedPlaybackController::pauseRequested };
     QSignalSpy requests{ &controller,
                          &SharedPlaybackController::sampleRequested };
+    QSignalSpy seeks{ &controller, &SharedPlaybackController::seekRequested };
 
     Harness()
     {
@@ -122,11 +123,13 @@ struct Harness {
     void deliverSample(quint64 clock, const QString &controlId, quint64 seq,
                        const QString &sender, qint64 position, bool playing,
                        const QVariantList &replies, const QString &eventId,
-                       bool fromHistory = false)
+                       bool fromHistory = false,
+                       std::optional<qint64> ageMs = std::nullopt)
     {
-        deliver(eventId, sender,
-                sample(clock, controlId, seq, position, playing, replies),
-                fromHistory);
+        controller.handlePlaybackEvent(
+            ROOM, SESSION, eventId, sender,
+            sample(clock, controlId, seq, position, playing, replies),
+            false, fromHistory, VIEW, ageMs);
     }
 
     void deliverEnd(quint64 clock, const QString &controlId,
@@ -408,6 +411,39 @@ private Q_SLOTS:
         h.controller.tick(h.now);
         QVERIFY(!h.controller.leaseLive());
         QVERIFY(!h.controller.followArmed());
+    }
+
+    void liveLeaseRenewsOnlyWithItsPeriodicChallenge()
+    {
+        Harness h;
+        h.joinReady();
+        h.deliverControl(5, MID_ID, BOB, 1'000, true,
+                         QStringLiteral("$control:example.org"));
+        QVERIFY(h.controller.armFollow());
+        const QString first = h.controller.pendingNonce();
+        h.deliverSample(5, MID_ID, 1, BOB, 1'000, true, reply(first, ALICE),
+                        QStringLiteral("$first:example.org"));
+
+        h.now = 5'999;
+        h.controller.tick(h.now);
+        QCOMPARE(h.requests.count(), 1);
+        ++h.now;
+        h.controller.tick(h.now);
+        QCOMPARE(h.requests.count(), 2);
+        const QString second = h.controller.pendingNonce();
+        QVERIFY(!second.isEmpty());
+        QVERIFY(second != first);
+        h.deliverSample(5, MID_ID, 2, BOB, 6'000, true, reply(second, ALICE),
+                        QStringLiteral("$renewal:example.org"));
+
+        h.now = 21'000;
+        h.controller.tick(h.now);
+        QVERIFY(h.controller.leaseLive());
+        QCOMPARE(h.starts.count(), 1);
+        h.now = 26'000;
+        h.controller.tick(h.now);
+        QVERIFY(!h.controller.leaseLive());
+        QCOMPARE(h.pauses.count(), 1);
     }
 
     void historySampleNeverRenewsTheLease()
@@ -812,6 +848,274 @@ private Q_SLOTS:
         const QString second = h.controller.pendingNonce();
         QCOMPARE(second.size(), 32);
         QVERIFY(first != second);
+    }
+
+    void interpolatesThePositionFromItsMonotonicReceipt()
+    {
+        Harness h;
+        h.joinReady();
+        h.deliverControl(5, MID_ID, BOB, 1'000, true,
+                         QStringLiteral("$control:example.org"));
+        QVERIFY(h.controller.armFollow());
+        const QString nonce = h.controller.pendingNonce();
+        h.deliverSample(5, MID_ID, 1, BOB, 1'000, true, reply(nonce, ALICE),
+                        QStringLiteral("$first:example.org"));
+        QCOMPARE(h.starts.count(), 1);
+        QCOMPARE(h.controller.positionMs(), qint64(1'000));
+
+        h.now += 1'500;
+        h.controller.tick(h.now);
+        QCOMPARE(h.controller.positionMs(), qint64(2'500));
+        h.now += 500;
+        h.controller.tick(h.now);
+        QCOMPARE(h.controller.positionMs(), qint64(3'000));
+    }
+
+    void knownDeliveryAgeOffsetsTheInitialPosition()
+    {
+        Harness h;
+        h.joinReady();
+        h.deliverControl(5, MID_ID, BOB, 1'000, true,
+                         QStringLiteral("$control:example.org"));
+        QVERIFY(h.controller.armFollow());
+        const QString nonce = h.controller.pendingNonce();
+        h.deliverSample(5, MID_ID, 1, BOB, 1'000, true, reply(nonce, ALICE),
+                        QStringLiteral("$first:example.org"), false, 1'500);
+        QCOMPARE(h.starts.count(), 1);
+        QCOMPARE(h.starts.at(0).at(0).toLongLong(), qint64(2'500));
+    }
+
+    void outOfRangeDeliveryAgeAddsNoCorrection()
+    {
+        Harness h;
+        h.joinReady();
+        h.deliverControl(5, MID_ID, BOB, 1'000, true,
+                         QStringLiteral("$control:example.org"));
+        QVERIFY(h.controller.armFollow());
+        const QString nonce = h.controller.pendingNonce();
+        h.deliverSample(5, MID_ID, 1, BOB, 1'000, true, reply(nonce, ALICE),
+                        QStringLiteral("$first:example.org"), false, 9'000);
+        QCOMPARE(h.starts.count(), 1);
+        QCOMPARE(h.starts.at(0).at(0).toLongLong(), qint64(1'000));
+    }
+
+    void smallDriftDoesNotSeekAndCorrectionsAreRateCapped()
+    {
+        Harness h;
+        h.joinReady();
+        h.deliverControl(5, MID_ID, BOB, 1'000, true,
+                         QStringLiteral("$control:example.org"));
+        QVERIFY(h.controller.armFollow());
+        const QString nonce = h.controller.pendingNonce();
+        h.deliverSample(5, MID_ID, 1, BOB, 1'000, true, reply(nonce, ALICE),
+                        QStringLiteral("$first:example.org"));
+        QCOMPARE(h.starts.count(), 1);
+
+        h.now = 2'000;
+        h.deliverSample(5, MID_ID, 2, BOB, 2'400, true, {},
+                        QStringLiteral("$small:example.org"));
+        QCOMPARE(h.seeks.count(), 0);
+
+        h.now = 3'000;
+        h.deliverSample(5, MID_ID, 3, BOB, 6'000, true, {},
+                        QStringLiteral("$large:example.org"));
+        QCOMPARE(h.seeks.count(), 1);
+        QCOMPARE(h.seeks.at(0).at(0).toLongLong(), qint64(6'000));
+        h.controller.reportSeekResult(true);
+
+        h.now = 4'000;
+        h.deliverSample(5, MID_ID, 4, BOB, 9'000, true, {},
+                        QStringLiteral("$capped:example.org"));
+        QCOMPARE(h.seeks.count(), 1);
+
+        h.now = 5'000;
+        h.controller.tick(h.now);
+        QCOMPARE(h.seeks.count(), 2);
+        QCOMPARE(h.seeks.at(1).at(0).toLongLong(), qint64(10'000));
+    }
+
+    void durationShrinkClampsAndSeeksToTheNewEnd()
+    {
+        Harness h;
+        h.joinReady();
+        h.controller.setSourceDuration(10'000);
+        h.deliverControl(5, MID_ID, BOB, 3'000, true,
+                         QStringLiteral("$control:example.org"));
+        QVERIFY(h.controller.armFollow());
+        const QString nonce = h.controller.pendingNonce();
+        h.deliverSample(5, MID_ID, 1, BOB, 3'000, true, reply(nonce, ALICE),
+                        QStringLiteral("$first:example.org"));
+        QCOMPARE(h.starts.count(), 1);
+
+        h.now = 2'000;
+        h.controller.tick(h.now);
+        QCOMPARE(h.controller.positionMs(), qint64(4'000));
+
+        h.controller.setSourceDuration(2'500);
+        QCOMPARE(h.controller.positionMs(), qint64(2'500));
+        QCOMPARE(h.seeks.count(), 1);
+        QCOMPARE(h.seeks.at(0).at(0).toLongLong(), qint64(2'500));
+    }
+
+    void threeConsecutiveFailedSeeksStopFollowing()
+    {
+        Harness h;
+        h.joinReady();
+        h.deliverControl(5, MID_ID, BOB, 1'000, true,
+                         QStringLiteral("$control:example.org"));
+        QVERIFY(h.controller.armFollow());
+        const QString nonce = h.controller.pendingNonce();
+        h.deliverSample(5, MID_ID, 1, BOB, 1'000, true, reply(nonce, ALICE),
+                        QStringLiteral("$first:example.org"));
+        QCOMPARE(h.starts.count(), 1);
+
+        h.now = 2'000;
+        h.deliverSample(5, MID_ID, 2, BOB, 5'000, true, {},
+                        QStringLiteral("$large:example.org"));
+        QCOMPARE(h.seeks.count(), 1);
+
+        h.controller.reportSeekResult(false);
+        h.now = 4'000;
+        h.controller.tick(h.now);
+        QCOMPARE(h.seeks.count(), 2);
+        h.controller.reportSeekResult(false);
+        QVERIFY(h.controller.leaseLive());
+        QVERIFY(h.controller.followArmed());
+        h.now = 6'000;
+        h.controller.tick(h.now);
+        QCOMPARE(h.seeks.count(), 3);
+        h.controller.reportSeekResult(false);
+        QVERIFY(!h.controller.leaseLive());
+        QVERIFY(!h.controller.followArmed());
+        QCOMPARE(h.pauses.count(), 1);
+        QCOMPARE(h.controller.state(),
+                 SharedPlaybackController::State::JoinedPaused);
+        QCOMPARE(h.controller.lastError(),
+                 QStringLiteral("synchronization-failed"));
+
+        h.now = 7'000;
+        h.deliverSample(5, MID_ID, 3, BOB, 9'000, true, {},
+                        QStringLiteral("$late:example.org"));
+        QCOMPARE(h.seeks.count(), 3);
+        QCOMPARE(h.starts.count(), 1);
+    }
+
+    void nonseekableSourceStopsFollowingHonestly()
+    {
+        Harness h;
+        h.joinReady();
+        h.deliverControl(5, MID_ID, BOB, 1'000, true,
+                         QStringLiteral("$control:example.org"));
+        QVERIFY(h.controller.armFollow());
+        const QString nonce = h.controller.pendingNonce();
+        h.deliverSample(5, MID_ID, 1, BOB, 1'000, true, reply(nonce, ALICE),
+                        QStringLiteral("$first:example.org"));
+        QCOMPARE(h.starts.count(), 1);
+
+        h.controller.setSourceSeekable(false);
+        QVERIFY(!h.controller.leaseLive());
+        QVERIFY(!h.controller.followArmed());
+        QCOMPARE(h.pauses.count(), 1);
+        QCOMPARE(h.controller.state(),
+                 SharedPlaybackController::State::JoinedPaused);
+        QCOMPARE(h.controller.lastError(), QStringLiteral("nonseekable"));
+        QCOMPARE(h.seeks.count(), 0);
+        QVERIFY(!h.controller.armFollow());
+    }
+
+    void synchronizationUncertaintyAndDisconnectAreExposed()
+    {
+        Harness h;
+        h.joinReady();
+        QCOMPARE(h.controller.synchronizationUncertaintyMs(),
+                 SharedPlaybackClock::kUncertaintyCeilingMs);
+        QVERIFY(!h.controller.disconnected());
+
+        h.deliverControl(5, MID_ID, BOB, 1'000, true,
+                         QStringLiteral("$control:example.org"));
+        QVERIFY(h.controller.armFollow());
+        const QString nonce = h.controller.pendingNonce();
+        h.deliverSample(5, MID_ID, 1, BOB, 1'000, true, reply(nonce, ALICE),
+                        QStringLiteral("$first:example.org"));
+        QCOMPARE(h.controller.synchronizationUncertaintyMs(), qint64(2'000));
+        h.now += 5'000;
+        QCOMPARE(h.controller.synchronizationUncertaintyMs(), qint64(7'000));
+
+        h.controller.handleDisconnected();
+        QVERIFY(h.controller.disconnected());
+        QVERIFY(!h.controller.leaseLive());
+        QCOMPARE(h.controller.synchronizationUncertaintyMs(),
+                 SharedPlaybackClock::kUncertaintyCeilingMs);
+        h.controller.handleReconnected();
+        QVERIFY(!h.controller.disconnected());
+        QVERIFY(!h.controller.leaseLive());
+    }
+
+    void senderWallClockFieldsCannotRenewTheLease()
+    {
+        Harness h;
+        h.joinReady();
+        h.deliverControl(5, MID_ID, BOB, 1'000, true,
+                         QStringLiteral("$control:example.org"));
+        QVERIFY(h.controller.armFollow());
+        const QString nonce = h.controller.pendingNonce();
+        h.deliverSample(5, MID_ID, 1, BOB, 1'000, true, reply(nonce, ALICE),
+                        QStringLiteral("$first:example.org"));
+        QCOMPARE(h.starts.count(), 1);
+
+        h.now += SharedPlaybackController::kLeaseMs;
+        h.controller.tick(h.now);
+        QVERIFY(!h.controller.leaseLive());
+        QCOMPARE(h.pauses.count(), 1);
+
+        QVariantMap jumped =
+            sample(5, MID_ID, 9, 9'000, true);
+        jumped.insert(QStringLiteral("origin_server_ts"), qint64(9'000'000'000));
+        jumped.insert(QStringLiteral("sent_at"), qint64(9'000'000'000));
+        h.deliver(QStringLiteral("$clock-jump:example.org"), BOB, jumped);
+        QVERIFY(!h.controller.leaseLive());
+        QCOMPARE(h.starts.count(), 1);
+        QCOMPARE(h.seeks.count(), 0);
+    }
+
+    void anOlderSampleSequenceCannotMoveThePosition()
+    {
+        Harness h;
+        h.joinReady();
+        h.deliverControl(5, MID_ID, BOB, 1'000, true,
+                         QStringLiteral("$control:example.org"));
+        QVERIFY(h.controller.armFollow());
+        const QString nonce = h.controller.pendingNonce();
+        h.deliverSample(5, MID_ID, 1, BOB, 1'000, true, reply(nonce, ALICE),
+                        QStringLiteral("$first:example.org"));
+        QCOMPARE(h.starts.count(), 1);
+
+        h.now = 2'000;
+        h.deliverSample(5, MID_ID, 5, BOB, 5'000, true, {},
+                        QStringLiteral("$newer:example.org"));
+        QCOMPARE(h.controller.positionMs(), qint64(5'000));
+        h.deliverSample(5, MID_ID, 4, BOB, 100, true, {},
+                        QStringLiteral("$older:example.org"));
+        QCOMPARE(h.controller.positionMs(), qint64(5'000));
+        QCOMPARE(h.seeks.count(), 1);
+    }
+
+    void historySamplesWithAKnownAgeCannotMoveThePosition()
+    {
+        Harness h;
+        h.joinReady();
+        h.deliverControl(5, MID_ID, BOB, 1'000, true,
+                         QStringLiteral("$control:example.org"));
+        QVERIFY(h.controller.armFollow());
+        const QString nonce = h.controller.pendingNonce();
+        h.deliverSample(5, MID_ID, 1, BOB, 1'000, true, reply(nonce, ALICE),
+                        QStringLiteral("$first:example.org"));
+        QCOMPARE(h.controller.positionMs(), qint64(1'000));
+
+        h.deliverSample(5, MID_ID, 99, BOB, 9'000, true, {},
+                        QStringLiteral("$history:example.org"), true, 1'500);
+        QCOMPARE(h.controller.positionMs(), qint64(1'000));
+        QCOMPARE(h.seeks.count(), 0);
     }
 };
 

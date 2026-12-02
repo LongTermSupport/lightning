@@ -1009,6 +1009,8 @@ set(APP_SOURCES
     src/media/ImageCropper.cpp
     src/media/MediaPlaybackController.h
     src/media/MediaPlaybackController.cpp
+    src/media/SharedPlaybackClock.h
+    src/media/SharedPlaybackClock.cpp
     src/media/SharedPlaybackController.h
     src/media/SharedPlaybackController.cpp
     src/media/SharedPlaybackPlayer.h
@@ -6884,6 +6886,8 @@ if(BUILD_TESTING)
     # without an arm, a current nonce-bound response and a live lease.
     qt_add_executable(shared-playback-test
         tests/SharedPlaybackControllerTest.cpp
+        src/media/SharedPlaybackClock.h
+        src/media/SharedPlaybackClock.cpp
         src/media/SharedPlaybackController.h
         src/media/SharedPlaybackController.cpp
     )
