@@ -28,7 +28,12 @@ class AiFakeRuntime : public AiRuntime
 public:
     using AiRuntime::AiRuntime;
 
-    void hello() override { emit helloFinished(true, QJsonObject{{QStringLiteral("protocol"), 1}}); }
+    quint64 hello() override
+    {
+        const quint64 request = ++m_nextHelloRequest;
+        emit helloFinished(request, true, QJsonObject{{QStringLiteral("protocol"), 1}});
+        return request;
+    }
     quint64 probe(const QString &, Capability) override { return 0; }
     quint64 load(const QString &modelPath, Capability, int) override
     {
@@ -104,6 +109,7 @@ public:
 private:
     QString m_loadedModel;
     quint64 m_nextLoadId = 0;
+    quint64 m_nextHelloRequest = 0;
     QList<QPair<quint64, QString>> pendingLoads;
 };
 
@@ -217,6 +223,7 @@ private Q_SLOTS:
     void latePartialAndSuccessAfterCancelAreFenced();
     void queuedWorkSurvivesRuntimeReplacement();
     void queuedWorkSurvivesAFactoryReplacement();
+    void lateTerminalFromAReplacedRuntimeIsDropped();
     void destroyedRuntimeFailsItsJobs();
 };
 
@@ -609,6 +616,37 @@ void AiJobManagerTest::queuedWorkSurvivesAFactoryReplacement()
     QVERIFY(ids.contains(first));
     QVERIFY(ids.contains(second));
     QVERIFY(ids.contains(third));
+}
+
+void AiJobManagerTest::lateTerminalFromAReplacedRuntimeIsDropped()
+{
+    AiFakeRuntime firstRuntime;
+    AiFakeRuntime replacementRuntime;
+    AiSequenceFactory factory;
+    factory.sequence = {&firstRuntime, &replacementRuntime};
+
+    AiJobManager manager(&factory, resolved);
+    manager.setCapabilityEnabled(Capability::Transcription, true);
+    QSignalSpy finished(&manager, &AiJobManager::jobFinished);
+
+    const quint64 first = manager.submit(makeRequest(Capability::Transcription));
+    QVERIFY(manager.isRunning(first));
+    const quint64 second = manager.submit(makeRequest(Capability::Transcription));
+    QVERIFY(manager.isRunning(second));
+    QCOMPARE(firstRuntime.runs.size(), 1);
+    QCOMPARE(replacementRuntime.runs.size(), 1);
+
+    firstRuntime.finish(second);
+    QCOMPARE(finished.count(), 0);
+    QVERIFY(manager.isRunning(second));
+
+    replacementRuntime.finish(second);
+    QCOMPARE(finished.count(), 1);
+    const JobResult result = takeResult(finished);
+    QCOMPARE(result.jobId, second);
+    QVERIFY(result.error == ErrorCode::None);
+
+    firstRuntime.finish(first);
 }
 
 void AiJobManagerTest::destroyedRuntimeFailsItsJobs()
