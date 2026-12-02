@@ -190,6 +190,8 @@ struct RustClient {
     search_index: Arc<Mutex<Option<localsearch::SearchIndex>>>,
     index_shutdown: Arc<AtomicBool>,
     index_all: Arc<indexall::Control>,
+    /// Index-all job identity and the control requests that act on it.
+    index_jobs: Arc<Mutex<search::IndexJobs>>,
     hierarchy_requests: Mutex<HashMap<u64, tokio::sync::oneshot::Sender<()>>>,
     media_history: Arc<Mutex<HashMap<String, mediahistory::Cursor>>>,
     session_file: Arc<Mutex<Option<PathBuf>>>,
@@ -306,6 +308,7 @@ impl RustClient {
             search_index: Arc::new(Mutex::new(None)),
             index_shutdown: Arc::new(AtomicBool::new(false)),
             index_all,
+            index_jobs: Arc::new(Mutex::new(search::IndexJobs::new())),
             hierarchy_requests: Mutex::new(HashMap::new()),
             media_history: Arc::new(Mutex::new(HashMap::new())),
             session_file: Arc::new(Mutex::new(None)),
@@ -571,6 +574,11 @@ impl RustClient {
             SHUTDOWN_ACTION_JOIN_MS,
         ));
         let actions_ms = t_actions.elapsed().as_millis() as u64;
+        if let Ok(mut jobs) = self.index_jobs.lock() {
+            for guard in jobs.retire() {
+                detach_index_guard(&self.command_events, guard);
+            }
+        }
 
         let import = self.import_task.lock().ok().and_then(|mut guard| guard.take());
         let mut import_joined = true;
@@ -776,14 +784,16 @@ impl RustClient {
     }
 
     fn consume_command_terminal(&self, event: &str) {
-        let Some((op_id, lifecycle)) = release_consumed_terminal(&self.command_events, event) else {
+        let Some((delivery_key, lifecycle)) = release_consumed_terminal(&self.command_events, event) else {
             return;
         };
-        let _ = self.completions.take_terminal(&opoutcome::OperationKey::new(
-            self.bridge_id,
-            lifecycle,
-            op_id,
-        ));
+        let key = match delivery_key {
+            opoutcome::DeliveryKey::Request(op_id) =>
+                opoutcome::OperationKey::new(self.bridge_id, lifecycle, op_id),
+            opoutcome::DeliveryKey::IndexJob(op_id) =>
+                opoutcome::OperationKey::index_job(self.bridge_id, lifecycle, op_id),
+        };
+        let _ = self.completions.take_terminal(&key);
     }
 }
 
@@ -796,10 +806,30 @@ fn release_reserved_terminal(queue: &EventQueueRef, op_id: u64) {
 }
 
 fn abandon_terminal(queue: &EventQueueRef, op_id: u64) {
+    abandon_terminal_key(queue, opoutcome::DeliveryKey::Request(op_id));
+}
+
+fn abandon_terminal_key(queue: &EventQueueRef, key: opoutcome::DeliveryKey) {
     if let LaneLookup::Lane(lane) = terminal_delivery(queue) {
         if let Ok(mut lane) = lane.lock() {
-            lane.abandon(op_id);
+            lane.abandon_key(key);
         }
+    }
+}
+
+fn report_terminal(
+    queue: &EventQueueRef,
+    key: opoutcome::OperationKey,
+    family: opoutcome::Family,
+    terminal: opoutcome::Terminal,
+) {
+    let record = opoutcome::TerminalRecord {
+        key,
+        family,
+        terminal,
+    };
+    if let Some(payload) = record.generic_exception_json() {
+        enqueue_terminal_routed(queue, None, None, payload);
     }
 }
 
@@ -1263,6 +1293,11 @@ pub unsafe extern "C" fn mx_rust_destroy_and_report(ptr: *mut c_void) -> *mut c_
 }
 
 fn retire_bridge(bridge: Box<RustClient>) -> storeclose::Released {
+    if let Ok(mut jobs) = bridge.index_jobs.lock() {
+        for guard in jobs.retire() {
+            detach_index_guard(&bridge.command_events, guard);
+        }
+    }
     let owner = &*bridge as *const RustClient as usize;
     let probes = storeclose::snapshot_for(&bridge.store_path, owner, Some(bridge.serial));
     let background_queues = bridge
@@ -8983,25 +9018,44 @@ fn admit_correlated_read(
     family: opoutcome::Family,
     op_id: u64,
 ) -> Result<CorrelatedReadGuard<'_>, String> {
-    if !reserve_terminal(&bridge.command_events, op_id) {
-        return Err("the operation queue is busy".to_owned());
-    }
     let key = opoutcome::OperationKey::new(
         bridge.bridge_id,
         bridge.timelines.lifecycle(),
         op_id,
     );
+    let completion = admit_correlated_key(bridge, family, key)?;
+    Ok(CorrelatedReadGuard { completion, bridge, op_id })
+}
+
+fn admit_correlated_key(
+    bridge: &RustClient,
+    family: opoutcome::Family,
+    key: opoutcome::OperationKey,
+) -> Result<opoutcome::CompletionGuard, String> {
+    if !reserve_terminal_key(&bridge.command_events, key.delivery_key()) {
+        return Err("the operation queue is busy".to_owned());
+    }
     match bridge.completions.admit(key, family) {
-        opoutcome::Admission::Accepted(completion) => Ok(CorrelatedReadGuard {
-            completion,
-            bridge,
-            op_id,
-        }),
+        opoutcome::Admission::Accepted(guard) => Ok(guard),
         opoutcome::Admission::Refused(_) => {
-            abandon_terminal(&bridge.command_events, op_id);
+            abandon_terminal_key(&bridge.command_events, key.delivery_key());
             Err("the operation queue is busy".to_owned())
         }
     }
+}
+
+fn admit_index_control(
+    bridge: &RustClient, lifecycle: u64, op_id: u64,
+) -> Result<opoutcome::CompletionGuard, String> {
+    admit_correlated_key(bridge, opoutcome::Family::Search,
+        opoutcome::OperationKey::new(bridge.bridge_id, lifecycle, op_id))
+}
+
+fn admit_index_job(
+    bridge: &RustClient, lifecycle: u64, job_id: u64,
+) -> Result<opoutcome::CompletionGuard, String> {
+    admit_correlated_key(bridge, opoutcome::Family::Search,
+        opoutcome::OperationKey::index_job(bridge.bridge_id, lifecycle, job_id))
 }
 
 #[no_mangle]
@@ -9116,20 +9170,27 @@ pub unsafe extern "C" fn mx_rust_search_index_sweep(
         ensure_search_index(bridge)?;
         let index = Arc::clone(&bridge.search_index);
         let stop = Arc::clone(&bridge.index_shutdown);
-        let events = Arc::clone(&bridge.events);
-        bridge.spawn_room_action(async move {
-            let started = std::time::Instant::now();
-            let (rooms, written, held) = localsearch::sweep(&client, &index, &stop).await;
-            let stats = index.lock().ok()
-                .and_then(|g| g.as_ref().and_then(|ix| ix.stats().ok()))
-                .unwrap_or_default();
-            enqueue(&events, json!({
-                "type": "search_index_swept", "op_id": op_id,
-                "rooms": rooms, "written": written, "held": held,
-                "elapsed_ms": started.elapsed().as_millis() as u64,
-                "messages": stats.messages, "indexed_rooms": stats.rooms,
-            }));
-        });
+        let terminal = Arc::clone(&bridge.command_events);
+        if !bridge.spawn_correlated_action(
+            "search_index_sweep",
+            opoutcome::Family::Search,
+            op_id,
+            async move {
+                let started = std::time::Instant::now();
+                let (rooms, written, held) = localsearch::sweep(&client, &index, &stop).await;
+                let stats = index.lock().ok()
+                    .and_then(|g| g.as_ref().and_then(|ix| ix.stats().ok()))
+                    .unwrap_or_default();
+                enqueue_terminal_routed(&terminal, None, None, json!({
+                    "type": "search_index_swept", "op_id": op_id,
+                    "rooms": rooms, "written": written, "held": held,
+                    "elapsed_ms": started.elapsed().as_millis() as u64,
+                    "messages": stats.messages, "indexed_rooms": stats.rooms,
+                }));
+            },
+        ) {
+            return Err("the operation queue is busy".to_owned());
+        }
         Ok(String::new())
     })
 }
@@ -9152,38 +9213,55 @@ pub unsafe extern "C" fn mx_rust_search_index_deep(
         let index = Arc::clone(&bridge.search_index);
         let stop = Arc::clone(&bridge.index_shutdown);
         let stop = bridge.index_all.manual_gate(stop, op_id);
-        let events = Arc::clone(&bridge.events);
-        bridge.spawn_room_action(async move {
-            match localsearch::deep_index_room(
-                &room, &index, &stop, localsearch::DEEP_MAX_PAGES).await
-            {
-                Ok((pages, reached_start, written)) => {
-                    let stats = index.lock().ok()
-                        .and_then(|g| g.as_ref().and_then(|ix| ix.stats().ok()))
-                        .unwrap_or_default();
-                    enqueue(&events, json!({
+        let terminal = Arc::clone(&bridge.command_events);
+        let mut walk = search::IndexWalk::new(Arc::clone(&bridge.index_jobs), op_id);
+        if !bridge.spawn_correlated_action(
+            "search_index_deep",
+            opoutcome::Family::Search,
+            op_id,
+            async move {
+                let result = localsearch::deep_index_room(
+                    &room, &index, &stop, localsearch::DEEP_MAX_PAGES).await;
+                let cancelled = walk.finish();
+                match result {
+                    Ok((pages, reached_start, written)) => {
+                        let stats = index.lock().ok()
+                            .and_then(|g| g.as_ref().and_then(|ix| ix.stats().ok()))
+                            .unwrap_or_default();
+                        enqueue_terminal_routed(&terminal, None, None, json!({
+                            "type": "search_index_deepened", "op_id": op_id,
+                            "ok": true, "room_id": room_id, "pages": pages,
+                            "reached_start": reached_start, "written": written,
+                            "messages": stats.messages,
+                            "indexed_rooms": stats.rooms, "category": "",
+                        }));
+                    }
+                    Err(error) if cancelled && error.message == "indexing cancelled" =>
+                        enqueue_terminal_routed(&terminal, None, None, json!({
                         "type": "search_index_deepened", "op_id": op_id,
-                        "ok": true, "room_id": room_id, "pages": pages,
-                        "reached_start": reached_start, "written": written,
-                        "messages": stats.messages,
-                        "indexed_rooms": stats.rooms, "category": "",
-                    }));
+                        "ok": false, "room_id": room_id, "pages": 0,
+                        "reached_start": false, "written": 0,
+                        "messages": 0, "indexed_rooms": 0,
+                        "category": "cancelled",
+                    })),
+                    Err(error) => enqueue_terminal_routed(&terminal, None, None, json!({
+                        "type": "search_index_deepened", "op_id": op_id,
+                        "ok": false, "room_id": room_id, "pages": 0,
+                        "reached_start": false, "written": 0,
+                        "messages": 0, "indexed_rooms": 0,
+                        "category": if error.storage {
+                            "local_storage"
+                        } else if error.busy {
+                            "busy"
+                        } else {
+                            rooms::classify_room_error(&error.message)
+                        },
+                    })),
                 }
-                Err(error) => enqueue(&events, json!({
-                    "type": "search_index_deepened", "op_id": op_id,
-                    "ok": false, "room_id": room_id, "pages": 0,
-                    "reached_start": false, "written": 0,
-                    "messages": 0, "indexed_rooms": 0,
-                    "category": if error.storage {
-                        "local_storage"
-                    } else if error.busy {
-                        "busy"
-                    } else {
-                        rooms::classify_room_error(&error.message)
-                    },
-                })),
-            }
-        });
+            },
+        ) {
+            return Err("the operation queue is busy".to_owned());
+        }
         Ok(String::new())
     })
 }
@@ -9227,7 +9305,12 @@ pub unsafe extern "C" fn mx_rust_room_search_coverage(
 pub unsafe extern "C" fn mx_rust_cancel_room_search_index(ptr: *mut c_void, op_id: u64) -> *mut c_char {
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
-        bridge.index_all.cancel_manual(op_id);
+        let active = bridge.index_jobs.lock()
+            .map(|mut jobs| jobs.request_walk_cancel(op_id))
+            .unwrap_or(false);
+        if active {
+            bridge.index_all.cancel_manual(op_id);
+        }
         Ok(String::new())
     })
 }
@@ -9274,7 +9357,14 @@ pub unsafe extern "C" fn mx_rust_search_index_clear(ptr: *mut c_void) -> *mut c_
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
         ensure_search_index(bridge)?;
+        let mut jobs = bridge.index_jobs.lock()
+            .map_err(|_| "the operation queue is busy".to_owned())?;
+        let settlements = jobs.invalidate();
         bridge.index_all.reset();
+        finish_index_job_settlements(
+            &bridge.events, &bridge.command_events, &bridge.index_all,
+            &bridge.search_index, settlements,
+        );
         if let Ok(guard) = bridge.search_index.lock() {
             if let Some(index) = guard.as_ref() {
                 index.clear()?;
@@ -9290,11 +9380,13 @@ const INDEX_ALL_BACKGROUND: c_uint = 2;
 fn index_all_event(
     op_id: u64,
     lifecycle: u64,
+    job_op_id: u64,
     status: &indexall::Status,
     index: Option<&Arc<Mutex<Option<localsearch::SearchIndex>>>>,
 ) -> serde_json::Value {
     let mut event = json!({
         "type": "search_index_all", "op_id": op_id, "lifecycle": lifecycle,
+        "job_op_id": job_op_id,
         "state": status.state,
         "total": status.total, "position": status.position,
         "current_room": status.current_room,
@@ -9314,6 +9406,133 @@ fn index_all_event(
         event["indexed_rooms"] = json!(stats.rooms);
     }
     event
+}
+
+fn index_job_event(
+    job_id: u64,
+    lifecycle: u64,
+    status: &indexall::Status,
+    index: Option<&Arc<Mutex<Option<localsearch::SearchIndex>>>>,
+) -> serde_json::Value {
+    let mut event = index_all_event(job_id, lifecycle, job_id, status, index);
+    event["operation_scope"] = json!("index_job");
+    event
+}
+
+/// A control request answers under its own id; the job id it acted on is
+/// carried separately so no consumer can mistake one for the other.
+fn index_control_event(settled: &search::SettledControl) -> serde_json::Value {
+    json!({
+        "type": "search_index_control",
+        "op_id": settled.op_id,
+        "lifecycle": settled.lifecycle,
+        "action": settled.action.label(),
+        "result": settled.result.label(),
+        "job_op_id": settled.job_op_id,
+    })
+}
+
+fn settle_index_control(queue: &EventQueueRef, settled: search::SettledControl) {
+    let event = index_control_event(&settled);
+    let cancelled = settled.result == search::ControlResult::Cancelled;
+    let terminal = if cancelled {
+        opoutcome::Terminal::Cancelled
+    } else {
+        opoutcome::Terminal::Succeeded
+    };
+    if settled.guard.finish_typed_as(terminal) == opoutcome::Settlement::Won {
+        enqueue_terminal_routed(queue, None, None, event);
+    }
+}
+
+fn settle_index_controls(queue: &EventQueueRef, controls: Vec<search::SettledControl>) {
+    for control in controls {
+        settle_index_control(queue, control);
+    }
+}
+
+fn finish_index_job_settlements(
+    events: &EventQueueRef,
+    terminal: &EventQueueRef,
+    control: &indexall::Control,
+    index: &Arc<Mutex<Option<localsearch::SearchIndex>>>,
+    settlements: search::Settlements,
+) {
+    for exit in settlements.exits {
+        let key = exit.guard.key();
+        discard_index_job_progress(events, key);
+        if exit.cancel_suspended {
+            // The driver has exited paused; a cancel racing its finish may have been cleared.
+            control.cancel();
+        }
+        let (state, outcome) = match exit.disposition {
+            search::ExitDisposition::Succeeded => ("done", opoutcome::Terminal::Succeeded),
+            search::ExitDisposition::Cancelled => ("cancelled", opoutcome::Terminal::Cancelled),
+            search::ExitDisposition::Detached => {
+                detach_index_guard(terminal, exit.guard);
+                continue;
+            }
+        };
+        if exit.guard.finish_typed_as(outcome) == opoutcome::Settlement::Won {
+            enqueue_terminal_routed(terminal, None, None, index_job_event(
+                key.op_id, key.lifecycle, &control.status(Some(state)), Some(index)));
+        }
+    }
+    settle_index_controls(terminal, settlements.controls);
+    detach_index_controls(terminal, settlements.detached);
+}
+
+fn abandon_index_job(
+    events: &EventQueueRef,
+    terminal: &EventQueueRef,
+    jobs: &mut search::IndexJobs,
+    job_id: u64,
+    lifecycle: u64,
+    alive: bool,
+) {
+    let (job, controls) = jobs.abandon(job_id, lifecycle);
+    if let Some(job) = job {
+        let key = job.key();
+        discard_index_job_progress(events, key);
+        if !alive {
+            detach_index_guard(terminal, job);
+        } else if job.finish(opoutcome::Terminal::Panicked) == opoutcome::Settlement::Won {
+            report_terminal(terminal, key, opoutcome::Family::Search, opoutcome::Terminal::Panicked);
+        }
+    }
+    if alive {
+        settle_index_controls(terminal, controls);
+    } else {
+        detach_index_controls(terminal, controls.into_iter().map(|control| control.guard).collect());
+    }
+}
+
+fn discard_index_job_progress(events: &EventQueueRef, key: opoutcome::OperationKey) {
+    // Qt drains command finals before ordinary events; queued progress must not undo a final.
+    if let Ok(mut queue) = events.lock() {
+        queue.retain(|raw| {
+            if !raw.contains("search_index_all") {
+                return true;
+            }
+            !serde_json::from_str::<serde_json::Value>(raw).ok().is_some_and(|event| {
+                event["type"] == "search_index_all"
+                    && event["lifecycle"].as_u64() == Some(key.lifecycle)
+                    && opoutcome::DeliveryKey::from_event(&event) == Some(key.delivery_key())
+            })
+        });
+    }
+}
+
+fn detach_index_guard(queue: &EventQueueRef, guard: opoutcome::CompletionGuard) {
+    if guard.detach() {
+        abandon_terminal_key(queue, guard.key().delivery_key());
+    }
+}
+
+fn detach_index_controls(queue: &EventQueueRef, controls: Vec<opoutcome::CompletionGuard>) {
+    for control in controls {
+        detach_index_guard(queue, control);
+    }
 }
 
 async fn index_all_walk(
@@ -9358,6 +9577,24 @@ async fn index_all_walk(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn drive_index_all(
+    gate: indexall::RunGate,
+    client: Client,
+    timelines: Arc<timeline::TimelineRegistry>,
+    index: Arc<Mutex<Option<localsearch::SearchIndex>>>,
+) -> indexall::Ending {
+    let walk = move |room_id: String, gate: indexall::RunGate| {
+        let client = client.clone();
+        let timelines = Arc::clone(&timelines);
+        let index = Arc::clone(&index);
+        async move {
+            index_all_walk(&client, &timelines, &index, &room_id, &gate).await
+        }
+    };
+    indexall::drive(gate, walk, tokio::time::sleep).await
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_search_index_all_start(
     ptr: *mut c_void,
@@ -9367,15 +9604,10 @@ pub unsafe extern "C" fn mx_rust_search_index_all_start(
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
         let client = require_client_for_search(bridge)?;
-        ensure_search_index(bridge)?;
-        let control = Arc::clone(&bridge.index_all);
-        let index = Arc::clone(&bridge.search_index);
-        let events = Arc::clone(&bridge.events);
-        let timelines = Arc::clone(&bridge.timelines);
-        let lifecycle = timelines.lifecycle();
-
         let listing = client.clone();
-        let joined = move || {
+        let timelines = Arc::clone(&bridge.timelines);
+        let index = Arc::clone(&bridge.search_index);
+        start_index_all(bridge, mode, op_id, move || {
             listing
                 .joined_rooms()
                 .into_iter()
@@ -9387,68 +9619,212 @@ pub unsafe extern "C" fn mx_rust_search_index_all_start(
                     (room.room_id().to_string(), stamp, room.encryption_state().is_encrypted())
                 })
                 .collect()
-        };
-        let begin = match mode {
-            INDEX_ALL_BACKGROUND => control.begin_background(joined),
-            resume_only => control.begin(resume_only != 0, joined),
-        };
-        if begin != indexall::Begin::Started {
-            let state = match begin {
-                indexall::Begin::NothingToDo => Some("done"),
-                _ => None,
+        }, move |gate| drive_index_all(gate, client, timelines, index))
+    })
+}
+
+fn start_index_all<D, F>(
+    bridge: &RustClient,
+    mode: c_uint,
+    op_id: u64,
+    joined: impl FnOnce() -> Vec<(String, u64, bool)>,
+    drive: D,
+) -> Result<String, String>
+where
+    D: FnOnce(indexall::RunGate) -> F + Send + 'static,
+    F: std::future::Future<Output = indexall::Ending> + Send + 'static,
+{
+    ensure_search_index(bridge)?;
+    let control = Arc::clone(&bridge.index_all);
+    let index = Arc::clone(&bridge.search_index);
+    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
+    let timelines = Arc::clone(&bridge.timelines);
+    let mut jobs = bridge.index_jobs.lock()
+        .map_err(|_| "the operation queue is busy".to_owned())?;
+    refuse_index_all_after_teardown(bridge)?;
+    let lifecycle = timelines.lifecycle();
+    if !jobs.belongs_to_lifecycle(lifecycle) {
+        return Err("the operation queue is busy".to_owned());
+    }
+    let plan = jobs.plan_start(mode != 0);
+    if let search::StartPlan::Refused(reason) = plan {
+        return Err(reason.to_owned());
+    }
+    if matches!(plan, search::StartPlan::Fresh) && control.running() {
+        return Err("the local index is already being built".to_owned());
+    }
+    let guard = admit_index_control(bridge, lifecycle, op_id)?;
+    if let search::StartPlan::AlreadyRunning(job_id) = plan {
+        settle_index_control(&terminal, search::SettledControl {
+            op_id,
+            lifecycle,
+            action: search::ControlAction::Start,
+            result: search::ControlResult::AlreadyRunning,
+            job_op_id: job_id,
+            guard,
+        });
+        enqueue(&events, index_job_event(job_id, lifecycle, &control.status(None), None));
+        return Ok(String::new());
+    }
+
+    let (job_id, fresh_guard) = match plan {
+        search::StartPlan::Fresh => match admit_index_job(bridge, lifecycle, op_id) {
+            Ok(job) => (op_id, Some(job)),
+            Err(error) => {
+                detach_index_guard(&terminal, guard);
+                return Err(error);
+            }
+        },
+        search::StartPlan::Resume(job_id) => (job_id, None),
+        _ => unreachable!("refusal handled above"),
+    };
+
+    let stop = Arc::clone(&bridge.index_shutdown);
+    let alive: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || {
+        !stop.load(Ordering::Relaxed) && timelines.lifecycle_current(lifecycle)
+    });
+    let emit_alive = Arc::clone(&alive);
+    let emit_events = Arc::clone(&events);
+    let emit_index = Arc::clone(&index);
+    let emit_jobs = Arc::clone(&bridge.index_jobs);
+    let last_stats: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let emit: Arc<dyn Fn(indexall::Status) + Send + Sync> =
+        Arc::new(move |status: indexall::Status| {
+            if !emit_alive() || matches!(status.state, "done" | "cancelled") {
+                return;
+            }
+            let Ok(jobs) = emit_jobs.lock() else { return };
+            if !emit_alive() || !jobs.accepts_progress(job_id, lifecycle) {
+                return;
+            }
+            let settled = !matches!(status.state, "running" | "held" | "backoff");
+            let with_stats = match last_stats.lock() {
+                Ok(mut last) => {
+                    let due = settled || last.map_or(true, |at| {
+                        at.elapsed() >= std::time::Duration::from_millis(INDEX_ALL_STATS_EVERY_MS)
+                    });
+                    if due {
+                        *last = Some(std::time::Instant::now());
+                    }
+                    due
+                }
+                Err(_) => settled,
             };
-            enqueue(&events, index_all_event(
-                op_id, lifecycle, &control.status(state), Some(&index)));
+            enqueue(&emit_events, index_job_event(
+                job_id, lifecycle, &status, with_stats.then_some(&emit_index)));
+        });
+    let task_alive = Arc::clone(&alive);
+    let gate = indexall::RunGate { control: Arc::clone(&control), alive, emit };
+
+    let task_jobs = Arc::clone(&bridge.index_jobs);
+    let task_events = Arc::clone(&events);
+    let task_terminal = Arc::clone(&terminal);
+    let task_control = Arc::clone(&control);
+    let task_index = Arc::clone(&index);
+    // Register the worker before begin changes the persisted queue; it cannot run until admission commits.
+    let (start_tx, start_rx) = tokio::sync::oneshot::channel::<()>();
+    let spawned = bridge.try_spawn_room_action(async move {
+        if start_rx.await.is_err() {
+            return;
+        }
+        let ran = CatchPanic::new(async {
+            let ending = match drive(gate).await {
+                indexall::Ending::Finished => search::JobEnding::Finished,
+                indexall::Ending::Paused => search::JobEnding::Paused,
+                indexall::Ending::Cancelled => search::JobEnding::Cancelled,
+                indexall::Ending::Stopped => search::JobEnding::Stopped,
+            };
+            if let Ok(mut jobs) = task_jobs.lock() {
+                let ending = if task_alive() { ending } else { search::JobEnding::Stopped };
+                if let Some(settlements) = jobs.job_ended(job_id, lifecycle, ending) {
+                    finish_index_job_settlements(
+                        &task_events, &task_terminal, &task_control, &task_index, settlements,
+                    );
+                }
+            }
+        }).await;
+        if ran.is_err() {
+            if let Ok(mut jobs) = task_jobs.lock() {
+                abandon_index_job(&task_events, &task_terminal, &mut jobs,
+                    job_id, lifecycle, task_alive());
+            }
+        }
+    });
+    if !spawned {
+        if let Some(job) = fresh_guard {
+            detach_index_guard(&terminal, job);
+        }
+        detach_index_guard(&terminal, guard);
+        return Err("the operation queue is busy".to_owned());
+    }
+
+    let begin = match mode {
+        INDEX_ALL_BACKGROUND => control.begin_background(joined),
+        resume_only => control.begin(resume_only != 0, joined),
+    };
+    if begin != indexall::Begin::Started {
+        let (result, state) = match begin {
+            indexall::Begin::NothingToDo => (search::ControlResult::NothingToDo, Some("done")),
+            indexall::Begin::NothingPending => (search::ControlResult::NothingToDo, None),
+            indexall::Begin::PausedPending => (search::ControlResult::Paused, None),
+            indexall::Begin::AlreadyRunning => (search::ControlResult::AlreadyRunning, None),
+            indexall::Begin::Started => unreachable!("handled by the branch"),
+        };
+        let reported_job = if let Some(job) = fresh_guard {
+            detach_index_guard(&terminal, job);
+            0
+        } else {
+            job_id
+        };
+        if reported_job != 0 && result == search::ControlResult::NothingToDo {
+            if let Some(settlements) = jobs.job_ended(job_id, lifecycle, search::JobEnding::Finished) {
+                finish_index_job_settlements(&events, &terminal, &control, &index, settlements);
+            }
+        }
+        settle_index_control(&terminal, search::SettledControl {
+            op_id,
+            lifecycle,
+            action: search::ControlAction::Start,
+            result,
+            job_op_id: reported_job,
+            guard,
+        });
+        if reported_job != 0 && result == search::ControlResult::NothingToDo {
             return Ok(String::new());
         }
-
-        let stop = Arc::clone(&bridge.index_shutdown);
-        let alive_timelines = Arc::clone(&timelines);
-        let alive: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || {
-            !stop.load(Ordering::Relaxed) && alive_timelines.lifecycle_current(lifecycle)
-        });
-        let emit_alive = Arc::clone(&alive);
-        let emit_events = Arc::clone(&events);
-        let emit_index = Arc::clone(&index);
-        let last_stats: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-        let emit: Arc<dyn Fn(indexall::Status) + Send + Sync> =
-            Arc::new(move |status: indexall::Status| {
-                if !emit_alive() {
-                    return;
-                }
-                let settled = status.state != "running" && status.state != "held"
-                    && status.state != "backoff";
-                let with_stats = match last_stats.lock() {
-                    Ok(mut last) => {
-                        let due = settled || last.map_or(true, |at| {
-                            at.elapsed()
-                                >= std::time::Duration::from_millis(INDEX_ALL_STATS_EVERY_MS)
-                        });
-                        if due {
-                            *last = Some(std::time::Instant::now());
-                        }
-                        due
-                    }
-                    Err(_) => settled,
-                };
-                enqueue(&emit_events, index_all_event(
-                    op_id, lifecycle, &status, with_stats.then_some(&emit_index)));
-            });
-        let gate = indexall::RunGate { control: Arc::clone(&control), alive, emit };
-
-        bridge.spawn_room_action(async move {
-            let walk = move |room_id: String, gate: indexall::RunGate| {
-                let client = client.clone();
-                let timelines = Arc::clone(&timelines);
-                let index = Arc::clone(&index);
-                async move {
-                    index_all_walk(&client, &timelines, &index, &room_id, &gate).await
-                }
-            };
-            let _ = indexall::drive(gate, walk, tokio::time::sleep).await;
-        });
-        Ok(String::new())
-    })
+        let status = control.status(state);
+        let event = if reported_job == 0 {
+            index_all_event(0, lifecycle, 0, &status, Some(&index))
+        } else {
+            index_job_event(reported_job, lifecycle, &status, Some(&index))
+        };
+        enqueue(&events, event);
+        return Ok(String::new());
+    }
+    let result = if let Some(job) = fresh_guard {
+        jobs.start_job(job_id, lifecycle, job);
+        search::ControlResult::Started
+    } else {
+        jobs.resume_job(job_id, lifecycle);
+        search::ControlResult::Resumed
+    };
+    settle_index_control(&terminal, search::SettledControl {
+        op_id,
+        lifecycle,
+        action: search::ControlAction::Start,
+        result,
+        job_op_id: job_id,
+        guard,
+    });
+    if result == search::ControlResult::Resumed {
+        enqueue(&events, index_job_event(job_id, lifecycle, &control.status(None), Some(&index)));
+    }
+    if start_tx.send(()).is_err() {
+        abandon_index_job(&events, &terminal, &mut jobs, job_id, lifecycle,
+            !bridge.index_shutdown.load(Ordering::Relaxed) && bridge.timelines.lifecycle_current(lifecycle));
+    }
+    Ok(String::new())
 }
 
 fn refuse_index_all_after_teardown(bridge: &RustClient) -> Result<(), String> {
@@ -9456,6 +9832,13 @@ fn refuse_index_all_after_teardown(bridge: &RustClient) -> Result<(), String> {
         return Err("the local index is closed for this session".to_owned());
     }
     Ok(())
+}
+
+fn pause_result(state: &str) -> search::ControlResult {
+    match state {
+        "paused" | "running" | "held" | "backoff" => search::ControlResult::Paused,
+        _ => search::ControlResult::Idle,
+    }
 }
 
 #[no_mangle]
@@ -9466,13 +9849,38 @@ pub unsafe extern "C" fn mx_rust_search_index_all_pause(
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
         refuse_index_all_after_teardown(bridge)?;
+        let mut jobs = bridge.index_jobs.lock()
+            .map_err(|_| "the operation queue is busy".to_owned())?;
+        refuse_index_all_after_teardown(bridge)?;
+        let lifecycle = bridge.timelines.lifecycle();
+        if !jobs.belongs_to_lifecycle(lifecycle) {
+            return Err("the operation queue is busy".to_owned());
+        }
+        let guard = admit_index_control(bridge, lifecycle, op_id)?;
         bridge.index_all.pause();
-        if !bridge.index_all.running() {
-            enqueue(&bridge.events, index_all_event(
-                op_id, bridge.timelines.lifecycle(), &bridge.index_all.status(None), None));
+        let status = bridge.index_all.status(None);
+        if let Some(settled) = jobs.queue_pause(
+            op_id, lifecycle, guard, pause_result(status.state))
+        {
+            let job_id = settled.job_op_id;
+            settle_index_control(&bridge.command_events, settled);
+            let event = if job_id == 0 {
+                index_all_event(0, lifecycle, 0, &status, Some(&bridge.search_index))
+            } else {
+                index_job_event(job_id, lifecycle, &status, Some(&bridge.search_index))
+            };
+            enqueue(&bridge.events, event);
         }
         Ok(String::new())
     })
+}
+
+fn cancel_result(had_pending: bool) -> search::ControlResult {
+    if had_pending {
+        search::ControlResult::Cancelled
+    } else {
+        search::ControlResult::Idle
+    }
 }
 
 #[no_mangle]
@@ -9483,10 +9891,33 @@ pub unsafe extern "C" fn mx_rust_search_index_all_cancel(
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
         refuse_index_all_after_teardown(bridge)?;
+        let mut jobs = bridge.index_jobs.lock()
+            .map_err(|_| "the operation queue is busy".to_owned())?;
+        refuse_index_all_after_teardown(bridge)?;
+        let lifecycle = bridge.timelines.lifecycle();
+        if !jobs.belongs_to_lifecycle(lifecycle) {
+            return Err("the operation queue is busy".to_owned());
+        }
+        let guard = admit_index_control(bridge, lifecycle, op_id)?;
+        let before = bridge.index_all.status(None);
+        let had_pending = before.total > before.position || before.state == "paused";
         bridge.index_all.cancel();
-        if !bridge.index_all.running() {
+        let (exit, control) = jobs.queue_cancel(
+            op_id, lifecycle, guard, cancel_result(had_pending));
+        if let Some(exit) = exit {
+            finish_index_job_settlements(
+                &bridge.events, &bridge.command_events, &bridge.index_all, &bridge.search_index,
+                search::Settlements {
+                    exits: vec![exit],
+                    controls: control.into_iter().collect(),
+                    detached: Vec::new(),
+                },
+            );
+        } else if let Some(control) = control {
+            let job_id = control.job_op_id;
+            settle_index_control(&bridge.command_events, control);
             enqueue(&bridge.events, index_all_event(
-                op_id, bridge.timelines.lifecycle(), &bridge.index_all.status(None), None));
+                job_id, lifecycle, job_id, &bridge.index_all.status(None), Some(&bridge.search_index)));
         }
         Ok(String::new())
     })
@@ -9514,11 +9945,16 @@ pub unsafe extern "C" fn mx_rust_search_index_all_status(
 ) -> *mut c_char {
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
+        let jobs = bridge.index_jobs.lock()
+            .map_err(|_| "the operation queue is busy".to_owned())?;
+        let lifecycle = bridge.timelines.lifecycle();
         let status = bridge.index_all.status(None);
-        let guard = admit_correlated_read(bridge, opoutcome::Family::Search, op_id)?;
+        let job_id = jobs.current_job().unwrap_or(0);
+        let guard = admit_index_control(bridge, lifecycle, op_id)?;
         enqueue_terminal_routed(&bridge.command_events, None, None, index_all_event(
-            op_id, bridge.timelines.lifecycle(), &status, Some(&bridge.search_index)));
-        drop(guard);
+            op_id, lifecycle, job_id, &status,
+            Some(&bridge.search_index)));
+        guard.finish_typed();
         Ok(String::new())
     })
 }
@@ -11385,7 +11821,14 @@ pub unsafe extern "C" fn mx_rust_bg_promote(ptr: *mut c_void) -> *mut c_char {
             .ok_or_else(|| "the background handle has no signed-in user".to_owned())?;
         let device_id = client.device_id().map(|device| device.to_string()).unwrap_or_default();
         bridge.stop_sync_and_wait();
-        bridge.timelines.advance_lifecycle();
+        {
+            let mut jobs = bridge.index_jobs.lock()
+                .map_err(|_| "the operation queue is busy".to_owned())?;
+            bridge.timelines.advance_lifecycle();
+            for guard in jobs.retire() {
+                detach_index_guard(&bridge.command_events, guard);
+            }
+        }
         bg.promote_to_foreground();
         bgsession::unregister(&bridge.events, &bridge.command_events);
         bridge.token_ledger.detach_custody();
@@ -15858,10 +16301,14 @@ fn terminal_delivery(queue: &EventQueueRef) -> LaneLookup {
 /// Reserves one terminal slot before an operation has any side effect.
 /// Unregistered queues (bare test lanes) keep the legacy path.
 pub(crate) fn reserve_terminal(queue: &EventQueueRef, op_id: u64) -> bool {
+    reserve_terminal_key(queue, opoutcome::DeliveryKey::Request(op_id))
+}
+
+fn reserve_terminal_key(queue: &EventQueueRef, key: opoutcome::DeliveryKey) -> bool {
     match terminal_delivery(queue) {
         LaneLookup::Lane(lane) => lane
             .lock()
-            .map(|mut lane| lane.reserve(op_id) == opoutcome::Reservation::Granted)
+            .map(|mut lane| lane.reserve_key(key) == opoutcome::Reservation::Granted)
             .unwrap_or(false),
         LaneLookup::Missing => true,
         LaneLookup::Poisoned => false,
@@ -15885,6 +16332,13 @@ fn terminal_op_id(value: &serde_json::Value) -> Option<u64> {
         return None;
     }
     event_op_id(value)
+}
+
+fn terminal_delivery_key(value: &serde_json::Value) -> Option<opoutcome::DeliveryKey> {
+    if is_export_progress(value) {
+        return None;
+    }
+    opoutcome::DeliveryKey::from_event(value)
 }
 
 fn cleanup_owned_payload(
@@ -15913,8 +16367,8 @@ fn evict_unreserved(
         lane.as_ref().is_some_and(|lane| {
             serde_json::from_str::<serde_json::Value>(raw)
                 .ok()
-                .and_then(|value| terminal_op_id(&value))
-                .is_some_and(|op| lane.is_undelivered(op))
+                .and_then(|value| terminal_delivery_key(&value))
+                .is_some_and(|key| lane.is_undelivered_key(key))
         })
     };
     let index = (0..queue.len()).find(|index| !protected(&queue[*index]))?;
@@ -15957,14 +16411,14 @@ pub(crate) fn enqueue_terminal_routed(
         LaneLookup::Missing => None,
         LaneLookup::Poisoned => return,
     };
-    let op = terminal_op_id(&value);
+    let key = terminal_delivery_key(&value);
     if labs::active() && bgsession::refuses_command(queue) {
-        if let (Some(lane), Some(op)) = (&lane, op) {
+        if let (Some(lane), Some(key)) = (&lane, key) {
             if let Ok(mut lane) = lane.lock() {
-                lane.abandon(op);
+                lane.abandon_key(key);
             }
         }
-        if let Some(op) = op {
+        if let Some(op) = event_op_id(&value) {
             for map in [media, personal].into_iter().flatten() {
                 if let Ok(mut results) = map.lock() {
                     results.remove(&op);
@@ -15974,9 +16428,9 @@ pub(crate) fn enqueue_terminal_routed(
         return;
     }
     let Ok(mut guard) = queue.lock() else {
-        if let (Some(lane), Some(op)) = (&lane, op) {
+        if let (Some(lane), Some(key)) = (&lane, key) {
             if let Ok(mut lane) = lane.lock() {
-                lane.abandon(op);
+                lane.abandon_key(key);
             }
         }
         cleanup_owned_payload(&value, media, personal);
@@ -15989,8 +16443,8 @@ pub(crate) fn enqueue_terminal_routed(
         if labs::classify(kind).is_none() {
             lane.note_unknown_event_name(kind);
         }
-        if let Some(op) = op {
-            match lane.route_final(op) {
+        if let Some(key) = key {
+            match lane.route_final_key(key) {
                 opoutcome::Route::Duplicate | opoutcome::Route::Settled => return,
                 opoutcome::Route::Final => holds_reservation = true,
                 opoutcome::Route::Legacy => {}
@@ -16011,8 +16465,8 @@ pub(crate) fn enqueue_terminal_routed(
                     if let Ok(mut lane) = lane.lock() {
                         lane.note_dropped_when_full();
                         if holds_reservation {
-                            if let Some(op) = op {
-                                lane.abandon(op);
+                            if let Some(key) = key {
+                                lane.abandon_key(key);
                             }
                         }
                     }
@@ -16050,7 +16504,7 @@ fn poll_terminal_event(queue: &EventQueueRef) -> Result<String, String> {
 pub(crate) fn release_consumed_terminal(
     queue: &EventQueueRef,
     event: &str,
-) -> Option<(u64, u64)> {
+) -> Option<(opoutcome::DeliveryKey, u64)> {
     if event.is_empty() {
         return None;
     }
@@ -16058,11 +16512,11 @@ pub(crate) fn release_consumed_terminal(
         return None;
     };
     let value = serde_json::from_str::<serde_json::Value>(event).ok()?;
-    let op_id = terminal_op_id(&value)?;
-    if !lane.lock().ok()?.consumed(op_id) {
+    let key = terminal_delivery_key(&value)?;
+    if !lane.lock().ok()?.consumed_key(key) {
         return None;
     }
-    Some((op_id, value.get("lifecycle")?.as_u64()?))
+    Some((key, value.get("lifecycle")?.as_u64()?))
 }
 
 pub(crate) fn sync_trace_stamp_ms() -> Option<u64> {
@@ -21028,6 +21482,660 @@ mod event_lookup_outcome_tests {
         unsafe { finish(handle, dir) };
     }
 }
+#[cfg(test)]
+mod index_job_control_tests {
+    use std::ffi::{c_void, CStr, CString};
+    use std::path::PathBuf;
+
+    use serde_json::Value;
+
+    unsafe fn take(ptr: *mut std::ffi::c_char) -> String {
+        if ptr.is_null() {
+            return String::new();
+        }
+        let text = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+        unsafe { super::mx_rust_free_cstring(ptr) };
+        text
+    }
+
+    fn bridge(prefix: &str) -> (*mut c_void, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "lightning-{prefix}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("store dir");
+        let store = CString::new(dir.to_string_lossy().as_ref()).expect("store path");
+        let handle = unsafe { super::mx_rust_create(store.as_ptr()) };
+        assert!(!handle.is_null(), "bridge handle");
+        (handle, dir)
+    }
+
+    unsafe fn finish(handle: *mut c_void, dir: PathBuf) {
+        let _ = unsafe { take(super::mx_rust_shutdown_tasks(handle)) };
+        unsafe { super::mx_rust_destroy(handle) };
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn state(handle: *mut c_void) -> &'static super::RustClient {
+        unsafe { &*(handle as *const super::RustClient) }
+    }
+
+    unsafe fn drain(handle: *mut c_void, command: bool) -> Vec<Value> {
+        let mut out = Vec::new();
+        loop {
+            let raw = if command {
+                unsafe { take(super::mx_rust_poll_command_event(handle)) }
+            } else {
+                unsafe { take(super::mx_rust_poll_event(handle)) }
+            };
+            if raw.is_empty() {
+                return out;
+            }
+            out.push(serde_json::from_str(&raw).expect("queued JSON"));
+        }
+    }
+
+    fn controls(events: &[Value]) -> Vec<&Value> {
+        events.iter()
+            .filter(|value| value["type"] == "search_index_control")
+            .collect()
+    }
+
+    fn jobs(events: &[Value], op_id: u64) -> Vec<&Value> {
+        events.iter()
+            .filter(|value| {
+                value["type"] == "search_index_all" && value["op_id"] == op_id
+            })
+            .collect()
+    }
+
+    fn assert_clean(bridge: &super::RustClient) {
+        assert_eq!(bridge.completions.reserved(), 0, "ledger slot left");
+        if let super::LaneLookup::Lane(lane) =
+            super::terminal_delivery(&bridge.command_events)
+        {
+            let lane = lane.lock().expect("lane");
+            assert_eq!(lane.reserved(), 0, "delivery reservation left");
+            assert_eq!(lane.undelivered(), 0, "undelivered terminal left");
+        }
+    }
+
+    fn attach_session_client(bridge: &super::RustClient) -> matrix_sdk::Client {
+        bridge.runtime.block_on(async {
+            let client = matrix_sdk::Client::builder()
+                .homeserver_url("http://127.0.0.1:1")
+                .build()
+                .await
+                .expect("test client");
+            let session = matrix_sdk::authentication::matrix::MatrixSession {
+                meta: matrix_sdk::SessionMeta {
+                    user_id: "@alice:example.org".parse().expect("user id"),
+                    device_id: "TESTDEVICE".to_owned().into(),
+                },
+                tokens: matrix_sdk::SessionTokens {
+                    access_token: "test-access-token".to_owned(),
+                    refresh_token: None,
+                },
+            };
+            client
+                .matrix_auth()
+                .restore_session(session, matrix_sdk::store::RoomLoadSettings::default())
+                .await
+                .expect("restore test session");
+            client
+        })
+    }
+
+    #[test]
+    fn an_idle_pause_settles_a_control_without_claiming_job_progress() {
+        let (handle, dir) = bridge("index-control-pause");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let err = unsafe { take(super::mx_rust_search_index_all_pause(handle, 8101)) };
+        assert!(err.is_empty(), "pause was refused: {err}");
+
+        let command = unsafe { drain(handle, true) };
+        let control = controls(&command);
+        assert_eq!(control.len(), 1, "one control outcome: {command:?}");
+        assert_eq!(control[0]["op_id"], 8101);
+        assert_eq!(control[0]["action"], "pause");
+        assert_eq!(control[0]["result"], "idle");
+        assert_eq!(control[0]["job_op_id"], 0);
+        assert_eq!(control[0]["lifecycle"].as_u64(), Some(lifecycle));
+        assert!(jobs(&command, 8101).is_empty(),
+                "the control id was reported as job progress: {command:?}");
+
+        let ordinary = unsafe { drain(handle, false) };
+        assert!(jobs(&ordinary, 8101).is_empty(),
+                "the job stream carries the control id: {ordinary:?}");
+        assert_eq!(jobs(&ordinary, 0).len(), 1,
+                   "the idle status snapshot is not addressed to job 0: {ordinary:?}");
+        assert_clean(bridge);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn an_idle_cancel_settles_a_control_and_does_not_report_a_cancelled_job() {
+        let (handle, dir) = bridge("index-control-cancel");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let err = unsafe { take(super::mx_rust_search_index_all_cancel(handle, 8102)) };
+        assert!(err.is_empty(), "cancel was refused: {err}");
+
+        let command = unsafe { drain(handle, true) };
+        let control = controls(&command);
+        assert_eq!(control.len(), 1, "one control outcome: {command:?}");
+        assert_eq!(control[0]["op_id"], 8102);
+        assert_eq!(control[0]["action"], "cancel");
+        assert_eq!(control[0]["result"], "idle");
+        assert_eq!(control[0]["job_op_id"], 0);
+        assert_eq!(control[0]["lifecycle"].as_u64(), Some(lifecycle));
+        assert!(jobs(&command, 8102).is_empty(),
+                "a cancel control completed the job stream: {command:?}");
+
+        let ordinary = unsafe { drain(handle, false) };
+        assert!(jobs(&ordinary, 8102).is_empty(),
+                "the job stream carries the control id: {ordinary:?}");
+        assert_clean(bridge);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn a_panicked_job_reports_indeterminate_for_each_pending_control() {
+        let (handle, dir) = bridge("index-control-panic");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let mut jobs = bridge.index_jobs.lock().expect("jobs");
+        let admit = |op_id| super::admit_correlated_read(
+            bridge, super::opoutcome::Family::Search, op_id).expect("admit");
+        jobs.start_job(8190, lifecycle,
+            super::admit_index_job(bridge, lifecycle, 8190).expect("admit job"));
+        assert!(jobs.queue_pause(8191, lifecycle, admit(8191),
+            super::search::ControlResult::Idle).is_none());
+        assert!(jobs.queue_cancel(8192, lifecycle, admit(8192),
+            super::search::ControlResult::Idle).1.is_none());
+        let (job, controls_to_settle) = jobs.abandon(8190, lifecycle);
+        drop(jobs);
+        let job = job.expect("panicked job");
+        assert_eq!(job.finish(super::opoutcome::Terminal::Panicked),
+            super::opoutcome::Settlement::Won);
+        super::report_terminal(&bridge.command_events, job.key(),
+            super::opoutcome::Family::Search, super::opoutcome::Terminal::Panicked);
+        super::settle_index_controls(&bridge.command_events, controls_to_settle);
+        let command = unsafe { drain(handle, true) };
+        let control = controls(&command);
+        assert_eq!(command.len(), 3);
+        assert_eq!(command[0]["type"], "op_outcome");
+        assert_eq!(command[0]["operation_scope"], "index_job");
+        assert_eq!(command[0]["job_op_id"], 8190);
+        assert_eq!(control.len(), 2);
+        assert_eq!(control[0]["op_id"], 8191);
+        assert_eq!(control[0]["action"], "pause");
+        assert_eq!(control[1]["op_id"], 8192);
+        assert_eq!(control[1]["action"], "cancel");
+        assert!(control.iter().all(|value| {
+            value["result"] == "indeterminate" && value["job_op_id"] == 8190
+        }));
+        assert!(bridge.index_jobs.lock().expect("jobs").abandon(8190, lifecycle).1.is_empty());
+        assert_clean(bridge);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn clearing_an_index_job_releases_its_delivery_reservation() {
+        let (handle, dir) = bridge("index-control-clear-reservation");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        for op_id in 8200..8203 {
+            let guard = super::admit_index_job(bridge, lifecycle, op_id).expect("admit job");
+            bridge.index_jobs.lock().expect("jobs").start_job(op_id, lifecycle, guard);
+            let err = unsafe { take(super::mx_rust_search_index_clear(handle)) };
+            assert!(err.is_empty(), "clear failed: {err}");
+            assert!(unsafe { drain(handle, true) }.is_empty());
+            assert_clean(bridge);
+        }
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn controls_wait_for_the_job_ending_after_the_backend_stops() {
+        let (handle, dir) = bridge("index-control-ending-race");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        for (action, job_id, control_id) in [("pause", 8210, 8211), ("cancel", 8212, 8213)] {
+            let guard = super::admit_index_job(bridge, lifecycle, job_id).expect("admit job");
+            bridge.index_jobs.lock().expect("jobs").start_job(job_id, lifecycle, guard);
+            assert!(!bridge.index_all.running());
+            super::enqueue_terminal_routed(&bridge.command_events, None, None,
+                super::index_job_event(job_id, lifecycle,
+                    &bridge.index_all.status(Some("done")), None));
+            let err = unsafe {
+                take(if action == "pause" {
+                    super::mx_rust_search_index_all_pause(handle, control_id)
+                } else {
+                    super::mx_rust_search_index_all_cancel(handle, control_id)
+                })
+            };
+            assert!(err.is_empty());
+            let command = unsafe { drain(handle, true) };
+            assert!(controls(&command).is_empty(), "{action} guessed an ending: {command:?}");
+            assert_eq!(jobs(&command, job_id).len(), 1);
+            let settled = bridge.index_jobs.lock().expect("jobs")
+                .job_ended(job_id, lifecycle, super::search::JobEnding::Finished)
+                .expect("the worker still owns its ending");
+            for exit in settled.exits {
+                assert_eq!(exit.disposition, super::search::ExitDisposition::Succeeded);
+                exit.guard.finish_typed();
+            }
+            super::settle_index_controls(&bridge.command_events, settled.controls);
+            let command = unsafe { drain(handle, true) };
+            let control = controls(&command);
+            assert_eq!(control.len(), 1);
+            assert_eq!(control[0]["op_id"], control_id);
+            assert_eq!(control[0]["job_op_id"], job_id);
+            assert_eq!(control[0]["result"], "completed");
+            assert_clean(bridge);
+        }
+        unsafe { finish(handle, dir) };
+    }
+
+    use super::indexall::{Ending, RoomResult};
+    use std::time::Duration;
+    use tokio::sync::oneshot;
+
+    fn wait<T>(bridge: &super::RustClient, signal: oneshot::Receiver<T>) -> T {
+        bridge.runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(10), signal).await
+                .expect("driver barrier timed out").expect("driver dropped barrier")
+        })
+    }
+
+    fn join_index_worker(bridge: &super::RustClient) {
+        let tasks = std::mem::take(&mut *bridge.room_action_tasks.lock().expect("tasks"));
+        bridge.runtime.block_on(async {
+            for task in tasks {
+                tokio::time::timeout(Duration::from_secs(10), task).await
+                    .expect("index worker timed out").expect("index worker panicked");
+            }
+        });
+    }
+
+    fn one_encrypted_room() -> Vec<(String, u64, bool)> {
+        vec![("!index-control:example.org".to_owned(), 1, true)]
+    }
+
+    struct HeldRun {
+        entered: oneshot::Receiver<()>,
+        release_walk: oneshot::Sender<RoomResult>,
+        ending: oneshot::Receiver<Ending>,
+        release_ending: oneshot::Sender<()>,
+    }
+
+    fn start_held(bridge: &super::RustClient, op_id: u64) -> HeldRun {
+        let (entered_tx, entered) = oneshot::channel();
+        let (release_walk, walk_rx) = oneshot::channel();
+        let (ending_tx, ending) = oneshot::channel();
+        let (release_ending, ending_rx) = oneshot::channel();
+        let result = super::start_index_all(bridge, 0, op_id, one_encrypted_room, move |gate| async move {
+            let mut walk = Some((entered_tx, walk_rx));
+            let ending = super::indexall::drive(gate, move |_, _| {
+                let (entered, release) = walk.take().expect("one room walk");
+                async move {
+                    entered.send(()).expect("test waiting for walk");
+                    release.await.expect("test releases walk")
+                }
+            }, |_| std::future::ready(())).await;
+            ending_tx.send(ending).expect("test waiting for ending");
+            ending_rx.await.expect("test releases ending");
+            ending
+        });
+        assert_eq!(result, Ok(String::new()));
+        HeldRun { entered, release_walk, ending, release_ending }
+    }
+
+    fn assert_control(event: &Value, op_id: u64, job_id: u64, action: &str, result: &str) {
+        assert_eq!(event["type"], "search_index_control");
+        assert_eq!(event["op_id"], op_id);
+        assert_eq!(event["job_op_id"], job_id);
+        assert_eq!(event["action"], action);
+        assert_eq!(event["result"], result);
+    }
+
+    fn assert_job_final(event: &Value, job_id: u64, state: &str) {
+        assert_eq!(event["type"], "search_index_all");
+        assert_eq!(event["operation_scope"], "index_job");
+        assert_eq!(event["op_id"], job_id);
+        assert_eq!(event["job_op_id"], job_id);
+        assert_eq!(event["state"], state);
+    }
+
+    fn assert_job_reserved(bridge: &super::RustClient, job_id: u64) {
+        use super::opoutcome::{OperationKey, State};
+        let lifecycle = bridge.timelines.lifecycle();
+        assert_eq!(bridge.index_jobs.lock().expect("jobs").current_job(), Some(job_id));
+        assert_eq!(bridge.completions.state(&OperationKey::new(bridge.bridge_id, lifecycle, job_id)), None);
+        assert_eq!(bridge.completions.state(&OperationKey::index_job(bridge.bridge_id, lifecycle, job_id)),
+            Some(State::Pending));
+        assert_eq!(bridge.completions.reserved(), 1);
+        let super::LaneLookup::Lane(lane) = super::terminal_delivery(&bridge.command_events) else {
+            panic!("missing command lane");
+        };
+        let lane = lane.lock().expect("lane");
+        assert_eq!(lane.reserved(), 1);
+        assert_eq!(lane.undelivered(), 0);
+    }
+
+    #[test]
+    fn a_nonempty_start_settles_before_the_job_and_resume_keeps_its_final() {
+        for cancel in [false, true] {
+            let (handle, dir) = bridge(if cancel { "index-control-resume-cancel" } else { "index-control-resume-done" });
+            let bridge = state(handle);
+            let run = start_held(bridge, 8300);
+            wait(bridge, run.entered);
+            let command = unsafe { drain(handle, true) };
+            assert_eq!(command.len(), 1);
+            assert_control(&command[0], 8300, 8300, "start", "started");
+            assert_eq!(command[0]["lifecycle"].as_u64(), Some(bridge.timelines.lifecycle()));
+            assert_job_reserved(bridge, 8300);
+
+            let refused = super::start_index_all(bridge, 0, 8301, || panic!("refused start listed rooms"),
+                |_| std::future::ready(Ending::Finished));
+            assert!(refused.is_err());
+            let reused_id = unsafe { take(super::mx_rust_search_index_all_pause(handle, 8300)) };
+            assert!(!reused_id.is_empty(), "the active job id was re-admitted as a request");
+            assert!(unsafe { drain(handle, true) }.is_empty());
+            assert_job_reserved(bridge, 8300);
+
+            assert!(unsafe { take(super::mx_rust_search_index_all_pause(handle, 8302)) }.is_empty());
+            assert!(unsafe { drain(handle, true) }.is_empty());
+            run.release_walk.send(RoomResult::Interrupted { written: 0 }).expect("release walk");
+            assert_eq!(wait(bridge, run.ending), Ending::Paused);
+            assert!(unsafe { drain(handle, true) }.is_empty());
+            run.release_ending.send(()).expect("release ending");
+            join_index_worker(bridge);
+            let command = unsafe { drain(handle, true) };
+            assert_eq!(command.len(), 1);
+            assert_control(&command[0], 8302, 8300, "pause", "paused");
+            assert_job_reserved(bridge, 8300);
+
+            let run = start_held(bridge, 8303);
+            wait(bridge, run.entered);
+            let command = unsafe { drain(handle, true) };
+            assert_eq!(command.len(), 1);
+            assert_control(&command[0], 8303, 8300, "start", "resumed");
+            assert_job_reserved(bridge, 8300);
+            let result = if cancel {
+                assert!(unsafe { take(super::mx_rust_search_index_all_cancel(handle, 8304)) }.is_empty());
+                RoomResult::Interrupted { written: 0 }
+            } else {
+                RoomResult::Done { written: 1, undecryptable: 0 }
+            };
+            run.release_walk.send(result).expect("release walk");
+            assert_eq!(wait(bridge, run.ending), if cancel { Ending::Cancelled } else { Ending::Finished });
+            assert!(unsafe { drain(handle, true) }.is_empty());
+            run.release_ending.send(()).expect("release ending");
+            join_index_worker(bridge);
+            let command = unsafe { drain(handle, true) };
+            assert_eq!(command.len(), if cancel { 2 } else { 1 });
+            assert_job_final(&command[0], 8300, if cancel { "cancelled" } else { "done" });
+            if cancel {
+                assert_control(&command[1], 8304, 8300, "cancel", "cancelled");
+            }
+            assert!(jobs(&unsafe { drain(handle, false) }, 8300).is_empty());
+            assert!(bridge.index_jobs.lock().expect("jobs").current_job().is_none());
+            assert_clean(bridge);
+            unsafe { finish(handle, dir) };
+        }
+    }
+
+    #[test]
+    fn resuming_without_remaining_eligible_rooms_retires_the_paused_job() {
+        let (handle, dir) = bridge("index-control-resume-no-work");
+        let bridge = state(handle);
+        let run = start_held(bridge, 8306);
+        wait(bridge, run.entered);
+        let command = unsafe { drain(handle, true) };
+        assert_eq!(command.len(), 1);
+        assert_control(&command[0], 8306, 8306, "start", "started");
+        assert!(unsafe { take(super::mx_rust_search_index_all_pause(handle, 8307)) }.is_empty());
+        run.release_walk.send(RoomResult::Interrupted { written: 0 }).expect("release walk");
+        assert_eq!(wait(bridge, run.ending), Ending::Paused);
+        run.release_ending.send(()).expect("release ending");
+        join_index_worker(bridge);
+        let command = unsafe { drain(handle, true) };
+        assert_eq!(command.len(), 1);
+        assert_control(&command[0], 8307, 8306, "pause", "paused");
+        assert_job_reserved(bridge, 8306);
+        assert_eq!(super::start_index_all(bridge, 0, 8308, Vec::new,
+            |_| std::future::ready(Ending::Finished)), Ok(String::new()));
+        join_index_worker(bridge);
+        let command = unsafe { drain(handle, true) };
+        assert_eq!(command.len(), 2);
+        assert_job_final(&command[0], 8306, "done");
+        assert_control(&command[1], 8308, 8306, "start", "nothing_to_do");
+        assert!(jobs(&unsafe { drain(handle, false) }, 8306).is_empty());
+        assert!(bridge.index_jobs.lock().expect("jobs").current_job().is_none());
+        assert_clean(bridge);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn an_unpolled_start_and_job_final_both_survive_command_queue_pressure() {
+        let (handle, dir) = bridge("index-control-protected-finals");
+        let bridge = state(handle);
+        let run = start_held(bridge, 8305);
+        wait(bridge, run.entered);
+        run.release_walk.send(RoomResult::Done { written: 1, undecryptable: 0 }).expect("release walk");
+        assert_eq!(wait(bridge, run.ending), Ending::Finished);
+        run.release_ending.send(()).expect("release ending");
+        join_index_worker(bridge);
+        let super::LaneLookup::Lane(lane) = super::terminal_delivery(&bridge.command_events) else {
+            panic!("missing command lane");
+        };
+        assert_eq!(lane.lock().expect("lane").undelivered(), 2);
+        for id in 10_000..10_000 + 2 * super::COMMAND_QUEUE_CAP as u64 {
+            super::enqueue_terminal_routed(&bridge.command_events, None, None, serde_json::json!({
+                "type": "search_index_stats", "op_id": id,
+            }));
+        }
+        assert_eq!(bridge.command_events.lock().expect("queue").len(), super::COMMAND_QUEUE_CAP);
+        let command = unsafe { drain(handle, true) };
+        assert_eq!(controls(&command).len(), 1);
+        assert_eq!(jobs(&command, 8305).len(), 1);
+        assert_control(&command[0], 8305, 8305, "start", "started");
+        assert_job_final(&command[1], 8305, "done");
+        assert_clean(bridge);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn cancel_retires_a_paused_job_on_either_side_of_the_owner_callback() {
+        for cancel_before_callback in [true, false] {
+            let (handle, dir) = bridge(if cancel_before_callback { "index-cancel-before-pause" } else { "index-cancel-after-pause" });
+            let bridge = state(handle);
+            let run = start_held(bridge, 8310);
+            wait(bridge, run.entered);
+            let command = unsafe { drain(handle, true) };
+            assert_eq!(command.len(), 1);
+            assert_control(&command[0], 8310, 8310, "start", "started");
+            assert!(unsafe { take(super::mx_rust_search_index_all_pause(handle, 8311)) }.is_empty());
+            run.release_walk.send(RoomResult::Interrupted { written: 0 }).expect("release walk");
+            assert_eq!(wait(bridge, run.ending), Ending::Paused);
+            assert_eq!(bridge.index_all.status(None).state, "paused");
+            assert!(unsafe { drain(handle, true) }.is_empty());
+            if cancel_before_callback {
+                assert!(unsafe { take(super::mx_rust_search_index_all_cancel(handle, 8312)) }.is_empty());
+                assert!(unsafe { drain(handle, true) }.is_empty(), "cancel guessed the owner's ending");
+                assert_eq!(bridge.index_jobs.lock().expect("jobs").current_job(), Some(8310));
+            }
+            run.release_ending.send(()).expect("release ending");
+            join_index_worker(bridge);
+            if !cancel_before_callback {
+                let command = unsafe { drain(handle, true) };
+                assert_eq!(command.len(), 1);
+                assert_control(&command[0], 8311, 8310, "pause", "paused");
+                assert_job_reserved(bridge, 8310);
+                assert!(unsafe { take(super::mx_rust_search_index_all_cancel(handle, 8312)) }.is_empty());
+            }
+            let command = unsafe { drain(handle, true) };
+            assert_eq!(command.len(), if cancel_before_callback { 3 } else { 2 });
+            assert_job_final(&command[0], 8310, "cancelled");
+            if cancel_before_callback {
+                assert_control(&command[1], 8311, 8310, "pause", "paused");
+            }
+            assert_control(command.last().expect("cancel control"), 8312, 8310, "cancel", "cancelled");
+            assert_eq!(bridge.index_all.status(None).state, "idle");
+            assert_eq!(bridge.index_all.status(None).total, 0);
+            assert!(bridge.index_jobs.lock().expect("jobs").current_job().is_none());
+            assert!(jobs(&unsafe { drain(handle, false) }, 8310).is_empty());
+            assert_clean(bridge);
+
+            let next = start_held(bridge, 8313);
+            wait(bridge, next.entered);
+            let command = unsafe { drain(handle, true) };
+            assert_eq!(command.len(), 1);
+            assert_control(&command[0], 8313, 8313, "start", "started");
+            assert_job_reserved(bridge, 8313);
+            next.release_walk.send(RoomResult::Done { written: 1, undecryptable: 0 }).expect("release walk");
+            assert_eq!(wait(bridge, next.ending), Ending::Finished);
+            next.release_ending.send(()).expect("release ending");
+            join_index_worker(bridge);
+            let command = unsafe { drain(handle, true) };
+            assert_eq!(command.len(), 1);
+            assert_job_final(&command[0], 8313, "done");
+            assert_clean(bridge);
+            unsafe { finish(handle, dir) };
+        }
+    }
+
+    #[test]
+    fn completion_wins_if_cancel_reaches_the_finished_driver_before_its_callback() {
+        for cancel_before_callback in [true, false] {
+            let (handle, dir) = bridge(if cancel_before_callback { "index-cancel-before-done" } else { "index-cancel-after-done" });
+            let bridge = state(handle);
+            let run = start_held(bridge, 8320);
+            wait(bridge, run.entered);
+            let command = unsafe { drain(handle, true) };
+            assert_eq!(command.len(), 1);
+            assert_control(&command[0], 8320, 8320, "start", "started");
+            run.release_walk.send(RoomResult::Done { written: 1, undecryptable: 0 }).expect("release walk");
+            assert_eq!(wait(bridge, run.ending), Ending::Finished);
+            assert!(!bridge.index_all.running());
+            if cancel_before_callback {
+                assert!(unsafe { take(super::mx_rust_search_index_all_cancel(handle, 8321)) }.is_empty());
+                assert!(unsafe { drain(handle, true) }.is_empty());
+            }
+            run.release_ending.send(()).expect("release ending");
+            join_index_worker(bridge);
+            let command = unsafe { drain(handle, true) };
+            assert_eq!(command.len(), if cancel_before_callback { 2 } else { 1 });
+            assert_job_final(&command[0], 8320, "done");
+            if cancel_before_callback {
+                assert_control(&command[1], 8321, 8320, "cancel", "completed");
+            } else {
+                assert!(unsafe { take(super::mx_rust_search_index_all_cancel(handle, 8321)) }.is_empty());
+                let command = unsafe { drain(handle, true) };
+                assert_eq!(command.len(), 1);
+                assert_control(&command[0], 8321, 0, "cancel", "idle");
+            }
+            assert!(bridge.index_jobs.lock().expect("jobs").current_job().is_none());
+            assert_clean(bridge);
+            unsafe { finish(handle, dir) };
+        }
+    }
+
+    #[test]
+    fn a_failed_spawn_refuses_before_mutating_the_driver_and_releases_both_slots() {
+        let (handle, dir) = bridge("index-control-spawn-failure");
+        let bridge = state(handle);
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _tasks = bridge.room_action_tasks.lock().expect("tasks");
+            panic!("poison the task pool");
+        }));
+        assert!(poisoned.is_err());
+        let result = super::start_index_all(bridge, 0, 8330, one_encrypted_room,
+            |_| std::future::ready(Ending::Finished));
+        assert!(result.is_err());
+        assert!(!bridge.index_all.running());
+        assert_eq!(bridge.index_all.status(None).total, 0);
+        assert!(bridge.index_jobs.lock().expect("jobs").current_job().is_none());
+        assert!(unsafe { drain(handle, true) }.is_empty());
+        assert_clean(bridge);
+        bridge.room_action_tasks.clear_poison();
+        let run = start_held(bridge, 8331);
+        wait(bridge, run.entered);
+        let command = unsafe { drain(handle, true) };
+        assert_eq!(command.len(), 1);
+        assert_control(&command[0], 8331, 8331, "start", "started");
+        run.release_walk.send(RoomResult::Done { written: 1, undecryptable: 0 }).expect("release walk");
+        assert_eq!(wait(bridge, run.ending), Ending::Finished);
+        run.release_ending.send(()).expect("release ending");
+        join_index_worker(bridge);
+        let command = unsafe { drain(handle, true) };
+        assert_eq!(command.len(), 1);
+        assert_job_final(&command[0], 8331, "done");
+        assert_clean(bridge);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn fresh_start_requires_two_slots_before_it_begins() {
+        let (handle, dir) = bridge("index-control-capacity");
+        let bridge = state(handle);
+        let blockers = (1..super::COMMAND_QUEUE_CAP as u64).map(|id| {
+            super::admit_correlated_read(bridge, super::opoutcome::Family::Search, id)
+                .expect("reserve all but one slot")
+        }).collect::<Vec<_>>();
+        let result = super::start_index_all(bridge, 0, 8340, one_encrypted_room,
+            |_| std::future::ready(Ending::Finished));
+        assert!(result.is_err());
+        assert!(!bridge.index_all.running());
+        assert_eq!(bridge.index_all.status(None).total, 0);
+        assert!(bridge.index_jobs.lock().expect("jobs").current_job().is_none());
+        assert_eq!(bridge.completions.reserved(), blockers.len());
+        let super::LaneLookup::Lane(lane) = super::terminal_delivery(&bridge.command_events) else {
+            panic!("missing command lane");
+        };
+        assert_eq!(lane.lock().expect("lane").reserved(), blockers.len());
+        assert!(unsafe { drain(handle, true) }.is_empty());
+        for guard in blockers {
+            super::detach_index_guard(&bridge.command_events, guard);
+        }
+        assert_clean(bridge);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn a_start_with_no_work_settles_a_control_and_owns_no_job_id() {
+        let (handle, dir) = bridge("index-control-nothing");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let client = attach_session_client(bridge);
+        *bridge.client.lock().expect("client slot") = Some(client);
+
+        let err = unsafe {
+            take(super::mx_rust_search_index_all_start(handle, 0, 8103))
+        };
+        assert!(err.is_empty(), "start was refused: {err}");
+
+        let command = unsafe { drain(handle, true) };
+        let control = controls(&command);
+        assert_eq!(control.len(), 1, "one control outcome: {command:?}");
+        assert_eq!(control[0]["op_id"], 8103);
+        assert_eq!(control[0]["action"], "start");
+        assert_eq!(control[0]["result"], "nothing_to_do");
+        assert_eq!(control[0]["job_op_id"], 0);
+        assert_eq!(control[0]["lifecycle"].as_u64(), Some(lifecycle));
+        assert!(jobs(&command, 8103).is_empty(),
+                "a start with no work became a job: {command:?}");
+
+        let ordinary = unsafe { drain(handle, false) };
+        assert!(jobs(&ordinary, 8103).is_empty(),
+                "a start with no work owns job id 8103: {ordinary:?}");
+        assert_clean(bridge);
+        unsafe { finish(handle, dir) };
+    }
+}
+
 #[cfg(test)]
 mod delegation_tests {
     use super::{build_client, build_client_for_restore, read_resolved_homeserver};
