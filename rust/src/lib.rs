@@ -1898,6 +1898,8 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
         let sync_index_all = Arc::clone(&bridge.index_all);
         let sync_index_shutdown = Arc::clone(&bridge.index_shutdown);
         let sync_notify = Arc::clone(&bridge.sync_notify);
+        let sync_bridge_id = bridge.bridge_id;
+        let sync_trust = bridge.trust;
         let bg_slot = bridge.bg.as_ref().map(|bg| bg.profile.slot.clone());
         let thread = spawn_session_thread(
             bg_slot.as_deref().map(|slot| labs::thread_name("sync", slot)),
@@ -1916,7 +1918,8 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
                         sync_client, events, sync_search_index, sync_index_all,
                         sync_index_shutdown, sync_mode, room_list_slot,
                         entries_slot, active_subscription, sync_timelines,
-                        sync_media_capable, sync_verification_live, sync_notify, cancel_rx,
+                        sync_media_capable, sync_verification_live, sync_notify,
+                        sync_bridge_id, sync_trust, cancel_rx,
                     )) => {}
                     _ = stale_invites => {}
                     _ = lost_rooms => {}
@@ -14549,6 +14552,8 @@ async fn run_authoritative_sync(
     call_media_capable: Arc<std::sync::atomic::AtomicBool>,
     verification_live: VerificationLive,
     sync_notify: Arc<syncnotify::SyncNotify>,
+    bridge_id: u64,
+    trust: labs::TrustPolicy,
     mut cancel: tokio::sync::oneshot::Receiver<()>,
 ) {
     let background = bgsession::for_queue(&events);
@@ -14557,7 +14562,7 @@ async fn run_authoritative_sync(
         &room_list_slot));
     let _rtc_guards = background
         .is_none()
-        .then(|| rtc::register_rtc_handlers(&client, &events, &timelines));
+        .then(|| rtc::register_rtc_handlers(&client, &events, &timelines, bridge_id, trust));
     let _aggregator = background.as_ref().map(|bg| {
         let task = tokio::spawn(bgsession::run_aggregator(client.clone(), Arc::clone(bg)));
         bg.set_aggregator(Some(task.abort_handle()));
@@ -26708,6 +26713,8 @@ mod sync_probe_selection_tests {
                     Arc::new(AtomicBool::new(false)),
                     verification_live,
                     Arc::new(syncnotify::SyncNotify::default()),
+                    0,
+                    crate::labs::TrustPolicy::default(),
                     cancel_rx,
                 ),
                 watcher
