@@ -12540,7 +12540,10 @@ mod send_release_tests {
     use matrix_sdk_ui::timeline::TimelineBuilder;
     use serde_json::json;
     use std::collections::VecDeque;
-    use std::sync::{atomic::AtomicBool, Arc, Mutex};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    };
     use std::time::Duration;
 
     #[derive(Clone, Copy, PartialEq)]
@@ -12577,14 +12580,20 @@ mod send_release_tests {
                 .ok(event_id!("$b")).expect(1).mount().await;
             server.mock_room_redact().ok(event_id!("$redaction")).expect(0).mount().await;
             let timeline = Arc::new(TimelineBuilder::new(&room).build().await.unwrap());
-            *registry.active.lock().unwrap() = Some(ActiveTimeline {
-                room_id: room_id.to_string(),
-                room_gen: 0,
-                timeline: Some(Arc::clone(&timeline)),
-                task: None,
-                pagination_busy: Arc::new(AtomicBool::new(false)),
-                reached_start: Arc::new(AtomicBool::new(false)),
-            });
+            let room_gen = registry.room_gen.load(Ordering::SeqCst);
+            registry.views.lock().unwrap().insert(
+                room_id.to_string(),
+                ActiveTimeline {
+                    hidden_reply_refresh: Vec::new(),
+                    hidden_reply_notify: Arc::new(tokio::sync::Notify::new()),
+                    room_id: room_id.to_string(),
+                    room_gen,
+                    timeline: Some(Arc::clone(&timeline)),
+                    task: None,
+                    pagination_busy: Arc::new(AtomicBool::new(false)),
+                    reached_start: Arc::new(AtomicBool::new(false)),
+                },
+            );
 
             let queue = room.send_queue();
             queue.set_enabled(false);
@@ -12759,7 +12768,7 @@ mod poll_queue_tests {
         let (_server, client, timeline) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().unwrap();
+            client.event_cache().expect("event cache").subscribe().unwrap();
             let room = server.sync_joined_room(&client, room_id!("!poll:localhost")).await;
             server.mock_room_state_encryption().plain().mount().await;
             room.latest_encryption_state().await.unwrap();
@@ -12809,7 +12818,7 @@ mod poll_queue_tests {
         let (_server, client, room, timeline) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().unwrap();
+            client.event_cache().expect("event cache").subscribe().unwrap();
             let room = server.sync_joined_room(&client, room_id!("!poll:localhost")).await;
             server.mock_room_state_encryption().plain().mount().await;
             room.latest_encryption_state().await.unwrap();
@@ -12898,7 +12907,7 @@ mod attachment_handoff_tests {
         let (_server, client, room, timeline) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().unwrap();
+            client.event_cache().expect("event cache").subscribe().unwrap();
             server.mock_room_state_encryption().plain().mount().await;
             server
                 .mock_authenticated_media_config()

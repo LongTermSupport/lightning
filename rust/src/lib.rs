@@ -30915,7 +30915,7 @@ mod utd_recovery_tests {
         sessions: &[&str],
     ) -> Arc<Timeline> {
         let room = room_id!("!DovneieKSTkdHKpIXy:morpheus.localhost");
-        client.event_cache().subscribe().expect("event cache");
+        client.event_cache().expect("event cache").subscribe().expect("event cache");
         let mut response = v5::Response::new("pos-utd".to_owned());
         let mut entry = v5::response::Room::default();
         entry.required_state = vec![Raw::from_json_string(
@@ -32833,7 +32833,7 @@ mod utd_preview_relook_tests {
     }
 
     async fn cache_events(client: &matrix_sdk::Client, room: &OwnedRoomId, items: Vec<TimelineEvent>) {
-        client.event_cache().subscribe().unwrap();
+        client.event_cache().expect("event cache").subscribe().unwrap();
         client
             .event_cache_store()
             .lock()
@@ -32895,7 +32895,7 @@ mod utd_preview_relook_tests {
         );
         assert!(matches!(room.latest_event(), LatestEventValue::None));
 
-        let (cache, _drop_handles) = room.event_cache().await.unwrap();
+        let (cache, _drop_handles) = crate::sdk_room_cache(&room).await.unwrap();
         let stored = cache
             .find_event(event_id!("$utd-alone:localhost"))
             .await

@@ -351,7 +351,7 @@ mod tests {
             .await
             .expect("test client");
         matrix_sdk::test_utils::set_client_session(&client).await;
-        client.event_cache().subscribe().expect("event cache");
+        client.event_cache().expect("event cache").subscribe().expect("event cache");
         let mut response = v5::Response::new("s".to_owned());
         response
             .rooms
