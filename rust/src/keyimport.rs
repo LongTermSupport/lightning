@@ -885,13 +885,31 @@ GYW19pdjg0qdXNk/eqZsQTsNWVo6A
             .is_err());
         wrong.cleanup();
 
-        let snapshot = prepare_path(&file).unwrap();
-        let import = target
-            .encryption()
-            .import_room_keys(snapshot.path().to_path_buf(), PASSPHRASE)
+        let _lock = permit_lock();
+        let receipt = ImportReceipt::new();
+        let permit = try_acquire_import_permit().expect("permit");
+        let keys = with_snapshot_reader(
+            &file,
+            &receipt,
+            &permit,
+            |snapshot| {
+                let file = std::fs::File::open(snapshot)
+                    .map_err(|err| err.to_string())?;
+                matrix_sdk_base::crypto::decrypt_room_key_export(file, PASSPHRASE)
+                    .map_err(|err| err.to_string())
+            },
+        )
+        .await
+        .expect("preflight")
+        .expect("decrypt");
+        let machine = target.olm_machine_for_testing().await;
+        let machine = machine.as_ref().expect("olm machine");
+        let import = machine
+            .store()
+            .import_exported_room_keys(keys, |_, _| {})
             .await
             .expect("import");
-        snapshot.cleanup();
+        permit.release();
         assert_eq!((import.imported_count, import.total_count), (1, 1));
         let sessions: Vec<String> = import
             .keys
