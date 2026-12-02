@@ -2476,12 +2476,13 @@ Item {
                             selectionColor: AppTheme.textSelection
                             selectedTextColor: AppTheme.text
                             selectByKeyboard: selectByMouse
-                            Keys.onPressed: (event) => root.forwardTimelinePagingKey(event)
                             onSelectedTextChanged: root.textSelectionTick++
                             Accessible.name: model.body || ""
                             Keys.onPressed: (event) => {
-                                if (!event.matches(StandardKey.Copy))
+                                if (!event.matches(StandardKey.Copy)) {
+                                    root.forwardTimelinePagingKey(event)
                                     return
+                                }
                                 if (bodyLabel.selectedText.length > 0) {
                                     bodyLabel.copy()
                                     if (typeof app !== "undefined"
@@ -2628,15 +2629,16 @@ Item {
                                             selectionColor: AppTheme.textSelection
                                             selectedTextColor: AppTheme.text
                                             selectByKeyboard: selectByMouse
-                                            Keys.onPressed: (event) => root.forwardTimelinePagingKey(event)
                                             onSelectedTextChanged: root.textSelectionTick++
                                             onLinkHovered: function(link) {}
                                             onLinkActivated: function(link) {
                                                 root.openMessageLink(link)
                                             }
                                             Keys.onPressed: (event) => {
-                                                if (!event.matches(StandardKey.Copy))
+                                                if (!event.matches(StandardKey.Copy)) {
+                                                    root.forwardTimelinePagingKey(event)
                                                     return
+                                                }
                                                 if (segmentText.selectedText.length > 0) {
                                                     segmentText.copy()
                                                     if (typeof app !== "undefined"
