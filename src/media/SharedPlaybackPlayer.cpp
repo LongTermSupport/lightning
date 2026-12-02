@@ -224,8 +224,11 @@ void SharedPlaybackPlayer::applyVideoSink()
     }
     if (!m_player)
         return;
-    QObject *top = m_videoSinks.isEmpty() ? static_cast<QObject *>(m_videoSink.get())
-                                          : m_videoSinks.last().data();
+    QObject *top = nullptr;
+    if (!m_videoSinks.isEmpty())
+        top = m_videoSinks.last().data();
+    else if (!m_mediaKey.isEmpty() || m_loaded)
+        top = m_videoSink.get();
     if (m_player->videoOutput() != top)
         m_player->setVideoOutput(top);
 }
