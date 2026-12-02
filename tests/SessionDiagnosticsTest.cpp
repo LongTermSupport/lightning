@@ -24,6 +24,9 @@ private Q_SLOTS:
     void reportKeepsUsefulMetadata();
     void reportContainsNoRawUserId();
     void redactsFilesystemPaths();
+    void reportAlwaysStatesLocalStateBoundaries();
+    void reportDistinguishesLockedKeyringFromAbsentCredential();
+    void reportCountsHeldAndUnconfirmedStores();
 };
 
 void SessionDiagnosticsTest::hashIsStableNonReversibleAndShort()
@@ -228,6 +231,91 @@ void SessionDiagnosticsTest::redactsFilesystemPaths()
              QStringLiteral("HTTPS://matrix.example.org/<path>"));
     const QString fileUrl = redactSensitive(QStringLiteral("opened file:///home/mizerd/store"));
     QVERIFY2(!fileUrl.contains(QLatin1String("mizerd")), qPrintable(fileUrl));
+}
+
+void SessionDiagnosticsTest::reportAlwaysStatesLocalStateBoundaries()
+{
+    const QString out = renderReport(Report{});
+
+    QVERIFY2(out.contains(QLatin1String("[local state]")), qPrintable(out));
+    QVERIFY2(out.contains(QLatin1String("keyring: unknown")), qPrintable(out));
+    QVERIFY2(out.contains(QLatin1String("keyring_misses_inconclusive: no")),
+             qPrintable(out));
+    QVERIFY2(out.contains(QLatin1String("media_cache: unknown")), qPrintable(out));
+    QVERIFY2(out.contains(QLatin1String("store_handles_live: 0")), qPrintable(out));
+    QVERIFY2(out.contains(QLatin1String("store_handles_retiring: 0")),
+             qPrintable(out));
+    QVERIFY2(out.contains(QLatin1String("store_close_unconfirmed: 0")),
+             qPrintable(out));
+    QVERIFY2(out.contains(QLatin1String("next_step: (none)")), qPrintable(out));
+}
+
+void SessionDiagnosticsTest::reportDistinguishesLockedKeyringFromAbsentCredential()
+{
+    Report locked;
+    locked.secretStoreBackend = QStringLiteral("libsecret");
+    locked.secretStoreSecure = true;
+    locked.secretStoreState = QStringLiteral("locked_or_unavailable");
+    locked.mediaCacheMode = QStringLiteral("notKeptKeyring");
+
+    const QString lockedOut = renderReport(locked);
+    QVERIFY2(lockedOut.contains(QLatin1String("keyring: locked_or_unavailable")),
+             qPrintable(lockedOut));
+    QVERIFY2(lockedOut.contains(QLatin1String("media_cache: notKeptKeyring")),
+             qPrintable(lockedOut));
+    QVERIFY2(lockedOut.contains(
+                 QLatin1String("next_step: unlock the system keyring")),
+             qPrintable(lockedOut));
+    QVERIFY2(!lockedOut.contains(QLatin1String("media_cache: notKeptNewSignIn")),
+             qPrintable(lockedOut));
+
+    Report absentCredential;
+    absentCredential.secretStoreBackend = QStringLiteral("libsecret");
+    absentCredential.secretStoreSecure = true;
+    absentCredential.secretStoreState = QStringLiteral("available");
+    absentCredential.mediaCacheMode = QStringLiteral("notKeptNewSignIn");
+
+    const QString absentOut = renderReport(absentCredential);
+    QVERIFY2(absentOut.contains(QLatin1String("keyring: available")),
+             qPrintable(absentOut));
+    QVERIFY2(absentOut.contains(QLatin1String("media_cache: notKeptNewSignIn")),
+             qPrintable(absentOut));
+    QVERIFY2(!absentOut.contains(QLatin1String("keyring: locked_or_unavailable")),
+             qPrintable(absentOut));
+    QVERIFY2(!absentOut.contains(QLatin1String("unlock the system keyring")),
+             qPrintable(absentOut));
+
+    Report absentKey;
+    absentKey.secretStoreBackend = QStringLiteral("libsecret");
+    absentKey.secretStoreSecure = true;
+    absentKey.secretStoreState = QStringLiteral("available");
+    absentKey.mediaCacheMode = QStringLiteral("notKeptKeyring");
+
+    const QString absentKeyOut = renderReport(absentKey);
+    QVERIFY2(absentKeyOut.contains(QLatin1String("keyring: available")),
+             qPrintable(absentKeyOut));
+    QVERIFY2(absentKeyOut.contains(
+                 QLatin1String("the keyring holds no usable media key")),
+             qPrintable(absentKeyOut));
+    QVERIFY2(!absentKeyOut.contains(QLatin1String("unlock the system keyring")),
+             qPrintable(absentKeyOut));
+}
+
+void SessionDiagnosticsTest::reportCountsHeldAndUnconfirmedStores()
+{
+    Report r;
+    r.storeHandlesLive = 2;
+    r.storeHandlesRetiring = 1;
+    r.storeCloseUnconfirmed = 1;
+
+    const QString out = renderReport(r);
+    QVERIFY2(out.contains(QLatin1String("store_handles_live: 2")), qPrintable(out));
+    QVERIFY2(out.contains(QLatin1String("store_handles_retiring: 1")),
+             qPrintable(out));
+    QVERIFY2(out.contains(QLatin1String("store_close_unconfirmed: 1")),
+             qPrintable(out));
+    QVERIFY2(!out.contains(QLatin1String("store_handles_live: 0")),
+             qPrintable(out));
 }
 
 QTEST_MAIN(SessionDiagnosticsTest)

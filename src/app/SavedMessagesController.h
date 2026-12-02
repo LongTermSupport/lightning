@@ -1,9 +1,11 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QHash>
 #include <QObject>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QVariantList>
 #include <QVector>
@@ -28,6 +30,10 @@ class SavedMessagesController : public QObject
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY changed)
     Q_PROPERTY(QString roomFilter READ roomFilter WRITE setRoomFilter NOTIFY changed)
     Q_PROPERTY(QString typeFilter READ typeFilter WRITE setTypeFilter NOTIFY changed)
+    Q_PROPERTY(QStringList collectionNames READ collectionNames NOTIFY changed)
+    Q_PROPERTY(QString collectionFilter READ collectionFilter
+                   WRITE setCollectionFilter NOTIFY changed)
+    Q_PROPERTY(QString metaError READ metaError NOTIFY changed)
     Q_PROPERTY(int revision READ revision NOTIFY changed)
     Q_PROPERTY(int unsearchedCount READ unsearchedCount NOTIFY changed)
     Q_PROPERTY(bool searchLoading READ searchLoading NOTIFY changed)
@@ -51,6 +57,22 @@ public:
     void setRoomFilter(const QString &value);
     QString typeFilter() const { return m_typeFilter; }
     void setTypeFilter(const QString &value);
+    void openMetaStore(const QString &path);
+    void closeMetaStore();
+    QString metaStorePath() const { return m_metaPath; }
+    QStringList collectionNames() const;
+    QString collectionFilter() const { return m_collectionFilter; }
+    void setCollectionFilter(const QString &value);
+    QString metaError() const { return m_metaError; }
+    Q_INVOKABLE QStringList collectionsFor(const QString &roomId,
+                                           const QString &eventId) const;
+    Q_INVOKABLE QString noteFor(const QString &roomId,
+                                const QString &eventId) const;
+    Q_INVOKABLE bool setCollectionsFor(const QString &roomId,
+                                       const QString &eventId,
+                                       const QStringList &values);
+    Q_INVOKABLE bool setNoteFor(const QString &roomId, const QString &eventId,
+                                const QString &note);
     int revision() const { return m_revision; }
     int unsearchedCount() const;
     bool searchLoading() const;
@@ -115,6 +137,17 @@ private:
     void armResolveTimer();
     void expireResolves();
     void invalidatePreview(const QString &roomId, const QString &eventId);
+    struct LocalMeta {
+        QStringList collections;
+        QString note;
+        qint64 updatedMs = 0;
+    };
+    void loadMeta();
+    bool writeMeta();
+    QString metaKey(const QString &roomId, const QString &eventId) const;
+    QStringList sanitizedCollections(const QStringList &values) const;
+    bool setMeta(const QString &roomId, const QString &eventId,
+                 const LocalMeta &meta);
     qint64 nowMs() const;
     void receive(const QVariantMap &content, bool present);
     void receiveSource(const QString &roomId, const QString &eventId,
@@ -139,6 +172,12 @@ private:
     QString m_query;
     QString m_roomFilter;
     QString m_typeFilter;
+    QString m_collectionFilter;
+    QHash<QString, LocalMeta> m_meta;
+    QString m_metaPath;
+    QString m_metaUser;
+    QString m_metaError;
+    bool m_metaLoaded = false;
     int m_revision = 0;
     QSet<QString> m_resolving;
     QSet<QString> m_attempted;

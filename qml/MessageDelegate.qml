@@ -4562,6 +4562,15 @@ Item {
                 onTriggered: root.copyMessageLink()
             }
             AppMenuItem {
+                objectName: "messageBacklinksMenuItem"
+                iconName: "forum"
+                text: qsTr("References to this message")
+                visible: root.menuEventId !== ""
+                         && !root.timelineModel.messageDetails(
+                             root.menuEventId).redacted
+                onTriggered: root.openBacklinks()
+            }
+            AppMenuItem {
                 objectName: "exportMessageMenuItem"
                 iconName: "schedule"
                 text: qsTr("Export as task or event…")
@@ -4899,6 +4908,21 @@ Item {
         if (!eventSourceDialogItem)
             eventSourceDialogItem = eventSourceDialogComponent.createObject(root)
         eventSourceDialogItem.openFor(root.timelineModel, eventId)
+    }
+    property var backlinksDialogItem: null
+    function openBacklinks() {
+        if (root.menuEventId === "")
+            return
+        const roomId = root.timelineModel.realRoomIdForEvent(root.menuEventId)
+        if (!roomId || roomId.length === 0)
+            return
+        if (!backlinksDialogItem)
+            backlinksDialogItem = backlinksDialogComponent.createObject(root)
+        backlinksDialogItem.openFor(roomId, root.menuEventId)
+    }
+    Component {
+        id: backlinksDialogComponent
+        MessageBacklinksDialog {}
     }
     property var handoffDialogItem: null
     function openHandoff() {

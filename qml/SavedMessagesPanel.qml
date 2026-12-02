@@ -143,10 +143,38 @@ Dialog {
                 }
             }
         }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: root.saved && root.saved.collectionNames.length > 0
+            AppComboBox {
+                objectName: "savedMessagesCollectionFilter"
+                Layout.fillWidth: true
+                storm: true
+                model: [qsTr("All collections")]
+                       .concat(root.saved ? root.saved.collectionNames : [])
+                currentIndex: {
+                    var selected = root.saved ? root.saved.collectionFilter : ""
+                    for (var i = 1; i < count; ++i)
+                        if (textAt(i) === selected) return i
+                    return 0
+                }
+                onActivated: if (root.saved)
+                    root.saved.collectionFilter = currentIndex === 0
+                        ? "" : textAt(currentIndex)
+            }
+        }
         Label {
             objectName: "savedMessagesError"
             visible: root.saved && root.saved.error !== ""
             text: root.saved ? root.saved.error : ""
+            color: AppTheme.danger
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
+        }
+        Label {
+            objectName: "savedMessagesMetaError"
+            visible: text.length > 0
+            text: root.saved ? root.saved.metaError : ""
             color: AppTheme.danger
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
@@ -244,6 +272,7 @@ Dialog {
                 id: savedRow
                 required property int index
                 required property var modelData
+                property bool editing: false
                 width: savedList.width
                 implicitHeight: savedContent.implicitHeight + AppTheme.spacing12 * 2
                 radius: AppTheme.radiusTile
@@ -311,6 +340,89 @@ Dialog {
                             color: AppTheme.stormTextMuted
                             font.pixelSize: AppTheme.textMeta
                         }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: (modelData.collections
+                                      && modelData.collections.length > 0)
+                                     || modelData.note.length > 0
+                            spacing: AppTheme.spacing4
+                            Repeater {
+                                model: modelData.collections || []
+                                Rectangle {
+                                    implicitWidth: tagLabel.implicitWidth
+                                                   + AppTheme.spacing4 * 2
+                                    implicitHeight: tagLabel.implicitHeight
+                                                    + AppTheme.spacing4 * 2
+                                    radius: AppTheme.radiusSm
+                                    color: AppTheme.stormSelection
+                                    Label {
+                                        id: tagLabel
+                                        anchors.centerIn: parent
+                                        text: modelData
+                                        textFormat: Text.PlainText
+                                        color: AppTheme.stormText
+                                        font.pixelSize: AppTheme.textMeta
+                                    }
+                                }
+                            }
+                            Label {
+                                visible: modelData.note.length > 0
+                                text: modelData.note
+                                textFormat: Text.PlainText
+                                color: AppTheme.stormTextMuted
+                                font.pixelSize: AppTheme.textMeta
+                                elide: Text.ElideRight
+                                maximumLineCount: 2
+                                Layout.fillWidth: true
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            visible: savedRow.editing
+                            spacing: AppTheme.spacing4
+                            AppTextField {
+                                id: collectionsField
+                                objectName: "savedMessageCollectionsField"
+                                Layout.fillWidth: true
+                                storm: true
+                                placeholderText: qsTr("Collections, separated by commas")
+                            }
+                            AppTextField {
+                                id: noteField
+                                objectName: "savedMessageNoteField"
+                                Layout.fillWidth: true
+                                storm: true
+                                placeholderText: qsTr("Note (stored on this device)")
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Item { Layout.fillWidth: true }
+                                AppButton {
+                                    storm: true
+                                    kind: "ghost"
+                                    size: "sm"
+                                    text: qsTr("Cancel")
+                                    onClicked: savedRow.editing = false
+                                }
+                                AppButton {
+                                    objectName: "savedMessageMetaSave"
+                                    storm: true
+                                    kind: "primary"
+                                    size: "sm"
+                                    text: qsTr("Save")
+                                    onClicked: {
+                                        var tags = collectionsField.text.split(",")
+                                        root.saved.setCollectionsFor(
+                                            modelData.roomId, modelData.eventId,
+                                            tags)
+                                        root.saved.setNoteFor(
+                                            modelData.roomId, modelData.eventId,
+                                            noteField.text)
+                                        savedRow.editing = false
+                                    }
+                                }
+                            }
+                        }
                     }
                     AppButton {
                         objectName: "savedMessageRetryPreview"
@@ -322,6 +434,22 @@ Dialog {
                         Accessible.name: qsTr("Retry loading saved message")
                         onClicked: root.saved.retryPreview(modelData.roomId,
                                                            modelData.eventId)
+                    }
+                    AppButton {
+                        objectName: "savedMessageMetaButton"
+                        storm: true
+                        kind: "ghost"
+                        size: "sm"
+                        text: qsTr("Tags & note")
+                        Accessible.name: qsTr("Edit tags and note")
+                        onClicked: {
+                            if (!savedRow.editing) {
+                                collectionsField.text =
+                                    (modelData.collections || []).join(", ")
+                                noteField.text = modelData.note || ""
+                            }
+                            savedRow.editing = !savedRow.editing
+                        }
                     }
                     AppButton {
                         storm: true

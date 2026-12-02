@@ -468,19 +468,36 @@ void PaginationController::saveSelection(const QString &roomId,
     if (roomId.isEmpty())
         return;
     if (eventId.isEmpty()) {
-        m_savedSelections.remove(navigationKey(roomId));
+        const QString key = navigationKey(roomId);
+        m_savedSelections.remove(key);
+        m_selectionOnScreen.remove(key);
         return;
     }
     const QString key = navigationKey(roomId);
     if (m_savedSelections.size() >= kMaxScrollAnchors
         && !m_savedSelections.contains(key))
         m_savedSelections.erase(m_savedSelections.begin());
+    if (m_savedSelections.value(key) != eventId)
+        m_selectionOnScreen.remove(key);
     m_savedSelections.insert(key, eventId);
 }
 
 QString PaginationController::savedSelection(const QString &roomId) const
 {
     return m_savedSelections.value(navigationKey(roomId));
+}
+
+void PaginationController::setSelectionOnScreen(const QString &roomId,
+                                                bool onScreen)
+{
+    if (roomId.isEmpty())
+        return;
+    m_selectionOnScreen.insert(navigationKey(roomId), onScreen);
+}
+
+bool PaginationController::selectionWasOnScreen(const QString &roomId) const
+{
+    return m_selectionOnScreen.value(navigationKey(roomId), true);
 }
 
 QString PaginationController::navigationKey(const QString &roomId) const
@@ -502,6 +519,7 @@ void PaginationController::forgetAccount(const QString &userId)
     };
     drop(m_scrollAnchors);
     drop(m_savedSelections);
+    drop(m_selectionOnScreen);
     m_anchorsDirty.remove(userId);
     m_anchorsLoaded.remove(userId);
     if (m_anchorFile && !userId.isEmpty()) {
@@ -517,7 +535,8 @@ bool PaginationController::hasHistoricalReturn(const QString &roomId,
 {
     if (mode == 1)
         return false;
-    if (mode == 2 && !m_savedSelections.value(navigationKey(roomId)).isEmpty())
+    if (mode == 2 && !m_savedSelections.value(navigationKey(roomId)).isEmpty()
+        && selectionWasOnScreen(roomId))
         return true;
     return hasHistoricalScrollAnchor(roomId);
 }
@@ -531,9 +550,12 @@ void PaginationController::restoreConversation(const QString &roomId,
         Q_EMIT restoreLatestRequested();
         return;
     }
-    const QString selection = mode == 2
+    QString selection = mode == 2
         ? m_savedSelections.value(navigationKey(roomId))
                                         : QString{};
+    // A selection the reader had scrolled away from is not a return target.
+    if (!selection.isEmpty() && !selectionWasOnScreen(roomId))
+        selection.clear();
     if (selection.isEmpty()) {
         restoreScrollAnchor(roomId);
         return;

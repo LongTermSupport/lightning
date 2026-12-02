@@ -45,7 +45,7 @@ bool maySupport(const EngineInfo &info, Capability capability)
         return info.capabilities.contains(capability);
     const std::optional<QList<Capability>> contract =
         contractCapabilities(info.id);
-    return !contract || contract->contains(capability);
+    return contract && contract->contains(capability);
 }
 
 void applyHelloFields(EngineInfo &info, const QJsonObject &hello)
@@ -145,7 +145,6 @@ void AiEngineRegistry::refresh()
                 info = cached.answer;
                 info.id = id;
                 info.path = file.absoluteFilePath();
-                info.installed = true;
             }
             found.insert(id, info);
         }
@@ -259,6 +258,17 @@ void AiEngineRegistry::startHello(const QString &engineId, bool retried)
         return;
 
     const QFileInfo file(it->path);
+    const CacheEntry cached = m_cache.value(engineId);
+    const bool matchesCache = cached.helloDone && cached.path == it->path
+        && cached.size == file.size() && cached.modified == file.lastModified();
+    if (!matchesCache) {
+        it->version.clear();
+        it->capabilities.clear();
+        it->modelFormats.clear();
+        it->installed = true;
+        it->verified = false;
+    }
+
     const quint64 serial = ++m_helloSerial;
     clearHelloConnections(engineId);
     m_inFlight.insert(engineId, InFlightHello{serial, 0, it->path, file.size(),

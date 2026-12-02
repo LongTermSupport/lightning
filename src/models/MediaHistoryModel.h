@@ -155,6 +155,7 @@ private:
                 qint64 scannedTotal, qint64 undecryptable, bool complete,
                 bool encryptedRoom);
     void onFailed(quint64 opId, const QString &roomId, const QString &message);
+    void onEventRedacted(const QString &roomId, const QString &eventId);
     void rebuild();
     bool matches(const Entry &entry) const;
     void clearAll();

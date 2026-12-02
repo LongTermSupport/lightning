@@ -744,6 +744,7 @@ quint64 MockMatrixClient::appendThreadAttachment(const QString &roomId,
 quint64 MockMatrixClient::sendThreadAttachment(const QString &roomId,
                                                const QString &rootEventId,
                                                const QString &localPath,
+                                               const QString &filename,
                                                const QString &mime,
                                                const QString &caption,
                                                int width, int height,
@@ -760,8 +761,10 @@ quint64 MockMatrixClient::sendThreadAttachment(const QString &roomId,
             sent.open(QIODevice::ReadOnly) ? sent.readAll() : QByteArray();
     }
     return appendThreadAttachment(roomId, rootEventId,
-                                  QFileInfo(localPath).fileName(), mime,
-                                  replyToEventId);
+                                  filename.isEmpty()
+                                      ? QFileInfo(localPath).fileName()
+                                      : filename,
+                                  mime, replyToEventId);
 }
 
 quint64 MockMatrixClient::sendThreadAttachmentBytes(const QString &roomId,
@@ -828,6 +831,7 @@ quint64 MockMatrixClient::appendRoomAttachment(const QString &roomId,
 
 quint64 MockMatrixClient::sendAttachment(const QString &roomId,
                                          const QString &localPath,
+                                         const QString &filename,
                                          const QString &mime,
                                          const QString &caption,
                                          int width, int height, bool animated,
@@ -838,8 +842,11 @@ quint64 MockMatrixClient::sendAttachment(const QString &roomId,
     Q_UNUSED(durationMs);
     m_lastAttachmentCaption = caption;
     ++m_roomAttachmentCalls;
-    return appendRoomAttachment(roomId, QFileInfo(localPath).fileName(), mime,
-                                replyToEventId);
+    return appendRoomAttachment(roomId,
+                                filename.isEmpty()
+                                    ? QFileInfo(localPath).fileName()
+                                    : filename,
+                                mime, replyToEventId);
 }
 
 quint64 MockMatrixClient::sendThreadVoiceMessage(const QString &roomId,

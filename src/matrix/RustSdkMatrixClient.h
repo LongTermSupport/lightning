@@ -737,7 +737,8 @@ public:
     quint64 removeRoomFromSpace(const QString &spaceId,
                                 const QString &roomId) override;
     quint64 sendAttachment(const QString &roomId, const QString &localPath,
-                           const QString &mime, const QString &caption,
+                           const QString &filename, const QString &mime,
+                           const QString &caption,
                            int width, int height, bool animated,
                            qint64 durationMs,
                            const QString &replyToEventId) override;
@@ -761,7 +762,8 @@ public:
                                          int thumbnailHeight,
                                          const QString &replyToEventId) override;
     quint64 sendVideo(const QString &roomId, const QString &localPath,
-                      const QString &mime, const QString &caption,
+                      const QString &filename, const QString &mime,
+                      const QString &caption,
                       int width, int height, qint64 durationMs,
                       const QByteArray &thumbnail, int thumbnailWidth,
                       int thumbnailHeight,
@@ -807,14 +809,16 @@ public:
                                       int width, int height) override;
     quint64 sendThreadAttachment(const QString &roomId,
                                  const QString &rootEventId,
-                                 const QString &localPath, const QString &mime,
+                                 const QString &localPath,
+                                 const QString &filename, const QString &mime,
                                  const QString &caption, int width, int height,
                                  bool animated, qint64 durationMs,
                                  const QString &replyToEventId) override;
     quint64 sendThreadVideo(const QString &roomId, const QString &rootEventId,
-                            const QString &localPath, const QString &mime,
-                            const QString &caption, int width, int height,
-                            qint64 durationMs, const QByteArray &thumbnail,
+                            const QString &localPath, const QString &filename,
+                            const QString &mime, const QString &caption,
+                            int width, int height, qint64 durationMs,
+                            const QByteArray &thumbnail,
                             int thumbnailWidth, int thumbnailHeight,
                             const QString &replyToEventId) override;
     quint64 sendThreadAttachmentBytes(const QString &roomId,

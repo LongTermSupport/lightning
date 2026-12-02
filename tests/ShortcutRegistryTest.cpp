@@ -59,6 +59,21 @@ class ShortcutRegistryTest : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void readerModeIsRegisteredWithItsDefault()
+    {
+        SettingsManager settings;
+        ShortcutRegistry registry(&settings);
+        const QString id = QStringLiteral("timeline.readerMode");
+        QCOMPARE(registry.defaultSequenceFor(id), QStringLiteral("Ctrl+Alt+R"));
+        QCOMPARE(registry.sequenceFor(id), QStringLiteral("Ctrl+Alt+R"));
+        QCOMPARE(roleFor(registry, id, ShortcutRegistry::ContextRole),
+                 QString::number(int(ShortcutRegistry::GlobalContext)));
+        QCOMPARE(registry.conflictCount(), 0);
+        QCOMPARE(registry.setBinding(id, QStringLiteral("Ctrl+Alt+Shift+R")),
+                 QString());
+        QCOMPARE(registry.sequenceFor(id), QStringLiteral("Ctrl+Alt+Shift+R"));
+    }
+
     void roomListCompactIsRegisteredAndRebindable()
     {
         SettingsManager settings;

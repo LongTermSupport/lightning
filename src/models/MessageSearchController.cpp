@@ -4,8 +4,20 @@
 #include "matrix/MatrixClient.h"
 #include "profile/UserProfileResolver.h"
 
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLoggingCategory>
 #include <QRegularExpression>
+#include <QSaveFile>
+#include <QUrl>
+
+#include <algorithm>
+#include <utility>
 
 Q_LOGGING_CATEGORY(lcIndexAll, "lightning.search.indexall")
 
@@ -13,6 +25,9 @@ namespace {
 constexpr int kDebounceMs = 400;
 constexpr int kPageSize = 25;
 constexpr int kMaxFilteredPagesPerAction = 4;
+constexpr int kMaxSavedViews = 50;
+constexpr int kMaxSavedViewQuery = 1000;
+constexpr int kMaxBacklinkRows = 500;
 // After sync is up, so the start-up sweep and room opens go first.
 constexpr int kBackgroundIndexDelayMs = 60 * 1000;
 
@@ -41,6 +56,59 @@ bool bodyHasLink(const QString &body)
             return true;
     }
     return false;
+}
+
+bool validMatrixId(const QString &id, QChar sigil)
+{
+    return id.size() > 1 && id.size() <= 255 && id.at(0) == sigil
+        && !id.contains(QChar(0x1f));
+}
+
+// The body text only (the local index does not keep formatted_body).
+bool bodyLinksToEvent(const QString &body, const QString &roomId,
+                      const QString &eventId)
+{
+    static const QRegularExpression link(
+        QStringLiteral("(?:https?://)?matrix\\.to/#/([^\\s<>\"'?#]+)"));
+    auto it = link.globalMatch(body);
+    while (it.hasNext()) {
+        const QString fragment = it.next().captured(1);
+        const QStringList parts = fragment.split(QLatin1Char('/'));
+        if (parts.size() < 2)
+            continue;
+        const QString linkedRoom = QUrl::fromPercentEncoding(parts.at(0).toUtf8());
+        const QString linkedEvent = QUrl::fromPercentEncoding(parts.at(1).toUtf8());
+        if (linkedRoom == roomId && linkedEvent == eventId)
+            return true;
+    }
+    return false;
+}
+
+bool validSavedFilterValue(const QVariant &value)
+{
+    const int type = value.typeId();
+    return type == QMetaType::QString || type == QMetaType::QStringList
+        || type == QMetaType::QVariantList || type == QMetaType::Int
+        || type == QMetaType::LongLong || type == QMetaType::Double
+        || type == QMetaType::Bool;
+}
+
+QVariantMap sanitizedSavedFilters(const QVariantMap &filters)
+{
+    static const QStringList known = {
+        QStringLiteral("fromUserIds"), QStringLiteral("mentionUserIds"),
+        QStringLiteral("contentTypes"), QStringLiteral("afterDate"),
+        QStringLiteral("beforeDate"), QStringLiteral("afterMs"),
+        QStringLiteral("beforeMs"), QStringLiteral("pinnedMode"),
+        QStringLiteral("pinnedEventIds"),
+    };
+    QVariantMap out;
+    for (auto it = filters.constBegin(); it != filters.constEnd(); ++it) {
+        if (!known.contains(it.key()) || !validSavedFilterValue(it.value()))
+            continue;
+        out.insert(it.key(), it.value());
+    }
+    return out;
 }
 }
 
@@ -142,6 +210,16 @@ void MessageSearchController::setClient(MatrixClient *client)
     Q_EMIT indexingChanged();
     m_backgroundIndex.stop();
     m_backgroundIndexSpent = false;
+    m_backlinkOps.clear();
+    m_backlinkPending = 0;
+    m_backlinkAnyOk = false;
+    m_backlinkRaw.clear();
+    m_backlinkRoomId.clear();
+    m_backlinkEventId.clear();
+    m_backlinkState = QStringLiteral("idle");
+    m_backlinks.clear();
+    m_backlinksTruncated = false;
+    Q_EMIT backlinksChanged();
     clear();
     if (!m_client) {
         Q_EMIT stateChanged();
@@ -156,6 +234,27 @@ void MessageSearchController::setClient(MatrixClient *client)
     });
     connect(m_client, &MatrixClient::localSearchFinished, this,
             &MessageSearchController::onLocalSearchFinished);
+    connect(m_client, &MatrixClient::eventRedacted, this,
+            [this](const QString &roomId, const QString &eventId) {
+        if (m_backlinkRoomId == roomId && m_backlinkEventId == eventId) {
+            clearBacklinks();
+            return;
+        }
+        bool removed = false;
+        for (int i = m_backlinks.size() - 1; i >= 0; --i) {
+            const QVariantMap row = m_backlinks.at(i).toMap();
+            if (row.value(QStringLiteral("roomId")).toString() != roomId
+                || row.value(QStringLiteral("eventId")).toString() != eventId)
+                continue;
+            m_backlinks.removeAt(i);
+            removed = true;
+        }
+        if (removed) {
+            if (m_backlinks.isEmpty())
+                m_backlinkState = QStringLiteral("empty");
+            Q_EMIT backlinksChanged();
+        }
+    });
     connect(m_client, &MatrixClient::searchIndexStatsReceived, this,
             [this](quint64, qint64 messages, qint64 rooms) {
         if (m_indexedMessages == messages && m_indexedRooms == rooms)
@@ -266,6 +365,8 @@ void MessageSearchController::setClient(MatrixClient *client)
     // neither may its index-all progress or a pending offer.
     connect(m_client, &MatrixClient::loggedOut, this, [this] {
         clear();
+        closeSavedSearches();
+        clearBacklinks();
         resetIndexAll();
         m_deepRoom.clear();
         m_roomCoverage.clear();
@@ -309,6 +410,11 @@ bool MessageSearchController::supported() const
 bool MessageSearchController::localAvailable() const
 {
     return m_client && m_client->supportsLocalSearch();
+}
+
+bool MessageSearchController::serverAvailable() const
+{
+    return m_client && m_client->supportsMessageSearch();
 }
 
 void MessageSearchController::setSource(const QString &source)
@@ -586,10 +692,402 @@ void MessageSearchController::setProfileResolver(UserProfileResolver *resolver)
             });
 }
 
+void MessageSearchController::openSavedSearches(const QString &path)
+{
+    if (m_savedSearchesPath == path && m_savedViewsLoaded)
+        return;
+    m_savedSearchesPath = path;
+    m_savedViews.clear();
+    m_savedSearchesUser.clear();
+    m_savedViewsError.clear();
+    m_savedViewsLoaded = false;
+    loadSavedViews();
+    Q_EMIT savedViewsChanged();
+}
+
+void MessageSearchController::closeSavedSearches()
+{
+    if (m_savedSearchesPath.isEmpty() && m_savedViews.isEmpty()
+        && !m_savedViewsLoaded)
+        return;
+    m_savedSearchesPath.clear();
+    m_savedViews.clear();
+    m_savedSearchesUser.clear();
+    m_savedViewsError.clear();
+    m_savedViewsLoaded = false;
+    Q_EMIT savedViewsChanged();
+}
+
+void MessageSearchController::setSavedViewsError(const QString &message)
+{
+    if (m_savedViewsError == message)
+        return;
+    m_savedViewsError = message;
+    Q_EMIT savedViewsChanged();
+}
+
+const MessageSearchController::SavedView *
+MessageSearchController::savedView(const QString &name) const
+{
+    for (const SavedView &view : m_savedViews) {
+        if (view.name == name)
+            return &view;
+    }
+    return nullptr;
+}
+
+void MessageSearchController::loadSavedViews()
+{
+    m_savedViewsLoaded = true;
+    if (m_savedSearchesPath.isEmpty())
+        return;
+    QFile file(m_savedSearchesPath);
+    if (!file.exists())
+        return;
+    if (!file.open(QIODevice::ReadOnly)) {
+        m_savedViewsLoaded = false;
+        m_savedViewsError =
+            tr("Saved searches could not be read. The file was left untouched.");
+        return;
+    }
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    if (root.value(QStringLiteral("version")).toInt() != 1
+        || !root.value(QStringLiteral("views")).isArray()) {
+        m_savedViewsLoaded = false;
+        m_savedViewsError =
+            tr("Saved searches could not be read. The file was left untouched.");
+        return;
+    }
+    const QString storedUser = root.value(QStringLiteral("user")).toString();
+    const QString current = m_client ? m_client->currentUserId() : QString();
+    if (!storedUser.isEmpty() && !current.isEmpty() && storedUser != current) {
+        m_savedViewsLoaded = false;
+        m_savedViewsError =
+            tr("Saved searches belong to another account.");
+        return;
+    }
+    m_savedSearchesUser = storedUser.isEmpty() ? current : storedUser;
+    for (const QJsonValue &value : root.value(QStringLiteral("views")).toArray()) {
+        const QJsonObject obj = value.toObject();
+        SavedView view;
+        view.name = obj.value(QStringLiteral("name")).toString();
+        view.query = obj.value(QStringLiteral("query")).toString();
+        view.roomId = obj.value(QStringLiteral("room_id")).toString();
+        view.source = obj.value(QStringLiteral("source")).toString();
+        view.filters = sanitizedSavedFilters(
+            obj.value(QStringLiteral("filters")).toObject().toVariantMap());
+        view.createdMs = qint64(obj.value(QStringLiteral("created_ms")).toDouble());
+        if (view.name.isEmpty() || view.name.size() > 80
+            || view.query.trimmed().isEmpty()
+            || view.query.size() > kMaxSavedViewQuery
+            || (!view.roomId.isEmpty() && !validMatrixId(view.roomId, QLatin1Char('!')))
+            || (view.source != QLatin1String("local")
+                && view.source != QLatin1String("server"))
+            || savedView(view.name) || m_savedViews.size() >= kMaxSavedViews)
+            continue;
+        m_savedViews.append(view);
+    }
+    std::sort(m_savedViews.begin(), m_savedViews.end(),
+              [](const SavedView &a, const SavedView &b) {
+                  return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+              });
+}
+
+bool MessageSearchController::writeSavedViews()
+{
+    if (m_savedSearchesPath.isEmpty())
+        return true;
+    QJsonArray views;
+    for (const SavedView &view : std::as_const(m_savedViews)) {
+        views.append(QJsonObject{
+            { QStringLiteral("name"), view.name },
+            { QStringLiteral("query"), view.query },
+            { QStringLiteral("room_id"), view.roomId },
+            { QStringLiteral("source"), view.source },
+            { QStringLiteral("filters"),
+              QJsonObject::fromVariantMap(view.filters) },
+            { QStringLiteral("created_ms"), double(view.createdMs) },
+        });
+    }
+    const QJsonObject root{
+        { QStringLiteral("version"), 1 },
+        { QStringLiteral("user"), m_savedSearchesUser },
+        { QStringLiteral("views"), views },
+    };
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Compact);
+    if (payload.size() > 64 * 1024) {
+        setSavedViewsError(tr("Saved searches are full."));
+        return false;
+    }
+    const QFileInfo info(m_savedSearchesPath);
+    if (!QDir().mkpath(info.absolutePath())) {
+        setSavedViewsError(tr("Saved searches could not be saved."));
+        return false;
+    }
+    QSaveFile file(m_savedSearchesPath);
+    if (!file.open(QIODevice::WriteOnly)
+        || !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
+        || file.write(payload) != payload.size() || !file.commit()) {
+        setSavedViewsError(tr("Saved searches could not be saved."));
+        return false;
+    }
+    QFile stored(m_savedSearchesPath);
+    if (!stored.setPermissions(QFileDevice::ReadOwner
+                               | QFileDevice::WriteOwner)) {
+        setSavedViewsError(tr("Saved searches could not be saved."));
+        return false;
+    }
+    return true;
+}
+
+QVariantList MessageSearchController::savedViews() const
+{
+    QVariantList out;
+    for (const SavedView &view : m_savedViews) {
+        out.append(QVariantMap{
+            { QStringLiteral("name"), view.name },
+            { QStringLiteral("query"), view.query },
+            { QStringLiteral("roomId"), view.roomId },
+            { QStringLiteral("source"), view.source },
+            { QStringLiteral("filters"), view.filters },
+            { QStringLiteral("createdMs"), view.createdMs },
+        });
+    }
+    return out;
+}
+
+bool MessageSearchController::saveSearchView(const QString &name)
+{
+    const QString trimmed = name.trimmed();
+    const QString query = m_query.trimmed();
+    if (trimmed.isEmpty() || trimmed.size() > 80) {
+        setSavedViewsError(tr("A saved search needs a name of up to 80 characters."));
+        return false;
+    }
+    if (query.isEmpty() || query.size() > kMaxSavedViewQuery) {
+        setSavedViewsError(tr("Type a search before saving it."));
+        return false;
+    }
+    if (!m_roomId.isEmpty() && !validMatrixId(m_roomId, QLatin1Char('!'))) {
+        setSavedViewsError(tr("This search's room scope is not valid."));
+        return false;
+    }
+    if (!m_savedViewsLoaded && !m_savedSearchesPath.isEmpty()) {
+        setSavedViewsError(tr("Saved searches could not be read. Nothing was written."));
+        return false;
+    }
+    const QString current = m_client ? m_client->currentUserId() : QString();
+    if (!m_savedSearchesUser.isEmpty() && !current.isEmpty()
+        && m_savedSearchesUser != current) {
+        setSavedViewsError(tr("Saved searches belong to another account."));
+        return false;
+    }
+    SavedView view;
+    view.name = trimmed;
+    view.query = query;
+    view.roomId = m_roomId;
+    view.source = effectiveSource();
+    view.filters = sanitizedSavedFilters(m_filters);
+    view.createdMs = QDateTime::currentMSecsSinceEpoch();
+    bool replaced = false;
+    for (SavedView &existing : m_savedViews) {
+        if (existing.name == view.name) {
+            view.createdMs = existing.createdMs;
+            existing = view;
+            replaced = true;
+            break;
+        }
+    }
+    if (!replaced) {
+        if (m_savedViews.size() >= kMaxSavedViews) {
+            setSavedViewsError(tr("Saved searches are full."));
+            return false;
+        }
+        m_savedViews.append(view);
+    }
+    m_savedSearchesUser = current;
+    m_savedViewsLoaded = true;
+    std::sort(m_savedViews.begin(), m_savedViews.end(),
+              [](const SavedView &a, const SavedView &b) {
+                  return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+              });
+    m_savedViewsError.clear();
+    if (!writeSavedViews())
+        return false;
+    Q_EMIT savedViewsChanged();
+    return true;
+}
+
+bool MessageSearchController::applySearchView(const QString &name)
+{
+    const SavedView *view = savedView(name);
+    if (!view) {
+        setSavedViewsError(tr("That saved search no longer exists."));
+        return false;
+    }
+    const QString current = m_client ? m_client->currentUserId() : QString();
+    if (!m_savedSearchesUser.isEmpty() && !current.isEmpty()
+        && m_savedSearchesUser != current) {
+        setSavedViewsError(tr("Saved searches belong to another account."));
+        return false;
+    }
+    if (!m_client || view->query.trimmed().isEmpty()) {
+        setSavedViewsError(tr("This search is unavailable."));
+        return false;
+    }
+    // Never widen a view whose room is gone: the exact stored scope is kept,
+    // so an empty answer cannot turn into a global one.
+    setQuery(QString());
+    setRoomId(view->roomId);
+    setSource(view->source);
+    setFilters(view->filters);
+    setQuery(view->query);
+    m_savedViewsError.clear();
+    Q_EMIT savedViewsChanged();
+    search();
+    return true;
+}
+
+bool MessageSearchController::deleteSearchView(const QString &name)
+{
+    for (int i = 0; i < m_savedViews.size(); ++i) {
+        if (m_savedViews.at(i).name != name)
+            continue;
+        m_savedViews.removeAt(i);
+        if (!writeSavedViews())
+            return false;
+        m_savedViewsError.clear();
+        Q_EMIT savedViewsChanged();
+        return true;
+    }
+    return false;
+}
+
+void MessageSearchController::findBacklinks(const QString &roomId,
+                                            const QString &eventId)
+{
+    if (!validMatrixId(roomId, QLatin1Char('!'))
+        || !validMatrixId(eventId, QLatin1Char('$'))) {
+        m_backlinkState = QStringLiteral("unavailable");
+        m_backlinkRoomId = roomId;
+        m_backlinkEventId = eventId;
+        m_backlinks.clear();
+        m_backlinksTruncated = false;
+        Q_EMIT backlinksChanged();
+        return;
+    }
+    m_backlinkRoomId = roomId;
+    m_backlinkEventId = eventId;
+    m_backlinks.clear();
+    m_backlinksTruncated = false;
+    m_backlinkOps.clear();
+    m_backlinkPending = 0;
+    m_backlinkAnyOk = false;
+    m_backlinkRaw.clear();
+    if (!m_client || !localAvailable() || eventId.size() < m_minLocalChars) {
+        m_backlinkState = QStringLiteral("unavailable");
+        Q_EMIT backlinksChanged();
+        return;
+    }
+    // Raw permalinks and links whose ids are percent-encoded do not share a
+    // token, so both forms are asked for and merged.
+    QStringList queries{ eventId };
+    const QString encoded =
+        QString::fromLatin1(QUrl::toPercentEncoding(eventId));
+    if (encoded != eventId)
+        queries.append(encoded);
+    m_backlinkState = QStringLiteral("loading");
+    Q_EMIT backlinksChanged();
+    for (const QString &query : std::as_const(queries)) {
+        const quint64 op = m_client->localSearch(query, QString(),
+                                                 kMaxBacklinkRows, 0);
+        if (op == 0)
+            continue;
+        m_backlinkOps.insert(op);
+        ++m_backlinkPending;
+    }
+    if (m_backlinkPending == 0) {
+        m_backlinkState = QStringLiteral("error");
+        Q_EMIT backlinksChanged();
+    }
+}
+
+void MessageSearchController::onBacklinkSearchFinished(
+    quint64 opId, bool ok, const QString &category, int minChars,
+    const QVariantList &results)
+{
+    if (opId == 0)
+        return;
+    Q_UNUSED(category);
+    if (minChars > 0 && minChars != m_minLocalChars) {
+        m_minLocalChars = minChars;
+        Q_EMIT stateChanged();
+    }
+    m_backlinkPending = qMax(0, m_backlinkPending - 1);
+    if (ok) {
+        m_backlinkAnyOk = true;
+        m_backlinksTruncated = m_backlinksTruncated
+            || results.size() >= kMaxBacklinkRows;
+        m_backlinkRaw.append(results);
+    }
+    if (m_backlinkPending > 0)
+        return;
+    if (!m_backlinkAnyOk) {
+        m_backlinkState = QStringLiteral("error");
+        Q_EMIT backlinksChanged();
+        return;
+    }
+    QVariantList out;
+    QSet<QString> seen;
+    for (const QVariant &value : std::as_const(m_backlinkRaw)) {
+        QVariantMap row = value.toMap();
+        const QString roomId = row.value(QStringLiteral("roomId")).toString();
+        const QString eventId = row.value(QStringLiteral("eventId")).toString();
+        if (eventId == m_backlinkEventId
+            || !m_client || m_client->roomInfo(roomId).id.isEmpty()
+            || !bodyLinksToEvent(
+                row.value(QStringLiteral("body")).toString(),
+                m_backlinkRoomId, m_backlinkEventId))
+            continue;
+        const QString id = roomId + QChar(0x1f) + eventId;
+        if (seen.contains(id))
+            continue;
+        seen.insert(id);
+        row.insert(QStringLiteral("roomName"), m_client->roomInfo(roomId).name);
+        out.append(row);
+    }
+    std::sort(out.begin(), out.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value(QStringLiteral("timestampMs")).toLongLong()
+             > b.toMap().value(QStringLiteral("timestampMs")).toLongLong();
+    });
+    m_backlinks = std::move(out);
+    m_backlinkState = m_backlinks.isEmpty() ? QStringLiteral("empty")
+                                            : QStringLiteral("results");
+    Q_EMIT backlinksChanged();
+}
+
+void MessageSearchController::clearBacklinks()
+{
+    m_backlinkOps.clear();
+    m_backlinkPending = 0;
+    m_backlinkAnyOk = false;
+    m_backlinkRaw.clear();
+    m_backlinkRoomId.clear();
+    m_backlinkEventId.clear();
+    m_backlinkState = QStringLiteral("idle");
+    m_backlinks.clear();
+    m_backlinksTruncated = false;
+    Q_EMIT backlinksChanged();
+}
+
 void MessageSearchController::onLocalSearchFinished(
     quint64 opId, bool ok, const QString &category, int minChars,
     const QVariantList &results)
 {
+    if (opId != 0 && m_backlinkOps.remove(opId)) {
+        onBacklinkSearchFinished(opId, ok, category, minChars, results);
+        return;
+    }
     if (opId != m_pendingOp)
         return;
     m_pendingOp = 0;

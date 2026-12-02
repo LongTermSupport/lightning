@@ -271,7 +271,7 @@ corresponding integrations — there are none:
   interface is routed through the C++ media bridge; there is no
   `Image { source: "https://…" }` anywhere in `qml/`.
 
-## 5a. Update checks and downloads — GitHub first, GitLab as fallback
+## 5a. Update checks and downloads — GitHub first, then gitlab.com, then the project's GitLab
 
 Lightning asks whether a newer release exists. This is the only route by
 which the project itself receives any request from an installed client. It is

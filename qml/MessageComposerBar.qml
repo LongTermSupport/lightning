@@ -10,6 +10,7 @@ import "VimEditing.js" as VimEditing
 Item {
     id: root
     AttachmentImageEditDialog { id: attachmentImageEditor }
+    AttachmentRenameDialog { id: attachmentRenameDialog }
     AttachmentReviewDialogs { id: attachmentReview; onArchiveStaged: root.focusStagedAttachmentSend() }
     focus: false
     property bool composerExpanded: false
@@ -1141,6 +1142,26 @@ Item {
             app.composer.sendVoiceMessage(filePath, mime, durationMs,
                                           waveform)
         }
+        function onRecovered(filePath, mime, durationMs, waveform, reason) {
+            // An interrupted take is never sent on its own: it becomes a
+            // preview the user must send or discard.
+            app.endVoiceRecording()
+            root.voiceWantsPreview = false
+            root.discardPendingVoice()
+            root.pendingVoice = { filePath: filePath, mime: mime,
+                                  durationMs: durationMs,
+                                  waveform: waveform }
+            root.attachmentNotice = reason === "disconnect"
+                ? qsTr("The microphone was disconnected. The recording was kept — review it below.")
+                : qsTr("The recording reached the maximum length and was kept — review it below.")
+            noticeTimer.restart()
+        }
+        function onCapApproaching() {
+            root.attachmentNotice =
+                qsTr("Approaching the %1-minute recording limit; the recording will stop and be kept for review.")
+                    .arg(Math.round(app.voiceRecorder.maxDurationMs / 60000))
+            noticeTimer.restart()
+        }
         function onFailed(message) {
             app.endVoiceRecording()
             root.voiceWantsPreview = false
@@ -1795,6 +1816,21 @@ Item {
                                 ToolTip.delay: 500
                                 ToolTip.text: model.error || ""
                             }
+                        }
+                        IconButton {
+                            visible: model.state !== "dispatching"
+                                     && model.state !== "sent"
+                            implicitWidth: 20; implicitHeight: 20
+                            radius: AppTheme.radiusSm
+                            iconName: "edit_square"
+                            iconSize: 14
+                            Accessible.name: qsTr("Rename %1").arg(model.fileName)
+                            ToolTip.text: Accessible.name
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 500
+                            onClicked: attachmentRenameDialog.openFor(
+                                           app.composer.attachments, index,
+                                           model.fileName)
                         }
                         IconButton {
                             visible: model.isImage && model.state === "queued"

@@ -4,8 +4,13 @@
 #include "matrix/TimelineEvent.h"
 
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <algorithm>
 #include <utility>
 
@@ -15,6 +20,11 @@ constexpr int kMaxRefs = 100;
 constexpr int kMaxBytes = 16 * 1024;
 constexpr qint64 kResolveTimeoutMs = 15000;
 constexpr int kPrefetchRows = 8;
+constexpr int kMaxMetaEntries = 500;
+constexpr int kMaxNoteChars = 2000;
+constexpr int kMaxCollections = 10;
+constexpr int kMaxCollectionName = 40;
+constexpr qsizetype kMaxMetaBytes = 4 * 1024 * 1024;
 }
 
 const QString &SavedMessagesController::eventType() { return kType; }
@@ -107,6 +117,12 @@ void SavedMessagesController::emitChanged()
                return ref.roomId == m_roomFilter;
            }))
         m_roomFilter.clear();
+    if (!m_collectionFilter.isEmpty()
+        && std::none_of(m_refs.cbegin(), m_refs.cend(), [this](const Ref &ref) {
+               return m_meta.value(metaKey(ref.roomId, ref.eventId))
+                   .collections.contains(m_collectionFilter);
+           }))
+        m_collectionFilter.clear();
     ++m_revision;
     Q_EMIT changed();
 }
@@ -133,10 +149,270 @@ void SavedMessagesController::reset()
     m_query.clear();
     m_roomFilter.clear();
     m_typeFilter.clear();
+    m_collectionFilter.clear();
     m_searchPaused = false;
     m_visibleFirst = 0;
     m_visibleLast = 0;
     emitChanged();
+}
+
+void SavedMessagesController::openMetaStore(const QString &path)
+{
+    if (m_metaPath == path && m_metaLoaded)
+        return;
+    m_metaPath = path;
+    m_meta.clear();
+    m_metaUser.clear();
+    m_metaError.clear();
+    m_metaLoaded = false;
+    m_collectionFilter.clear();
+    loadMeta();
+    emitChanged();
+}
+
+void SavedMessagesController::closeMetaStore()
+{
+    if (m_metaPath.isEmpty() && m_meta.isEmpty() && !m_metaLoaded)
+        return;
+    m_metaPath.clear();
+    m_meta.clear();
+    m_metaUser.clear();
+    m_metaError.clear();
+    m_metaLoaded = false;
+    m_collectionFilter.clear();
+    emitChanged();
+}
+
+QString SavedMessagesController::metaKey(const QString &roomId,
+                                         const QString &eventId) const
+{
+    return key(roomId, eventId);
+}
+
+QStringList SavedMessagesController::sanitizedCollections(
+    const QStringList &values) const
+{
+    QStringList out;
+    for (const QString &raw : values) {
+        QString name;
+        for (const QChar c : raw) {
+            const char16_t u = c.unicode();
+            if (u < 0x20 || u == 0x7f || (u >= 0x202a && u <= 0x202e)
+                || (u >= 0x2066 && u <= 0x2069))
+                continue;
+            name.append(c);
+        }
+        name = name.trimmed();
+        if (name.isEmpty() || name.size() > kMaxCollectionName)
+            continue;
+        bool duplicate = false;
+        for (const QString &existing : std::as_const(out)) {
+            if (existing.compare(name, Qt::CaseInsensitive) == 0) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate)
+            out.append(name);
+        if (out.size() >= kMaxCollections)
+            break;
+    }
+    return out;
+}
+
+void SavedMessagesController::loadMeta()
+{
+    m_metaLoaded = true;
+    if (m_metaPath.isEmpty())
+        return;
+    QFile file(m_metaPath);
+    if (!file.exists())
+        return;
+    if (!file.open(QIODevice::ReadOnly)) {
+        m_metaLoaded = false;
+        m_metaError =
+            tr("Saved message tags and notes could not be read. The file was left untouched.");
+        return;
+    }
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    if (root.value(QStringLiteral("version")).toInt() != 1
+        || !root.value(QStringLiteral("entries")).isArray()) {
+        m_metaLoaded = false;
+        m_metaError =
+            tr("Saved message tags and notes could not be read. The file was left untouched.");
+        return;
+    }
+    const QString storedUser = root.value(QStringLiteral("user")).toString();
+    const QString current = m_client ? m_client->currentUserId() : m_userId;
+    if (!storedUser.isEmpty() && !current.isEmpty() && storedUser != current) {
+        m_metaLoaded = false;
+        m_metaError = tr("Saved message tags and notes belong to another account.");
+        return;
+    }
+    m_metaUser = storedUser.isEmpty() ? current : storedUser;
+    for (const QJsonValue &value : root.value(QStringLiteral("entries")).toArray()) {
+        const QJsonObject obj = value.toObject();
+        Ref ref;
+        ref.roomId = obj.value(QStringLiteral("room_id")).toString();
+        ref.eventId = obj.value(QStringLiteral("event_id")).toString();
+        if (!validRef(Ref{ ref.roomId, ref.eventId, {}, 1 })
+            || m_meta.size() >= kMaxMetaEntries)
+            continue;
+        LocalMeta meta;
+        for (const QJsonValue &name :
+             obj.value(QStringLiteral("collections")).toArray()) {
+            meta.collections.append(name.toString());
+        }
+        meta.collections = sanitizedCollections(meta.collections);
+        meta.note = obj.value(QStringLiteral("note")).toString();
+        if (meta.note.size() > kMaxNoteChars)
+            continue;
+        meta.updatedMs = qint64(obj.value(QStringLiteral("updated_ms")).toDouble());
+        const QString id = metaKey(ref.roomId, ref.eventId);
+        if ((meta.collections.isEmpty() && meta.note.isEmpty())
+            || m_meta.contains(id))
+            continue;
+        m_meta.insert(id, meta);
+    }
+}
+
+bool SavedMessagesController::writeMeta()
+{
+    if (m_metaPath.isEmpty())
+        return true;
+    if (!m_metaLoaded) {
+        m_metaError = tr("Saved message tags and notes could not be read. Nothing was written.");
+        return false;
+    }
+    const QString current = m_client ? m_client->currentUserId() : m_userId;
+    if (!m_metaUser.isEmpty() && !current.isEmpty() && m_metaUser != current) {
+        m_metaError = tr("Saved message tags and notes belong to another account.");
+        return false;
+    }
+    QJsonArray entries;
+    for (auto it = m_meta.constBegin(); it != m_meta.constEnd(); ++it) {
+        const QStringList ids = it.key().split(QChar(0x1f));
+        if (ids.size() != 2)
+            continue;
+        entries.append(QJsonObject{
+            { QStringLiteral("room_id"), ids.at(0) },
+            { QStringLiteral("event_id"), ids.at(1) },
+            { QStringLiteral("collections"), QJsonArray::fromStringList(it.value().collections) },
+            { QStringLiteral("note"), it.value().note },
+            { QStringLiteral("updated_ms"), double(it.value().updatedMs) },
+        });
+    }
+    const QJsonObject root{
+        { QStringLiteral("version"), 1 },
+        { QStringLiteral("user"),
+          m_metaUser.isEmpty() ? current : m_metaUser },
+        { QStringLiteral("entries"), entries },
+    };
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Compact);
+    if (payload.size() > kMaxMetaBytes) {
+        m_metaError = tr("Saved message tags and notes are full.");
+        return false;
+    }
+    const QFileInfo info(m_metaPath);
+    if (!QDir().mkpath(info.absolutePath())) {
+        m_metaError = tr("Saved message tags and notes could not be saved.");
+        return false;
+    }
+    QSaveFile file(m_metaPath);
+    if (!file.open(QIODevice::WriteOnly)
+        || !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
+        || file.write(payload) != payload.size() || !file.commit()) {
+        m_metaError = tr("Saved message tags and notes could not be saved.");
+        return false;
+    }
+    QFile stored(m_metaPath);
+    if (!stored.setPermissions(QFileDevice::ReadOwner
+                               | QFileDevice::WriteOwner)) {
+        m_metaError = tr("Saved message tags and notes could not be saved.");
+        return false;
+    }
+    m_metaError.clear();
+    return true;
+}
+
+QStringList SavedMessagesController::collectionsFor(const QString &roomId,
+                                                   const QString &eventId) const
+{
+    return m_meta.value(metaKey(roomId, eventId)).collections;
+}
+
+QString SavedMessagesController::noteFor(const QString &roomId,
+                                         const QString &eventId) const
+{
+    return m_meta.value(metaKey(roomId, eventId)).note;
+}
+
+QStringList SavedMessagesController::collectionNames() const
+{
+    QSet<QString> names;
+    for (const Ref &ref : m_refs) {
+        for (const QString &name : m_meta.value(metaKey(ref.roomId, ref.eventId)).collections)
+            names.insert(name);
+    }
+    QStringList out(names.cbegin(), names.cend());
+    std::sort(out.begin(), out.end(), [](const QString &a, const QString &b) {
+        return a.compare(b, Qt::CaseInsensitive) < 0;
+    });
+    return out;
+}
+
+void SavedMessagesController::setCollectionFilter(const QString &value)
+{
+    if (m_collectionFilter == value)
+        return;
+    m_collectionFilter = value;
+    emitChanged();
+}
+
+bool SavedMessagesController::setMeta(const QString &roomId,
+                                      const QString &eventId,
+                                      const LocalMeta &meta)
+{
+    const QString id = metaKey(roomId, eventId);
+    const bool had = m_meta.contains(id);
+    const LocalMeta before = m_meta.value(id);
+    const bool empty = meta.collections.isEmpty() && meta.note.isEmpty();
+    if (empty)
+        m_meta.remove(id);
+    else
+        m_meta.insert(id, meta);
+    if (!writeMeta()) {
+        if (had) m_meta.insert(id, before);
+        else m_meta.remove(id);
+        emitChanged();
+        return false;
+    }
+    emitChanged();
+    return true;
+}
+
+bool SavedMessagesController::setCollectionsFor(const QString &roomId,
+                                                const QString &eventId,
+                                                const QStringList &values)
+{
+    if (!isSaved(roomId, eventId))
+        return false;
+    LocalMeta meta = m_meta.value(metaKey(roomId, eventId));
+    meta.collections = sanitizedCollections(values);
+    meta.updatedMs = QDateTime::currentMSecsSinceEpoch();
+    return setMeta(roomId, eventId, meta);
+}
+
+bool SavedMessagesController::setNoteFor(const QString &roomId,
+                                         const QString &eventId,
+                                         const QString &note)
+{
+    if (!isSaved(roomId, eventId) || note.size() > kMaxNoteChars)
+        return false;
+    LocalMeta meta = m_meta.value(metaKey(roomId, eventId));
+    meta.note = note;
+    meta.updatedMs = QDateTime::currentMSecsSinceEpoch();
+    return setMeta(roomId, eventId, meta);
 }
 
 void SavedMessagesController::setClient(MatrixClient *client)
@@ -540,11 +816,13 @@ void SavedMessagesController::undoRemove()
 
 void SavedMessagesController::clearFilters()
 {
-    if (m_query.isEmpty() && m_roomFilter.isEmpty() && m_typeFilter.isEmpty())
+    if (m_query.isEmpty() && m_roomFilter.isEmpty() && m_typeFilter.isEmpty()
+        && m_collectionFilter.isEmpty())
         return;
     m_query.clear();
     m_roomFilter.clear();
     m_typeFilter.clear();
+    m_collectionFilter.clear();
     m_searchPaused = false;
     emitChanged();
     pumpResolve();
@@ -589,6 +867,10 @@ QString SavedMessagesController::roomNameOf(const Ref &ref) const
 bool SavedMessagesController::shown(const Ref &ref, const QString &roomName) const
 {
     if (!m_roomFilter.isEmpty() && ref.roomId != m_roomFilter) return false;
+    if (!m_collectionFilter.isEmpty()
+        && !m_meta.value(metaKey(ref.roomId, ref.eventId))
+                .collections.contains(m_collectionFilter))
+        return false;
     if (m_typeFilter == QLatin1String("text")
         && ref.kind != QLatin1String("m.text")
         && ref.kind != QLatin1String("m.notice")
@@ -600,7 +882,9 @@ bool SavedMessagesController::shown(const Ref &ref, const QString &roomName) con
     return m_query.isEmpty()
         || roomName.contains(m_query, Qt::CaseInsensitive)
         || ref.preview.contains(m_query, Qt::CaseInsensitive)
-        || ref.sender.contains(m_query, Qt::CaseInsensitive);
+        || ref.sender.contains(m_query, Qt::CaseInsensitive)
+        || m_meta.value(metaKey(ref.roomId, ref.eventId))
+                .note.contains(m_query, Qt::CaseInsensitive);
 }
 
 int SavedMessagesController::unsearchedCount() const
@@ -640,6 +924,10 @@ QVariantList SavedMessagesController::entries() const
             { QStringLiteral("resolved"), ref.resolved },
             { QStringLiteral("available"), ref.available },
             { QStringLiteral("failed"), ref.failed },
+            { QStringLiteral("collections"),
+              m_meta.value(metaKey(ref.roomId, ref.eventId)).collections },
+            { QStringLiteral("note"),
+              m_meta.value(metaKey(ref.roomId, ref.eventId)).note },
         });
     }
     return out;
@@ -770,7 +1058,8 @@ void SavedMessagesController::receiveSource(const QString &roomId,
         Ref &ref = m_refs[i];
         ref.op = 0;
         ref.resolved = true;
-        ref.failed = false;
+        // A redaction is final; only a transient lookup failure may be retried.
+        ref.failed = !ok && meta.value(QStringLiteral("retryable")).toBool();
         ref.available = false;
         ref.preview.clear();
         ref.sender.clear();

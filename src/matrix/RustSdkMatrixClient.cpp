@@ -10688,6 +10688,7 @@ quint64 RustSdkMatrixClient::removeRoomFromSpace(const QString &spaceId,
 
 quint64 RustSdkMatrixClient::sendAttachment(const QString &roomId,
                                             const QString &localPath,
+                                            const QString &filename,
                                             const QString &mime,
                                             const QString &caption,
                                             int width, int height,
@@ -10703,12 +10704,13 @@ quint64 RustSdkMatrixClient::sendAttachment(const QString &roomId,
     const quint64 opId = nextOpId();
     const QByteArray room = roomId.toUtf8();
     const QByteArray path = localPath.toUtf8();
+    const QByteArray name = filename.toUtf8();
     const QByteArray mimeBytes = mime.toUtf8();
     const QByteArray captionBytes = caption.toUtf8();
     const QByteArray replyBytes = replyToEventId.toUtf8();
     const QString result = takeRustString(mx_rust_timeline_send_attachment(
-        m_rustHandle, room.constData(), path.constData(), mimeBytes.constData(),
-        captionBytes.constData(),
+        m_rustHandle, room.constData(), path.constData(), name.constData(),
+        mimeBytes.constData(), captionBytes.constData(),
         static_cast<unsigned long long>(qMax(0, width)),
         static_cast<unsigned long long>(qMax(0, height)),
         animated ? 1 : 0,
@@ -10801,6 +10803,7 @@ quint64 RustSdkMatrixClient::sendThreadImageWithThumbnail(
 
 quint64 RustSdkMatrixClient::sendVideo(const QString &roomId,
                                        const QString &localPath,
+                                       const QString &filename,
                                        const QString &mime,
                                        const QString &caption,
                                        int width, int height,
@@ -10821,11 +10824,12 @@ quint64 RustSdkMatrixClient::sendVideo(const QString &roomId,
     const quint64 opId = nextOpId();
     const QByteArray room = roomId.toUtf8();
     const QByteArray path = localPath.toUtf8();
+    const QByteArray name = filename.toUtf8();
     const QByteArray mimeBytes = mime.toUtf8();
     const QByteArray captionBytes = caption.toUtf8();
     const QByteArray replyBytes = replyToEventId.toUtf8();
     const QString result = takeRustString(mx_rust_timeline_send_video(
-        m_rustHandle, room.constData(), path.constData(),
+        m_rustHandle, room.constData(), path.constData(), name.constData(),
         mimeBytes.constData(), captionBytes.constData(),
         static_cast<unsigned long long>(qMax(0, width)),
         static_cast<unsigned long long>(qMax(0, height)),
@@ -10971,6 +10975,7 @@ quint64 RustSdkMatrixClient::sendRoomContent(const QString &roomId,
 quint64 RustSdkMatrixClient::sendThreadVideo(const QString &roomId,
                                              const QString &rootEventId,
                                              const QString &localPath,
+                                             const QString &filename,
                                              const QString &mime,
                                              const QString &caption,
                                              int width, int height,
@@ -10989,12 +10994,13 @@ quint64 RustSdkMatrixClient::sendThreadVideo(const QString &roomId,
     const QByteArray room = roomId.toUtf8();
     const QByteArray root = rootEventId.toUtf8();
     const QByteArray path = localPath.toUtf8();
+    const QByteArray name = filename.toUtf8();
     const QByteArray mimeBytes = mime.toUtf8();
     const QByteArray captionBytes = caption.toUtf8();
     const QByteArray replyBytes = replyToEventId.toUtf8();
     const QString result = takeRustString(mx_rust_thread_send_video(
         m_rustHandle, room.constData(), root.constData(), path.constData(),
-        mimeBytes.constData(), captionBytes.constData(),
+        name.constData(), mimeBytes.constData(), captionBytes.constData(),
         static_cast<unsigned long long>(qMax(0, width)),
         static_cast<unsigned long long>(qMax(0, height)),
         static_cast<unsigned long long>(qMax<qint64>(0, durationMs)),
@@ -11142,6 +11148,7 @@ quint64 RustSdkMatrixClient::sendAttachmentBytesToRoom(const QString &roomId,
 quint64 RustSdkMatrixClient::sendThreadAttachment(const QString &roomId,
                                                   const QString &rootEventId,
                                                   const QString &localPath,
+                                                  const QString &filename,
                                                   const QString &mime,
                                                   const QString &caption,
                                                   int width, int height,
@@ -11156,12 +11163,13 @@ quint64 RustSdkMatrixClient::sendThreadAttachment(const QString &roomId,
     const QByteArray room = roomId.toUtf8();
     const QByteArray root = rootEventId.toUtf8();
     const QByteArray path = localPath.toUtf8();
+    const QByteArray name = filename.toUtf8();
     const QByteArray mimeBytes = mime.toUtf8();
     const QByteArray captionBytes = caption.toUtf8();
     const QByteArray replyBytes = replyToEventId.toUtf8();
     const QString result = takeRustString(mx_rust_thread_send_attachment(
         m_rustHandle, room.constData(), root.constData(), path.constData(),
-        mimeBytes.constData(), captionBytes.constData(),
+        name.constData(), mimeBytes.constData(), captionBytes.constData(),
         static_cast<unsigned long long>(qMax(0, width)),
         static_cast<unsigned long long>(qMax(0, height)),
         animated ? 1 : 0,
@@ -13375,6 +13383,8 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
                       .toObject().toVariantMap() },
                 { QStringLiteral("editUnreadable"),
                   event.value(QStringLiteral("edit_unreadable")).toBool() },
+                { QStringLiteral("retryable"),
+                  event.value(QStringLiteral("retryable")).toBool() },
             });
         return true;
     }

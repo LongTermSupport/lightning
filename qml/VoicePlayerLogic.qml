@@ -68,6 +68,11 @@ QtObject {
             return qsTr("This audio cannot be played")
         if (logic.voice.pausedForCall)
             return qsTr("Paused for the call")
+        if (logic.voice.pausedForDeviceLoss)
+            return logic.voice.newOutputName.length > 0
+                ? qsTr("Paused · audio now on %1")
+                      .arg(logic.voice.newOutputName)
+                : qsTr("Paused · audio output disconnected")
         var remaining = logic.voice.duration - logic.voice.position
         if (logic.voice.hasNext && logic.voice.playing
             && logic.voice.duration > 0 && remaining < 2500) {
@@ -76,6 +81,8 @@ QtObject {
                 .arg(next && next.senderName ? next.senderName
                                              : qsTr("Voice message"))
         }
+        if (logic.voice.silenceSkippedRecently)
+            return qsTr("Long silences are being skipped")
         return ""
     }
 

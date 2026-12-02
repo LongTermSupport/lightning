@@ -339,6 +339,69 @@ private Q_SLOTS:
         QVERIFY(composer.text() != QStringLiteral("old message body"));
     }
 
+    void aRedactionDropsTheReplyChipAndItsPersistedExcerpt()
+    {
+        DraftFakeSecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        activateAccount(settings, QStringLiteral("@alice:mock.local"));
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        DraftStore store;
+        store.setSettings(&settings);
+        store.setClient(&client);
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setDraftStore(&store);
+
+        composer.setRoomId(kPlainRoom);
+        composer.beginReply(QStringLiteral("$target"), QStringLiteral("Bob"),
+                            QStringLiteral("the removed words"),
+                            QStringLiteral("$target"));
+        composer.setText(QStringLiteral("an answer"));
+        // Leaving and re-entering the room forces the draft to disk.
+        composer.setRoomId(QString());
+        QCOMPARE(settings.roomDraft(kPlainRoom)
+                     .value(QStringLiteral("replyToPreview")).toString(),
+                 QStringLiteral("the removed words"));
+        composer.setRoomId(kPlainRoom);
+        QCOMPARE(composer.replyingToPreview(),
+                 QStringLiteral("the removed words"));
+
+        QSignalSpy replySpy(&composer, &MessageComposer::replyStateChanged);
+        Q_EMIT client.eventRedacted(kPlainRoom, QStringLiteral("$target"));
+        QVERIFY(!composer.isReplying());
+        QVERIFY(composer.replyingToPreview().isEmpty());
+        QVERIFY(composer.replyingToMediaKey().isEmpty());
+        QVERIFY(replySpy.count() >= 1);
+        const QVariantMap after = settings.roomDraft(kPlainRoom);
+        QVERIFY2(after.value(QStringLiteral("replyToPreview")).toString().isEmpty(),
+                 "the removed excerpt stayed in the persisted draft");
+        QVERIFY2(after.value(QStringLiteral("replyToEventId")).toString().isEmpty(),
+                 "the removed event stayed as the draft's reply target");
+
+        composer.beginEdit(QStringLiteral("$edited"),
+                           QStringLiteral("old message body"));
+        QVERIFY(composer.isEditing());
+        Q_EMIT client.eventRedacted(kPlainRoom, QStringLiteral("$edited"));
+        QVERIFY2(!composer.isEditing(),
+                 "an edit of a removed message stayed open");
+
+        // The Rust SDK rewrites the row instead of signalling a redaction.
+        composer.beginReply(QStringLiteral("$rewritten"),
+                            QStringLiteral("Bob"),
+                            QStringLiteral("removed later"),
+                            QStringLiteral("$rewritten"));
+        QVERIFY(composer.isReplying());
+        TimelineEvent rewritten;
+        rewritten.eventId = QStringLiteral("$rewritten");
+        rewritten.roomId = kPlainRoom;
+        rewritten.redacted = true;
+        Q_EMIT client.eventChangedAt(kPlainRoom, 0, rewritten);
+        QVERIFY2(!composer.isReplying(),
+                 "an in-place redaction left the reply chip armed");
+    }
+
     void mentionRefsRestoreFailClosed()
     {
         DraftFakeSecretStore secrets;

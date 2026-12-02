@@ -40,9 +40,14 @@ Item {
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
             text: photoDialog.summary.error || (photoDialog.summary.location
-                ? qsTr("EXIF GPS: %1\nEXIF timestamp: %2\nCamera make or model: %3\nEXIF orientation: %4")
-                    .arg(photoDialog.summary.location).arg(photoDialog.summary.timestamp)
-                    .arg(photoDialog.summary.device).arg(photoDialog.summary.orientation)
+                ? (photoDialog.summary.filename
+                   ? qsTr("%1 will be sent as:\nEXIF GPS: %2\nEXIF timestamp: %3\nCamera make or model: %4\nEXIF orientation: %5")
+                       .arg(photoDialog.summary.filename).arg(photoDialog.summary.location)
+                       .arg(photoDialog.summary.timestamp)
+                       .arg(photoDialog.summary.device).arg(photoDialog.summary.orientation)
+                   : qsTr("EXIF GPS: %1\nEXIF timestamp: %2\nCamera make or model: %3\nEXIF orientation: %4")
+                       .arg(photoDialog.summary.location).arg(photoDialog.summary.timestamp)
+                       .arg(photoDialog.summary.device).arg(photoDialog.summary.orientation))
                 : qsTr("Inspecting photo…"))
         }
     }

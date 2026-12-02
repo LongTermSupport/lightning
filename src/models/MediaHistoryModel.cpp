@@ -34,6 +34,8 @@ void MediaHistoryModel::setClient(MatrixClient *client)
                 this, &MediaHistoryModel::onPage);
         connect(m_client, &MatrixClient::mediaHistoryFailed,
                 this, &MediaHistoryModel::onFailed);
+        connect(m_client, &MatrixClient::eventRedacted,
+                this, &MediaHistoryModel::onEventRedacted);
         connect(m_client, &MatrixClient::loggedOut, this,
                 [this] {
                     m_roomId.clear();
@@ -512,6 +514,24 @@ void MediaHistoryModel::onFailed(quint64 opId, const QString &roomId,
     m_lastError = message;
     m_walking = false;
     Q_EMIT stateChanged();
+}
+
+void MediaHistoryModel::onEventRedacted(const QString &roomId,
+                                        const QString &eventId)
+{
+    if (eventId.isEmpty() || roomId != m_roomId)
+        return;
+    bool removed = false;
+    for (int i = int(m_all.size()) - 1; i >= 0; --i) {
+        const Entry &e = m_all.at(i);
+        if (e.eventId != eventId)
+            continue;
+        m_seen.remove(e.eventId + QChar(0x1F) + e.url);
+        m_all.removeAt(i);
+        removed = true;
+    }
+    if (removed)
+        rebuild();
 }
 
 bool MediaHistoryModel::matches(const Entry &e) const

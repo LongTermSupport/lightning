@@ -55,6 +55,8 @@ public:
     QString readSecret(const QString &userId,
                        const QString &key) const override
     {
+        if (key == QLatin1String("accessToken"))
+            ++m_accessTokenReads;
         if (m_locked) {
             m_lastReadFailed = true;
             return {};
@@ -62,6 +64,8 @@ public:
         m_lastReadFailed = false;
         return m_values.value(userId + QLatin1Char('/') + key);
     }
+
+    int accessTokenReads() const { return m_accessTokenReads; }
 
     void setLocked(bool locked) { m_locked = locked; }
 
@@ -97,6 +101,7 @@ private:
     bool m_locked = false;
     mutable bool m_lastReadFailed = false;
     bool m_unvouched = false;
+    mutable int m_accessTokenReads = 0;
 };
 
 class RetractingCallClient final : public MockMatrixClient
@@ -171,6 +176,27 @@ private Q_SLOTS:
         QVERIFY2(!app.forward()->selecting(),
                  "the selection followed the reader out of its room");
         QCOMPARE(app.forward()->selectedCount(), 0);
+    }
+
+    void switchingRoomsDoesNotReadTheKeyringForTheAccessToken()
+    {
+        AppController app(AppController::MockBackend);
+        FakeSecretStore secrets;
+        app.settings()->setSecretStore(&secrets);
+        app.settings()->saveSession(kHsOne, kAlice,
+                                    QStringLiteral("ALICEDEV"),
+                                    QStringLiteral("alice-token-fixture"));
+        app.switchToAccount(kAlice);
+        QTRY_VERIFY(!app.accountSwitching());
+        QTest::qWait(50);
+        const int before = secrets.accessTokenReads();
+
+        for (int i = 0; i < 4; ++i) {
+            app.setCurrentRoomId(QStringLiteral("!room-a:mock.local"));
+            app.setCurrentRoomId(QStringLiteral("!room-b:mock.local"));
+        }
+        QTest::qWait(50);
+        QCOMPARE(secrets.accessTokenReads(), before);
     }
 
     void roomOpenHydratesMemberRosterOncePerSession()

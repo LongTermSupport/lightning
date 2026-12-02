@@ -49,6 +49,7 @@ private:
         QString modelPath;
         QStringList modelPaths;
         AiRuntime *runtime = nullptr;
+        bool cancelled = false;
     };
 
     struct LoadState
@@ -64,8 +65,10 @@ private:
     void startJob(quint64 jobId);
     void schedule();
     void connectRuntime(AiRuntime *runtime);
-    void onRuntimeFinished(AiRuntime *runtime, const JobResult &result);
     void onLoadFinished(AiRuntime *runtime, bool ok, const QString &errorId);
+    void onRuntimeFinished(AiRuntime *runtime, const JobResult &result);
+    void onRuntimeExited(AiRuntime *runtime);
+    void onRuntimeDestroyed(AiRuntime *runtime);
     void cancelRunning(AiRuntime *runtime, quint64 jobId);
     void dropQueued(quint64 jobId);
     static bool matchesEvent(const Job &job, const QString &roomId,

@@ -55,6 +55,7 @@ constexpr const char *kComponents[] = {
     "CallPipWindow",
     "CallDeviceMenu",
     "CallDeviceSettings",
+    "CallPreflightPanel",
     "CallQualitySettings",
     "NotificationRulesSettings",
     "AudioLevelBar",
@@ -80,6 +81,8 @@ constexpr const char *kComponents[] = {
     "EmojiPicker",
     "QuickSwitcher",
     "MessageSearchDialog",
+    "MessageBacklinksDialog",
+    "SavedMessagesPanel",
     "SearchIndexEmptyState",
     "ThemeEditorDialog",
     "IncomingCallPrompt",
@@ -157,6 +160,7 @@ constexpr const char *kComponents[] = {
     "UnifiedInboxSection",
     "CatchUpCard",
     "FollowUpsList",
+    "CallAgendaPanel",
 };
 
 struct Excluded { const char *name; const char *why; };
@@ -252,6 +256,16 @@ class QmlComponentLoadTest : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void theOfflinePackControllerIsExposedToQml()
+    {
+        AppController controller(AppController::MockBackend);
+        QObject *packs =
+            controller.property("offlinePacks").value<QObject *>();
+        QVERIFY2(packs, "the offline pack controller is not exposed to QML");
+        QVERIFY(packs->property("available").isValid());
+        QVERIFY(packs->property("packs").toList().isEmpty());
+    }
+
     void everyPackEditorActionStaysInsideTheDialogWhileConfirming()
     {
         PackEditorFixture fixture;
@@ -510,6 +524,90 @@ Item {
                  qPrintable(rows[1]));
         QVERIFY2(rows[1].contains(QStringLiteral("Keyframes encoded: 9 · Keyframe requests: 2 · Resend requests: —")),
                  qPrintable(rows[1]));
+        item->setParentItem(nullptr);
+    }
+
+    void streamInfoHealthExplainsFailuresAndOffersScopedAction()
+    {
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this,
+                [&warnings](const QList<QQmlError> &errors) {
+                    for (const auto &error : errors) warnings << error.toString();
+                });
+        QQmlComponent fakeComponent(&engine);
+        fakeComponent.setData(R"QML(
+import QtQuick
+QtObject {
+    property bool streamInfoVisible: false
+    property int unmutes: 0
+    function setMicrophoneMuted(value) { if (!value) ++unmutes }
+    function callHealthReport() { return "sanitized report" }
+}
+)QML", QUrl());
+        QTRY_VERIFY(fakeComponent.status() != QQmlComponent::Loading);
+        QVERIFY2(fakeComponent.isReady(), qPrintable(fakeComponent.errorString()));
+        std::unique_ptr<QObject> fake(fakeComponent.create());
+        QVERIFY(fake);
+
+        QQmlComponent component(&engine);
+        component.loadFromModule(QStringLiteral("MatrixClient"),
+                                 QStringLiteral("StreamInfoOverlay"));
+        QTRY_VERIFY(component.status() != QQmlComponent::Loading);
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const QVariantList health{
+            QVariantMap{{"direction", "outgoing"}, {"state", "muted"},
+                        {"label", "Your microphone is muted, so no one can hear you."},
+                        {"action", "unmute"}, {"actionLabel", "Unmute"},
+                        {"detail", "Mute is on for this call."}},
+            QVariantMap{{"direction", "incoming"}, {"state", "no_key"},
+                        {"label", "Media from Bob can't be decrypted because this device doesn't have the call key."},
+                        {"action", "copy_diagnostics"},
+                        {"actionLabel", "Copy diagnostics"},
+                        {"detail", "This is a key distribution problem."}},
+        };
+        std::unique_ptr<QObject> root(component.createWithInitialProperties(
+            {{"health", health}, {"stats", QVariantList{}},
+             {"controller", QVariant::fromValue(fake.get())},
+             {"width", 460}, {"height", 400}}));
+        QVERIFY(root);
+        QQuickWindow window;
+        window.resize(480, 420);
+        auto *item = qobject_cast<QQuickItem *>(root.get());
+        QVERIFY(item);
+        item->setParentItem(window.contentItem());
+        window.show();
+        QTest::qWait(30);
+
+        QList<QQuickItem *> rows;
+        QList<QQuickItem *> labels;
+        QList<QQuickItem *> actions;
+        auto collect = [&](auto &&self, QQuickItem *node) -> void {
+            if (node->objectName() == QStringLiteral("streamHealthRow"))
+                rows << node;
+            else if (node->objectName() == QStringLiteral("streamHealthLabel"))
+                labels << node;
+            else if (node->objectName() == QStringLiteral("streamHealthAction"))
+                actions << node;
+            for (auto *child : node->childItems()) self(self, child);
+        };
+        collect(collect, item);
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(labels.size(), 2);
+        QCOMPARE(actions.size(), 2);
+        const QString first = labels[0]->property("text").toString();
+        const QString second = labels[1]->property("text").toString();
+        QVERIFY2(first.contains(QStringLiteral("mic")), qPrintable(first));
+        QVERIFY2(second.contains(QStringLiteral("call key")), qPrintable(second));
+        QCOMPARE(labels[0]->property("textFormat").toInt(), 0);
+        QCOMPARE(labels[1]->property("textFormat").toInt(), 0);
+        QCOMPARE(actions[0]->property("text").toString(),
+                 QStringLiteral("Unmute"));
+        QCOMPARE(actions[1]->property("text").toString(),
+                 QStringLiteral("Copy diagnostics"));
+        QMetaObject::invokeMethod(actions[0], "clicked");
+        QCOMPARE(fake->property("unmutes").toInt(), 1);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         item->setParentItem(nullptr);
     }
 

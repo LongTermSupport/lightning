@@ -296,6 +296,10 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_directAvatars = std::make_unique<DirectAvatarResolver>(this);
     m_roomList     = std::make_unique<RoomListModel>(this);
     m_allRooms     = std::make_unique<RoomListModel>(this);
+    m_organizationUndo = std::make_unique<OrganizationUndoController>(this);
+    m_organizationUndo->setSources(m_railLayout.get(), m_roomList.get());
+    connect(m_settings.get(), &SettingsManager::sessionChanged,
+            m_organizationUndo.get(), &OrganizationUndoController::clear);
     m_roomList->setDirectAvatarResolver(m_directAvatars.get());
     m_roomList->setInviterNameSource([this](const QString &userId) {
         m_userProfiles->request(userId);
@@ -559,6 +563,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
         [this] { return activeAccountIsOAuth(); });
     m_roomKeyExport = std::make_unique<RoomKeyExportController>(this);
     m_roomExport = std::make_unique<RoomExportController>(this);
+    m_offlinePacks = std::make_unique<OfflinePackController>(this);
     m_moderation = std::make_unique<ModerationController>(this);
     m_pushRules = std::make_unique<PushRulesController>(this);
     connect(m_pushRules.get(), &PushRulesController::stateChanged,
@@ -735,8 +740,20 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_reminders = std::make_unique<RemindersController>(this);
     m_roomCards->setReminders(m_reminders.get());
     m_followUps = std::make_unique<FollowUpController>(this);
+    m_roomKnowledge = std::make_unique<RoomKnowledgeController>(this);
     m_followUps->setRoomNameSource([this](const QString &roomId) {
         return m_client ? m_client->roomInfo(roomId).name : QString();
+    });
+    m_meetingNotes = std::make_unique<MeetingNotesController>(this);
+    m_meetingNotes->setRoomNameSource([this](const QString &roomId) {
+        return m_client ? m_client->roomInfo(roomId).name : QString();
+    });
+    m_meetingNotes->setAuthorSource([this] {
+        const QString uid = m_client ? m_client->currentUserId() : QString();
+        if (uid.isEmpty())
+            return uid;
+        const QString name = m_userProfiles->profile(uid).displayName;
+        return name.isEmpty() ? uid : name;
     });
     m_activity->setPersonalThreadSource([this] {
         QHash<QString, ActivityModel::PersonalThread> byRoot;
@@ -946,10 +963,12 @@ AppController::AppController(Backend backend, bool screenshotDemo,
         // chose to keep. The bridge dedups in-flight fetches by key, so one
         // signal may have to service both a copy and a star claim: no early
         // return between the two branches.
-        const bool wasCopy = m_pendingCopyKeys.remove(mediaKey);
+        const QList<quint64> copyRequests =
+            m_pendingCopyRequests.values(mediaKey);
+        m_pendingCopyRequests.remove(mediaKey);
         const bool wasStar = m_pendingStarKeys.remove(mediaKey);
-        if (wasCopy)
-            copyImageBytesToClipboard(mediaKey, ok, bytes, category);
+        if (!copyRequests.isEmpty())
+            copyImageBytesToClipboard(copyRequests, ok, bytes, category);
         if (!wasStar)
             return;
         if (ok)
@@ -1243,6 +1262,11 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 m_gif->closeStarredStore();
                 m_reminders->close();
                 m_followUps->close();
+                m_messageSearch->closeSavedSearches();
+                m_savedMessages->closeMetaStore();
+                m_meetingNotes->close();
+                m_roomKnowledge->close();
+                m_playback->closeMediaBookmarks();
                 m_notifications->clearPendingFor(QString());
                 m_inviteNotices.clear();
                 m_inviteNoticeTimer.stop();
@@ -2167,6 +2191,7 @@ true, ringSeconds, acceptOffered,
     connect(m_client.get(), &MatrixClient::eventRedacted, this,
             [this](const QString &roomId, const QString &eventId) {
         m_voicePlayback->handleRedaction(roomId, eventId);
+        m_playback->forgetMediaBookmarks(roomId, eventId);
         if (m_voicePlayback->active() && m_voicePlayback->roomId() == roomId) {
             QVariantList queue = m_voicePlayback->upNext();
             const auto before = queue.size();
@@ -2239,8 +2264,10 @@ true, ringSeconds, acceptOffered,
         const QString eventId = m_voicePlayback->eventId();
         const QString roomId = m_voicePlayback->roomId();
         if (m_timeline->isEventRedacted(roomId, eventId)
-            || m_thread->model()->isEventRedacted(roomId, eventId))
+            || m_thread->model()->isEventRedacted(roomId, eventId)) {
             m_voicePlayback->handleRedaction(roomId, eventId);
+            m_playback->forgetMediaBookmarks(roomId, eventId);
+        }
     };
     for (TimelineModel *model : { m_timeline.get(), m_thread->model() }) {
         connect(model, &QAbstractItemModel::dataChanged, this,
@@ -2371,6 +2398,7 @@ true, ringSeconds, acceptOffered,
     m_passwordChange->setClient(m_client.get());
     m_roomKeyExport->setClient(m_client.get());
     m_roomExport->setClient(m_client.get());
+    m_offlinePacks->setClient(m_client.get());
     m_moderation->setClient(m_client.get());
     m_pushRules->setClient(m_client.get());
     m_forward->setClient(m_client.get());
@@ -4453,6 +4481,9 @@ void AppController::enableCallMediaEngine()
                 });
         groupCamera->refreshCapability();
         m_groupCall->setCameraPortal(groupCamera);
+        auto *preflightCamera = new CameraPortal(this);
+        preflightCamera->refreshCapability();
+        m_audioTester->setCameraPortal(preflightCamera);
         qCInfo(lcApp) << "group-call media engine active (webrtcbin/SFU)";
     } else {
         qCInfo(lcApp) << "group-call media engine unavailable:" << sfuWhyNot;
@@ -5170,6 +5201,7 @@ NotificationManager::Context AppController::notificationContextFor(
     in.initialSyncComplete = m_client->initialSyncDone();
     in.soundMode = m_settings->notificationSound();
     in.senderIsIgnored = m_moderation && m_moderation->isIgnored(event.sender);
+    in.senderMuted = m_settings->isSenderMutedFor(uid, event.sender);
     in.senderMemberName = m_client->displayNameFor(roomId, event.sender);
     in.senderProfileName =
         m_userProfiles ? m_userProfiles->profile(event.sender).displayName
@@ -5979,23 +6011,28 @@ void AppController::reloadCurrentRoomTimeline(int limit)
 #endif
 }
 
-void AppController::copyImageToClipboard(const QString &mediaKey)
+quint64 AppController::copyImageToClipboard(const QString &mediaKey)
 {
     if (mediaKey.isEmpty() || !m_mediaBridge)
-        return;
-    m_pendingCopyKeys.insert(mediaKey);
+        return 0;
+    const quint64 requestId = ++m_nextCopyRequestId;
+    m_pendingCopyRequests.insert(mediaKey, requestId);
     m_mediaBridge->fetchFullForStar(mediaKey);
+    return requestId;
 }
 
-void AppController::copyImageBytesToClipboard(const QString &mediaKey,
+void AppController::copyImageBytesToClipboard(const QList<quint64> &requestIds,
                                               bool ok,
                                               const QByteArray &bytes,
                                               const QString &category)
 {
-    Q_UNUSED(mediaKey);
+    const auto report = [this, &requestIds](bool succeeded,
+                                            const QString &message) {
+        for (quint64 requestId : requestIds)
+            Q_EMIT copyImageFinished(succeeded, message, requestId);
+    };
     if (!ok || bytes.isEmpty()) {
-        Q_EMIT copyImageFinished(false, tr("Couldn't load the image (%1).")
-                                            .arg(category));
+        report(false, tr("Couldn't load the image (%1).").arg(category));
         return;
     }
     // Identify by magic bytes, never a claimed MIME, using the signatures
@@ -6021,7 +6058,7 @@ void AppController::copyImageBytesToClipboard(const QString &mediaKey,
              || starts("\xff\x0a", 2))
         identified = QStringLiteral("image/jxl");
     if (identified.isEmpty()) {
-        Q_EMIT copyImageFinished(false, tr("This isn't a copyable image."));
+        report(false, tr("This isn't a copyable image."));
         return;
     }
     QByteArray decodeBytes = bytes;
@@ -6036,13 +6073,13 @@ void AppController::copyImageBytesToClipboard(const QString &mediaKey,
         == reader.size();
     const QImage image = decodeInFull ? reader.read() : QImage();
     if (decodeInFull && image.isNull()) {
-        Q_EMIT copyImageFinished(false, tr("Couldn't decode the image."));
+        report(false, tr("Couldn't decode the image."));
         return;
     }
     auto *guiApp =
         qobject_cast<QGuiApplication *>(QCoreApplication::instance());
     if (!guiApp) {
-        Q_EMIT copyImageFinished(false, tr("Clipboard unavailable."));
+        report(false, tr("Clipboard unavailable."));
         return;
     }
     auto *mime = new QMimeData;
@@ -6050,7 +6087,7 @@ void AppController::copyImageBytesToClipboard(const QString &mediaKey,
         mime->setImageData(image);
     mime->setData(identified, bytes);
     guiApp->clipboard()->setMimeData(mime);
-    Q_EMIT copyImageFinished(true, QString());
+    report(true, QString());
 }
 
 void AppController::starChatGif(const QString &mediaKey)
@@ -6733,6 +6770,12 @@ QString AppController::sessionDiagnosticsText() const
     r.sessionType = qEnvironmentVariable("XDG_SESSION_TYPE");
 
     if (m_settings) {
+        r.secretStoreState =
+            (m_settings->secretBackendUnavailable() || m_keyringUnavailable)
+            ? QStringLiteral("locked_or_unavailable")
+            : QStringLiteral("available");
+        r.secretStoreMissesInconclusive =
+            m_settings->secretMissesAreInconclusive();
         const QStringList ids = m_settings->savedAccountUserIds();
         r.accountCount = int(ids.size());
         for (const QString &uid : ids)
@@ -6744,6 +6787,18 @@ QString AppController::sessionDiagnosticsText() const
         }
     }
     r.storeLayoutVersion = QStringLiteral("per-account-root/v1");
+    if (m_client)
+        r.mediaCacheMode = m_client->mediaKeepState();
+    for (const auto &record
+         : lightning::accounts::StoreOwnershipRegistry::process().records()) {
+        if (record.state
+            == lightning::accounts::StoreOwnershipRegistry::State::Retiring)
+            ++r.storeHandlesRetiring;
+        else
+            ++r.storeHandlesLive;
+        if (record.closeUnconfirmed)
+            ++r.storeCloseUnconfirmed;
+    }
 
     r.connectionStatus = m_connectionStatus;
     r.syncMode = syncModeLabel();
@@ -6937,6 +6992,17 @@ void AppController::onLoginSucceeded()
         matrix::app_data::bridgeLabelsFile(m_sessionAccountRoot));
     m_reminders->openFor(matrix::app_data::remindersFile(m_sessionAccountRoot));
     m_followUps->openFor(matrix::app_data::followUpsFile(m_sessionAccountRoot));
+    m_messageSearch->openSavedSearches(
+        matrix::app_data::savedSearchesFile(m_sessionAccountRoot));
+    m_savedMessages->openMetaStore(
+        matrix::app_data::savedMessageMetaFile(m_sessionAccountRoot));
+    m_meetingNotes->openFor(
+        matrix::app_data::meetingNotesFile(m_sessionAccountRoot));
+    m_roomKnowledge->setClient(m_client.get());
+    m_roomKnowledge->openFor(
+        matrix::app_data::roomKnowledgeFile(m_sessionAccountRoot));
+    m_playback->openMediaBookmarksFor(
+        matrix::app_data::mediaBookmarksFile(m_sessionAccountRoot));
     if (m_roomList) {
         const auto remembered = m_bridgeLabels.positiveLabels();
         for (auto it = remembered.constBegin(); it != remembered.constEnd();
@@ -7296,7 +7362,7 @@ void AppController::clearCrossAccountCaches()
     // MediaBridge::clear() drops in-flight requests without a terminal
     // emission, so the claim sets would otherwise strand their keys.
     m_pendingStarKeys.clear();
-    m_pendingCopyKeys.clear();
+    m_pendingCopyRequests.clear();
     m_notifications->clearPendingFor(QString());
     m_notifications->setAccountUserId(QString());
     m_inviteNotices.clear();
@@ -7868,6 +7934,11 @@ constexpr AccountFileFn kAccountFiles[] = {
     &matrix::app_data::personalBackgroundsDir,
     &matrix::app_data::remindersFile,
     &matrix::app_data::followUpsFile,
+    &matrix::app_data::savedSearchesFile,
+    &matrix::app_data::savedMessageMetaFile,
+    &matrix::app_data::meetingNotesFile,
+    &matrix::app_data::mediaBookmarksFile,
+    &matrix::app_data::roomKnowledgeFile,
 };
 }
 
@@ -7893,6 +7964,11 @@ void AppController::removeSignedOutAccountFiles(const QString &userId)
     m_gif->closeStarredStore(); // never delete a directory still "open"
     m_reminders->close();
     m_followUps->close();
+    m_messageSearch->closeSavedSearches();
+    m_savedMessages->closeMetaStore();
+    m_meetingNotes->close();
+    m_roomKnowledge->close();
+    m_playback->closeMediaBookmarks();
     const QString recorded = accountRootFor(userId);
     int deleted = 0;
     int failed = 0;
@@ -8001,6 +8077,21 @@ bool AppController::removeAccountLocalStateFiles(
     if (m_followUps->filePath()
         == matrix::app_data::followUpsFile(identity.accountRoot))
         m_followUps->close();
+    if (m_messageSearch->savedSearchesPath()
+        == matrix::app_data::savedSearchesFile(identity.accountRoot))
+        m_messageSearch->closeSavedSearches();
+    if (m_savedMessages->metaStorePath()
+        == matrix::app_data::savedMessageMetaFile(identity.accountRoot))
+        m_savedMessages->closeMetaStore();
+    if (m_meetingNotes->filePath()
+        == matrix::app_data::meetingNotesFile(identity.accountRoot))
+        m_meetingNotes->close();
+    if (m_playback->mediaBookmarksPath()
+        == matrix::app_data::mediaBookmarksFile(identity.accountRoot))
+        m_playback->closeMediaBookmarks();
+    if (m_roomKnowledge->filePath()
+        == matrix::app_data::roomKnowledgeFile(identity.accountRoot))
+        m_roomKnowledge->close();
     if (!BridgeLabelStore::removeStore(bridgeFile)) {
         qCWarning(lcApp) << "removing account bridge badge store FAILED"
                          << "slug=" << identity.slug;

@@ -344,6 +344,41 @@ QString followUpsFile(const QString &accountRootDir)
     return accountRootDir + QLatin1String("/follow-ups.json");
 }
 
+QString savedSearchesFile(const QString &accountRootDir)
+{
+    if (accountRootDir.trimmed().isEmpty())
+        return {};
+    return accountRootDir + QLatin1String("/saved-searches.json");
+}
+
+QString savedMessageMetaFile(const QString &accountRootDir)
+{
+    if (accountRootDir.trimmed().isEmpty())
+        return {};
+    return accountRootDir + QLatin1String("/saved-message-meta.json");
+}
+
+QString meetingNotesFile(const QString &accountRootDir)
+{
+    if (accountRootDir.trimmed().isEmpty())
+        return {};
+    return accountRootDir + QLatin1String("/meeting-notes.json");
+}
+
+QString mediaBookmarksFile(const QString &accountRootDir)
+{
+    if (accountRootDir.trimmed().isEmpty())
+        return {};
+    return accountRootDir + QLatin1String("/media-bookmarks.json");
+}
+
+QString roomKnowledgeFile(const QString &accountRootDir)
+{
+    if (accountRootDir.trimmed().isEmpty())
+        return {};
+    return accountRootDir + QLatin1String("/room-knowledge.json");
+}
+
 LegacyMove adoptLegacyEntry(const QString &legacyPath,
                             const QString &recordedPath)
 {

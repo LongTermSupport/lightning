@@ -66,6 +66,23 @@ Rectangle {
 
     property var currentRoom: ({})
     property int spacesTick: 0
+    property bool readerOpen: false
+    property string readerRoomId: ""
+
+    function openReaderMode() {
+        if (!app.timeline || app.timeline.count === 0 || root.readerOpen)
+            return
+        root.readerRoomId = app.currentRoomId
+        timeline.saveRoomPosition()
+        root.readerOpen = true
+    }
+    Connections {
+        target: app
+        function onCurrentRoomIdChanged() {
+            if (root.readerOpen)
+                root.readerOpen = false
+        }
+    }
     Connections {
         target: (typeof app !== "undefined" && app) ? app.spaces : null
         ignoreUnknownSignals: true
@@ -131,6 +148,17 @@ Rectangle {
         onActivated: root.jumpToLatestAndCompose()
     }
 
+    Shortcut {
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            var seq = app.shortcuts.sequenceFor("timeline.readerMode")
+            return seq === "" ? [] : [seq]
+        }
+        enabled: app.currentScreen === 1 && app.currentRoomId !== ""
+                 && !root.focusInOverlay
+        onActivated: root.openReaderMode()
+    }
+
     function focusComposerForTyping() {
         if (!root.composerFocusable)
             return false
@@ -153,6 +181,17 @@ Rectangle {
     property string selectionRoomId: ""
     property string pendingReturnSelection: ""
     property bool restoredSelectionOutline: false
+    // The room switch reloads the timeline before currentRoomIdChanged fires,
+    // so the leave snapshot is taken while the old model is still in place.
+    function rememberSelectionOnScreen() {
+        var id = root.keyboardSelectedEventId !== ""
+                 ? root.keyboardSelectedEventId : root.resumeSelectedEventId
+        if (id === "" || root.selectionRoomId === "")
+            return
+        app.pagination.setSelectionOnScreen(root.selectionRoomId,
+            timeline.messageIntersectsViewport(
+                timeline.viewRowForStableId(id)))
+    }
     function rememberSelection() {
         var id = root.keyboardSelectedEventId !== ""
                  ? root.keyboardSelectedEventId : root.resumeSelectedEventId
@@ -261,6 +300,9 @@ Rectangle {
     property bool selectionAfterTrim: false
     Connections {
         target: app.timeline
+        function onModelAboutToBeReset() {
+            root.rememberSelectionOnScreen()
+        }
         function onModelReset() {
             if (!root.selectionAfterTrim)
                 return
@@ -966,6 +1008,12 @@ Rectangle {
         parent: Overlay.overlay
     }
 
+    CallPreflightPanel {
+        id: callPreflightPanel
+        objectName: "callPreflightPanelHost"
+        roomId: app.currentRoomId
+    }
+
     JumpToDateDialog {
         id: jumpToDateDialog
         parent: Overlay.overlay
@@ -1568,6 +1616,9 @@ Rectangle {
                     CallFormatMenu {
                         id: callFormatMenu
                         roomId: app.currentRoomId
+                        onPreflightRequested: Qt.callLater(function () {
+                            callPreflightPanel.open()
+                        })
                     }
                     AppMenu {
                         id: roomHeaderOverflowMenu
@@ -1622,6 +1673,19 @@ Rectangle {
                             onTriggered: memberPanelButton.clicked()
                         }
                         AppMenuItem {
+                            objectName: "overflowRoomKnowledge"
+                            iconName: "bookmark"
+                            text: qsTr("Room knowledge…")
+                            onTriggered: roomKnowledgeDialog.openForRoom(
+                                             app.currentRoomId)
+                        }
+                        AppMenuItem {
+                            objectName: "overflowReaderMode"
+                            iconName: "description"
+                            text: qsTr("Reader mode")
+                            onTriggered: root.openReaderMode()
+                        }
+                        AppMenuItem {
                             objectName: "overflowRoomInfo"
                             visible: roomInfoButton.folded
                             iconName: "info"
@@ -1651,6 +1715,10 @@ Rectangle {
                     ChatBackgroundDialog {
                         id: roomChatBackgroundDialog
                         objectName: "roomChatBackgroundDialog"
+                    }
+                    RoomKnowledgeDialog {
+                        id: roomKnowledgeDialog
+                        objectName: "roomKnowledgeDialog"
                     }
                 }
             }
@@ -2935,6 +3003,14 @@ Rectangle {
                     var row = Math.max(0, viewRowAtContentY(p.y))
                     var item = itemAtViewRow(row)
                     return item ? { item: item, row: sourceRowForViewRow(row) } : null
+                }
+                function backgroundAt(scenePoint) {
+                    if (count <= 0)
+                        return true
+                    var p = rowColumn.mapFromItem(null, scenePoint.x, scenePoint.y)
+                    var row = viewRowAtContentY(p.y)
+                    var item = row >= 0 ? rowRepeater.itemAt(row) : null
+                    return !item || p.y < item.y || p.y >= item.y + item.height
                 }
                 function dragScrollBy(dy, starting) {
                     if (starting) {
@@ -4475,11 +4551,12 @@ Rectangle {
                     }
                 }
                 // Clicking the timeline gives it keyboard focus without
-                // stealing focus while typing. TapHandlers are non-exclusive,
-                // so a tap that opened a popup from a row (the read-receipt
-                // list, a profile card) reaches this one too, after the row's:
-                // leave the focus with the popup, or its Escape goes to the
-                // shell and closes the room.
+                // stealing focus while typing, except on the empty background,
+                // which puts the caret in the composer. TapHandlers are
+                // non-exclusive, so a tap that opened a popup from a row (the
+                // read-receipt list, a profile card) reaches this one too, after
+                // the row's: leave the focus with the popup, or its Escape goes
+                // to the shell and closes the room.
                 TapHandler {
                     acceptedButtons: Qt.LeftButton
                     onTapped: {
@@ -4491,6 +4568,10 @@ Rectangle {
                         messageComposer.cancelPendingFocus()
                         if (!(point.modifiers & Qt.ShiftModifier))
                             root.leaveKeyboardSelection()
+                        if (timeline.backgroundAt(point.scenePosition)
+                                && !(point.modifiers & Qt.ShiftModifier)
+                                && root.focusComposerForTyping())
+                            return
                         timeline.forceActiveFocus()
                         timeline.focusedByClick = true
                     }
@@ -7496,6 +7577,33 @@ Rectangle {
             app.composer.addDroppedAttachments(drop.hasUrls ? drop.urls : [], key)
             messageComposer.focusStagedAttachmentSend()
             drop.accept(Qt.CopyAction)
+        }
+    }
+    ReaderModePane {
+        id: readerPane
+        objectName: "readerPane"
+        anchors.fill: parent
+        visible: root.readerOpen
+        z: 500
+        timeline: app.timeline
+        roomId: app.currentRoomId
+        roomName: root.currentRoom.name || ""
+        onClosed: {
+            const restoreRoom = root.readerRoomId
+            root.readerOpen = false
+            if (restoreRoom !== "" && restoreRoom === app.currentRoomId)
+                app.pagination.restoreScrollAnchor(restoreRoom)
+        }
+        onSpoilerToggleRequested: (eventId) => {
+            app.timeline.toggleSpoilers(eventId)
+            readerPane.reload()
+        }
+        onLinkActivated: (url) => {
+            if (url.indexOf("matrix:") === 0
+                    || url.indexOf("matrix.to/#/") !== -1)
+                app.openMatrixLink(url)
+            else
+                app.media.openWebUrl(url)
         }
     }
     Rectangle {

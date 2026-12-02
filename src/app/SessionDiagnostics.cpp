@@ -186,6 +186,40 @@ QString renderReport(const Report &report)
     out += line(QStringLiteral("local_session_failure_account"),
                 report.localSessionFailureAccountHash);
 
+    QString nextStep;
+    if (report.secretStoreState == QLatin1String("locked_or_unavailable")) {
+        nextStep = QStringLiteral("unlock the system keyring, then retry "
+                                  "the sign-in");
+    } else if (report.mediaCacheMode == QLatin1String("notKeptKeyring")) {
+        nextStep = QStringLiteral("the keyring holds no usable media key; "
+                                  "check its write access, then restart "
+                                  "Lightning");
+    } else if (report.mediaCacheMode == QLatin1String("notKeptStore")) {
+        nextStep = QStringLiteral("clear stored media in Settings, then "
+                                  "restart Lightning");
+    } else if (report.mediaCacheMode == QLatin1String("notKeptNewSignIn")) {
+        nextStep = QStringLiteral("restart Lightning; media from this "
+                                  "session is not kept");
+    }
+    out += QLatin1String("\n[local state]\n");
+    out += line(QStringLiteral("keyring"),
+                report.secretStoreState.isEmpty()
+                    ? QStringLiteral("unknown")
+                    : report.secretStoreState);
+    out += line(QStringLiteral("keyring_misses_inconclusive"),
+                report.secretStoreMissesInconclusive);
+    out += line(QStringLiteral("media_cache"),
+                report.mediaCacheMode.isEmpty()
+                    ? QStringLiteral("unknown")
+                    : report.mediaCacheMode);
+    out += line(QStringLiteral("store_handles_live"),
+                report.storeHandlesLive);
+    out += line(QStringLiteral("store_handles_retiring"),
+                report.storeHandlesRetiring);
+    out += line(QStringLiteral("store_close_unconfirmed"),
+                report.storeCloseUnconfirmed);
+    out += line(QStringLiteral("next_step"), nextStep);
+
     out += QLatin1String("\n[encryption]\n");
     out += line(QStringLiteral("session_trust"), report.sessionTrustState);
     out += line(QStringLiteral("verification_state"),

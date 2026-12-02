@@ -7,6 +7,7 @@
 #include <QHash>
 #include <QByteArray>
 #include <QVariantMap>
+#include <QVector>
 #include <QObject>
 #include <QPointer>
 #include <QRect>
@@ -45,6 +46,8 @@ class SfuCallController : public QObject
     Q_PROPERTY(bool streamInfoVisible READ streamInfoVisible WRITE setStreamInfoVisible
                    NOTIFY streamInfoVisibleChanged)
     Q_PROPERTY(QVariantList streamInfo READ streamInfo NOTIFY streamInfoChanged)
+    Q_PROPERTY(QVariantList callHealth READ callHealth
+                   NOTIFY callHealthChanged)
     Q_PROPERTY(int state READ stateInt NOTIFY stateChanged)
     Q_PROPERTY(QString roomId READ roomId NOTIFY stateChanged)
     Q_PROPERTY(bool active READ active NOTIFY stateChanged)
@@ -130,6 +133,40 @@ public:
     QVariantList streamInfo() const { return m_streamInfo; }
     Q_INVOKABLE void refreshStreamInfo();
     Q_INVOKABLE void resetStreamInfoRates();
+
+    struct CallHealthPeer {
+        QString displayName;
+        QString connectionQuality;
+        bool micKnown = false;
+        bool micMuted = false;
+        bool cameraOn = false;
+        QString unsupportedVideoCodec;
+        QString blockReason;
+        bool mediaBlocked = false;
+        int lost = 0;
+        int nack = 0;
+    };
+    struct CallHealthInput {
+        bool active = false;
+        bool reconnecting = false;
+        bool microphoneMuted = false;
+        bool microphoneSilent = false;
+        bool mediaEncrypted = true;
+        bool roomEncrypted = true;
+        bool microphonePublished = false;
+        bool cameraOn = false;
+        bool screenSharing = false;
+        QVector<CallHealthPeer> peers;
+    };
+    static QVariantList explainCallHealth(const CallHealthInput &input);
+    static QString formatCallHealthReport(const CallHealthInput &input);
+    QVariantList callHealth() const { return m_callHealth; }
+    Q_INVOKABLE QVariantList explainCallHealthForTest(
+        const QVariantMap &fields) const;
+    Q_INVOKABLE QString formatCallHealthReportForTest(
+        const QVariantMap &fields) const;
+    Q_INVOKABLE void refreshCallHealth();
+    Q_INVOKABLE QString callHealthReport() const;
     void setScreenCastPortal(ScreenCastPortal *portal);
     void setCameraPortal(CameraPortal *portal);
     void setSettings(SettingsManager *settings);
@@ -552,6 +589,7 @@ public:
 Q_SIGNALS:
     void streamInfoChanged();
     void streamInfoVisibleChanged();
+    void callHealthChanged();
     void stateChanged();
     void membershipWritesSettled();
     void mediaStateChanged();
@@ -748,6 +786,7 @@ private:
     void onCameraPortalReleased(const QString &cid);
     void clearLocalVideoSurface(const QString &streamId);
     QString userFacingError(const QString &category) const;
+    CallHealthInput callHealthInput() const;
     static QString joinRefusalMessage(const QString &block);
 
     QPointer<MatrixClient> m_client;
@@ -755,6 +794,7 @@ private:
     SfuVideoRouter *m_videoRouter = nullptr;
     bool m_streamInfoVisible = false;
     QVariantList m_streamInfo;
+    QVariantList m_callHealth;
     QPointer<SfuMediaEngine> m_engine;
     QHash<int, QPointer<SfuMediaEngine>> m_subscriberEngines;
     QHash<int, QHash<QString, QVariantMap>> m_subscriberParticipants;
@@ -887,6 +927,7 @@ private:
     qint64 m_lastReactionSentMs = 0;
     bool m_mediaEncrypted = false;
     QSet<QString> m_blockedStreams;
+    QHash<QString, QString> m_blockedStreamReasons;
     QSet<QString> m_unsupportedCodecLogged;
     int m_participantsRevision = 0;
     struct RemoteTrackMute {

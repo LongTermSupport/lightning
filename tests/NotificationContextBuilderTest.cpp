@@ -386,6 +386,8 @@ private Q_SLOTS:
             {QStringLiteral("soundMode"), QStringLiteral("m_settings->notificationSound()")},
             {QStringLiteral("senderIsIgnored"), QStringLiteral(
                  "m_moderation && m_moderation->isIgnored(event.sender)")},
+            {QStringLiteral("senderMuted"), QStringLiteral(
+                 "m_settings->isSenderMutedFor(uid, event.sender)")},
             {QStringLiteral("senderMemberName"), QStringLiteral(
                  "m_client->displayNameFor(roomId, event.sender)")},
             {QStringLiteral("senderProfileName"), QStringLiteral(

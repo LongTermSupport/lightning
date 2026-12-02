@@ -60,7 +60,8 @@ public:
     int lastFileWidth = 0;
     int lastFileHeight = 0;
     quint64 sendAttachment(const QString &, const QString &path,
-                           const QString &mime, const QString &caption,
+                           const QString &filename, const QString &mime,
+                           const QString &caption,
                            int width, int height, bool, qint64 durationMs,
                            const QString &replyTo) override
     {
@@ -68,6 +69,7 @@ public:
             return 0;
         ++fileSends;
         lastFilePath = path;
+        lastFilename = filename;
         lastFileWidth = width;
         lastFileHeight = height;
         lastReplyTo = replyTo;
@@ -86,7 +88,8 @@ public:
     int lastVideoWidth = 0;
     int lastVideoHeight = 0;
     qint64 lastDurationMs = 0;
-    quint64 sendVideo(const QString &, const QString &, const QString &mime,
+    quint64 sendVideo(const QString &, const QString &,
+                      const QString &filename, const QString &mime,
                       const QString &, int width, int height,
                       qint64 durationMs, const QByteArray &thumbnail,
                       int thumbnailWidth, int thumbnailHeight,
@@ -97,6 +100,7 @@ public:
         ++videoSends;
         lastReplyTo = replyTo;
         lastMime = mime;
+        lastFilename = filename;
         lastVideoWidth = width;
         lastVideoHeight = height;
         lastDurationMs = durationMs;
