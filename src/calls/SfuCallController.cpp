@@ -2178,6 +2178,10 @@ void SfuCallController::logRemoteSubscription(
 void SfuCallController::updateSubscriberParticipants(
     int id, const QVariantList &rows, bool replace)
 {
+    QVariantList previous;
+    for (const QVariantMap &row : m_subscriberParticipants.value(id))
+        previous.append(row);
+    retireRemovedCaptionTracks(id, previous, rows, replace);
     if (replace)
         m_subscriberParticipants.remove(id);
     auto &known = m_subscriberParticipants[id];
@@ -2216,7 +2220,7 @@ void SfuCallController::updateSubscriberParticipants(
             != QLatin1String("disconnected"))
             forwarded.append(row);
     }
-    noteRemoteTrackMutes(forwarded);
+    noteRemoteTrackMutes(forwarded, id);
     onSfuParticipants({});
 }
 
@@ -2838,6 +2842,10 @@ void SfuCallController::onSfuJoined(const QString &identity,
         return;
     }
     m_ownIdentity = identity;
+    QVariantList previous;
+    for (const QVariantMap &row : std::as_const(m_publisherParticipants))
+        previous.append(row);
+    retireRemovedCaptionTracks(0, previous, participants, true);
     noteRemoteTrackMutes(participants);
     m_participants = participants.mid(0, kMaxParticipants);
     m_publisherParticipants.clear();
@@ -2929,13 +2937,19 @@ void SfuCallController::onSfuParticipants(const QVariantList &updates)
 {
     if (!sfuSessionLive())
         return;
-    noteRemoteTrackMutes(updates);
+    QVariantList previous;
+    for (const QVariantMap &row : std::as_const(m_publisherParticipants))
+        previous.append(row);
     QSet<QString> present;
     for (const QVariant &row : updates)
         present.insert(row.toMap().value(QStringLiteral("identity")).toString());
     // The resume snapshot lists everyone, us included; a one-participant
-    // broadcast that lands first must not drop the rest.
-    if (m_resumeSnapshotPending && present.contains(m_ownIdentity)) {
+    // broadcast that lands first must not retire or drop the rest.
+    const bool confirmedSnapshot =
+        m_resumeSnapshotPending && present.contains(m_ownIdentity);
+    retireRemovedCaptionTracks(0, previous, updates, confirmedSnapshot);
+    noteRemoteTrackMutes(updates);
+    if (confirmedSnapshot) {
         m_resumeSnapshotPending = false;
         for (auto it = m_publisherParticipants.begin(); it != m_publisherParticipants.end();) {
             if (present.contains(it.key()))
@@ -2978,7 +2992,8 @@ void SfuCallController::onSfuParticipants(const QVariantList &updates)
         m_rtc->refresh(m_roomId);
 }
 
-void SfuCallController::noteRemoteTrackMutes(const QVariantList &updates)
+void SfuCallController::noteRemoteTrackMutes(const QVariantList &updates,
+                                              int connection)
 {
     constexpr int kMaxTrackedTracks = kMaxParticipants * 8;
     for (const QVariant &value : updates) {
@@ -2986,6 +3001,11 @@ void SfuCallController::noteRemoteTrackMutes(const QVariantList &updates)
         const QString identity =
             row.value(QStringLiteral("identity")).toString();
         if (identity.isEmpty() || identity == m_ownIdentity)
+            continue;
+        // A disconnected row can still carry the previous track list; that is
+        // not a live publication and must not clear its retirement.
+        if (row.value(QStringLiteral("state")).toString()
+            == QLatin1String("disconnected"))
             continue;
         const QString stream = row.value(QStringLiteral("sid")).toString();
         const QVariantList tracks = row.value(QStringLiteral("tracks")).toList();
@@ -3000,14 +3020,41 @@ void SfuCallController::noteRemoteTrackMutes(const QVariantList &updates)
                 if (m_remoteTrackMuted.size() >= kMaxTrackedTracks)
                     continue;
                 it = m_remoteTrackMuted.insert(trackSid,
-                                               RemoteTrackMute{muted, 0});
-                if (!muted)
-                    continue;
-            } else if (it->muted == muted) {
-                continue;
+                                               RemoteTrackMute{ muted, 0, 0 });
             }
-            it->muted = muted;
-            ++it->changes;
+            const bool changed = it->muted != muted;
+            if (changed) {
+                it->muted = muted;
+                ++it->changes;
+            }
+#ifdef HAVE_LIGHTNING_WEBRTC
+            const QString kind =
+                track.value(QStringLiteral("kind")).toString();
+            const QString source =
+                track.value(QStringLiteral("source")).toString();
+            const bool audio = kind == QLatin1String("audio")
+                || (kind.isEmpty()
+                    && source == QLatin1String("microphone"));
+            SfuMediaEngine *engine = connection == 0
+                ? m_engine.data()
+                : m_subscriberEngines.value(connection).data();
+            if (engine && audio) {
+                // Subscriber rows carry the connection prefix; the engine
+                // keys a track by the SID inside its own SDP.
+                const QString prefix =
+                    QStringLiteral("c%1:").arg(connection);
+                const QString engineKey = connection == 0
+                    ? trackSid
+                    : (trackSid.startsWith(prefix) ? trackSid.mid(prefix.size())
+                                                   : trackSid);
+                // Every authoritative row re-admits a live publication; a
+                // retirement is cleared only by one of these.
+                it->captionGeneration = engine->admitCaptionTrack(engineKey);
+                engine->setRemoteTrackMuted(engineKey, muted);
+            }
+#endif
+            if (!changed)
+                continue;
             if (it->changes > 5 && it->changes % 50 != 0)
                 continue;
             qCInfo(lcSfuCall)
@@ -3015,6 +3062,102 @@ void SfuCallController::noteRemoteTrackMutes(const QVariantList &updates)
                 << trackSid << "kind="
                 << track.value(QStringLiteral("kind")).toString()
                 << "muted=" << muted << "change=" << it->changes;
+        }
+    }
+}
+
+void SfuCallController::retireRemoteCaptionTrack(int connection,
+                                                 const QString &trackKey)
+{
+    if (trackKey.isEmpty())
+        return;
+    const QString key = connection == 0
+        ? trackKey
+        : QStringLiteral("c%1:").arg(connection) + trackKey;
+    const auto muted = m_remoteTrackMuted.constFind(key);
+    const quint64 generation =
+        muted == m_remoteTrackMuted.cend() ? 0 : muted->captionGeneration;
+    m_remoteTrackMuted.remove(key);
+    if (!m_retiredCaptionTracks.contains(trackKey)) {
+        m_retiredCaptionTracks.append(trackKey);
+        if (m_retiredCaptionTracks.size() > 256)
+            m_retiredCaptionTracks.removeFirst();
+    }
+#ifdef HAVE_LIGHTNING_WEBRTC
+    SfuMediaEngine *engine = connection == 0
+        ? m_engine.data()
+        : m_subscriberEngines.value(connection).data();
+    if (engine)
+        engine->retireCaptionTrack(trackKey, generation);
+#endif
+}
+
+void SfuCallController::retireRemovedCaptionTracks(int connection,
+                                                   const QVariantList &previous,
+                                                   const QVariantList &current,
+                                                   bool snapshot)
+{
+    const QString prefix =
+        connection == 0 ? QString()
+                        : QStringLiteral("c%1:").arg(connection);
+    const auto strip = [&prefix](const QString &sid) {
+        return !prefix.isEmpty() && sid.startsWith(prefix)
+            ? sid.mid(prefix.size())
+            : sid;
+    };
+    const auto audioTracks = [&strip](const QVariantMap &row) {
+        QSet<QString> keys;
+        for (const QVariant &value :
+             row.value(QStringLiteral("tracks")).toList()) {
+            const QVariantMap track = value.toMap();
+            const QString kind = track.value(QStringLiteral("kind")).toString();
+            const QString source =
+                track.value(QStringLiteral("source")).toString();
+            if (kind != QLatin1String("audio")
+                && !(kind.isEmpty()
+                     && source == QLatin1String("microphone")))
+                continue;
+            const QString sid = strip(track.value(QStringLiteral("sid")).toString());
+            if (!sid.isEmpty())
+                keys.insert(sid);
+        }
+        return keys;
+    };
+    QHash<QString, QVariantMap> byIdentity;
+    for (const QVariant &value : current) {
+        const QVariantMap row = value.toMap();
+        const QString identity =
+            row.value(QStringLiteral("identity")).toString();
+        if (!identity.isEmpty())
+            byIdentity.insert(identity, row);
+    }
+    for (const QVariant &value : previous) {
+        const QVariantMap before = value.toMap();
+        const QString identity =
+            before.value(QStringLiteral("identity")).toString();
+        if (identity.isEmpty())
+            continue;
+        const QSet<QString> oldKeys = audioTracks(before);
+        if (oldKeys.isEmpty())
+            continue;
+        const QVariantMap now = byIdentity.value(identity);
+        if (now.isEmpty()) {
+            if (snapshot) {
+                for (const QString &key : oldKeys)
+                    retireRemoteCaptionTrack(connection, key);
+            }
+            continue;
+        }
+        if (now.value(QStringLiteral("state")).toString()
+            == QLatin1String("disconnected")) {
+            for (const QString &key : oldKeys)
+                retireRemoteCaptionTrack(connection, key);
+            continue;
+        }
+        const QSet<QString> newKeys = audioTracks(now);
+        for (const QString &key : oldKeys) {
+            if (!newKeys.contains(key))
+                retireRemoteCaptionTrack(connection, key);
         }
     }
 }

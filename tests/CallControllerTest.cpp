@@ -1295,6 +1295,113 @@ private Q_SLOTS:
         QCOMPARE(c.newest(), key);
     }
 
+    void aRemovedAudioPublicationRetiresItsCaptionGeneration()
+    {
+        KeyLaneCall c({QStringLiteral("ADEV")});
+        const QString identity = KeyLaneCall::identityFor(QStringLiteral("ADEV"));
+        QVariantMap audio = sfuTrack(QStringLiteral("microphone"),
+                                     QStringLiteral("TR_caption_audio"), false);
+        audio.insert(QStringLiteral("kind"), QStringLiteral("audio"));
+        QVariantMap video = sfuTrack(QStringLiteral("camera"),
+                                     QStringLiteral("TR_caption_video"), false);
+        video.insert(QStringLiteral("kind"), QStringLiteral("video"));
+        c.deliver({sfuParticipant(identity, QStringLiteral("publisher-sid"),
+                                  {audio, video})});
+        QVERIFY(c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_caption_audio")));
+        QVERIFY(c.call.retiredCaptionTracksForTest().isEmpty());
+
+        // The publication disappears while the media pad may still exist.
+        c.deliver({sfuParticipant(identity, QStringLiteral("publisher-sid"),
+                                  {video})});
+        QCOMPARE(c.call.retiredCaptionTracksForTest(),
+                 QStringList{QStringLiteral("TR_caption_audio")});
+        QVERIFY(!c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_caption_audio")));
+
+        // Reappearing unmuted is a fresh publication, not another retirement.
+        c.deliver({sfuParticipant(identity, QStringLiteral("publisher-sid"),
+                                  {audio, video})});
+        QCOMPARE(c.call.retiredCaptionTracksForTest(),
+                 QStringList{QStringLiteral("TR_caption_audio")});
+
+        // A disconnection retires everything the participant still published.
+        QVariantMap extra = sfuTrack(QStringLiteral("microphone"),
+                                     QStringLiteral("TR_caption_extra"), false);
+        extra.insert(QStringLiteral("kind"), QStringLiteral("audio"));
+        c.deliver({sfuParticipant(identity, QStringLiteral("publisher-sid"),
+                                  {audio, extra, video})});
+        QVariantMap gone = sfuParticipant(identity, QString(), {});
+        gone.insert(QStringLiteral("state"), QStringLiteral("disconnected"));
+        c.deliver({gone});
+        QVERIFY(c.call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_caption_extra")));
+        QVERIFY(!c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_caption_extra")));
+    }
+
+    void aResumeDeltaDoesNotRetireRetainedCaptionPublications()
+    {
+        KeyLaneCall c({ QStringLiteral("ADEV"), QStringLiteral("BDEV") });
+        const QString a = KeyLaneCall::identityFor(QStringLiteral("ADEV"));
+        const QString b = KeyLaneCall::identityFor(QStringLiteral("BDEV"));
+        QVariantMap aAudio = sfuTrack(QStringLiteral("microphone"),
+                                      QStringLiteral("TR_resume_a"), false);
+        aAudio.insert(QStringLiteral("kind"), QStringLiteral("audio"));
+        QVariantMap bAudio = sfuTrack(QStringLiteral("microphone"),
+                                      QStringLiteral("TR_resume_b"), false);
+        bAudio.insert(QStringLiteral("kind"), QStringLiteral("audio"));
+        c.deliver({ sfuParticipant(a, QStringLiteral("PA_A"), { aAudio }),
+                    sfuParticipant(b, QStringLiteral("PA_B"), { bAudio }) });
+        QVERIFY(c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_resume_a")));
+        QVERIFY(c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_resume_b")));
+
+        c.client.emitSfuState(QStringLiteral("resumed"),
+                              QStringLiteral("signal_lost"));
+        // A one-participant publisher delta is not the resume snapshot: the
+        // participant it omits is retained, not retired.
+        c.deliver({ sfuParticipant(b, QStringLiteral("PA_B"), { bAudio }) });
+        QVERIFY(!c.call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_resume_a")));
+        QVERIFY(c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_resume_a")));
+        QVERIFY(!c.call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_resume_b")));
+
+        // The real snapshot lists us and A; B left meanwhile.
+        const QVariantMap me = sfuParticipant(
+            QStringLiteral("@me:example.org:MEDEV"), QStringLiteral("PA_ME"),
+            {});
+        c.deliver({ me,
+                    sfuParticipant(a, QStringLiteral("PA_A"), { aAudio }) });
+        QVERIFY(!c.call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_resume_a")));
+        QVERIFY(c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_resume_a")));
+        QVERIFY(c.call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_resume_b")));
+        QVERIFY(!c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_resume_b")));
+
+        // An explicit disconnect may still carry the old track list; it is
+        // not a live publication and must not re-admit or re-track A.
+        QVariantMap gone = sfuParticipant(a, QStringLiteral("PA_A"),
+                                          { aAudio });
+        gone.insert(QStringLiteral("state"), QStringLiteral("disconnected"));
+        c.deliver({ gone });
+        QVERIFY(c.call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_resume_a")));
+        QVERIFY(!c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_resume_a")));
+
+        // Authoritative live publication state restores the bookkeeping.
+        c.deliver({ sfuParticipant(a, QStringLiteral("PA_A"), { aAudio }) });
+        QVERIFY(c.call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("TR_resume_a")));
+    }
+
     void duplicateTrackRowsPreferAdvertisedFocus()
     {
         KeyLaneCall c({QStringLiteral("ADEV")});
