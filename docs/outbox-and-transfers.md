@@ -228,3 +228,90 @@ unimplemented UI:
 A retry can reuse the SDK queue job and its logical transaction, or repeat a
 direct send as a new transaction, but neither direction can continue from a
 byte offset with the current SDK or wire calls.
+
+## Outbox projection contract (REL-O02)
+
+`rust/src/outbox.rs` holds a per-`RustClient` read model of the active
+account's send queue. It is rebuilt when a session is installed and dropped on
+logout/shutdown. Rows are keyed by `(room_id, transaction_id)`; a terminal row
+is kept (bounded) so a duplicate terminal event stays one row and a cancel
+after the send can answer `too_late`. If the SDK has requests for a room but no
+room object, the projection uses its stored requests with actions disabled
+and health `partial`. A failed state-store read keeps the previous rows and
+sets health to `unavailable`. An active row that leaves the queue without a
+terminal update becomes `unknown`.
+
+Only `LocalEchoContent::Event` rows are projected; redactions and reactions are
+not outbox messages. The SDK global broadcast carries no `MediaUpload`
+progress (that event is per-room only), so `progress` is null and a queued
+request stays `queued` until an error or `sent` update arrives.
+
+### FFI
+
+```c
+char *mx_rust_outbox_snapshot(void *client, unsigned long long op_id);
+char *mx_rust_outbox_retry(void *client, const char *room_id,
+                           const char *transaction_id,
+                           unsigned long long op_id);
+char *mx_rust_outbox_cancel(void *client, const char *room_id,
+                            const char *transaction_id,
+                            unsigned long long op_id);
+```
+
+Each returns `""` when dispatched or `"error: ..."` when there is no active
+session. The answer arrives on the existing event poll as one `outbox_update`
+object. Snapshot and both actions use the current account only; a
+missing/stale `(room, transaction)` is a category, never a new send. Actions
+capture the lifecycle at dispatch and are dropped if it changed.
+An in-flight cancellation can report `unknown` while publication is unresolved.
+Outbox cancellation uses the SDK's unsent-only guard and never schedules a
+redaction.
+
+### `outbox_update` schema
+
+```json
+{
+  "type": "outbox_update",
+  "action": "snapshot" | "update" | "retry" | "cancel",
+  "op_id": 0,
+  "lifecycle": 1,
+  "revision": 3,
+  "health": "healthy" | "partial" | "unavailable",
+  "rows": [
+    {
+      "room_id": "!room:example.org",
+      "transaction_id": "…",
+      "thread_root": "$root" | null,
+      "kind": "text" | "attachment" | "other",
+      "preview": "in-memory text, at most 120 characters; empty for non-text",
+      "attachment": {
+        "mime": "image/png",
+        "size": 4096,
+        "filename": "display name only, no directory"
+      } | null,
+      "state": "queued" | "sending" | "waiting_retry" | "action_needed" |
+               "cancelling" | "sent" | "unknown",
+      "progress": { "current": 0, "total": 0 } | null,
+      "retryable": false,
+      "cancelable": true,
+      "error_category": "network" | "rate_limited" | "forbidden" | "invalid" |
+                        "not_found" | "unrecognized" | "unsupported_media" |
+                        "media_unavailable" | "unverified_devices" |
+                        "verification_required" | "server_refused" |
+                        "action_needed" | null
+    }
+  ]
+}
+```
+
+`op_id` echoes the caller's id (0 for unsolicited live updates). `revision`
+strictly increases for each emitted state change. `retry` adds
+`"category": "retried" | "too_late" | "not_found" | "unknown"`; `cancel` adds
+`"category": "removed" | "too_late" | "not_found" | "unknown"`. After a
+`removed` cancel the row is gone; after `too_late` it is `sent`; after
+`unknown` it is `unknown`.
+
+Privacy: preview comes only from the queue's in-memory event content; it is
+truncated, attachments keep a display name with any directory removed, and
+nothing here is written to disk or logged. `error_category` is a fixed
+category, never server text or identifiers.

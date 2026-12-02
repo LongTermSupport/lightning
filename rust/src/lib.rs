@@ -107,6 +107,7 @@ mod missingtrace;
 mod cachelayout;
 mod storelocking;
 mod sendrecovery;
+mod outbox;
 mod sessiontokens;
 mod namecolor;
 mod widgets;
@@ -253,6 +254,7 @@ struct RustClient {
     bootstrap_task: Mutex<Option<SyncTask>>,
     recovery_nudges: RecoveryNudgeSlot,
     sync_notify: Arc<syncnotify::SyncNotify>,
+    outbox_session: Arc<Mutex<outbox::Session>>,
 }
 
 impl RustClient {
@@ -342,6 +344,7 @@ impl RustClient {
             bootstrap_task: Mutex::new(None),
             recovery_nudges: Arc::new(Mutex::new(None)),
             sync_notify: Arc::new(syncnotify::SyncNotify::default()),
+            outbox_session: Arc::new(Mutex::new(outbox::Session::default())),
             sfu: sfu::SfuState::default(),
             rtc_membership_delays: Arc::new(tokio::sync::Mutex::new(rtc::MembershipDelayRegistry::default())),
             sfu_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -539,6 +542,7 @@ impl RustClient {
                 handle.abort();
             }
         }
+        self.stop_outbox();
         if let Ok(mut guard) = self.media_fetch_aborts.lock() {
             for (_, handle) in guard.drain() {
                 handle.abort();
@@ -546,9 +550,12 @@ impl RustClient {
         }
 
         self.abandon_uia();
-        let actions = self.room_action_tasks.lock().ok()
+        let mut actions = self.room_action_tasks.lock().ok()
             .map(|mut guard| std::mem::take(&mut *guard))
             .unwrap_or_default();
+        if let Ok(mut outbox) = self.outbox_session.lock() {
+            actions.extend(outbox.take_stopping_tasks());
+        }
         let t_actions = std::time::Instant::now();
         let actions_missed = self.runtime.block_on(Self::join_or_abort(
             actions,
@@ -698,6 +705,20 @@ impl RustClient {
                 }),
             );
         }
+    }
+
+    fn stop_outbox(&self) -> u64 {
+        self.outbox_session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .stop(&self.events)
+    }
+
+    fn request_outbox(&self, request: outbox::Request) -> Result<String, String> {
+        self.outbox_session.lock()
+            .map_err(|_| "outbox session unavailable".to_owned())?
+            .request(request)?;
+        Ok(String::new())
     }
 }
 
@@ -1155,6 +1176,9 @@ pub unsafe extern "C" fn mx_rust_login(
         let sync_notify = Arc::clone(&bridge.sync_notify);
         let shared_runtime = Arc::clone(&bridge.runtime);
         let custody = Arc::clone(&bridge.custody);
+        let outbox_generation = bridge.stop_outbox();
+        let outbox_session = Arc::clone(&bridge.outbox_session);
+        let outbox_timelines = Arc::clone(&bridge.timelines);
         let open_context = bridge.open_context();
         spawn_session_thread(bridge.op_thread_name(), move || {
             let runtime_events = Arc::clone(&events);
@@ -1212,8 +1236,12 @@ pub unsafe extern "C" fn mx_rust_login(
                                     }
                                 }
                                 if let Ok(mut guard) = client_slot.lock() {
-                                    *guard = Some(client);
+                                    *guard = Some(client.clone());
                                 }
+                                outbox::start(
+                                    outbox_session, outbox_generation, client,
+                                    Arc::clone(&events), outbox_timelines,
+                                );
                                 enqueue(
                                     &events,
                                     json!({
@@ -1288,6 +1316,9 @@ pub unsafe extern "C" fn mx_rust_restore_from_file(
         let sync_notify = Arc::clone(&bridge.sync_notify);
         let active_qr = Arc::clone(&bridge.active_qr);
         let shared_runtime = Arc::clone(&bridge.runtime);
+        let outbox_generation = bridge.stop_outbox();
+        let outbox_session = Arc::clone(&bridge.outbox_session);
+        let outbox_timelines = Arc::clone(&bridge.timelines);
         let open_context = bridge.open_context();
         spawn_session_thread(bridge.op_thread_name(), move || {
             let runtime_events = Arc::clone(&events);
@@ -1359,8 +1390,12 @@ pub unsafe extern "C" fn mx_rust_restore_from_file(
                             );
                         }
                         if let Ok(mut guard) = client_slot.lock() {
-                            *guard = Some(client);
+                            *guard = Some(client.clone());
                         }
+                        outbox::start(
+                            outbox_session, outbox_generation, client,
+                            Arc::clone(&events), outbox_timelines,
+                        );
                         enqueue(
                             &events,
                             switchtrace::with_restore_trace(json!({
@@ -1420,6 +1455,9 @@ pub unsafe extern "C" fn mx_rust_restore(
         let token_task = Arc::clone(&bridge.token_task);
         let token_sink = bridge.token_sink();
         let custody = Arc::clone(&bridge.custody);
+        let outbox_generation = bridge.stop_outbox();
+        let outbox_session = Arc::clone(&bridge.outbox_session);
+        let outbox_timelines = Arc::clone(&bridge.timelines);
         let open_context = bridge.open_context();
         let background_restore = open_context
             .as_ref()
@@ -1464,7 +1502,13 @@ pub unsafe extern "C" fn mx_rust_restore(
                             }
                         }
                         if let Ok(mut guard) = client_slot.lock() {
-                            *guard = Some(client);
+                            *guard = Some(client.clone());
+                        }
+                        if !background_restore {
+                            outbox::start(
+                                outbox_session, outbox_generation, client,
+                                Arc::clone(&events), outbox_timelines,
+                            );
                         }
                         let mut restored = switchtrace::with_restore_trace(json!({
                             "type": "login_ok",
@@ -1502,6 +1546,7 @@ pub unsafe extern "C" fn mx_rust_logout(ptr: *mut c_void) {
         };
         bridge.abandon_uia();
         bridge.stop_sync_and_wait();
+        bridge.stop_outbox();
         // Moved out of the slot, not cloned: the slot's reference must not be
         // dropped here, on the caller's (GUI) thread with no Tokio runtime.
         // If it were the last one, matrix-sdk's SQLite pool would try to close
@@ -11034,6 +11079,14 @@ pub unsafe extern "C" fn mx_rust_bg_promote(ptr: *mut c_void) -> *mut c_char {
         if let Ok(mut queue) = bridge.command_events.lock() {
             queue.clear();
         }
+        let outbox_generation = bridge.stop_outbox();
+        {
+            let _runtime = bridge.runtime.enter();
+            outbox::start(
+                Arc::clone(&bridge.outbox_session), outbox_generation, client,
+                Arc::clone(&bridge.events), Arc::clone(&bridge.timelines),
+            );
+        }
         bridge.enqueue(json!({
             "type": "login_ok",
             "user_id": user_id,
@@ -11239,6 +11292,56 @@ pub unsafe extern "C" fn mx_rust_media_cache_clear(
             }
         });
         Ok(String::new())
+    })
+}
+
+/// Asks the account's outbox projection for a fresh snapshot. Nothing is sent
+/// or retried; the answer is an `outbox_update` event carrying `op_id`.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_outbox_snapshot(
+    ptr: *mut c_void,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        bridge.request_outbox(outbox::Request::Snapshot(op_id))
+    })
+}
+
+/// Unwedges the existing queued request identified by (room, transaction); it
+/// never creates a new send. Answers `outbox_update` with `category`
+/// `retried` / `too_late` / `not_found` / `unknown`.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_outbox_retry(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    transaction_id: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let transaction_id = unsafe { cstr_arg(transaction_id) }?;
+        bridge.request_outbox(outbox::Request::Retry(op_id, room_id, transaction_id))
+    })
+}
+
+/// Cancels the existing queued request identified by (room, transaction); an
+/// in-flight send is reported too late and is never redacted. Answers
+/// `outbox_update` with `category` `removed` / `too_late` / `not_found` /
+/// `unknown`.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_outbox_cancel(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    transaction_id: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let transaction_id = unsafe { cstr_arg(transaction_id) }?;
+        bridge.request_outbox(outbox::Request::Cancel(op_id, room_id, transaction_id))
     })
 }
 

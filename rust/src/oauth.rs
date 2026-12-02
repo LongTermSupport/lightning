@@ -752,6 +752,9 @@ pub unsafe extern "C" fn mx_rust_oauth_restore(
         let sync_notify = Arc::clone(&bridge.sync_notify);
         let shared_runtime = Arc::clone(&bridge.runtime);
         let custody = Arc::clone(&bridge.custody);
+        let outbox_generation = bridge.stop_outbox();
+        let outbox_session = Arc::clone(&bridge.outbox_session);
+        let outbox_timelines = Arc::clone(&bridge.timelines);
         let open_context = bridge.open_context();
         crate::spawn_session_thread(bridge.op_thread_name(), move || {
             let runtime_events = Arc::clone(&events);
@@ -796,8 +799,12 @@ pub unsafe extern "C" fn mx_rust_oauth_restore(
                             }
                         }
                         if let Ok(mut guard) = client_slot.lock() {
-                            *guard = Some(client);
+                            *guard = Some(client.clone());
                         }
+                        crate::outbox::start(
+                            outbox_session, outbox_generation, client,
+                            Arc::clone(&events), outbox_timelines,
+                        );
                         enqueue(
                             &events,
                             crate::switchtrace::with_restore_trace(json!({
@@ -1017,6 +1024,7 @@ pub unsafe extern "C" fn mx_rust_oauth_logout(ptr: *mut c_void) -> *mut c_char {
 
         bridge.abandon_uia();
         bridge.stop_sync_and_wait();
+        bridge.stop_outbox();
 
         let client_slot = Arc::clone(&bridge.client);
         let events = Arc::clone(&bridge.events);
