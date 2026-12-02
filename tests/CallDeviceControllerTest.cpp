@@ -498,6 +498,102 @@ private Q_SLOTS:
         QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("idle"));
     }
 
+    void aFailedCameraCanBeRetriedWithoutChangingTheSelection()
+    {
+        SettingsManager settings;
+        CallDeviceController devices;
+        devices.setSettings(&settings);
+        devices.selectCamera(QStringLiteral("camera-b"));
+        QSignalSpy retries(&devices,
+                           SIGNAL(cameraSwitchRetryRequested(QString)));
+
+        QVERIFY(QMetaObject::invokeMethod(&devices, "retryCameraSwitch"));
+        QCOMPARE(retries.count(), 0);
+
+        const quint64 gen = 34;
+        const quint64 serial = devices.noteCameraSwitchStarted(
+            gen, QStringLiteral("camera-b"));
+        QVERIFY(devices.noteCameraSwitchFailed(
+            serial, gen, QStringLiteral("busy")));
+        QVERIFY(QMetaObject::invokeMethod(&devices, "retryCameraSwitch"));
+        QCOMPARE(retries.count(), 1);
+        QCOMPARE(retries.at(0).at(0).toString(), QStringLiteral("camera-b"));
+        QCOMPARE(settings.preferredCameraId(), QStringLiteral("camera-b"));
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("failed"));
+    }
+
+    void aNewSelectionCancelsAFailedRetry()
+    {
+        SettingsManager settings;
+        CallDeviceController devices;
+        devices.setSettings(&settings);
+        devices.selectCamera(QStringLiteral("camera-b"));
+        const quint64 gen = 41;
+        const quint64 failed = devices.noteCameraSwitchStarted(
+            gen, QStringLiteral("camera-b"));
+        QVERIFY(devices.noteCameraSwitchFailed(
+            failed, gen, QStringLiteral("busy")));
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("failed"));
+
+        devices.selectCamera(QString());
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("idle"));
+        QVERIFY(devices.cameraSwitchFailure().isEmpty());
+        QVERIFY(devices.cameraSwitchFailureText().isEmpty());
+        QSignalSpy retries(&devices,
+                           SIGNAL(cameraSwitchRetryRequested(QString)));
+        devices.retryCameraSwitch();
+        QCOMPARE(retries.count(), 0);
+
+        const quint64 next = devices.noteCameraSwitchStarted(gen, QString());
+        QVERIFY(next != 0);
+        QCOMPARE(devices.requestedCameraId(), QString());
+        QVERIFY(devices.noteCameraSwitchApplied(next, gen, QString()));
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("active"));
+        QVERIFY2(devices.appliedCameraId().isEmpty(),
+                 "a successful system-default capture claimed the failed "
+                 "camera");
+        QVERIFY(!devices.cameraSelection().preferredMissing);
+        QCOMPARE(settings.preferredCameraId(), QString());
+    }
+
+    void aRetryIsCancelledWhenTheSelectionChangedAnotherWay()
+    {
+        SettingsManager settings;
+        CallDeviceController devices;
+        devices.setSettings(&settings);
+        devices.selectCamera(QStringLiteral("camera-b"));
+        const quint64 gen = 42;
+        const quint64 serial = devices.noteCameraSwitchStarted(
+            gen, QStringLiteral("camera-b"));
+        QVERIFY(devices.noteCameraSwitchFailed(
+            serial, gen, QStringLiteral("denied")));
+
+        settings.setPreferredCameraId(QStringLiteral("camera-c"));
+        QSignalSpy retries(&devices,
+                           SIGNAL(cameraSwitchRetryRequested(QString)));
+        devices.retryCameraSwitch();
+        QCOMPARE(retries.count(), 0);
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("idle"));
+        QVERIFY(devices.cameraSwitchFailure().isEmpty());
+    }
+
+    void cameraOffForgetsAnAppliedCamera()
+    {
+        CallDeviceController devices;
+        const quint64 gen = 35;
+        const quint64 serial = devices.noteCameraSwitchStarted(
+            gen, QStringLiteral("camera-b"));
+        QVERIFY(devices.noteCameraSwitchApplied(
+            serial, gen, QStringLiteral("camera-b")));
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("active"));
+        QCOMPARE(devices.appliedCameraId(), QStringLiteral("camera-b"));
+
+        devices.noteCameraSwitchedOff(gen);
+        QCOMPARE(devices.cameraSwitchPhase(), QStringLiteral("idle"));
+        QVERIFY(devices.appliedCameraId().isEmpty());
+        QVERIFY(devices.cameraSwitchFailure().isEmpty());
+    }
+
     void theDesktopChosenCameraSaysTheDesktopPicksIt()
     {
         const QByteArray old = qgetenv("FLATPAK_ID");

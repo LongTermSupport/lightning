@@ -1438,6 +1438,50 @@ private Q_SLOTS:
         QVERIFY(pair.failure.isEmpty());
     }
 
+    void aRefusedRetryStartsNothingWithTheCaptureAlreadyOff()
+    {
+        if (!GstCallMediaBackend::videoRuntimeAvailable())
+            QSKIP("VP8 elements unavailable here");
+        GstCallMediaBackend engine;
+        engine.setTestToneMode(true);
+        bool broken = false;
+        engine.setCameraResolver([&broken](int) {
+            GstCallMediaBackend::CameraPlan plan;
+            plan.front = broken
+                ? QStringLiteral(
+                      "videotestsrc is-live=true name=capsrc "
+                      "! video/x-raw,width=160,height=120,"
+                      "framerate=(fraction)15/1 ! no-such-element")
+                : QStringLiteral(
+                      "videotestsrc is-live=true pattern=red name=capsrc "
+                      "! video/x-raw,width=160,height=120,"
+                      "framerate=(fraction)15/1");
+            return plan;
+        });
+        const QString callId = QStringLiteral("camera-retry-refusal");
+        engine.prepareCall(callId, true, true);
+        engine.createOffer(callId);
+        QTRY_VERIFY_WITH_TIMEOUT(engine.cameraFrontLiveForTest(), 15000);
+
+        engine.setCameraEnabled(callId, false);
+        QVERIFY(!engine.cameraFrontLiveForTest());
+
+        broken = true;
+        QSignalSpy failed(&engine,
+                          &GstCallMediaBackend::cameraSelectionFailed);
+        QSignalSpy cameraFailed(&engine, &CallMediaBackend::cameraFailed);
+        QVERIFY2(!engine.retryCameraSelection(callId, 41),
+                 "a retry whose capture refused synchronously claimed to "
+                 "have started");
+        QCOMPARE(failed.count(), 1);
+        QCOMPARE(failed.at(0).at(1).toULongLong(), quint64(41));
+        QCOMPARE(failed.at(0).at(2).toString(),
+                 QStringLiteral("start_failed"));
+        QCOMPARE(cameraFailed.count(), 1);
+        QVERIFY(!engine.cameraFrontLiveForTest());
+        engine.close(callId);
+    }
+
     void aFailedSwitchKeepsItsCategoryBeforeTheCameraTurnsOff()
     {
         if (!GstCallMediaBackend::videoRuntimeAvailable())
