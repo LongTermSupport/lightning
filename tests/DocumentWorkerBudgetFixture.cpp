@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include <cstdio>
+
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -83,10 +85,23 @@ bool writeFrame(const std::string &header)
     return writeAll(empty, sizeof(empty));
 }
 
-std::string state(const char *value)
+std::string state(const char *value, int version = 1)
 {
-    return std::string("{\"v\":1,\"id\":0,\"generation\":0,\"kind\":\"state\",\"state\":\"")
+    return std::string("{\"v\":")
+        + std::to_string(version)
+        + ",\"id\":0,\"generation\":0,\"kind\":\"state\",\"state\":\""
         + value + "\"}";
+}
+
+void recordFrame(const char *path, const std::vector<unsigned char> &header,
+                 const std::vector<unsigned char> &payload)
+{
+    if (!path || !*path)
+        return;
+    if (FILE *file = std::fopen(path, "a")) {
+        std::fprintf(file, "%zu %zu\n", header.size(), payload.size());
+        std::fclose(file);
+    }
 }
 
 } // namespace
@@ -94,6 +109,7 @@ std::string state(const char *value)
 int main(int argc, char **argv)
 {
     const std::string mode = argc > 1 ? argv[1] : "echo";
+    const char *recordPath = argc > 2 ? argv[2] : nullptr;
 
     if (mode == "exit-start") {
         ::usleep(500'000);
@@ -104,12 +120,14 @@ int main(int argc, char **argv)
     std::vector<unsigned char> payload;
     if (!readFrame(&header, &payload))
         return 2;
-    if (!writeFrame(state("started")))
+    recordFrame(recordPath, header, payload);
+    if (!writeFrame(mode == "mismatch" ? state("started", 2) : state("started")))
         return 2;
 
     if (mode == "memory") {
         if (!readFrame(&header, &payload))
             return 2;
+        recordFrame(recordPath, header, payload);
         void *memory = ::mmap(nullptr, kOverBudgetBytes, PROT_READ | PROT_WRITE,
                               MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (memory == MAP_FAILED)
@@ -126,6 +144,7 @@ int main(int argc, char **argv)
     if (mode == "cpu") {
         if (!readFrame(&header, &payload))
             return 2;
+        recordFrame(recordPath, header, payload);
         volatile std::uint64_t counter = 0;
         for (;;)
             counter = counter + 1;
@@ -134,6 +153,7 @@ int main(int argc, char **argv)
     if (mode == "hang") {
         if (!readFrame(&header, &payload))
             return 2;
+        recordFrame(recordPath, header, payload);
         for (;;)
             ::pause();
     }
@@ -141,12 +161,14 @@ int main(int argc, char **argv)
     if (mode == "exit-after-start") {
         if (!readFrame(&header, &payload))
             return 2;
+        recordFrame(recordPath, header, payload);
         return 9;
     }
 
     for (;;) {
         if (!readFrame(&header, &payload))
             return 0;
+        recordFrame(recordPath, header, payload);
         if (!writeFrame(state("ok")))
             return 2;
     }

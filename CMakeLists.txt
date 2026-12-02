@@ -2021,11 +2021,16 @@ if(BUILD_TESTING)
         target_include_directories(document-worker-linux-limits-test PRIVATE src)
         target_compile_definitions(document-worker-linux-limits-test PRIVATE
             LIGHTNING_DOCUMENT_WORKER_PROTOCOL_VERSION=${LIGHTNING_DOCUMENT_WORKER_PROTOCOL_VERSION}
-            DOCUMENT_WORKER_BUDGET_FIXTURE="$<TARGET_FILE:document-worker-budget-fixture>")
+            DOCUMENT_WORKER_BUDGET_FIXTURE="$<TARGET_FILE:document-worker-budget-fixture>"
+            DOCUMENT_WORKER_REAL_HELPER="${LIGHTNING_DOCUMENT_WORKER_HELPER_PATH}")
         target_link_libraries(document-worker-linux-limits-test
             PRIVATE Qt6::Core Qt6::Test)
         add_dependencies(document-worker-linux-limits-test
             document-worker-budget-fixture)
+        if(ENABLE_RUST_SDK_BACKEND)
+            add_dependencies(document-worker-linux-limits-test
+                matrix-client-rust-build)
+        endif()
         add_test(NAME document-worker-linux-limits
             COMMAND document-worker-linux-limits-test)
     endif()

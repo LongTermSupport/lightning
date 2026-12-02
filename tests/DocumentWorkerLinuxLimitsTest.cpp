@@ -22,12 +22,31 @@ QString fixturePath()
 #endif
 }
 
+QString realHelperPath()
+{
+#ifdef DOCUMENT_WORKER_REAL_HELPER
+    return QString::fromUtf8(DOCUMENT_WORKER_REAL_HELPER);
+#else
+    return QString();
+#endif
+}
+
 bool processAlive(qint64 pid)
 {
     if (pid <= 0)
         return false;
     errno = 0;
     return ::kill(static_cast<pid_t>(pid), 0) == 0 || errno != ESRCH;
+}
+
+HelperArtifact artifactFor(const QString &path)
+{
+    const QFileInfo info(path);
+    HelperArtifact artifact;
+    artifact.path = path;
+    artifact.exists = info.isFile();
+    artifact.executable = artifact.exists && info.isExecutable();
+    return artifact;
 }
 
 struct DocumentProbe {
@@ -40,9 +59,33 @@ struct DocumentProbe {
     }
 };
 
-bool startSucceeded(const WorkerReply &reply)
+QByteArray documentHeader(const char *op, int id = 1)
 {
-    return reply.ok && reply.header.contains("\"state\":\"started\"");
+    return "{\"v\":" + QByteArray::number(kProtocolVersion)
+        + ",\"id\":" + QByteArray::number(id)
+        + ",\"generation\":0,\"op\":\"" + QByteArray(op) + "\"}";
+}
+
+int frameCount(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return 0;
+    return int(file.readAll().count('\n'));
+}
+
+QByteArray framePayloadSizes(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    QByteArray payloadSizes;
+    for (const QByteArray &line : file.readAll().split('\n')) {
+        const QList<QByteArray> parts = line.simplified().split(' ');
+        if (parts.size() == 2)
+            payloadSizes += parts.at(1);
+    }
+    return payloadSizes;
 }
 
 } // namespace
@@ -72,9 +115,8 @@ private slots:
         LinuxWorkerGuard guard(fixturePath());
         DocumentProbe document;
 
-        const WorkerReply reply = guard.exchange(
-            QByteArrayLiteral("{\"v\":1,\"id\":1,\"generation\":1,\"op\":\"apply_change\"}"),
-            QByteArrayLiteral("untrusted"));
+        const WorkerReply reply = guard.exchange(documentHeader("apply_change"),
+                                                 QByteArrayLiteral("untrusted"));
 
         QVERIFY(!reply.ok);
         QVERIFY(!guard.ready());
@@ -86,9 +128,12 @@ private slots:
     void missingHelperIsNotReady()
     {
         LinuxWorkerGuard guard(QStringLiteral("/nonexistent/lightning-doc-worker"));
-        const GuardResult result = guard.prepare();
-        QVERIFY(result.state != GuardState::Ready);
-        QCOMPARE(result.reason, UnavailableReason::HelperMissing);
+        const Admission admission = admitDocumentWorker(
+            artifactFor(guard.helperPath()), &guard, &guard);
+        QVERIFY(admission.state != GuardState::Ready);
+        QCOMPARE(admission.reason, UnavailableReason::HelperMissing);
+        QVERIFY(!admission.maySendStartFrame());
+        QVERIFY(!admission.maySendDocumentPayload());
         QVERIFY(!guard.ready());
     }
 
@@ -104,23 +149,25 @@ private slots:
         QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner));
 
         LinuxWorkerGuard guard(path);
-        const GuardResult result = guard.prepare();
-        QVERIFY(result.state != GuardState::Ready);
-        QCOMPARE(result.reason, UnavailableReason::HelperNotExecutable);
+        const Admission admission = admitDocumentWorker(
+            artifactFor(path), &guard, &guard);
+        QVERIFY(admission.state != GuardState::Ready);
+        QCOMPARE(admission.reason, UnavailableReason::HelperNotExecutable);
         QVERIFY(!guard.ready());
     }
 
     void appliesLimitsBeforeTheStartFrame()
     {
         LinuxWorkerGuard guard(fixturePath());
-        const GuardResult result = guard.prepare();
-        QCOMPARE(result.state, GuardState::Ready);
+        const Admission admission = admitDocumentWorker(
+            artifactFor(fixturePath()), &guard, &guard);
+
+        QCOMPARE(admission.state, GuardState::Ready);
+        QVERIFY(admission.maySendStartFrame());
+        QVERIFY(admission.maySendDocumentPayload());
         QVERIFY(guard.ready());
         QCOMPARE(guard.appliedAddressSpaceBytes(), kLinuxWorkerAddressSpaceBytes);
         QCOMPARE(guard.appliedCpuSeconds(), kLinuxWorkerCpuSeconds);
-
-        const WorkerReply started = guard.start(3);
-        QVERIFY(startSucceeded(started));
         QVERIFY(guard.terminateAndReap());
     }
 
@@ -128,23 +175,21 @@ private slots:
     {
         LinuxWorkerGuard guard(fixturePath(), LinuxWorkerBudget(),
                                QStringList{QStringLiteral("memory")});
-        QCOMPARE(guard.prepare().state, GuardState::Ready);
-        QVERIFY(startSucceeded(guard.start(1)));
+        QCOMPARE(admitDocumentWorker(artifactFor(fixturePath()), &guard, &guard).state,
+                 GuardState::Ready);
         const qint64 pid = guard.processId();
         DocumentProbe document;
 
         QElapsedTimer timer;
         timer.start();
-        const WorkerReply reply = guard.exchange(
-            QByteArrayLiteral("{\"v\":1,\"id\":1,\"generation\":1,\"op\":\"apply_change\"}"),
-            QByteArray(512, 'x'));
+        const WorkerReply reply = guard.exchange(documentHeader("apply_change"),
+                                                 QByteArray(512, 'x'));
         const qint64 elapsed = timer.elapsed();
 
         document.apply(reply);
         QVERIFY2(!reply.ok || !reply.header.contains("\"state\":\"allocated\""),
                  "helper allocated past the 256 MiB address-space ceiling");
-        QCOMPARE(guard.appliedAddressSpaceBytes(),
-                 quint64(256) * 1024 * 1024);
+        QCOMPARE(guard.appliedAddressSpaceBytes(), quint64(256) * 1024 * 1024);
         QVERIFY(guard.reaped());
         QVERIFY(elapsed < 5000);
         QVERIFY(!processAlive(pid));
@@ -158,17 +203,16 @@ private slots:
         budget.exchangeDeadlineMs = 12000;
         LinuxWorkerGuard guard(fixturePath(), budget,
                                QStringList{QStringLiteral("cpu")});
-        QCOMPARE(guard.prepare().state, GuardState::Ready);
+        QCOMPARE(admitDocumentWorker(artifactFor(fixturePath()), &guard, &guard).state,
+                 GuardState::Ready);
         QCOMPARE(guard.appliedCpuSeconds(), quint32(1));
-        QVERIFY(startSucceeded(guard.start(1)));
         const qint64 pid = guard.processId();
         DocumentProbe document;
 
         QElapsedTimer timer;
         timer.start();
-        const WorkerReply reply = guard.exchange(
-            QByteArrayLiteral("{\"v\":1,\"id\":1,\"generation\":1,\"op\":\"apply_change\"}"),
-            QByteArrayLiteral("spin"));
+        const WorkerReply reply = guard.exchange(documentHeader("apply_change"),
+                                                 QByteArrayLiteral("spin"));
         const qint64 elapsed = timer.elapsed();
 
         document.apply(reply);
@@ -185,16 +229,15 @@ private slots:
         budget.exchangeDeadlineMs = 500;
         LinuxWorkerGuard guard(fixturePath(), budget,
                                QStringList{QStringLiteral("hang")});
-        QCOMPARE(guard.prepare().state, GuardState::Ready);
-        QVERIFY(startSucceeded(guard.start(1)));
+        QCOMPARE(admitDocumentWorker(artifactFor(fixturePath()), &guard, &guard).state,
+                 GuardState::Ready);
         const qint64 pid = guard.processId();
         DocumentProbe document;
 
         QElapsedTimer timer;
         timer.start();
-        const WorkerReply reply = guard.exchange(
-            QByteArrayLiteral("{\"v\":1,\"id\":1,\"generation\":1,\"op\":\"apply_change\"}"),
-            QByteArrayLiteral("hang"));
+        const WorkerReply reply = guard.exchange(documentHeader("apply_change"),
+                                                 QByteArrayLiteral("hang"));
         const qint64 elapsed = timer.elapsed();
 
         document.apply(reply);
@@ -211,21 +254,99 @@ private slots:
         budget.exchangeDeadlineMs = 3000;
         LinuxWorkerGuard guard(fixturePath(), budget,
                                QStringList{QStringLiteral("exit-start")});
-        QCOMPARE(guard.prepare().state, GuardState::Ready);
-        const qint64 pid = guard.processId();
         DocumentProbe document;
 
         QElapsedTimer timer;
         timer.start();
-        const WorkerReply started = guard.start(1);
+        const Admission admission = admitDocumentWorker(
+            artifactFor(fixturePath()), &guard, &guard);
         const qint64 elapsed = timer.elapsed();
 
-        document.apply(started);
-        QVERIFY(!started.ok);
+        QVERIFY(admission.state != GuardState::Ready);
+        QCOMPARE(admission.reason, UnavailableReason::HelperHandshakeFailed);
+        QVERIFY(!admission.maySendDocumentPayload());
         QVERIFY(guard.reaped());
         QVERIFY(elapsed < 5000);
-        QVERIFY(!processAlive(pid));
         QCOMPARE(document.text, QStringLiteral("unchanged"));
+    }
+
+    void mismatchedStartReplyReceivesNoDocumentBytes()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString record = directory.filePath(QStringLiteral("frames.txt"));
+
+        LinuxWorkerGuard guard(fixturePath(), LinuxWorkerBudget(),
+                               QStringList{QStringLiteral("mismatch"), record});
+        const Admission admission = admitDocumentWorker(
+            artifactFor(fixturePath()), &guard, &guard);
+
+        QVERIFY(admission.state != GuardState::Ready);
+        QCOMPARE(admission.reason, UnavailableReason::ProtocolMismatch);
+        QVERIFY(!admission.maySendDocumentPayload());
+        QVERIFY(guard.reaped());
+        QCOMPARE(frameCount(record), 1);
+        QCOMPARE(framePayloadSizes(record), QByteArrayLiteral("0"));
+
+        // The failed admission must keep document bytes out even if the caller
+        // tries the document channel afterwards.
+        const WorkerReply reply = guard.exchange(documentHeader("apply_change"),
+                                                 QByteArrayLiteral("document"));
+        QVERIFY(!reply.ok);
+        QCOMPARE(frameCount(record), 1);
+    }
+
+    void failedGuardReceivesNoDocumentBytes()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString record = directory.filePath(QStringLiteral("frames.txt"));
+
+        LinuxWorkerBudget budget;
+        budget.addressSpaceBytes = 0;
+        LinuxWorkerGuard guard(fixturePath(), budget,
+                               QStringList{QStringLiteral("echo"), record});
+        const Admission admission = admitDocumentWorker(
+            artifactFor(fixturePath()), &guard, &guard);
+
+        QVERIFY(admission.state != GuardState::Ready);
+        QCOMPARE(admission.reason, UnavailableReason::PlatformGuardFailed);
+        QVERIFY(!admission.maySendDocumentPayload());
+        QCOMPARE(guard.processId(), qint64(0));
+        QVERIFY(!QFileInfo::exists(record) || frameCount(record) == 0);
+    }
+
+    void actualHelperUsesTheAdmittedProcessForDocumentExchange()
+    {
+        const QString helper = realHelperPath();
+        if (helper.isEmpty() || !QFileInfo(helper).isFile())
+            return;
+
+        LinuxWorkerGuard guard(helper);
+        const Admission admission = admitDocumentWorker(
+            artifactFor(helper), &guard, &guard);
+        QCOMPARE(admission.state, GuardState::Ready);
+        QVERIFY(admission.maySendDocumentPayload());
+        QCOMPARE(guard.appliedAddressSpaceBytes(), kLinuxWorkerAddressSpaceBytes);
+        const qint64 pid = guard.processId();
+        QVERIFY(pid > 0);
+
+        const WorkerReply reply =
+            guard.exchange(documentHeader("view_heads"), QByteArray());
+        QVERIFY(reply.ok);
+        QVERIFY2(reply.header.contains("\"kind\":\"error\""), reply.header.constData());
+        QVERIFY2(reply.header.contains("no_document"), reply.header.constData());
+
+        // Document bytes reach the same admitted process, not a new child.
+        const WorkerReply payloadReply = guard.exchange(
+            documentHeader("apply_change", 2), QByteArrayLiteral("document-bytes"));
+        QVERIFY(payloadReply.ok);
+        QVERIFY2(payloadReply.header.contains("\"kind\":\"error\""),
+                 payloadReply.header.constData());
+        QCOMPARE(guard.processId(), pid);
+        QVERIFY(guard.reaped() || guard.terminateAndReap());
+        QVERIFY(guard.reaped());
+        QVERIFY(!processAlive(pid));
     }
 };
 

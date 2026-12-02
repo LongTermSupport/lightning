@@ -33,6 +33,62 @@ const MAX_SPLICE_INSERT: usize = 32 * 1024;
 const REPLAY_MAX_CHANGES: usize = 20_000;
 const REPLAY_MAX_BYTES: usize = 4 * 1024 * 1024;
 
+#[cfg(target_os = "linux")]
+const PROCESS_ADDRESS_SPACE_LIMIT_BYTES: u64 = 256 * 1024 * 1024;
+#[cfg(target_os = "linux")]
+const PROCESS_CPU_LIMIT_SECONDS: u64 = 30;
+
+/// Applied in the child before exec, so no frame can reach an unconstrained
+/// helper.
+#[cfg(target_os = "linux")]
+fn apply_process_limits(command: &mut Command) {
+    use std::io;
+    use std::os::unix::process::CommandExt;
+
+    #[cfg(target_pointer_width = "64")]
+    type Rlim = u64;
+    #[cfg(target_pointer_width = "32")]
+    type Rlim = u32;
+
+    #[repr(C)]
+    struct RLimit {
+        cur: Rlim,
+        max: Rlim,
+    }
+
+    const RLIMIT_CPU: i32 = 0;
+    const RLIMIT_AS: i32 = 9;
+
+    extern "C" {
+        fn setrlimit(resource: i32, limit: *const RLimit) -> i32;
+    }
+
+    // SAFETY: pre_exec runs post-fork; setrlimit is async-signal-safe and the
+    // closure captures no pointers.
+    unsafe {
+        command.pre_exec(|| unsafe {
+            let address = RLimit {
+                cur: PROCESS_ADDRESS_SPACE_LIMIT_BYTES as Rlim,
+                max: PROCESS_ADDRESS_SPACE_LIMIT_BYTES as Rlim,
+            };
+            if setrlimit(RLIMIT_AS, &address) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let cpu = RLimit {
+                cur: PROCESS_CPU_LIMIT_SECONDS as Rlim,
+                max: PROCESS_CPU_LIMIT_SECONDS as Rlim,
+            };
+            if setrlimit(RLIMIT_CPU, &cpu) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn apply_process_limits(_command: &mut Command) {}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApplyOutcome {
     Applied,
@@ -762,14 +818,15 @@ impl ProcessTransport {
 
     fn spawn(&mut self) -> Result<(), WorkerError> {
         self.terminate();
-        let mut child = Command::new(&self.program)
+        let mut command = Command::new(&self.program);
+        command
             .args(&self.args)
             .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|_| WorkerError::SpawnFailed)?;
+            .stderr(Stdio::piped());
+        apply_process_limits(&mut command);
+        let mut child = command.spawn().map_err(|_| WorkerError::SpawnFailed)?;
         let Some(stdin) = child.stdin.take() else {
             let _ = child.kill();
             return Err(WorkerError::SpawnFailed);

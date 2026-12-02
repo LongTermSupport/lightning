@@ -32,9 +32,9 @@ struct WorkerReply {
 };
 
 // Owns one helper process. prepare() spawns it and puts RLIMIT_AS/RLIMIT_CPU
-// in force before any frame is written; the coordinator must not send the
-// start frame or document bytes unless the result is Ready.
-class LinuxWorkerGuard final : public PlatformGuard
+// in force before any frame is written; exchangeStart() runs the payload-free
+// handshake on that same process, and exchange() is the document channel.
+class LinuxWorkerGuard final : public PlatformGuard, public HelperHandshake
 {
 public:
     explicit LinuxWorkerGuard(QString helperPath, LinuxWorkerBudget budget = {},
@@ -45,6 +45,7 @@ public:
     LinuxWorkerGuard &operator=(const LinuxWorkerGuard &) = delete;
 
     GuardResult prepare() override;
+    StartReply exchangeStart() override;
 
     bool ready() const { return m_ready; }
     qint64 processId() const { return m_processId; }
@@ -53,7 +54,6 @@ public:
     bool reaped() const { return m_reaped; }
     QString helperPath() const { return m_helperPath; }
 
-    WorkerReply start(quint64 generation = 0);
     WorkerReply exchange(const QByteArray &header, const QByteArray &payload);
     bool waitForFinished(int timeoutMs);
     bool terminateAndReap(int timeoutMs = 2000);

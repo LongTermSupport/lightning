@@ -17,9 +17,6 @@ namespace lightning::documentworker {
 
 namespace {
 
-constexpr quint32 kMaxHeaderBytes = 16 * 1024;
-constexpr quint32 kMaxPayloadBytes = 64 * 1024;
-
 quint32 readU32(const QByteArray &bytes, int offset)
 {
     return (quint32(quint8(bytes.at(offset))) << 24)
@@ -28,12 +25,9 @@ quint32 readU32(const QByteArray &bytes, int offset)
         | quint32(quint8(bytes.at(offset + 3)));
 }
 
-void appendU32(QByteArray &out, quint32 value)
+bool processExited(QProcess &process)
 {
-    out.append(char((value >> 24) & 0xff));
-    out.append(char((value >> 16) & 0xff));
-    out.append(char((value >> 8) & 0xff));
-    out.append(char(value & 0xff));
+    return process.state() == QProcess::NotRunning;
 }
 
 } // namespace
@@ -64,6 +58,9 @@ GuardResult LinuxWorkerGuard::prepare()
     if (m_prepared)
         return m_ready ? GuardResult::ready() : GuardResult::failed(m_failure);
     m_prepared = true;
+
+    if (m_budget.addressSpaceBytes == 0 || m_budget.cpuSeconds == 0)
+        return fail(UnavailableReason::PlatformGuardFailed);
 
     const QFileInfo info(m_helperPath);
     if (m_helperPath.isEmpty() || !info.isFile())
@@ -122,13 +119,41 @@ bool LinuxWorkerGuard::applyLimits()
     return true;
 }
 
-WorkerReply LinuxWorkerGuard::start(quint64 generation)
+StartReply LinuxWorkerGuard::exchangeStart()
 {
-    const QByteArray header =
-        "{\"v\":" + QByteArray::number(kProtocolVersion)
-        + ",\"id\":0,\"generation\":" + QByteArray::number(generation)
-        + ",\"op\":\"start\"}";
-    return exchange(header, QByteArray());
+    StartReply reply;
+    if (!m_ready) {
+        reply.status = StartReply::Status::Failed;
+        return reply;
+    }
+
+    if (!writeAll(encodeStartRequest(kProtocolVersion, 0))) {
+        reply.status = StartReply::Status::Failed;
+        terminateAndReap();
+        return reply;
+    }
+
+    QByteArray header;
+    QByteArray payload;
+    if (!readFrame(m_budget.exchangeDeadlineMs, &header, &payload)) {
+        reply.status = processExited(m_process) ? StartReply::Status::Failed
+                                                : StartReply::Status::TimedOut;
+        terminateAndReap();
+        return reply;
+    }
+
+    reply.status = StartReply::Status::Received;
+    reply.generation = 0;
+    reply.header = header;
+    reply.payload = payload;
+
+    // An invalid start reply is terminal for this process, even though the
+    // common admission layer maps the exact reason from the returned frame.
+    if (validateStartReply(header, payload, kProtocolVersion, 0).state
+        != GuardState::Ready) {
+        terminateAndReap();
+    }
+    return reply;
 }
 
 WorkerReply LinuxWorkerGuard::exchange(const QByteArray &header,
@@ -148,9 +173,9 @@ WorkerReply LinuxWorkerGuard::exchange(const QByteArray &header,
     }
 
     QByteArray frame;
-    appendU32(frame, quint32(header.size()));
+    appendBigEndian(frame, quint32(header.size()));
     frame.append(header);
-    appendU32(frame, quint32(payload.size()));
+    appendBigEndian(frame, quint32(payload.size()));
     frame.append(payload);
 
     if (!writeAll(frame)
@@ -189,8 +214,7 @@ bool LinuxWorkerGuard::readFrame(int timeoutMs, QByteArray *header,
             const int left = timeoutMs - int(timer.elapsed());
             if (left <= 0)
                 return false;
-            if (!m_process.waitForReadyRead(left)
-                && m_process.state() == QProcess::NotRunning)
+            if (!m_process.waitForReadyRead(left) && processExited(m_process))
                 return false;
             m_incoming += m_process.readAllStandardOutput();
         }
