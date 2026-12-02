@@ -5254,28 +5254,19 @@ pub unsafe extern "C" fn mx_rust_import_room_keys_op(
                 }));
                 if authenticate_only {
                     let reader = Arc::clone(&receipt);
-                    let reader_permit = permit.share();
-                    let outcome = keyimport::with_snapshot(
+                    let outcome = keyimport::with_snapshot_reader(
                         Path::new(&file_path),
+                        &reader,
+                        &permit,
                         move |snapshot| {
-                            let reader = Arc::clone(&reader);
-                            async move {
-                                tokio::task::spawn_blocking(move || {
-                                    let _blocking = reader.begin_blocking();
-                                    let _permit = reader_permit;
-                                    keyimport::test_reader_gate::enter_if_enabled();
-                                    let file = std::fs::File::open(snapshot)
-                                        .map_err(|err| err.to_string())?;
-                                    matrix_sdk_base::crypto::decrypt_room_key_export(
-                                        file,
-                                        &passphrase,
-                                    )
-                                    .map(|_| ())
-                                    .map_err(|err| err.to_string())
-                                })
-                                .await
-                                .unwrap_or_else(|err| Err(err.to_string()))
-                            }
+                            let file = std::fs::File::open(snapshot)
+                                .map_err(|err| err.to_string())?;
+                            matrix_sdk_base::crypto::decrypt_room_key_export(
+                                file,
+                                &passphrase,
+                            )
+                            .map(|_| ())
+                            .map_err(|err| err.to_string())
                         },
                     )
                     .await;
@@ -5317,16 +5308,43 @@ pub unsafe extern "C" fn mx_rust_import_room_keys_op(
                         }
                     }
                 } else {
-                    let outcome = keyimport::with_snapshot(
+                    let reader = Arc::clone(&receipt);
+                    let outcome = keyimport::with_snapshot_reader(
                         Path::new(&file_path),
-                        |snapshot| async {
-                            client
-                                .encryption()
-                                .import_room_keys(snapshot, &passphrase)
-                                .await
+                        &reader,
+                        &permit,
+                        move |snapshot| {
+                            let file = std::fs::File::open(snapshot)
+                                .map_err(|err| err.to_string())?;
+                            matrix_sdk_base::crypto::decrypt_room_key_export(
+                                file,
+                                &passphrase,
+                            )
+                            .map_err(|err| err.to_string())
                         },
                     )
                     .await;
+                    let outcome: Result<
+                        Result<matrix_sdk::encryption::RoomKeyImportResult, String>,
+                        keyimport::ImportError,
+                    > = match outcome {
+                        Ok(Ok(keys)) => {
+                            let machine = client.olm_machine_for_testing().await;
+                            match machine.as_ref() {
+                                Some(machine) => Ok(machine
+                                    .store()
+                                    .import_exported_room_keys(keys, |_, _| {})
+                                    .await
+                                    .map_err(|err| err.to_string())),
+                                None => Ok(Err(
+                                    "The Rust SDK encryption store is not available."
+                                        .to_owned(),
+                                )),
+                            }
+                        }
+                        Ok(Err(display)) => Ok(Err(display)),
+                        Err(error) => Err(error),
+                    };
                     match outcome {
                         Err(error) => {
                             let value = json!({
@@ -23253,13 +23271,12 @@ mod keyimport_ffi_tests {
         }
     }
 
-    #[test]
-    fn a_retired_import_receipt_outlives_the_handle_until_the_reader_stops() {
+    fn retired_reader_case(authenticate_only: c_int, op_id: u64, tag: &str) {
         let _lock = IMPORT_TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         keyimport::test_reader_gate::enable();
-        let scratch = Scratch::new("retired-receipt");
+        let scratch = Scratch::new(tag);
         let bridge =
             Box::new(RustClient::new(scratch.0.join("bridge")).expect("bridge"));
         let client = bridge
@@ -23277,8 +23294,8 @@ mod keyimport_ffi_tests {
                 ptr as *mut c_void,
                 path.as_ptr(),
                 passphrase.as_ptr(),
-                41,
-                1,
+                op_id,
+                authenticate_only,
             )
         };
         assert!(!returned.is_null(), "dispatch must return a string");
@@ -23286,6 +23303,12 @@ mod keyimport_ffi_tests {
         assert!(
             keyimport::test_reader_gate::wait_entered(Duration::from_secs(10)),
             "the blocking reader never reached the gate"
+        );
+        let snapshot = keyimport::test_reader_gate::entered_path()
+            .expect("the gate must record the admitted snapshot");
+        assert!(
+            snapshot.exists(),
+            "the admitted snapshot must exist while the reader is blocked"
         );
 
         let status = unsafe { take_cstring(mx_rust_shutdown_tasks(ptr as *mut c_void)) };
@@ -23303,6 +23326,10 @@ mod keyimport_ffi_tests {
             status.contains(&format!("import_receipt={token}")),
             "the retirement status must carry the receipt token: {status}"
         );
+        if let Some(permit) = keyimport::try_acquire_import_permit() {
+            permit.release();
+            panic!("the KDF permit cleared while the reader was still blocked");
+        }
 
         // The handle is destroyed while the reader is still inside the gate.
         let _ = unsafe { take_cstring(mx_rust_destroy_and_report(ptr as *mut c_void)) };
@@ -23311,6 +23338,14 @@ mod keyimport_ffi_tests {
             0,
             "destroying the handle is not proof that the old reader stopped"
         );
+        assert!(
+            snapshot.exists(),
+            "the snapshot must outlive the handle while its reader is blocked"
+        );
+        if let Some(permit) = keyimport::try_acquire_import_permit() {
+            permit.release();
+            panic!("the KDF permit cleared after the handle was destroyed");
+        }
 
         keyimport::test_reader_gate::release();
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -23321,12 +23356,26 @@ mod keyimport_ffi_tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+        assert!(
+            !snapshot.exists(),
+            "the admitted snapshot must be removed once the reader stops"
+        );
         unsafe { mx_rust_import_receipt_forget(token) };
         assert_eq!(unsafe { mx_rust_import_receipt_complete(token) }, 0);
         keyimport::try_acquire_import_permit()
             .expect("the stopped reader must release the KDF permit")
             .release();
         keyimport::test_reader_gate::reset();
+    }
+
+    #[test]
+    fn a_retired_authenticate_receipt_outlives_the_handle_until_the_reader_stops() {
+        retired_reader_case(1, 41, "retired-receipt");
+    }
+
+    #[test]
+    fn a_retired_import_receipt_outlives_the_handle_until_the_sdk_reader_stops() {
+        retired_reader_case(0, 42, "retired-import-receipt");
     }
 
     unsafe fn take_cstring(ptr: *mut c_char) -> String {

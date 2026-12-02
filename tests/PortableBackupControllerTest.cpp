@@ -814,6 +814,7 @@ private Q_SLOTS:
         QVERIFY(controller.preview(QUrl::fromLocalFile(path)));
         QVERIFY(controller.confirm(QStringLiteral("pass"), true, true));
         const QString oldPath = backend.lastPath;
+        const quint64 oldOp = adapter.currentOp();
         QVERIFY(QFile::exists(oldPath));
 
         adapter.retire();
@@ -842,6 +843,13 @@ private Q_SLOTS:
         QCOMPARE(forgotten.first(), quint64(42));
         QVERIFY(QFile::exists(newPath));
         QCOMPARE(controller.keyState(), QStringLiteral("importing"));
+        QCOMPARE(settings.textScale(), 100);
+
+        // A terminal from the retired operation still cannot settle the new one.
+        adapter.backendFinished(oldOp, 99, 99, 99,
+                                { QStringLiteral("!old:example.org") });
+        QCOMPARE(controller.keyState(), QStringLiteral("importing"));
+        QCOMPARE(controller.settingsState(), QStringLiteral("none"));
         QCOMPARE(settings.textScale(), 100);
 
         adapter.backendFinished(adapter.currentOp(), 1, 1, 1,

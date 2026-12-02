@@ -89,6 +89,22 @@ impl EncryptedSnapshot {
     pub(crate) fn cleanup(self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+
+    // Hand the directory to the blocking reader so runtime retirement cannot
+    // remove it before the reader has opened and finished with it.
+    pub(crate) fn into_owner(self) -> SnapshotOwner {
+        SnapshotOwner { dir: self.dir }
+    }
+}
+
+pub(crate) struct SnapshotOwner {
+    dir: PathBuf,
+}
+
+impl Drop for SnapshotOwner {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
 }
 
 pub(crate) struct ImportPermit {
@@ -280,6 +296,36 @@ where
     Ok(out)
 }
 
+// The blocking reader owns the snapshot, a receipt count and a permit share
+// from before it is queued, so a retired handle cannot call the work finished
+// while the SDK reader is still waiting to run or running.
+pub(crate) async fn with_snapshot_reader<T, F>(
+    path: &Path,
+    receipt: &Arc<ImportReceipt>,
+    permit: &ImportPermit,
+    read: F,
+) -> Result<Result<T, String>, ImportError>
+where
+    F: FnOnce(&Path) -> Result<T, String> + Send + 'static,
+    T: Send + 'static,
+{
+    let snapshot = prepare_path(path)?;
+    let file = snapshot.path().to_path_buf();
+    let owner = snapshot.into_owner();
+    let blocking = receipt.begin_blocking();
+    let reader_permit = permit.share();
+    let joined = tokio::task::spawn_blocking(move || {
+        let _blocking = blocking;
+        let _permit = reader_permit;
+        test_reader_gate::enter_if_enabled(&file);
+        let outcome = read(&file);
+        drop(owner);
+        outcome
+    })
+    .await;
+    Ok(joined.unwrap_or_else(|err| Err(err.to_string())))
+}
+
 pub(crate) fn validate_export(bytes: &[u8]) -> Result<u32, ImportError> {
     let text = std::str::from_utf8(bytes).map_err(|_| ImportError::Malformed("not UTF-8"))?;
     let trimmed = text.trim();
@@ -391,6 +437,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 // Test-only deterministic gate for a reader that outlasts a shutdown budget.
 #[cfg(test)]
 pub(crate) mod test_reader_gate {
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Condvar, Mutex};
     use std::time::{Duration, Instant};
@@ -400,12 +447,14 @@ pub(crate) mod test_reader_gate {
     static OPEN: AtomicBool = AtomicBool::new(false);
     static LOCK: Mutex<bool> = Mutex::new(false);
     static RELEASED: Condvar = Condvar::new();
+    static SNAPSHOT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
     pub(crate) fn reset() {
         ENABLED.store(false, Ordering::SeqCst);
         ENTERED.store(false, Ordering::SeqCst);
         OPEN.store(false, Ordering::SeqCst);
         *LOCK.lock().unwrap_or_else(|p| p.into_inner()) = false;
+        *SNAPSHOT.lock().unwrap_or_else(|p| p.into_inner()) = None;
     }
 
     pub(crate) fn enable() {
@@ -419,15 +468,24 @@ pub(crate) mod test_reader_gate {
         RELEASED.notify_all();
     }
 
-    pub(crate) fn enter_if_enabled() {
+    pub(crate) fn enter_if_enabled(path: &Path) {
         if !ENABLED.load(Ordering::SeqCst) {
             return;
         }
+        *SNAPSHOT.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some(path.to_path_buf());
         ENTERED.store(true, Ordering::SeqCst);
         let mut open = LOCK.lock().unwrap_or_else(|p| p.into_inner());
         while !*open {
             open = RELEASED.wait(open).unwrap_or_else(|p| p.into_inner());
         }
+    }
+
+    pub(crate) fn entered_path() -> Option<PathBuf> {
+        SNAPSHOT
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
     }
 
     pub(crate) fn wait_entered(budget: Duration) -> bool {
@@ -444,8 +502,10 @@ pub(crate) mod test_reader_gate {
 
 #[cfg(not(test))]
 pub(crate) mod test_reader_gate {
+    use std::path::Path;
+
     #[inline(always)]
-    pub(crate) fn enter_if_enabled() {}
+    pub(crate) fn enter_if_enabled(_path: &Path) {}
 }
 
 #[cfg(test)]
