@@ -167,64 +167,92 @@ Rectangle {
     function focusComposerForTyping() {
         if (!root.composerFocusable)
             return false
-        timeline.stopEntrySelection()
-        if (root.keyboardSelectedEventId !== "")
-            root.resumeSelectedEventId = root.keyboardSelectedEventId
-        root.keyboardSelectedEventId = ""
+        root.engageComposer()
         return messageComposer.focusForTyping()
     }
 
-    function leaveKeyboardSelection() {
+    function engageComposer(keepResume) {
+        if ((root.activeSelectionId !== "" || root.pendingReturnSelection !== "")
+                && app.settings.conversationReturnMode === 2
+                && (timeline.restoreHoldsGate || timeline.navigationPendingId !== "")
+                && !timeline.readerControlledSinceReset)
+            timeline.noteReaderTookControl()
+        root.leaveKeyboardSelection(keepResume)
+    }
+
+    function leaveKeyboardSelection(keepResume) {
         timeline.stopEntrySelection()
-        if (root.keyboardSelectedEventId === "")
+        var id = root.activeSelectionId
+        if (id === "" && root.pendingReturnSelection === ""
+                && (keepResume !== false || root.resumeSelectedEventId === ""))
             return
-        root.resumeSelectedEventId = root.keyboardSelectedEventId
+        if (keepResume === false)
+            root.resumeSelectedEventId = ""
+        else if (id !== "")
+            root.resumeSelectedEventId = id
         root.keyboardSelectedEventId = ""
+        root.restoredSelectionId = ""
+        root.pendingReturnSelection = ""
+        root.selectionAfterTrim = false
+        root.rangeAnchorEventId = ""
+        timeline.selectionDetached = false
+        if (!app.accountSwitching && root.selectionRoomId !== ""
+                && root.selectionRoomId === pane.roomId)
+            pane.pagination.saveSelection(root.selectionRoomId, "")
     }
     property string keyboardSelectedEventId: ""
+    // Resume within this visit is not a conversation-return target.
     property string resumeSelectedEventId: ""
+    property string restoredSelectionId: ""
+    readonly property string activeSelectionId: keyboardSelectedEventId !== ""
+                                               ? keyboardSelectedEventId
+                                               : restoredSelectionId
     property string selectionRoomId: ""
     property string pendingReturnSelection: ""
-    property bool restoredSelectionOutline: false
-    // Taken before the leave clears the selection, while the old rows are in place.
     function rememberSelectionOnScreen() {
-        var id = root.keyboardSelectedEventId !== ""
-                 ? root.keyboardSelectedEventId : root.resumeSelectedEventId
-        if (id === "" || root.selectionRoomId === "")
+        var id = root.activeSelectionId
+        if (id === "" || root.selectionRoomId === "" || app.accountSwitching
+                || !pane.timeline || pane.timeline.roomId !== root.selectionRoomId
+                || !timeline.presentationReady
+                || timeline.restoreHoldsGate || timeline.navigationPendingId !== "")
             return
         pane.pagination.setSelectionOnScreen(root.selectionRoomId,
             timeline.messageIntersectsViewport(
                 timeline.viewRowForStableId(id)))
-    }
-    function rememberSelection() {
-        var id = root.keyboardSelectedEventId !== ""
-                 ? root.keyboardSelectedEventId : root.resumeSelectedEventId
-        if (id !== "" && root.selectionRoomId !== ""
-                && root.selectionRoomId === pane.roomId)
-            pane.pagination.saveSelection(root.selectionRoomId, id)
     }
     property string rangeAnchorEventId: ""
     property bool extendingRange: false
     onKeyboardSelectedEventIdChanged: {
         if (!extendingRange)
             rangeAnchorEventId = ""
-        if (keyboardSelectedEventId !== "")
-            timeline.focusedByClick = false
-        rememberSelection()
+        if (keyboardSelectedEventId === "")
+            return
+        timeline.focusedByClick = false
+        root.resumeSelectedEventId = ""
+        root.restoredSelectionId = ""
+        root.pendingReturnSelection = ""
+        if (!app.accountSwitching && root.selectionRoomId !== ""
+                && root.selectionRoomId === pane.roomId)
+            pane.pagination.saveSelection(root.selectionRoomId, keyboardSelectedEventId)
     }
-    onResumeSelectedEventIdChanged: rememberSelection()
     function applyReturnSelection() {
         var id = root.pendingReturnSelection
-        if (id === "" || !pane.timeline || pane.timeline.rowForStableId(id) < 0)
+        if (id === "" || !pane.timeline || pane.timeline.roomId !== pane.roomId)
+            return
+        if (pane.pagination.savedSelection(pane.roomId) !== id) {
+            root.pendingReturnSelection = ""
+            return
+        }
+        if (pane.timeline.rowForStableId(id) < 0)
             return
         root.pendingReturnSelection = ""
-        if (root.keyboardSelectedEventId !== ""
-                || root.resumeSelectedEventId !== "")
+        if (root.activeSelectionId !== "" || root.resumeSelectedEventId !== "")
             return
-        root.resumeSelectedEventId = id
-        if (app.settings.showSelectionOnReturn) {
+        if (app.settings.showSelectionOnReturn)
             root.keyboardSelectedEventId = id
-            root.restoredSelectionOutline = true
+        else {
+            root.restoredSelectionId = id
+            root.resumeSelectedEventId = id
         }
     }
 
@@ -281,9 +309,10 @@ Rectangle {
             // The pane announces its new room before its timeline reloads.
             root.rememberSelectionOnScreen()
             root.selectionRoomId = ""
-            root.restoredSelectionOutline = false
             root.keyboardSelectedEventId = ""
             root.resumeSelectedEventId = ""
+            root.restoredSelectionId = ""
+            root.selectionAfterTrim = false
             timeline.selectionDetached = false
             timeline.stopEntrySelection()
             root.selectionRoomId = pane.roomId
@@ -298,7 +327,9 @@ Rectangle {
         function onIdleLiveHistoryTrimmed() {
             var saved = pane.roomId !== ""
                     ? pane.pagination.savedSelection(pane.roomId) : ""
-            if (saved !== "" && pane.timeline.rowForStableId(saved) < 0) {
+            if (saved === "")
+                return
+            if (pane.timeline.rowForStableId(saved) < 0) {
                 if (root.pendingReturnSelection === "")
                     root.pendingReturnSelection = saved
             } else {
@@ -309,20 +340,25 @@ Rectangle {
     property bool selectionAfterTrim: false
     Connections {
         target: pane.timeline
-        function onModelAboutToBeReset() {
-            root.rememberSelectionOnScreen()
-        }
         function onModelReset() {
-            if (!root.selectionAfterTrim)
-                return
-            root.selectionAfterTrim = false
-            if (pane.roomId !== "" && root.pendingReturnSelection === "")
-                root.pendingReturnSelection = pane.pagination.savedSelection(pane.roomId)
+            if (root.selectionAfterTrim) {
+                root.selectionAfterTrim = false
+                if (pane.roomId !== "" && root.pendingReturnSelection === "")
+                    root.pendingReturnSelection = pane.pagination.savedSelection(pane.roomId)
+            }
+            root.applyReturnSelection()
         }
         function onCountChanged() {
-            if (root.keyboardSelectedEventId !== ""
-                    && pane.timeline.rowForStableId(root.keyboardSelectedEventId) < 0)
-                root.keyboardSelectedEventId = ""
+            var id = root.activeSelectionId
+            if (id !== "" && pane.timeline.rowForStableId(id) < 0) {
+                if (root.selectionAfterTrim || root.pendingReturnSelection === id) {
+                    root.pendingReturnSelection = id
+                    root.keyboardSelectedEventId = ""
+                    root.restoredSelectionId = ""
+                } else {
+                    root.leaveKeyboardSelection(false)
+                }
+            }
             if (root.resumeSelectedEventId !== ""
                     && pane.timeline.rowForStableId(root.resumeSelectedEventId) < 0)
                 root.resumeSelectedEventId = ""
@@ -809,6 +845,11 @@ Rectangle {
         function onRowsInserted() { refreshCurrentRoom() }
     }
     Component.onCompleted: {
+        if (root.selectionRoomId === "" && pane.roomId !== "") {
+            root.selectionRoomId = pane.roomId
+            root.pendingReturnSelection = pane.pagination.savedSelection(pane.roomId)
+            root.applyReturnSelection()
+        }
         refreshCurrentRoom()
         snapshotOpenedUnread()
         root.restoreMemberPanel()
@@ -3174,9 +3215,7 @@ Rectangle {
                 }
 
                 property var timelineModel: pane.timeline
-                readonly property string keyboardSelectedEventId:
-                    activeFocus || root.restoredSelectionOutline
-                    ? root.keyboardSelectedEventId : ""
+                readonly property string keyboardSelectedEventId: root.keyboardSelectedEventId
 
                 property bool selectionDetached: false
 
@@ -3251,6 +3290,18 @@ Rectangle {
                         && item.y + item.height > contentY
                 }
 
+                function selectionAfterReaderScroll(towardsLatest) {
+                    var id = root.activeSelectionId !== ""
+                             ? root.activeSelectionId : root.resumeSelectedEventId
+                    if (id === "" && root.pendingReturnSelection === "")
+                        return
+                    if ((towardsLatest && atBottomEdge())
+                            || !messageIntersectsViewport(viewRowForStableId(id))) {
+                        root.leaveKeyboardSelection(false)
+                        selectionDetached = true
+                    }
+                }
+
                 function selectVisibleMessage(direction) {
                     var first = Math.max(0, viewRowAtContentY(contentY))
                     var candidate = ""
@@ -3264,7 +3315,10 @@ Rectangle {
                                 break
                         }
                     }
-                    root.keyboardSelectedEventId = candidate
+                    if (candidate === "")
+                        root.leaveKeyboardSelection(false)
+                    else
+                        root.keyboardSelectedEventId = candidate
                     selectionDetached = false
                     return candidate !== ""
                 }
@@ -3323,10 +3377,14 @@ Rectangle {
                         extendRowWindowAtNewEnd()
                         target += contentY - beforeExtension
                     }
+                    // A newest-end extension rebases contentY without moving the reader.
+                    var before = contentY
                     setPositionY(Math.max(wheelMinY(), Math.min(wheelMaxY(), target)), "keyboard")
+                    var moved = Math.abs(contentY - before) > 0.5
                     updateStickAndPaginate()
                     captureViewAnchor()
                     scrollSettleTimer.restart()
+                    return moved
                 }
 
                 function ensureMessageVisible(row) {
@@ -3393,16 +3451,18 @@ Rectangle {
 
                 function pageTimeline(direction) {
                     stopEntrySelection()
-                    var before = contentY
-                    moveKeyboardViewport(contentY - direction * height * 0.5)
-                    if (Math.abs(contentY - before) > 0.5)
+                    var wasAtLatest = atBottomEdge()
+                    var moved = moveKeyboardViewport(contentY - direction * height * 0.5)
+                    if (moved || (!wasAtLatest && atBottomEdge())) {
+                        selectionAfterReaderScroll(direction > 0)
                         selectionDetached = true
+                    }
                 }
 
                 function runNavigationAction(action) {
                     switch (action) {
                     case "timeline.olderMessage":
-                        if (root.keyboardSelectedEventId === "")
+                        if (root.keyboardSelectedEventId === "" && !selectionDetached)
                             enterMessageNavigation()
                         else
                             stepSelectedMessage(1)
@@ -4541,8 +4601,10 @@ Rectangle {
                     if (Math.abs(target - contentY) <= 0.5)
                         return false
                     cancelWheelMotion()
+                    var before = contentY
                     setPositionY(target, "keyboard")
                     updateStickAndPaginate()
+                    selectionAfterReaderScroll(contentY < before)
                     scrollSettleTimer.restart()
                     return true
                 }
@@ -4558,6 +4620,8 @@ Rectangle {
                     settleAtLatest()
                 }
                 function settleAtLatest(bounded) {
+                    root.leaveKeyboardSelection(false)
+                    selectionDetached = false
                     if (bounded === true && presentationReady
                             && !(pane.pagination && pane.pagination.busy)
                             && pane.timelineView
@@ -4604,8 +4668,11 @@ Rectangle {
                 function goToEarliestLoaded() {
                     root.stopAutoscroll()
                     cancelWheelMotion()
+                    noteReaderTookControl()
                     setPositionY(wheelMaxY(), "keyboard")
                     updateStickAndPaginate()
+                    selectionAfterReaderScroll(false)
+                    selectionDetached = false
                     scrollSettleTimer.restart()
                 }
                 property int firstUnreadPagesLeft: 0
@@ -4638,8 +4705,11 @@ Rectangle {
                     firstUnreadRetryTimer.restart()
                 }
                 function goToLatest() {
+                    root.leaveKeyboardSelection(false)
+                    selectionDetached = false
                     root.stopAutoscroll()
                     cancelWheelMotion()
+                    noteReaderTookControl()
                     diagNavigationShape("latest-before")
                     var lo = wheelMinY()
                     var distance = contentY - lo
@@ -4681,7 +4751,6 @@ Rectangle {
                     case "timeline.jumpToEnd":   goToLatest(); return true
                     case "timeline.olderMessage":
                     case "timeline.newerMessage":
-                        root.restoredSelectionOutline = true
                         return runNavigationAction(actionId)
                     }
                     return false
@@ -4710,9 +4779,9 @@ Rectangle {
                         event.accepted = true
                         return
                     }
-                    if (event.key === Qt.Key_Escape && root.keyboardSelectedEventId !== ""
+                    if (event.key === Qt.Key_Escape && root.activeSelectionId !== ""
                             && event.modifiers === Qt.NoModifier) {
-                        root.leaveKeyboardSelection()
+                        root.engageComposer()
                         root.focusComposerForTyping()
                         event.accepted = true
                         return
@@ -5082,6 +5151,7 @@ Rectangle {
                                 timeline.distanceFromTop()
                     }
                     function onTargetLocated(row, pixelOffset, highlight) {
+                        root.applyReturnSelection()
                         if (!highlight && timeline.readerControlledSinceReset) {
                             ++timeline.diagNavigationAbandoned
                             timeline.releaseRestoreHold()
@@ -5107,6 +5177,7 @@ Rectangle {
                         })
                     }
                     function onRestoreLatestRequested() {
+                        root.applyReturnSelection()
                         timeline.releaseRestoreHold()
                         timeline.cancelWheelMotion()
                         root.stopAutoscroll()
@@ -5121,6 +5192,7 @@ Rectangle {
                     // Emitted before the composer clears its reply, so a reply
                     // sent from up in history keeps the reader at that context.
                     function onOwnMessageSent() {
+                        root.engageComposer(false)
                         if (pane.composer.isReplying
                                 || !app.settings.jumpToNewestOnSend)
                             return
@@ -5204,6 +5276,16 @@ Rectangle {
                     } else {
                         boundClampFromY = -1
                     }
+                    var readerScroll = positionWriter === "wheel"
+                            || positionWriter === "pixel"
+                            || positionWriter === "bar-drag"
+                            || positionWriter === "bar-top-hold"
+                            || positionWriter === "drag-select"
+                            || (positionWriter === "" && (dragging || flicking
+                                || scrollBarHeld
+                                || (middleClickScroller && middleClickScroller.active)))
+                    if (readerScroll && contentY !== contentYSeen)
+                        selectionAfterReaderScroll(contentY < contentYSeen)
                     contentYSeen = contentY
                     if (pane.timelineScroll.scrollRecorderEnabled)
                         recordPositionWrite()
@@ -6191,6 +6273,8 @@ Rectangle {
             objectName: "messageComposer"
             Layout.fillWidth: true
             visible: pane.roomId !== "" && !root.invitePreview
+            onEditorEngaged: root.engageComposer()
+            onMediaSendRequested: root.engageComposer(false)
             onTimelineKeyRequested: (actionId) => root.focusedContextActive
                                     ? contextView.runKeyAction(actionId)
                                     : timeline.runKeyAction(actionId)

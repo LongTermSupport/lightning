@@ -27,8 +27,8 @@ Item {
             objectName: "keyboardMessageSelection"
             color: "transparent"
             radius: AppTheme.scaled(6)
-            border.width: AppTheme.scaled(2)
-            border.color: AppTheme.accent
+            border.width: AppTheme.scaled(AppTheme.focusRingWidth + 1)
+            border.color: AppTheme.focusRing
         }
     }
 

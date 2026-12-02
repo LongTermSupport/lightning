@@ -18,6 +18,12 @@ Item {
         onArchiveStaged: root.focusStagedAttachmentSend()
     }
     focus: false
+    signal editorEngaged()
+    signal mediaSendRequested()
+    TapHandler {
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onPressedChanged: if (pressed) root.editorEngaged()
+    }
     property bool composerExpanded: false
     function toggleComposerHeight() { composerExpanded = !composerExpanded }
     readonly property int editorCornerReserve: 26
@@ -369,7 +375,7 @@ Item {
             mentionPopup.tokenActive = false
             mentionPopup.close()
             commandPopup.close()
-            Qt.callLater(function () { root.focusEditor() })
+            Qt.callLater(function () { root.activeEditor().forceActiveFocus() })
         }
         refreshFormatState()
     }
@@ -529,6 +535,7 @@ Item {
         return root.richMode ? richInput : input
     }
     function focusEditor() {
+        root.editorEngaged()
         activeEditor().forceActiveFocus()
     }
     function _backspaceRemovesAttachment(editor, event) {
@@ -1158,6 +1165,7 @@ Item {
                                       waveform: waveform }
                 return
             }
+            root.mediaSendRequested()
             pane.composer.sendVoiceMessage(filePath, mime, durationMs,
                                           waveform)
         }
@@ -1197,6 +1205,7 @@ Item {
             return
         var v = root.pendingVoice
         root.pendingVoice = null
+        root.mediaSendRequested()
         pane.composer.sendVoiceMessage(v.filePath, v.mime, v.durationMs,
                                       v.waveform)
     }
@@ -1282,6 +1291,7 @@ Item {
     }
 
     function onStickerPicked(image) {
+        root.mediaSendRequested()
         var threadRoot = pane.composer.sendThreadRootId || ""
         if (threadRoot.length > 0)
             app.stickers.sendToThread(pane.roomId, threadRoot, image)
@@ -1290,6 +1300,7 @@ Item {
     }
 
     function onGifPicked(result) {
+        root.mediaSendRequested()
         var threadRoot = pane.composer.sendThreadRootId || ""
         if (threadRoot.length > 0) {
             var replyTo = pane.composer.replyingToEventId === threadRoot
@@ -2513,6 +2524,17 @@ Item {
                         TextArea.flickable: TextArea {
                             id: richInput
                             objectName: "composerRichInput"
+                            // Observe presses on the editor even when it already owns focus.
+                            PointHandler {
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                onActiveChanged: if (active) root.editorEngaged()
+                            }
+                            onActiveFocusChanged: {
+                                if (activeFocus && (focusReason === Qt.MouseFocusReason
+                                        || focusReason === Qt.TabFocusReason
+                                        || focusReason === Qt.BacktabFocusReason))
+                                    root.editorEngaged()
+                            }
                             readOnly: root.vimNormal
                             cursorDelegate: richIdleCaret.delegate
                             IdleCaret { id: richIdleCaret; block: root.vimNormal; field: richInput }
@@ -2710,6 +2732,10 @@ Item {
                                     event.accepted = true
                                     return
                                 }
+                                if ((event.text.length > 0 && event.text.charCodeAt(0) >= 0x20)
+                                        || event.matches(StandardKey.Paste)
+                                        || event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete)
+                                    root.editorEngaged()
                                 if (event.matches(StandardKey.Paste)
                                         && pane.composer.pasteFromClipboard()) {
                                     event.accepted = true
@@ -2774,6 +2800,16 @@ Item {
                         TextArea.flickable: TextArea {
                         id: input
                         objectName: "composerInput"
+                        PointHandler {
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            onActiveChanged: if (active) root.editorEngaged()
+                        }
+                        onActiveFocusChanged: {
+                            if (activeFocus && (focusReason === Qt.MouseFocusReason
+                                    || focusReason === Qt.TabFocusReason
+                                    || focusReason === Qt.BacktabFocusReason))
+                                root.editorEngaged()
+                        }
                         readOnly: root.vimNormal
                         cursorDelegate: idleCaret.delegate
                         IdleCaret { id: idleCaret; block: root.vimNormal; field: input }
@@ -3052,6 +3088,10 @@ Item {
                                 event.accepted = true
                                 return
                             }
+                            if ((event.text.length > 0 && event.text.charCodeAt(0) >= 0x20)
+                                    || event.matches(StandardKey.Paste)
+                                    || event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete)
+                                root.editorEngaged()
                             if (event.matches(StandardKey.Paste)
                                     && pane.composer.pasteFromClipboard()) {
                                 event.accepted = true
