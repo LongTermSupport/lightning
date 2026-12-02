@@ -101,6 +101,7 @@ private:
     QString m_notice;
     QString m_recoveryKey;
     bool m_setupInterrupted = false;
+    QString m_recoveryKeyId;
     bool m_setupInterruptedPending = false;
     void showSetupInterrupted();
     QString m_backupState;

@@ -1041,12 +1041,20 @@ pub(crate) async fn run_cross_signing_pass(
     if !timelines.lifecycle_current(lifecycle) {
         return;
     }
+    let key_id = match &drive {
+        Drive::Done(Some(key)) => crate::recovery::verified_ssss_key_id(&client, key).await,
+        _ => None,
+    };
+    if !timelines.lifecycle_current(lifecycle) {
+        return;
+    }
     let action = job.action.clone();
     let result = move |ok: bool, key: Option<String>, category: &str| {
         json!({
             "type": "backup_action_result", "op_id": op_id,
             "lifecycle": lifecycle, "action": action, "ok": ok,
             "recovery_key": key.unwrap_or_default(),
+            "key_id": key_id,
             "category": category,
         })
     };
