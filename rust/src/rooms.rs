@@ -4020,17 +4020,17 @@ pub(crate) fn set_member_power_level(
     let uid = UserId::parse(&user_id).map_err(|_| "invalid user id".to_owned())?;
     let target_level =
         Int::try_from(level).map_err(|_| "power level out of range".to_owned())?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let result = room
             .update_power_levels(vec![(uid.as_ref(), target_level)])
             .await;
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        enqueue(&events, json!({
+        enqueue_terminal_routed(&terminal, None, None, json!({
             "type": "room_power_level_result",
             "op_id": op_id,
             "lifecycle": lifecycle,
@@ -4043,7 +4043,11 @@ pub(crate) fn set_member_power_level(
                 .map(|err| classify_room_error(&err.to_string()))
                 .unwrap_or(""),
         }));
-    });
+    };
+    if !bridge.spawn_correlated_action_emitting(
+        opoutcome::Family::Rooms, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -4090,11 +4094,11 @@ pub(crate) fn set_room_power_level_key(
         _ => return Err("unsupported power level key".to_owned()),
     }
 
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
     let key_for_event = key.clone();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let result = async {
             if notification_level {
                 let mut levels = room.power_levels().await
@@ -4138,7 +4142,7 @@ pub(crate) fn set_room_power_level_key(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        enqueue(&events, json!({
+        enqueue_terminal_routed(&terminal, None, None, json!({
             "type": "room_power_matrix_result",
             "op_id": op_id,
             "lifecycle": lifecycle,
@@ -4148,7 +4152,11 @@ pub(crate) fn set_room_power_level_key(
             "ok": result.is_ok(),
             "category": result.err().unwrap_or_default(),
         }));
-    });
+    };
+    if !bridge.spawn_correlated_action_emitting(
+        opoutcome::Family::Rooms, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
