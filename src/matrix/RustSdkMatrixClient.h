@@ -568,6 +568,42 @@ public:
     quint64 roomWidgets(const QString &roomId, const QString &theme,
                         const QString &language) override;
     bool supportsWidgets() const override { return m_rustHandle != nullptr; }
+    bool supportsProductEvents() const override { return m_rustHandle != nullptr; }
+    quint64 createDocument(const QString &roomId, const QString &docUuid,
+                           const QString &title, const QString &actorNonce,
+                           const QString &initChange,
+                           quint64 viewGeneration) override;
+    quint64 sendDocumentChanges(const QString &roomId,
+                                const QString &documentEventId,
+                                const QString &docUuid,
+                                const QString &actorNonce,
+                                const QStringList &changes,
+                                quint64 viewGeneration) override;
+    quint64 saveDocumentVersion(const QString &roomId,
+                                const QString &documentEventId,
+                                const QString &label,
+                                const QStringList &heads,
+                                quint64 viewGeneration) override;
+    quint64 startPlaybackSession(const QString &roomId,
+                                 const QString &sourceEventId,
+                                 const QString &sourceRevision,
+                                 quint64 maxDurationMs,
+                                 const QString &transactionId,
+                                 quint64 viewGeneration) override;
+    quint64 sendPlaybackControl(const QString &roomId,
+                                const QString &sessionEventId,
+                                PlaybackControlKind kind, quint64 clock,
+                                const QString &controlId,
+                                const QString &sourceRevision,
+                                quint64 positionMs, bool playing,
+                                quint64 rateMilli, quint64 sampleSeq,
+                                const QString &nonce,
+                                const QString &transactionId,
+                                quint64 viewGeneration) override;
+    quint64 subscribeProductEvents(const QString &roomId,
+                                   const QString &documentEventId,
+                                   const QString &sessionEventId) override;
+    void unsubscribeProductEvents(quint64 viewGeneration) override;
     quint64 roomBridges(const QString &roomId, bool allowNetwork) override;
     bool supportsRoomBridges() const override { return m_rustHandle != nullptr; }
     quint64 requestMediaHistoryPage(const QString &roomId, int limit,
@@ -1116,6 +1152,24 @@ private:
                                           matrix::operations::Category category);
     void retireOperationLifecycle(quint64 lifecycle);
 
+    struct ProductOperationContext {
+        int kind = 0;
+        QString roomId;
+        QString documentId;
+        QString sessionId;
+        quint64 viewGeneration = 0;
+        quint64 lifecycle = 0;
+    };
+    quint64 beginProductOperation(int kind, const QString &roomId,
+                                  const QString &documentId,
+                                  const QString &sessionId,
+                                  quint64 viewGeneration);
+    void refuseProductOperation(quint64 opId);
+    bool handleProductEventResult(const QJsonObject &event,
+                                  quint64 eventGeneration);
+    bool handleProductEvent(const QJsonObject &event,
+                            quint64 eventGeneration);
+
     int drainEventsForTest(QList<QByteArray> events)
     {
         if (!m_lifecycle.acceptsActive(m_lifecycle.activeGeneration()))
@@ -1149,6 +1203,27 @@ private:
             return 0;
         return m_operations.accept(opId) ? opId : 0;
     }
+    quint64 admitProductOperationForTest(quint64 opId, int kind,
+                                         const QString &roomId,
+                                         const QString &documentId = {},
+                                         const QString &sessionId = {},
+                                         quint64 viewGeneration = 0)
+    {
+        const quint64 generation = m_lifecycle.acceptsActive(
+                                       m_lifecycle.activeGeneration())
+            ? m_lifecycle.activeGeneration()
+            : m_lifecycle.beginSession();
+        if (m_operations.begin(opId, generation, matrix::operations::Family::Rooms,
+                               { QStringLiteral("product"), roomId })
+            != matrix::operations::Admission::Accepted)
+            return 0;
+        if (!m_operations.accept(opId))
+            return 0;
+        m_productOperations.insert(
+            opId, ProductOperationContext{ kind, roomId, documentId, sessionId,
+                                           viewGeneration, generation });
+        return opId;
+    }
     quint64 beginOperationTentativeForTest(quint64 opId,
                                            matrix::operations::Family family,
                                            const QString &kind = QString())
@@ -1168,6 +1243,7 @@ private:
         return m_operations.markIndeterminate(opId);
     }
     void retireOperationsForTest() { retireOperationLifecycle(m_lifecycle.activeGeneration()); }
+    void invalidateLifecycleForTest() { m_lifecycle.invalidate(); }
     void retireOperationsBridgeForTest() { m_operations.retireBridge(); }
     matrix::operations::Diagnostics operationDiagnosticsForTest() const
     {
@@ -1186,6 +1262,7 @@ private:
     friend class MessageExpiryBridgeTest;
     friend class RoomListDrainTest;
     friend class OperationLedgerTest;
+    friend class ProductEventBridgeTest;
 
     void finishSignOut(const QString &serverResult, const QString &serverMessage);
     bool clearPersistedAccount(const matrix::app_data::AccountIdentity &identity,
@@ -1319,6 +1396,14 @@ private:
     SessionLifecycleGuard m_lifecycle;
     quint64 m_handleGeneration = 0;
     matrix::operations::OperationLedger m_operations;
+    QHash<quint64, ProductOperationContext> m_productOperations;
+    struct ProductEventView {
+        quint64 generation = 0;
+        QString roomId;
+        QString documentId;
+        QString sessionId;
+    } m_productView;
+    quint64 m_productViewCounter = 0;
     matrix::app_data::AccountIdentity m_signOutIdentity;
     QString m_signOutDeviceId;
     QTimer m_pollTimer;

@@ -1715,6 +1715,55 @@ char *mx_rust_send_room_content(void *client,
                                 const char *content_json,
                                 const char *transaction_id,
                                 unsigned long long op_id);
+/* Typed collaborative-document and shared-playback events. The caller names
+   the operation fields only; Rust owns the closed event type and envelope.
+   Every call answers on product_event_result {op_id, lifecycle, room_id, ok,
+   stage, shared, event_id, category}, where only stage "published" means the
+   server accepted the event. `changes` and `heads` are newline-separated;
+   init and each change are base64. */
+char *mx_rust_create_document(void *client,
+                              const char *room_id,
+                              const char *doc_uuid,
+                              const char *title,
+                              const char *actor_nonce,
+                              const char *init_change,
+                              unsigned long long op_id);
+char *mx_rust_send_document_changes(void *client,
+                                    const char *room_id,
+                                    const char *document_event_id,
+                                    const char *doc_uuid,
+                                    const char *actor_nonce,
+                                    const char *changes,
+                                    unsigned long long op_id);
+char *mx_rust_save_document_version(void *client,
+                                    const char *room_id,
+                                    const char *document_event_id,
+                                    const char *label,
+                                    const char *heads,
+                                    unsigned long long op_id);
+char *mx_rust_start_playback_session(void *client,
+                                     const char *room_id,
+                                     const char *source_event_id,
+                                     const char *source_revision,
+                                     unsigned long long max_duration_ms,
+                                     const char *transaction_id,
+                                     unsigned long long op_id);
+/* control_kind is control | sample | request_sample | end. The direct send
+   needs a transaction id; playback timeouts answer stage "indeterminate". */
+char *mx_rust_send_playback_control(void *client,
+                                    const char *room_id,
+                                    const char *session_event_id,
+                                    const char *control_kind,
+                                    unsigned long long clock,
+                                    const char *control_id,
+                                    const char *source_revision,
+                                    unsigned long long position_ms,
+                                    int playing,
+                                    unsigned long long rate_milli,
+                                    unsigned long long sample_seq,
+                                    const char *nonce,
+                                    const char *transaction_id,
+                                    unsigned long long op_id);
 char *mx_rust_update_scheduled_message(void *client,
                                        const char *delay_id,
                                        const char *action,

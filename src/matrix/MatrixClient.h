@@ -35,6 +35,20 @@ public:
     };
     Q_ENUM(ConnectionState)
 
+    enum class ProductEventKind : int {
+        Document = 0,
+        DocumentChange,
+        DocumentVersion,
+        PlaybackSession,
+        Playback,
+    };
+    enum class PlaybackControlKind : int {
+        Control = 0,
+        Sample,
+        RequestSample,
+        End,
+    };
+
     explicit MatrixClient(QObject *parent = nullptr) : QObject(parent) {}
     ~MatrixClient() override = default;
 
@@ -947,6 +961,86 @@ public:
     { Q_UNUSED(roomId); Q_UNUSED(allowNetwork); return 0; }
     virtual bool supportsRoomBridges() const { return false; }
 
+    // Typed collaborative-document and shared-playback operations. The backend
+    // owns the exact event type and envelope; callers supply operation fields
+    // only. Each call returns the request id (0 when the capability is absent)
+    // and completes once through productEventFinished() with the same id and
+    // the captured document/session/view identity.
+    virtual bool supportsProductEvents() const { return false; }
+    virtual quint64 createDocument(const QString &roomId, const QString &docUuid,
+                                   const QString &title, const QString &actorNonce,
+                                   const QString &initChange, quint64 viewGeneration)
+    {
+        Q_UNUSED(roomId); Q_UNUSED(docUuid); Q_UNUSED(title);
+        Q_UNUSED(actorNonce); Q_UNUSED(initChange); Q_UNUSED(viewGeneration);
+        return 0;
+    }
+    virtual quint64 sendDocumentChanges(const QString &roomId,
+                                        const QString &documentEventId,
+                                        const QString &docUuid,
+                                        const QString &actorNonce,
+                                        const QStringList &changes,
+                                        quint64 viewGeneration)
+    {
+        Q_UNUSED(roomId); Q_UNUSED(documentEventId); Q_UNUSED(docUuid);
+        Q_UNUSED(actorNonce); Q_UNUSED(changes); Q_UNUSED(viewGeneration);
+        return 0;
+    }
+    virtual quint64 saveDocumentVersion(const QString &roomId,
+                                        const QString &documentEventId,
+                                        const QString &label,
+                                        const QStringList &heads,
+                                        quint64 viewGeneration)
+    {
+        Q_UNUSED(roomId); Q_UNUSED(documentEventId); Q_UNUSED(label);
+        Q_UNUSED(heads); Q_UNUSED(viewGeneration);
+        return 0;
+    }
+    virtual quint64 startPlaybackSession(const QString &roomId,
+                                         const QString &sourceEventId,
+                                         const QString &sourceRevision,
+                                         quint64 maxDurationMs,
+                                         const QString &transactionId,
+                                         quint64 viewGeneration)
+    {
+        Q_UNUSED(roomId); Q_UNUSED(sourceEventId); Q_UNUSED(sourceRevision);
+        Q_UNUSED(maxDurationMs); Q_UNUSED(transactionId);
+        Q_UNUSED(viewGeneration);
+        return 0;
+    }
+    virtual quint64 sendPlaybackControl(const QString &roomId,
+                                        const QString &sessionEventId,
+                                        PlaybackControlKind kind, quint64 clock,
+                                        const QString &controlId,
+                                        const QString &sourceRevision,
+                                        quint64 positionMs, bool playing,
+                                        quint64 rateMilli, quint64 sampleSeq,
+                                        const QString &nonce,
+                                        const QString &transactionId,
+                                        quint64 viewGeneration)
+    {
+        Q_UNUSED(roomId); Q_UNUSED(sessionEventId); Q_UNUSED(kind);
+        Q_UNUSED(clock); Q_UNUSED(controlId); Q_UNUSED(sourceRevision);
+        Q_UNUSED(positionMs); Q_UNUSED(playing); Q_UNUSED(rateMilli);
+        Q_UNUSED(sampleSeq); Q_UNUSED(nonce); Q_UNUSED(transactionId);
+        Q_UNUSED(viewGeneration);
+        return 0;
+    }
+    // Scopes incoming product events to one account view. Empty document or
+    // session selects that family for the view; the returned generation must
+    // be passed back to unsubscribe and rejects late events after it changes.
+    // A product_event producer stamps this value as view_generation; the bridge
+    // drops events whose stamp does not match the active subscription.
+    virtual quint64 subscribeProductEvents(const QString &roomId,
+                                           const QString &documentEventId,
+                                           const QString &sessionEventId)
+    {
+        Q_UNUSED(roomId); Q_UNUSED(documentEventId); Q_UNUSED(sessionEventId);
+        return 0;
+    }
+    virtual void unsubscribeProductEvents(quint64 viewGeneration)
+    { Q_UNUSED(viewGeneration); }
+
     virtual quint64 requestMediaHistoryPage(const QString &roomId, int limit,
                                             bool restart)
     { Q_UNUSED(roomId); Q_UNUSED(limit); Q_UNUSED(restart); return 0; }
@@ -1824,6 +1918,15 @@ Q_SIGNALS:
                              bool canManage, const QVariantList &widgets);
     void roomWidgetWritten(quint64 opId, const QString &roomId, bool ok,
                            const QString &category);
+    void productEventFinished(quint64 opId, int kind, const QString &roomId,
+                              const QString &documentId, const QString &sessionId,
+                              quint64 viewGeneration, bool ok, bool shared,
+                              const QString &stage, const QString &eventId,
+                              const QString &category);
+    void productEventReceived(int kind, const QString &roomId,
+                              const QString &documentId, const QString &sessionId,
+                              const QString &eventId, const QString &senderId,
+                              const QVariantMap &content, quint64 viewGeneration);
     void roomBridgesReceived(quint64 opId, const QString &roomId, bool ok,
                              const QVariantList &bridges);
     void mediaHistoryPage(quint64 opId, const QString &roomId,

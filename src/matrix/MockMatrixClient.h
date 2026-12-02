@@ -585,6 +585,8 @@ public:
     // Widgets. Serves whatever `mockWidgets` holds, so the list, consent sheet
     // and refusal rows are reachable without a homeserver.
     bool supportsWidgets() const override { return true; }
+    // No SDK send path here, so typed product events stay unavailable.
+    bool supportsProductEvents() const override { return false; }
     bool supportsNameColors() const override { return true; }
     void fetchNameColor(const QString &userId, quint64 opId) override;
     void setNameColor(const QString &value, quint64 opId) override;
