@@ -1195,8 +1195,9 @@ impl TimelineRegistry {
         let before = sources.entries.len();
         sources.entries.retain(|key, _| !owned(key));
         sources.order.retain(|(_, key)| !owned(key));
-        marks.keys.retain(|key| !owned(key));
-        marks.unpinned.retain(|key| !owned(key));
+        marks.pending.retain(|key, _| !owned(key));
+        marks.private.retain(|key| !owned(key));
+        marks.public.retain(|key| !owned(key));
         Ok(before - sources.entries.len())
     }
 
