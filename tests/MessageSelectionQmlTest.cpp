@@ -2427,8 +2427,11 @@ Item {
         auto *flick = item(mode == QStringLiteral("rich")
                           ? "composerRichInputFlick" : "composerInputFlick");
         QVERIFY(flick);
-        const QRectF hitRect = editor->mapRectToScene(editor->boundingRect())
-                .intersected(flick->mapRectToScene(flick->boundingRect()));
+        // The text area's boundingRect is its text, which is empty for an empty composer.
+        const QRectF hitRect = editor->mapRectToScene(
+                    QRectF(0, 0, editor->width(), editor->height()))
+                .intersected(flick->mapRectToScene(
+                    QRectF(0, 0, flick->width(), flick->height())));
         QVERIFY(!hitRect.isEmpty());
         QSignalSpy engaged(item("messageComposer"), SIGNAL(editorEngaged()));
         QVERIFY(engaged.isValid());
