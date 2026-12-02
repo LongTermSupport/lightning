@@ -9091,6 +9091,44 @@ if(BUILD_TESTING)
         Qt6::Core Qt6::Gui Qt6::Test)
     add_test(NAME backup-manifest COMMAND backup-manifest-test)
 
+    # Recovery-bundle writer: key export and settings are staged privately,
+    # the manifest is built from complete entries, and the ZIP replaces the
+    # destination only after the whole bundle has been checked.
+    qt_add_executable(backup-file-test
+        tests/BackupFileTest.cpp
+        src/backup/BackupFile.h
+        src/backup/BackupFile.cpp
+        src/backup/BackupManifest.h
+        src/backup/BackupManifest.cpp
+        src/settings/SettingsPortable.h
+        src/settings/SettingsPortable.cpp
+        src/app/SettingsManager.h
+        src/app/SettingsManager.cpp
+        src/storage/SecretStore.h
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.cpp
+        src/update/Version.h
+        src/update/Version.cpp
+        src/app/LogExport.h
+        src/app/LogExport.cpp
+        src/app/AsyncLogSink.h
+        src/app/AsyncLogSink.cpp
+        src/app/SessionDiagnostics.h
+        src/app/SessionDiagnostics.cpp
+        src/crypto/E2eeDiagnostics.h
+        src/crypto/E2eeDiagnostics.cpp
+    )
+    target_include_directories(backup-file-test PRIVATE src)
+    target_compile_definitions(backup-file-test PRIVATE LIGHTNING_BACKUP_TEST)
+    target_link_libraries(backup-file-test PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Test)
+    if(WIN32)
+        target_link_libraries(backup-file-test PRIVATE advapi32)
+    endif()
+    add_test(NAME backup-file COMMAND backup-file-test)
+    set_tests_properties(backup-file PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Labs settings: the switch and the warm slot, export-only portability, the
     # per-account pin and last-live time, the local-rule set, what a host may
     # read, flag-off parity.

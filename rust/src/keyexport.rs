@@ -434,7 +434,7 @@ async fn write_with_sdk(
     client: matrix_sdk::Client,
     path: PathBuf,
     passphrase: &str,
-    scope: &ExportScope,
+    scope: ExportScope,
     on_collected: impl Fn(usize) + Send + Sync,
 ) -> Result<usize, &'static str> {
     let collected = AtomicUsize::new(0);
@@ -500,7 +500,16 @@ pub(crate) async fn export_selected_to(
     on_collected: impl Fn(usize) + Send + Sync,
     keep: impl Fn() -> bool,
 ) -> Result<usize, &'static str> {
-    export_scoped_with(client, target, passphrase, &scope, on_collected, keep, Staging::Fallback).await
+    export_scoped_with(
+        client,
+        target,
+        passphrase,
+        &scope,
+        on_collected,
+        keep,
+        Staging::Fallback,
+    )
+    .await
 }
 
 /// Backup output: `staging_dir` must be an owner-only directory on the target's
@@ -525,7 +534,36 @@ pub(crate) async fn export_strict_to(
         create_private,
         sync_file_checked,
         keep,
-        move |path| async move { write_with_sdk(client, path, &passphrase.0, &ExportScope::AllRooms, on_collected).await },
+        move |path| async move {
+            write_with_sdk(client, path, &passphrase.0, ExportScope::AllRooms, on_collected).await
+        },
+    )
+    .await
+}
+
+#[allow(dead_code)]
+pub(crate) async fn export_selected_strict_to(
+    client: &matrix_sdk::Client,
+    target: &Path,
+    staging_dir: &Path,
+    passphrase: &str,
+    scope: ExportScope,
+    on_collected: impl Fn(usize) + Send + Sync + 'static,
+    keep: impl Fn() -> bool + Send + Sync + 'static,
+) -> Result<usize, &'static str> {
+    precheck(target, passphrase)?;
+    let client = client.clone();
+    let passphrase = Secret(passphrase.to_owned());
+    let staging_dir = staging_dir.to_path_buf();
+    export_strict_with(
+        target.to_path_buf(),
+        staging_dir,
+        create_private,
+        sync_file_checked,
+        keep,
+        move |path| async move {
+            write_with_sdk(client, path, &passphrase.0, scope, on_collected).await
+        },
     )
     .await
 }
@@ -560,6 +598,7 @@ async fn export_scoped_with(
     staging: Staging,
 ) -> Result<usize, &'static str> {
     precheck(target, passphrase)?;
+    let scope = scope.clone();
     run_export(
         target,
         staging,
