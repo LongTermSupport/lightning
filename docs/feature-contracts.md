@@ -214,8 +214,10 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   accounts sees one line pointing at Settings > Labs. With them on and another
   account running, an empty inbox says nothing new has arrived, so the section
   stays discoverable. A non-mention edit does not refresh a row's preview.
-  Live: PASS for text, reply, thread, redaction and pause; encrypted rows and
-  account removal NOT TESTED.
+  A message that arrives while its account is paused shows up on that
+  account's next run, not in the inbox while it is paused.
+  Live: PASS for text, reply, thread, redaction, pause and removal;
+  encrypted rows NOT TESTED.
 - **Warm account adoption (2026-10-27, review-gated).** Switching to a pinned
   account whose host is Running, past its initial sync, not being removed and
   with custody settled (no keyring write of its sign-in or live token write
