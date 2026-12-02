@@ -190,6 +190,18 @@ Worth stating plainly rather than discovering:
   user's behalf, stay on screen, request capabilities, or use OpenID. That is
   the trade named at the top of this document.
 
+## Supported Jitsi shapes
+
+| Stored widget shape | What Lightning does | Live status |
+|---|---|---|
+| Direct meeting URL | Opens the stored HTTPS address after the normal consent step. | NOT TESTED |
+| `m.jitsi` written by Lightning (`data.domain` + `data.conferenceId`) | Opens the stored direct address; the data fields are informational. | NOT TESTED |
+| Element wrapper with valid `data.domain` and non-empty `data.conferenceId` | Adapts to a direct meeting address, shows the final origin and says the meeting opens directly. | NOT TESTED |
+| Wrapper without usable metadata, or requiring widget API/OpenID/JWT | Refuses to open and explains why; no browser launch. | NOT TESTED |
+
+Live status stays NOT TESTED until the two-client browser run records the
+Element version, final origin and call result.
+
 ## Not implemented, deliberately
 
 Account-level widgets (`m.widgets` account data), modal widgets (MSC2790),
@@ -240,14 +252,20 @@ substitutes `$org.matrix.msc2873.client_theme`, which is the name the MSC
 defines; `$theme` is not a standard variable, and leaving an unknown one
 alone is the safe behaviour rather than guessing at it.
 
-Still NOT TESTED: the QML surface. The list, the consent sheet and the refusal
-rows have not been seen on screen, and **on the mock backend they cannot be** —
-`RoomInfoController::supported()` reads `supportsRoomManagement()`, which only
-the Rust backend implements, so Room Information never opens in the screenshot
-demo and the widget list has no host there. A `room-widgets` demo scenario
-exists and stops at that gate. Enabling the capability on the mock was
-considered and rejected: `ConversationController` and `UserSearchModel` read
-the same flag and would then claim support they do not have.
+**Automated QML coverage.** `widget-open-sheet-qml` drives the real
+`WidgetOpenSheet` and the `RoomInfoPanel` widgets section against a real
+`WidgetController` and `MockMatrixClient`, with a fake external opener. It
+asserts the opener count and exact captured URL for confirm, cancel/Escape,
+rapid repeat, a changed target and a reordered row, refused and adapted
+replacements, stale room/generation reviews, plain-text names and narrow
+width. The harness hosts the widgets section directly, so it does not depend
+on the app's Room Information gate (which needs `supportsRoomManagement()`
+from the Rust backend).
+
+Still NOT TESTED live: the list, consent sheet and refusal rows have not been
+seen on screen in a real app session, and no browser was launched from this
+automated suite. The `room-widgets` screenshot scenario still stops at the
+Room Information gate.
 
 What HAS been checked, by inspection rather than by eye: every key the Rust
 bridge emits (`id`, `creator`, `kind`, `name`, `url`, `refusal`, `discloses`)
