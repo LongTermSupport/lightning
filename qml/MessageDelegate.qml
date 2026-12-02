@@ -2476,19 +2476,20 @@ Item {
                             selectionColor: AppTheme.textSelection
                             selectedTextColor: AppTheme.text
                             selectByKeyboard: selectByMouse
-                            Keys.onPressed: (event) => root.forwardTimelinePagingKey(event)
                             onSelectedTextChanged: root.textSelectionTick++
                             Accessible.name: model.body || ""
                             Keys.onPressed: (event) => {
-                                if (!event.matches(StandardKey.Copy))
+                                if (event.matches(StandardKey.Copy)) {
+                                    if (bodyLabel.selectedText.length > 0) {
+                                        bodyLabel.copy()
+                                        if (typeof app !== "undefined"
+                                                && typeof app.noteClipboardCopy === "function")
+                                            app.noteClipboardCopy()
+                                    }
+                                    event.accepted = true
                                     return
-                                if (bodyLabel.selectedText.length > 0) {
-                                    bodyLabel.copy()
-                                    if (typeof app !== "undefined"
-                                            && typeof app.noteClipboardCopy === "function")
-                                        app.noteClipboardCopy()
                                 }
-                                event.accepted = true
+                                root.forwardTimelinePagingKey(event)
                             }
 
                             ParagraphDirection {
