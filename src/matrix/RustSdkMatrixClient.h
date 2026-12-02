@@ -11,6 +11,7 @@
 #include "storage/AppDataPaths.h"
 
 #include <QHash>
+#include <QJsonObject>
 #include <QPointer>
 #include <QPair>
 #include <QSet>
@@ -83,6 +84,9 @@ public:
     QString rustBackendName() const;
     QString rustBackendStatus() const;
     QString rustBackendVersion() const;
+    // Safe build policy only: no account, device, store or room identity.
+    // Empty until this handle has built a client (login_ok).
+    QJsonObject trustSnapshot() const { return m_trustSnapshot; }
     bool    rustSupportsE2ee() const;
 
     void setStorePathOverride(const QString &absolutePath);
@@ -1371,6 +1375,7 @@ private:
 
     SettingsManager *m_settings;
     void *m_rustHandle = nullptr;
+    QJsonObject m_trustSnapshot;
     QString m_storePath;
     QString m_storePathOverride;
     matrix::app_data::AccountIdentity m_freshLoginIdentity;
