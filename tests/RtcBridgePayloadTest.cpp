@@ -156,6 +156,13 @@ private:
         return QJsonDocument::fromJson(bytes).object();
     }
 
+    static quint64 admitRoomRead(RustSdkMatrixClient &client, quint64 opId,
+                                 const QString &kind)
+    {
+        return client.admitOperationForTest(
+            opId, matrix::operations::Family::Rooms, kind,
+            QStringLiteral("!r:example.org"));
+    }
 #endif
 
 private slots:
@@ -202,6 +209,7 @@ private slots:
         SettingsManager settings;
         RustSdkMatrixClient client(&settings);
         QSignalSpy spy(&client, &MatrixClient::roomMembersReceived);
+        QCOMPARE(admitRoomRead(client, 9, QStringLiteral("room_members")), 9ull);
         QJsonObject event;
         event.insert(QStringLiteral("type"), QStringLiteral("room_members"));
         event.insert(QStringLiteral("op_id"), 9);
@@ -297,6 +305,7 @@ private slots:
         SettingsManager settings;
         RustSdkMatrixClient client(&settings);
         QSignalSpy spy(&client, &MatrixClient::roomMembersReceived);
+        QCOMPARE(admitRoomRead(client, 11, QStringLiteral("room_members")), 11ull);
         QJsonObject event;
         event.insert(QStringLiteral("type"), QStringLiteral("room_members"));
         event.insert(QStringLiteral("op_id"), 11);
@@ -334,6 +343,7 @@ private slots:
         notJoined.insert(QStringLiteral("ok"), false);
         notJoined.insert(QStringLiteral("category"), QStringLiteral("not_joined"));
         notJoined.insert(QStringLiteral("own_membership"), QStringLiteral("invited"));
+        QCOMPARE(admitRoomRead(client, 12, QStringLiteral("room_members")), 12ull);
         client.handleRustEventForTest(notJoined);
         snapshot = spy.takeFirst().at(2).toMap();
         QCOMPARE(snapshot.value(QStringLiteral("ok")), QVariant(false));
@@ -350,6 +360,9 @@ private slots:
         SettingsManager settings;
         RustSdkMatrixClient client(&settings);
         QSignalSpy spy(&client, &MatrixClient::roomOwnPermissionsReceived);
+        QCOMPARE(admitRoomRead(client, 21,
+                               QStringLiteral("room_own_permissions")),
+                 21ull);
         QJsonObject event;
         event.insert(QStringLiteral("type"),
                      QStringLiteral("room_own_permissions"));
@@ -374,19 +387,27 @@ private slots:
         QCOMPARE(facts.value(QStringLiteral("ownMembership")).toString(),
                  QStringLiteral("joined"));
 
+        event.insert(QStringLiteral("op_id"), 22);
         event.insert(QStringLiteral("own_can_send_message"), false);
         event.insert(QStringLiteral("own_can_redact_other"), true);
+        QCOMPARE(admitRoomRead(client, 22,
+                               QStringLiteral("room_own_permissions")),
+                 22ull);
         client.handleRustEventForTest(event);
         QCOMPARE(spy.count(), 1);
         facts = spy.takeFirst().at(2).toMap();
         QCOMPARE(facts.value(QStringLiteral("canSendMessages")), QVariant(false));
         QCOMPARE(facts.value(QStringLiteral("canRedactOthers")), QVariant(true));
 
+        event.insert(QStringLiteral("op_id"), 23);
         event.insert(QStringLiteral("own_membership"), QStringLiteral("left"));
         event.insert(QStringLiteral("own_can_send_message"),
                      QJsonValue(QJsonValue::Null));
         event.insert(QStringLiteral("own_can_redact_other"),
                      QJsonValue(QJsonValue::Null));
+        QCOMPARE(admitRoomRead(client, 23,
+                               QStringLiteral("room_own_permissions")),
+                 23ull);
         client.handleRustEventForTest(event);
         facts = spy.takeFirst().at(2).toMap();
         QCOMPARE(facts.value(QStringLiteral("ownMembership")).toString(),
@@ -403,6 +424,9 @@ private slots:
         SettingsManager settings;
         RustSdkMatrixClient client(&settings);
         QSignalSpy spy(&client, &MatrixClient::roomOwnPermissionsReceived);
+        QCOMPARE(admitRoomRead(client, 31,
+                               QStringLiteral("room_own_permissions")),
+                 31ull);
         QJsonObject event;
         event.insert(QStringLiteral("type"),
                      QStringLiteral("room_own_permissions"));
@@ -426,6 +450,10 @@ private slots:
 
         for (const QString &w : wire)
             event.insert(w, QJsonValue(QJsonValue::Null));
+        event.insert(QStringLiteral("op_id"), 32);
+        QCOMPARE(admitRoomRead(client, 32,
+                               QStringLiteral("room_own_permissions")),
+                 32ull);
         client.handleRustEventForTest(event);
         facts = spy.takeFirst().at(2).toMap();
         for (const QString &key : keys)
@@ -434,6 +462,10 @@ private slots:
 
         for (const QString &w : wire)
             event.remove(w);
+        event.insert(QStringLiteral("op_id"), 33);
+        QCOMPARE(admitRoomRead(client, 33,
+                               QStringLiteral("room_own_permissions")),
+                 33ull);
         client.handleRustEventForTest(event);
         facts = spy.takeFirst().at(2).toMap();
         for (const QString &key : keys)
@@ -527,6 +559,8 @@ private slots:
                                  row(QStringLiteral("@bob:example.org"),
                                      QStringLiteral("banned"))});
         QSignalSpy typingSpy(&client, &MatrixClient::typingChanged);
+        QCOMPARE(admitRoomRead(client, 21, QStringLiteral("room_members")),
+                 21ull);
 
         roster.insert(QStringLiteral("partial"), true);
         client.handleRustEventForTest(roster);
@@ -537,7 +571,10 @@ private slots:
         QCOMPARE(client.typingUsersFor(room).size(), 2);
         QCOMPARE(typingSpy.count(), 0);
 
+        roster.insert(QStringLiteral("op_id"), 22);
         roster.insert(QStringLiteral("truncated"), false);
+        QCOMPARE(admitRoomRead(client, 22, QStringLiteral("room_members")),
+                 22ull);
         client.handleRustEventForTest(roster);
         QCOMPARE(client.typingUsersFor(room),
                  QStringList{QStringLiteral("@alice:example.org")});

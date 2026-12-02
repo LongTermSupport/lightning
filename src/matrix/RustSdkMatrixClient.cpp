@@ -6626,6 +6626,9 @@ bool RustSdkMatrixClient::routeTypedOperationTerminal(const QString &type,
         { "member_join_date_result", matrix::operations::Family::Rooms, "member_join_date:" },
         { "user_recent_events", matrix::operations::Family::Rooms, "user_recent_events:" },
         { "call_send_result", matrix::operations::Family::Calls, "" },
+        { "room_members", matrix::operations::Family::Rooms, "room_members" },
+        { "room_member_check", matrix::operations::Family::Rooms, "room_member_check" },
+        { "room_own_permissions", matrix::operations::Family::Rooms, "room_own_permissions" },
     };
     // These results name no family: the same wire name carries link media,
     // attachment fetches and thumbnail reads.
@@ -6697,6 +6700,14 @@ bool RustSdkMatrixClient::routeTypedOperationTerminal(const QString &type,
         kind += userId;
     else if (kind == QLatin1String("user_profile") || kind == QLatin1String("mutual_rooms"))
         subject = userId;
+    if (type == QLatin1String("room_members")
+        && event.value(QStringLiteral("partial")).toBool()) {
+        const auto progress = m_operations.progress(
+            quint64(opId), eventGeneration, wired->family, { kind, subject });
+        if (progress == matrix::operations::Progress::Accepted)
+            handleRoomCommandEvent(type, event);
+        return true;
+    }
     const bool ok = event.value(QStringLiteral("ok")).toBool(true);
     const matrix::operations::Outcome outcome =
         ok ? matrix::operations::Outcome::Succeeded : matrix::operations::Outcome::Failed;
@@ -6818,6 +6829,19 @@ void RustSdkMatrixClient::dispatchGenericOperationTerminal(
         else if (kind.startsWith(QLatin1String("user_recent_events:")))
             Q_EMIT userRecentEventsReceived(opId, settled.context.roomId,
                                             kind.mid(19), ok, {}, {}, {});
+        else if (kind == QLatin1String("room_members")) {
+            QVariantMap snapshot;
+            snapshot.insert(QStringLiteral("ok"), false);
+            snapshot.insert(QStringLiteral("category"), error);
+            Q_EMIT roomMembersReceived(opId, settled.context.roomId, snapshot);
+        } else if (kind == QLatin1String("room_member_check"))
+            Q_EMIT roomMemberCheckFinished(opId, settled.context.roomId, {}, {});
+        else if (kind == QLatin1String("room_own_permissions")) {
+            QVariantMap facts;
+            facts.insert(QStringLiteral("ok"), false);
+            facts.insert(QStringLiteral("category"), error);
+            Q_EMIT roomOwnPermissionsReceived(opId, settled.context.roomId, facts);
+        }
         else if (settled.context.kind == QLatin1String("room_upgrade")) {
             Q_EMIT roomUpgradeFinished(opId, settled.context.roomId, ok,
                                        QString(), error);
@@ -10054,13 +10078,20 @@ quint64 RustSdkMatrixClient::requestRoomMembers(const QString &roomId)
     if (!m_rustHandle || roomId.isEmpty())
         return 0;
     const quint64 opId = nextOpId();
+    if (m_operations.begin(opId, m_lifecycle.activeGeneration(),
+                           matrix::operations::Family::Rooms,
+                           { QStringLiteral("room_members"), roomId })
+        != matrix::operations::Admission::Accepted)
+        return 0;
     const QByteArray room = roomId.toUtf8();
     const QString result = takeRustString(
         mx_rust_room_members(m_rustHandle, room.constData(), opId));
     if (!result.isEmpty()) {
+        m_operations.refuse(opId);
         qCWarning(lcRust) << "member snapshot rejected";
         return 0;
     }
+    m_operations.accept(opId);
     return opId;
 }
 
@@ -10070,6 +10101,11 @@ quint64 RustSdkMatrixClient::requestRoomMemberCheck(const QString &roomId,
     if (!m_rustHandle || roomId.isEmpty() || userIds.isEmpty())
         return 0;
     const quint64 opId = nextOpId();
+    if (m_operations.begin(opId, m_lifecycle.activeGeneration(),
+                           matrix::operations::Family::Rooms,
+                           { QStringLiteral("room_member_check"), roomId })
+        != matrix::operations::Admission::Accepted)
+        return 0;
     const QByteArray room = roomId.toUtf8();
     const QByteArray users =
         QJsonDocument(QJsonArray::fromStringList(userIds))
@@ -10077,9 +10113,11 @@ quint64 RustSdkMatrixClient::requestRoomMemberCheck(const QString &roomId,
     const QString result = takeRustString(mx_rust_room_member_check(
         m_rustHandle, room.constData(), users.constData(), opId));
     if (!result.isEmpty()) {
+        m_operations.refuse(opId);
         qCWarning(lcRust) << "member check rejected";
         return 0;
     }
+    m_operations.accept(opId);
     return opId;
 }
 
@@ -10088,10 +10126,21 @@ quint64 RustSdkMatrixClient::requestRoomOwnPermissions(const QString &roomId)
     if (!m_rustHandle || roomId.isEmpty())
         return 0;
     const quint64 opId = nextOpId();
+    if (m_operations.begin(opId, m_lifecycle.activeGeneration(),
+                           matrix::operations::Family::Rooms,
+                           { QStringLiteral("room_own_permissions"), roomId })
+        != matrix::operations::Admission::Accepted)
+        return 0;
     const QByteArray room = roomId.toUtf8();
     const QString result = takeRustString(
         mx_rust_room_own_permissions(m_rustHandle, room.constData(), opId));
-    return result.isEmpty() ? opId : 0;
+    if (!result.isEmpty()) {
+        m_operations.refuse(opId);
+        qCWarning(lcRust) << "room permissions rejected";
+        return 0;
+    }
+    m_operations.accept(opId);
+    return opId;
 }
 
 quint64 RustSdkMatrixClient::setRoomName(const QString &roomId, const QString &name)
