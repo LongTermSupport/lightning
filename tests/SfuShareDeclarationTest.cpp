@@ -161,6 +161,124 @@ QString av1OnlySubscriberOffer()
         "a=msid:PA_b|TR_av1 TR_av1\r\n");
 }
 
+void wireLoopback(SfuMediaEngine &sender, SfuMediaEngine &receiver,
+                  QObject *context, QString *failure)
+{
+    const auto note = [failure](const QString &why) {
+        if (failure->isEmpty())
+            *failure = why;
+    };
+    QObject::connect(&sender, &SfuMediaEngine::failed, context, note);
+    QObject::connect(&receiver, &SfuMediaEngine::failed, context, note);
+    QObject::connect(
+        &sender, &SfuMediaEngine::localDescription, &receiver,
+        [&receiver](int target, const QString &kind, const QString &sdp) {
+            if (target == int(SfuMediaEngine::Target::Publisher)
+                && kind == QStringLiteral("offer"))
+                receiver.applyRemoteDescription(
+                    SfuMediaEngine::Target::Subscriber, kind, sdp);
+        });
+    QObject::connect(
+        &receiver, &SfuMediaEngine::localDescription, &sender,
+        [&sender](int target, const QString &kind, const QString &sdp) {
+            if (target == int(SfuMediaEngine::Target::Subscriber)
+                && kind == QStringLiteral("answer"))
+                sender.applyRemoteDescription(
+                    SfuMediaEngine::Target::Publisher, kind, sdp);
+        });
+    QObject::connect(&sender, &SfuMediaEngine::localCandidate, &receiver,
+                     [&receiver](int target, const QString &init) {
+                         if (target == int(SfuMediaEngine::Target::Publisher))
+                             receiver.applyRemoteCandidate(
+                                 SfuMediaEngine::Target::Subscriber, init);
+                     });
+    QObject::connect(&receiver, &SfuMediaEngine::localCandidate, &sender,
+                     [&sender](int target, const QString &init) {
+                         if (target == int(SfuMediaEngine::Target::Subscriber))
+                             sender.applyRemoteCandidate(
+                                 SfuMediaEngine::Target::Publisher, init);
+                     });
+}
+
+GstElement *firstSinkOf(GstElement *bin)
+{
+    if (!bin)
+        return nullptr;
+    GstIterator *it = gst_bin_iterate_sinks(GST_BIN(bin));
+    GValue item = G_VALUE_INIT;
+    GstElement *found = nullptr;
+    if (gst_iterator_next(it, &item) == GST_ITERATOR_OK)
+        found = GST_ELEMENT(g_value_get_object(&item));
+    g_value_unset(&item);
+    gst_iterator_free(it);
+    return found;
+}
+
+void countBuffersAt(GstElement *sink, std::atomic<int> *counter)
+{
+    if (!sink)
+        return;
+    GstPad *pad = gst_element_get_static_pad(sink, "sink");
+    if (!pad)
+        return;
+    gst_pad_add_probe(
+        pad, GST_PAD_PROBE_TYPE_BUFFER,
+        [](GstPad *, GstPadProbeInfo *, gpointer data) {
+            static_cast<std::atomic<int> *>(data)->fetch_add(1);
+            return GST_PAD_PROBE_OK;
+        },
+        counter, nullptr);
+    gst_object_unref(pad);
+}
+
+struct PatternFrames {
+    std::atomic<int> frames{0};
+    std::atomic<int> bright{0};
+    std::atomic<int> dark{0};
+};
+
+// The receive bin ends in an RGBA appsink in test mode. A white and a black
+// test pattern stay at the ends of the luma range through VP8.
+void countPatternsAt(GstElement *videoBin, PatternFrames *counts)
+{
+    GstElement *sink = firstSinkOf(videoBin);
+    if (!sink)
+        return;
+    GstPad *pad = gst_element_get_static_pad(sink, "sink");
+    if (!pad)
+        return;
+    gst_pad_add_probe(
+        pad, GST_PAD_PROBE_TYPE_BUFFER,
+        [](GstPad *, GstPadProbeInfo *info, gpointer data) {
+            auto *counts = static_cast<PatternFrames *>(data);
+            GstBuffer *buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+            if (!buffer)
+                return GST_PAD_PROBE_OK;
+            GstMapInfo map;
+            if (!gst_buffer_map(buffer, &map, GST_MAP_READ))
+                return GST_PAD_PROBE_OK;
+            quint64 luma = 0;
+            guint samples = 0;
+            for (gsize at = 0; at + 2 < map.size; at += 64) {
+                luma += 299u * map.data[at] + 587u * map.data[at + 1]
+                    + 114u * map.data[at + 2];
+                ++samples;
+            }
+            gst_buffer_unmap(buffer, &map);
+            if (samples == 0)
+                return GST_PAD_PROBE_OK;
+            ++counts->frames;
+            const quint64 mean = luma / (quint64(samples) * 1000u);
+            if (mean > 160)
+                ++counts->bright;
+            else if (mean < 80)
+                ++counts->dark;
+            return GST_PAD_PROBE_OK;
+        },
+        counts, nullptr);
+    gst_object_unref(pad);
+}
+
 // A connected call with a real engine, an RTC membership view and keys
 // delivered the way the to-device handler delivers them.
 struct KeyedCall
@@ -1200,6 +1318,481 @@ private slots:
         QVERIFY2(!log.contains(QStringLiteral("TR_h264")),
                  qPrintable(QStringLiteral("the warning carried the track "
                                            "SID: %1").arg(log)));
+    }
+
+    void aFailedCameraReplacementKeepsTheMicSending()
+    {
+        if (!SfuMediaEngine::firstMissingElement(
+                 {QByteArrayLiteral("vp8enc"), QByteArrayLiteral("rtpvp8pay"),
+                  QByteArrayLiteral("rtpvp8depay"),
+                  QByteArrayLiteral("vp8dec")})
+                 .isEmpty())
+            QSKIP("no VP8 encode/decode chain");
+
+        std::atomic<int> audio{0};
+        QString failure;
+        SfuMediaEngine sender;
+        SfuMediaEngine receiver;
+        sender.setTestSourceMode(true);
+        receiver.setTestSourceMode(true);
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=white"));
+        wireLoopback(sender, receiver, this, &failure);
+        const auto stop = qScopeGuard([&] {
+            sender.stop();
+            receiver.stop();
+        });
+        sender.start();
+        receiver.start();
+
+        DeclaringClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setMediaEngine(&sender);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        sender.publishAudio(QStringLiteral("audio"));
+        call.setCameraOn(true);
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 1, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            receiver.receiveBinForTest(QStringLiteral("audio")) != nullptr,
+            15000);
+        countBuffersAt(firstSinkOf(receiver.receiveBinForTest(
+                           QStringLiteral("audio"))),
+                       &audio);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            audio.load() > 5,
+            qPrintable(QStringLiteral("the microphone never started: %1 "
+                                      "buffers, failure=%2")
+                           .arg(audio.load())
+                           .arg(failure)),
+            15000);
+
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=no-such-pattern"));
+        sender.setPreferredDevices(
+            {QString(), QStringLiteral("Camera B"), false}, {}, {});
+        QTRY_VERIFY_WITH_TIMEOUT(!call.cameraOn(), 20000);
+
+        const int before = audio.load();
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            audio.load() > before + 3,
+            qPrintable(QStringLiteral("the microphone stopped after the "
+                                      "failed switch: %1 -> %2 buffers, "
+                                      "failure=%3")
+                           .arg(before)
+                           .arg(audio.load())
+                           .arg(failure)),
+            15000);
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    }
+
+    void aLiveCameraSwitchReachesTheFarEnd()
+    {
+        if (!SfuMediaEngine::firstMissingElement(
+                 {QByteArrayLiteral("vp8enc"), QByteArrayLiteral("rtpvp8pay"),
+                  QByteArrayLiteral("rtpvp8depay"),
+                  QByteArrayLiteral("vp8dec")})
+                 .isEmpty())
+            QSKIP("no VP8 encode/decode chain");
+
+        PatternFrames first;
+        PatternFrames second;
+        std::atomic<int> audio{0};
+        std::atomic<int> stable{0};
+        QString failure;
+        SfuMediaEngine sender;
+        SfuMediaEngine receiver;
+        sender.setTestSourceMode(true);
+        receiver.setTestSourceMode(true);
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=white"));
+        wireLoopback(sender, receiver, this, &failure);
+        const auto stop = qScopeGuard([&] {
+            sender.stop();
+            receiver.stop();
+        });
+        sender.start();
+        receiver.start();
+
+        DeclaringClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setMediaEngine(&sender);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        call.setCameraOn(true);
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 1, 10000);
+        const QString cameraA = client.cameras.first();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            receiver.receiveBinForTest(cameraA) != nullptr, 45000);
+        countPatternsAt(receiver.receiveBinForTest(cameraA), &first);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            first.frames.load() > 5,
+            qPrintable(QStringLiteral("the first camera decoded %1 frames; "
+                                      "failure=%2")
+                           .arg(first.frames.load())
+                           .arg(failure)),
+            30000);
+        QVERIFY2(first.bright.load() > 0, "the far end never saw camera A");
+        QCOMPARE(first.dark.load(), 0);
+
+        sender.publishAudio(QStringLiteral("audio"));
+        sender.publishVideo(QStringLiteral("stable-video"), false, -1);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            receiver.receiveBinForTest(QStringLiteral("audio")) != nullptr,
+            45000);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            receiver.receiveBinForTest(QStringLiteral("stable-video"))
+                != nullptr,
+            45000);
+        countBuffersAt(firstSinkOf(receiver.receiveBinForTest(
+                           QStringLiteral("audio"))),
+                       &audio);
+        countBuffersAt(firstSinkOf(receiver.receiveBinForTest(
+                           QStringLiteral("stable-video"))),
+                       &stable);
+        QTRY_VERIFY_WITH_TIMEOUT(audio.load() > 3, 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(stable.load() > 3, 15000);
+        const int audioBefore = audio.load();
+        const int stableBefore = stable.load();
+
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=black"));
+        call.setCameraSwitchWindowForTest(60000);
+        sender.holdCameraCaptureReleaseForTest(true);
+        sender.setPreferredDevices(
+            {QString(), QStringLiteral("Camera B"), false}, {}, {});
+        QVERIFY2(call.cameraSwitchPendingForTest(),
+                 "the lane did not wait for the old camera's release");
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            audio.load() > audioBefore + 3,
+            qPrintable(QStringLiteral("the microphone stopped while the "
+                                      "camera was switching: %1 -> %2")
+                           .arg(audioBefore)
+                           .arg(audio.load())),
+            15000);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            stable.load() > stableBefore + 3,
+            qPrintable(QStringLiteral("the unaffected remote video stopped "
+                                      "while the camera was switching: %1 -> "
+                                      "%2")
+                           .arg(stableBefore)
+                           .arg(stable.load())),
+            15000);
+        QVERIFY2(call.cameraSwitchPendingForTest(),
+                 "the switch completed before the continuity checks ran");
+        QCOMPARE(client.cameras.size(), 1);
+        sender.holdCameraCaptureReleaseForTest(false);
+        sender.releaseHeldCameraCaptureForTest();
+
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 2, 10000);
+        const QString cameraB = client.cameras.last();
+        QVERIFY2(cameraA != cameraB,
+                 "the switch reused the retired publication");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            receiver.receiveBinForTest(cameraB) != nullptr, 45000);
+        countPatternsAt(receiver.receiveBinForTest(cameraB), &second);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            second.frames.load() > 5,
+            qPrintable(QStringLiteral("the new camera decoded %1 frames; "
+                                      "failure=%2")
+                           .arg(second.frames.load())
+                           .arg(failure)),
+            30000);
+        QVERIFY2(second.dark.load() > 0,
+                 "the far end never decoded the new camera's source");
+        QCOMPARE(second.bright.load(), 0);
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    }
+
+    void aFailedCameraAfterASwitchKeepsItsReleaseBeforeReopening()
+    {
+        if (!SfuMediaEngine::firstMissingElement(
+                 {QByteArrayLiteral("vp8enc"), QByteArrayLiteral("rtpvp8pay"),
+                  QByteArrayLiteral("rtpvp8depay"),
+                  QByteArrayLiteral("vp8dec")})
+                 .isEmpty())
+            QSKIP("no VP8 encode/decode chain");
+
+        SfuMediaEngine sender;
+        sender.setTestSourceMode(true);
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=white"));
+        const auto stop = qScopeGuard([&] { sender.stop(); });
+        sender.start();
+
+        DeclaringClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setMediaEngine(&sender);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        call.setCameraOn(true);
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 1, 10000);
+        const QString cameraA = client.cameras.first();
+        QTRY_VERIFY_WITH_TIMEOUT(sender.cameraCaptureRegistered(cameraA),
+                                 15000);
+
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=black"));
+        sender.setPreferredDevices(
+            {QString(), QStringLiteral("Camera B"), false}, {}, {});
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 2, 15000);
+        const QString cameraB = client.cameras.last();
+        QVERIFY(cameraA != cameraB);
+        QTRY_VERIFY_WITH_TIMEOUT(!call.cameraSwitchPendingForTest(), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(sender.cameraCaptureRegistered(cameraB),
+                                 15000);
+
+        sender.holdCameraCaptureReleaseForTest(true);
+        QVERIFY(QMetaObject::invokeMethod(
+            &call, "onEnginePublishFailed", Qt::DirectConnection,
+            Q_ARG(QString, cameraB),
+            Q_ARG(QString, QStringLiteral("camera_failed"))));
+        QVERIFY(!call.cameraOn());
+
+        call.setCameraOn(true);
+        QVERIFY(call.cameraOn());
+        QTest::qWait(500);
+        QCOMPARE(client.cameras.size(), 2);
+
+        sender.holdCameraCaptureReleaseForTest(false);
+        sender.releaseHeldCameraCaptureForTest();
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 3, 10000);
+        QTest::qWait(300);
+        QCOMPARE(client.cameras.size(), 3);
+    }
+
+    void aRetryAfterATimedOutCameraSwitchWaitsForTheReleasedSource()
+    {
+        if (!SfuMediaEngine::firstMissingElement(
+                 {QByteArrayLiteral("vp8enc"), QByteArrayLiteral("rtpvp8pay"),
+                  QByteArrayLiteral("rtpvp8depay"),
+                  QByteArrayLiteral("vp8dec")})
+                 .isEmpty())
+            QSKIP("no VP8 encode/decode chain");
+
+        SfuMediaEngine sender;
+        sender.setTestSourceMode(true);
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=white"));
+        const auto stop = qScopeGuard([&] { sender.stop(); });
+        sender.start();
+
+        DeclaringClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setMediaEngine(&sender);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        call.setCameraSwitchWindowForTest(1500);
+        call.setCameraOn(true);
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 1, 10000);
+        const QString first = client.cameras.first();
+        QTRY_VERIFY_WITH_TIMEOUT(sender.cameraCaptureRegistered(first), 15000);
+
+        sender.holdCameraCaptureReleaseForTest(true);
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=black"));
+        sender.setPreferredDevices(
+            {QString(), QStringLiteral("Camera B"), false}, {}, {});
+        QVERIFY2(call.cameraSwitchPendingForTest(),
+                 "the lane did not wait for the old camera's release");
+        QTRY_VERIFY_WITH_TIMEOUT(!call.cameraOn(), 6000);
+        QVERIFY(!call.cameraSwitchPendingForTest());
+        QCOMPARE(client.cameras.size(), 1);
+
+        call.setCameraOn(true);
+        QVERIFY(call.cameraOn());
+        QTest::qWait(400);
+        QCOMPARE(client.cameras.size(), 1);
+
+        sender.holdCameraCaptureReleaseForTest(false);
+        sender.releaseHeldCameraCaptureForTest();
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 2, 10000);
+        QCOMPARE(client.cameras.first(), first);
+        QVERIFY(client.cameras.last() != first);
+        QTest::qWait(300);
+        QCOMPARE(client.cameras.size(), 2);
+    }
+
+    void aCameraLinkFailureKeepsTheCallAndTheMicrophone()
+    {
+        if (!SfuMediaEngine::firstMissingElement(
+                 {QByteArrayLiteral("vp8enc"), QByteArrayLiteral("rtpvp8pay"),
+                  QByteArrayLiteral("rtpvp8depay"),
+                  QByteArrayLiteral("vp8dec")})
+                 .isEmpty())
+            QSKIP("no VP8 encode/decode chain");
+
+        std::atomic<int> audio{0};
+        QString failure;
+        SfuMediaEngine sender;
+        SfuMediaEngine receiver;
+        sender.setTestSourceMode(true);
+        receiver.setTestSourceMode(true);
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=white"));
+        wireLoopback(sender, receiver, this, &failure);
+        const auto stop = qScopeGuard([&] {
+            sender.stop();
+            receiver.stop();
+        });
+        sender.start();
+        receiver.start();
+
+        DeclaringClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setMediaEngine(&sender);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        sender.publishAudio(QStringLiteral("audio"));
+        call.setCameraOn(true);
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 1, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            receiver.receiveBinForTest(QStringLiteral("audio")) != nullptr,
+            15000);
+        countBuffersAt(firstSinkOf(receiver.receiveBinForTest(
+                           QStringLiteral("audio"))),
+                       &audio);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            audio.load() > 5,
+            qPrintable(QStringLiteral("the microphone never started: %1 "
+                                      "buffers, failure=%2")
+                           .arg(audio.load())
+                           .arg(failure)),
+            15000);
+
+        const quint64 generation = call.callGenerationForTest();
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=black"));
+        sender.failNextPublishLinkForTest();
+        sender.setPreferredDevices(
+            {QString(), QStringLiteral("Camera B"), false}, {}, {});
+        QTRY_VERIFY_WITH_TIMEOUT(!call.cameraOn(), 20000);
+        QCOMPARE(call.state(), SfuCallController::State::Connected);
+        QCOMPARE(call.callGenerationForTest(), generation);
+
+        const int before = audio.load();
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            audio.load() > before + 3,
+            qPrintable(QStringLiteral("the microphone stopped after the "
+                                      "failed link: %1 -> %2 buffers, "
+                                      "failure=%3")
+                           .arg(before)
+                           .arg(audio.load())
+                           .arg(failure)),
+            15000);
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    }
+
+    void aPickAfterAFailedCameraStartAdvancesWithoutWaiting()
+    {
+        if (!SfuMediaEngine::firstMissingElement(
+                 {QByteArrayLiteral("vp8enc"), QByteArrayLiteral("rtpvp8pay"),
+                  QByteArrayLiteral("rtpvp8depay"),
+                  QByteArrayLiteral("vp8dec")})
+                 .isEmpty())
+            QSKIP("no VP8 encode/decode chain");
+
+        PatternFrames first;
+        PatternFrames third;
+        QString failure;
+        SfuMediaEngine sender;
+        SfuMediaEngine receiver;
+        sender.setTestSourceMode(true);
+        receiver.setTestSourceMode(true);
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=white"));
+        wireLoopback(sender, receiver, this, &failure);
+        const auto stop = qScopeGuard([&] {
+            sender.stop();
+            receiver.stop();
+        });
+        sender.start();
+        receiver.start();
+
+        DeclaringClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setMediaEngine(&sender);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        call.setCameraOn(true);
+        QTRY_COMPARE_WITH_TIMEOUT(client.cameras.size(), 1, 10000);
+        const QString cameraA = client.cameras.first();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            receiver.receiveBinForTest(cameraA) != nullptr, 45000);
+        countPatternsAt(receiver.receiveBinForTest(cameraA), &first);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            first.frames.load() > 5,
+            qPrintable(QStringLiteral("the first camera decoded %1 frames; "
+                                      "failure=%2")
+                           .arg(first.frames.load())
+                           .arg(failure)),
+            30000);
+
+        call.setCameraSwitchWindowForTest(60000);
+        sender.holdCameraCaptureReleaseForTest(true);
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=no-such-pattern"));
+        sender.setPreferredDevices(
+            {QString(), QStringLiteral("Camera B"), false}, {}, {});
+        QVERIFY2(call.cameraSwitchPendingForTest(),
+                 "the lane did not wait for the old camera's release");
+        QCOMPARE(client.cameras.size(), 1);
+
+        QVERIFY(QMetaObject::invokeMethod(
+            &call, "onCameraCaptureReleased", Qt::DirectConnection,
+            Q_ARG(QString, cameraA)));
+        QCOMPARE(client.cameras.size(), 2);
+        const QString cameraB = client.cameras.last();
+        QVERIFY(cameraA != cameraB);
+        QVERIFY(call.cameraSwitchPendingForTest());
+        QVERIFY2(!sender.cameraCaptureRegistered(cameraB),
+                 "the failed start stayed registered as a live capture");
+
+        sender.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=black"));
+        sender.setPreferredDevices(
+            {QString(), QStringLiteral("Camera C"), false}, {}, {});
+        QCOMPARE(client.cameras.size(), 3);
+        const QString cameraC = client.cameras.last();
+        QVERIFY(cameraC != cameraB);
+        QVERIFY2(call.cameraOn(), "the newer pick was dropped");
+        QVERIFY2(call.cameraSwitchPendingForTest(),
+                 "a pick with no capture waited for a release that cannot "
+                 "come");
+
+        QVERIFY(QMetaObject::invokeMethod(
+            &call, "onEnginePublishFailed", Qt::DirectConnection,
+            Q_ARG(QString, cameraB),
+            Q_ARG(QString, QStringLiteral("camera_failed"))));
+        QVERIFY2(call.cameraOn(),
+                 "the old camera's failure turned the new pick off");
+        QVERIFY(call.cameraSwitchPendingForTest());
+
+        QTRY_VERIFY2_WITH_TIMEOUT(!call.cameraSwitchPendingForTest(),
+                                  "the new camera's first frame never "
+                                  "completed the switch",
+                                  30000);
+        QCOMPARE(client.cameras.size(), 3);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            receiver.receiveBinForTest(cameraC) != nullptr, 45000);
+        countPatternsAt(receiver.receiveBinForTest(cameraC), &third);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            third.frames.load() > 5,
+            qPrintable(QStringLiteral("the last camera decoded %1 frames; "
+                                      "failure=%2")
+                           .arg(third.frames.load())
+                           .arg(failure)),
+            30000);
+        QVERIFY2(third.dark.load() > 0,
+                 "the far end never decoded the replacement's source");
+        QCOMPARE(third.bright.load(), 0);
+
+        sender.holdCameraCaptureReleaseForTest(false);
+        sender.releaseHeldCameraCaptureForTest();
+        QTest::qWait(200);
+        QCOMPARE(client.cameras.size(), 3);
+        QVERIFY(call.cameraOn());
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
     }
 
     void receiveRingTraceCountsRingsAndAliases()

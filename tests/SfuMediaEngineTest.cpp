@@ -4724,6 +4724,46 @@ false,-1);
         engine.stop();
     }
 
+    void aCameraLinkFailureStaysScopedToItsTrack()
+    {
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        QSignalSpy failed(&engine, &SfuMediaEngine::failed);
+        QSignalSpy publishFailed(&engine, &SfuMediaEngine::publishFailed);
+        engine.start();
+        engine.publishAudio(QStringLiteral("cid-audio"));
+        QTest::qWait(300);
+        QCOMPARE(engine.publisherTrackSlotsForTest(), 1);
+        QCOMPARE(failed.count(), 0);
+
+        engine.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=white"));
+        engine.failNextPublishLinkForTest();
+        engine.publishVideo(QStringLiteral("cid-camera"), false, -1);
+        QTRY_COMPARE_WITH_TIMEOUT(publishFailed.count(), 1, 10000);
+        QCOMPARE(publishFailed.at(0).at(0).toString(),
+                 QStringLiteral("cid-camera"));
+        QCOMPARE(publishFailed.at(0).at(1).toString(),
+                 QStringLiteral("camera_failed"));
+        QVERIFY2(failed.isEmpty(),
+                 "a camera link failure ended the whole call");
+        QVERIFY2(!engine.hasPublishedBinForTest(
+                     QStringLiteral("cid-camera")),
+                 "the failed camera stayed in the live publisher pipeline");
+        QVERIFY2(!engine.cameraCaptureRegistered(QStringLiteral("cid-camera")),
+                 "the failed camera stayed registered as a live capture");
+        QVERIFY2(engine.hasPublishedBinForTest(QStringLiteral("cid-audio")),
+                 "the failed camera took the microphone with it");
+        QCOMPARE(engine.publisherTrackSlotsForTest(), 1);
+
+        engine.publishVideo(QStringLiteral("cid-camera"), false, -1);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            engine.hasPublishedBinForTest(QStringLiteral("cid-camera")),
+            10000);
+        QCOMPARE(engine.publisherTrackSlotsForTest(), 2);
+        engine.stop();
+    }
+
     void theShareSoundMutesOnItsOwnValveAndARebuildKeepsIt()
     {
         SfuMediaEngine engine;
@@ -6613,6 +6653,98 @@ true,2147483,
         QCOMPARE(SfuMediaEngine::cpuFallbackScaleStage(true, 2160), shareCpu);
         QCOMPARE(SfuMediaEngine::cpuFallbackScaleStage(false, 720),
                  SfuMediaEngine::cpuFallbackScaleStage(false, 2160));
+    }
+
+    void aLiveCameraChoiceChangeIsAnnounced()
+    {
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.start();
+        QSignalSpy changed(&engine, &SfuMediaEngine::cameraChoiceChanged);
+        engine.setPreferredDevices(
+            {QString(), QStringLiteral("Camera A"), false}, {}, {});
+        QCOMPARE(changed.count(), 0);
+
+        engine.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=white"));
+        engine.publishVideo(QStringLiteral("cid-camera"), false, -1);
+        QVERIFY(engine.hasPublishedBinForTest(QStringLiteral("cid-camera")));
+
+        engine.setPreferredDevices(
+            {QString(), QStringLiteral("Camera B"), false}, {}, {});
+        QCOMPARE(changed.count(), 1);
+        engine.setPreferredDevices(
+            {QString(), QStringLiteral("Camera B"), false}, {}, {});
+        QCOMPARE(changed.count(), 1);
+        engine.setPreferredDevices(
+            {QStringLiteral("camera-c"), QStringLiteral("Camera B"), false},
+            {}, {});
+        QCOMPARE(changed.count(), 2);
+
+        engine.unpublish(QStringLiteral("cid-camera"));
+        engine.stop();
+        engine.setPreferredDevices(
+            {QStringLiteral("camera-d"), QStringLiteral("Camera D"), false},
+            {}, {});
+        QCOMPARE(changed.count(), 2);
+    }
+
+    void aDirectCameraReleaseIsReportedAfterTheSourceStops()
+    {
+        bool stillPublished = false;
+        bool sourceStopped = false;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.start();
+        engine.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=white"));
+        engine.publishVideo(QStringLiteral("cid-camera"), false, -1);
+        QVERIFY(engine.hasPublishedBinForTest(QStringLiteral("cid-camera")));
+        GstElement *bin =
+            engine.publishedBinForTest(QStringLiteral("cid-camera"));
+        QVERIFY(bin);
+        gst_object_ref(bin);
+        const auto unrefBin = qScopeGuard([bin] { gst_object_unref(bin); });
+        connect(&engine, &SfuMediaEngine::cameraCaptureReleased, this,
+                [&stillPublished, &sourceStopped, &engine, bin](const QString &) {
+                    stillPublished = engine.hasPublishedBinForTest(
+                        QStringLiteral("cid-camera"));
+                    GstObject *parent = gst_object_get_parent(GST_OBJECT(bin));
+                    sourceStopped = parent == nullptr
+                        && GST_STATE(bin) == GST_STATE_NULL;
+                    if (parent)
+                        gst_object_unref(parent);
+                });
+        QSignalSpy released(&engine, &SfuMediaEngine::cameraCaptureReleased);
+        engine.unpublish(QStringLiteral("cid-camera"));
+        QTRY_COMPARE_WITH_TIMEOUT(released.count(), 1, 15000);
+        QCOMPARE(released.at(0).at(0).toString(),
+                 QStringLiteral("cid-camera"));
+        QVERIFY2(!stillPublished,
+                 "the release was reported before the source was removed");
+        QVERIFY2(sourceStopped,
+                 "the release was reported while the source still ran");
+        engine.stop();
+    }
+
+    void aCameraPipelineErrorNamesItsTrack()
+    {
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.start();
+        engine.setVideoSourceForTest(
+            QStringLiteral("videotestsrc is-live=true pattern=no-such-pattern"));
+        QSignalSpy publishFailed(&engine, &SfuMediaEngine::publishFailed);
+        QSignalSpy failed(&engine, &SfuMediaEngine::failed);
+        engine.publishVideo(QStringLiteral("cid-bad-camera"), false, -1);
+        QTRY_COMPARE_WITH_TIMEOUT(publishFailed.count(), 1, 10000);
+        QCOMPARE(publishFailed.at(0).at(0).toString(),
+                 QStringLiteral("cid-bad-camera"));
+        QCOMPARE(publishFailed.at(0).at(1).toString(),
+                 QStringLiteral("camera_failed"));
+        QVERIFY2(failed.isEmpty(),
+                 "a camera pipeline error ended the whole call");
+        engine.stop();
     }
 
     void shareCapsAndBitrateAreRightAtEveryOfferedQuality()

@@ -4772,6 +4772,29 @@ void AppController::enableCallMediaEngine()
                                      {speaker.id, speaker.description});
         };
         applySfuDevices();
+        const QPointer<CallDeviceController> switchDevices = m_callDevices.get();
+        m_groupCall->setCameraSwitchReporter(
+            {[switchDevices](quint64 generation, const QString &id) {
+                 return switchDevices
+                     ? switchDevices->noteCameraSwitchStarted(generation, id)
+                     : 0;
+             },
+             [switchDevices](quint64 serial, quint64 generation,
+                             const QString &id) {
+                 return switchDevices
+                     && switchDevices->noteCameraSwitchApplied(serial,
+                                                               generation, id);
+             },
+             [switchDevices](quint64 serial, quint64 generation,
+                             const QString &category) {
+                 return switchDevices
+                     && switchDevices->noteCameraSwitchFailed(serial, generation,
+                                                              category);
+             },
+             [switchDevices](quint64 generation) {
+                 if (switchDevices)
+                     switchDevices->noteCameraCallEnded(generation);
+             }});
         connect(m_callDevices.get(),
                 &CallDeviceController::activeDevicesChanged, sfu,
                 applySfuDevices);
