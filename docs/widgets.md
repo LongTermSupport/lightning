@@ -194,13 +194,25 @@ Worth stating plainly rather than discovering:
 
 | Stored widget shape | What Lightning does | Live status |
 |---|---|---|
-| Direct meeting URL | Opens the stored HTTPS address after the normal consent step. | NOT TESTED |
-| `m.jitsi` written by Lightning (`data.domain` + `data.conferenceId`) | Opens the stored direct address; the data fields are informational. | NOT TESTED |
-| Element wrapper with valid `data.domain` and non-empty `data.conferenceId` | Adapts to a direct meeting address, shows the final origin and says the meeting opens directly. | NOT TESTED |
-| Wrapper without usable metadata, or requiring widget API/OpenID/JWT | Refuses to open and explains why; no browser launch. | NOT TESTED |
+| Direct meeting URL | Opens the stored HTTPS address after the normal consent step. | PASS |
+| `m.jitsi` written by Lightning (`data.domain` + `data.conferenceId`) | Opens the stored direct address; the data fields are informational. | PASS |
+| Element wrapper with valid `data.domain` and non-empty `data.conferenceId` | Adapts to a direct meeting address, shows the final origin and says the meeting opens directly. | PASS |
+| Wrapper without usable metadata | Refuses to open and explains why; no browser launch. | PASS |
+| Wrapper requiring widget API/OpenID/JWT | Refuses to open and explains why; no browser launch. | NOT TESTED |
 
-Live status stays NOT TESTED until the two-client browser run records the
-Element version, final origin and call result.
+Verified 2026-12-01 with throwaway accounts on a private Continuwuity
+homeserver, Lightning 0.10.7+git20261201.e9f62ed (AppImage, Qt 6.11.2),
+Element Web 1.12.33 and Firefox 160.0.1. Lightning wrote a direct `m.jitsi`
+widget, Element displayed it, and Lightning's consent sheet named the final
+origin `https://meet.ffmuc.net` and opened it; Element wrote a TLS
+`jitsi.html` wrapper with `data.domain`/`data.conferenceId`, which Lightning
+adapted to `https://meet.ffmuc.net/<conference-id>` and opened, and a
+metadata-less wrapper was listed with the "only works inside Element" refusal
+and no Open action. An Element served over plain HTTP stores an HTTP wrapper,
+which Lightning refuses as not HTTPS. Browser launch and meeting join passed.
+Firefox opened an audio capture stream in the private PulseAudio session.
+In-browser microphone delivery and received audio are NOT TESTED. In-browser
+video is NOT TESTED because the browser had no camera device.
 
 ## Not implemented, deliberately
 
