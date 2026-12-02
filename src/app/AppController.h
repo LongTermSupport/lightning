@@ -154,6 +154,7 @@ class MouseNavigationFilter;
 class ResourcePolicy;
 }
 
+class CallCaptionController;
 class MatrixClient;
 class MprisServer;
 class NotificationManager;
@@ -401,6 +402,7 @@ class AppController : public QObject
     Q_PROPERTY(CallController* calls READ calls CONSTANT)
     Q_PROPERTY(RtcController* rtc READ rtc CONSTANT)
     Q_PROPERTY(SfuCallController* groupCall READ groupCall CONSTANT)
+    Q_PROPERTY(QObject *callCaptions READ callCaptions CONSTANT)
     Q_PROPERTY(CallDeviceController* callDevices READ callDevices CONSTANT)
     Q_PROPERTY(CallSoundController* callSounds READ callSounds CONSTANT)
     Q_PROPERTY(AudioDeviceTester* audioTester READ audioTester CONSTANT)
@@ -693,6 +695,7 @@ public:
     int callGateRevision() const { return m_callGateRevision; }
     RtcController *rtc() const;
     SfuCallController *groupCall() const;
+    QObject *callCaptions();
     CallDeviceController *callDevices() const;
     CallSoundController *callSounds() const;
     AudioDeviceTester *audioTester() const;
@@ -1512,6 +1515,13 @@ private:
     lightning::calls::CallFailureNotice m_callNotice;
     void withdrawCallFailure();
     std::unique_ptr<RtcController> m_rtc;
+    // Declared before the call controller it follows: SfuCallController emits
+    // stateChanged from its destructor, and that must not reach a freed one.
+    std::unique_ptr<CallCaptionController> m_callCaptions;
+    quint64 m_callCaptionAccountEpoch = 0;
+    quint64 m_callCaptionGeneration = 0;
+    bool m_callCaptionWasActive = false;
+    void updateCallCaptionContext();
     std::unique_ptr<SfuCallController> m_groupCall;
     std::unique_ptr<CallDeviceController> m_callDevices;
     std::unique_ptr<CallSoundController> m_callSounds;

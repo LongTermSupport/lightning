@@ -3,6 +3,8 @@
 #include <QLoggingCategory>
 #include <QStringList>
 
+#include <algorithm>
+
 Q_LOGGING_CATEGORY(lcCallCaptions, "lightning.calls.captions")
 
 namespace {
@@ -47,7 +49,6 @@ CallCaptionController::CallCaptionController(QObject *parent)
 {
     m_timer.setInterval(kDrainIntervalMs);
     connect(&m_timer, &QTimer::timeout, this, &CallCaptionController::drain);
-    m_timer.start();
 }
 
 QString CallCaptionController::stateText() const
@@ -66,6 +67,8 @@ QString CallCaptionController::stateText() const
         return tr("Captions are behind and some audio was skipped.");
     if (m_state == QStringLiteral("failed"))
         return tr("Captions stopped after an error.");
+    if (m_state == QStringLiteral("unsupported_language"))
+        return tr("The installed speech model doesn't support this language.");
     if (m_state == QStringLiteral("stopped"))
         return tr("Captions are off.");
     return tr("Captions are off.");
@@ -237,8 +240,10 @@ void CallCaptionController::drain()
 void CallCaptionController::startStream()
 {
     ++m_requestSerial;
+    Q_EMIT announcementStreamReset();
     m_mixer.beginStream(streamId());
     m_streamStarted = true;
+    m_timer.start();
     setState(QStringLiteral("loading"));
     m_recognizer->start(streamId(), m_language);
 }
@@ -266,6 +271,7 @@ void CallCaptionController::stopStream()
 {
     const bool wasStarted = m_streamStarted;
     m_streamStarted = false;
+    m_timer.stop();
     if (wasStarted && m_recognizer)
         m_recognizer->stop();
     ++m_requestSerial;
@@ -335,7 +341,15 @@ void CallCaptionController::onSegment(const CaptionSegment &segment)
     clean.text = sanitize(segment.text);
     if (clean.text.isEmpty())
         return;
+    const auto &history = m_model.segments();
+    const bool announce = clean.final && std::none_of(
+        history.cbegin(), history.cend(), [&clean](const CaptionSegment &row) {
+            return row.final && row.id == clean.id
+                && row.sequence == clean.sequence;
+        });
     m_model.append(clean);
+    if (announce && m_streamStarted && clean.id == streamId())
+        Q_EMIT finalSegmentReady(clean.text);
 }
 
 void CallCaptionController::onLagging(const CaptionStreamId &id, bool lagging)
@@ -357,12 +371,15 @@ void CallCaptionController::onFailed(const CaptionStreamId &id,
         return;
     m_streamStarted = false;
     m_userEnabled = false;
+    m_timer.stop();
     if (m_recognizer)
         m_recognizer->stop();
     m_mixer.endStream();
-    qCInfo(lcCallCaptions) << "recognition failed"
-                           << boundedFailureCategory(category);
-    setState(QStringLiteral("failed"));
+    const QString bounded = boundedFailureCategory(category);
+    qCInfo(lcCallCaptions) << "recognition failed" << bounded;
+    setState(bounded == QStringLiteral("unsupported_language")
+                 ? QStringLiteral("unsupported_language")
+                 : QStringLiteral("failed"));
 }
 
 void CallCaptionController::onRecognizerDestroyed()
@@ -370,6 +387,7 @@ void CallCaptionController::onRecognizerDestroyed()
     m_recognizer = nullptr;
     m_userEnabled = false;
     m_streamStarted = false;
+    m_timer.stop();
     ++m_requestSerial;
     m_mixer.endStream();
     m_model.clear();

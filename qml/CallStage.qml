@@ -46,6 +46,9 @@ Rectangle {
     readonly property var participantModel: app.groupCall.participantModel
     readonly property var shareModel: app.groupCall.shareModel
     readonly property var stageState: app.groupCall.stageState
+    readonly property var captions: (typeof app !== "undefined" && app
+                                     && typeof app.callCaptions !== "undefined")
+                                    ? app.callCaptions : null
 
     readonly property int peopleCount:
         root.participantModel ? root.participantModel.count : 0
@@ -894,6 +897,18 @@ Rectangle {
                     }
                 }
             }
+        }
+
+        Loader {
+            objectName: "callCaptionsHost"
+            Layout.fillWidth: true
+            Layout.preferredHeight: active && item ? item.implicitHeight : 0
+            active: !root.collapsed && !!root.captions
+                    && (root.captions.active
+                        || root.captions.state === "failed"
+                        || root.captions.state === "unsupported_language")
+            visible: active
+            sourceComponent: CallCaptions {}
         }
     }
 

@@ -1503,6 +1503,7 @@ set(APP_QML_FILES
     qml/CallSpeakerBubbles.qml
     qml/StreamInfoOverlay.qml
     qml/CallStage.qml
+    qml/CallCaptions.qml
     qml/CallTileGrid.qml
     qml/CallShareTile.qml
     # Why a video surface outside the call is empty on the software renderer.
@@ -5767,6 +5768,7 @@ if(BUILD_TESTING)
     # a ringing CallController.
     qt_add_executable(call-ui-contract-test
         tests/CallUiContractTest.cpp
+        tests/support/FakeCaptionRecognizer.h
         ${APP_LIB_SOURCES}
     )
     lightning_configure_qml_test(call-ui-contract-test)

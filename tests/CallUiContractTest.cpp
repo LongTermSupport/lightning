@@ -1,6 +1,7 @@
 #include <QAccessible>
 #include <QDir>
 #include <QFile>
+#include <QAccessible>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
@@ -10,7 +11,10 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSignalSpy>
+#include <QSize>
+#include <QStringList>
 #include <QWindow>
 #include <QtTest>
 
@@ -30,9 +34,11 @@
 #include "calls/CallStageState.h"
 #include "calls/SfuCallController.h"
 #include "calls/SfuMediaEngine.h"
+#include "calls/captions/CallCaptionController.h"
 #include "matrix/CallSignal.h"
 #include "matrix/MockMatrixClient.h"
 #include "storage/InMemorySecretStore.h"
+#include "support/FakeCaptionRecognizer.h"
 #include "support/SettledClick.h"
 
 #ifdef HAVE_LIGHTNING_WEBRTC
@@ -41,6 +47,18 @@
 #include "calls/GstCallMediaBackend.h"
 #include "calls/SfuVideoRouter.h"
 #endif
+
+namespace {
+QStringList s_captionAnnouncements;
+
+void captureCaptionAnnouncement(QAccessibleEvent *event)
+{
+    if (event->type() == QAccessible::Announcement) {
+        s_captionAnnouncements.append(
+            static_cast<QAccessibleAnnouncementEvent *>(event)->message());
+    }
+}
+}
 
 class StubRtc : public QObject
 {
@@ -681,6 +699,161 @@ private:
         QString out = s;
         out.remove(QRegularExpression(QStringLiteral("(?m)^[ \\t]*//.*$")));
         return out;
+    }
+
+    static CallCaptionController *captionController(AppController &app)
+    {
+        return qobject_cast<CallCaptionController *>(
+            app.property("callCaptions").value<QObject *>());
+    }
+
+    static CaptionSegment captionSegment(const CaptionStreamId &id,
+                                         quint64 sequence,
+                                         const QString &text, bool final,
+                                         qint64 atMs = 0)
+    {
+        CaptionSegment segment;
+        segment.id = id;
+        segment.sequence = sequence;
+        segment.startMs = atMs;
+        segment.endMs = atMs;
+        segment.text = text;
+        segment.final = final;
+        return segment;
+    }
+
+    static QQuickItem *captionPanel(QQuickItem *stage)
+    {
+        return stage->findChild<QQuickItem *>(
+            QStringLiteral("callCaptionsPanel"));
+    }
+
+    static QQuickItem *captionRow(QObject *repeater, int index)
+    {
+        QQuickItem *row = nullptr;
+        if (!repeater
+            || !QMetaObject::invokeMethod(repeater, "itemAt",
+                                          Q_RETURN_ARG(QQuickItem *, row),
+                                          Q_ARG(int, index)))
+            return nullptr;
+        return row;
+    }
+
+    static QObject *captionRowText(QObject *repeater, int index)
+    {
+        QQuickItem *row = captionRow(repeater, index);
+        return row ? row->findChild<QObject *>(
+                         QStringLiteral("callCaptionSegmentText"))
+                   : nullptr;
+    }
+
+    QObject *openSpeakerMenu(QQmlEngine &engine, AppController &app,
+                             QQuickWindow &window,
+                             std::unique_ptr<QObject> &owner)
+    {
+        engine.rootContext()->setContextProperty(
+            QStringLiteral("app"), static_cast<QObject *>(&app));
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+Item {
+    width: 420
+    height: 700
+    CallDeviceChevron {
+        objectName: "fixtureSpeakerChevron"
+        kind: "speaker"
+        x: 20
+        y: 20
+    }
+}
+)"), QUrl(QStringLiteral("qrc:/captionspeaker.qml")));
+        if (!component.errors().isEmpty()) {
+            qWarning("%s", qPrintable(component.errorString()));
+            return nullptr;
+        }
+        owner.reset(component.create());
+        auto *outer = qobject_cast<QQuickItem *>(owner.get());
+        if (!outer)
+            return nullptr;
+        outer->setParentItem(window.contentItem());
+        if (!window.isVisible()) {
+            window.show();
+            if (!QTest::qWaitForWindowExposed(&window))
+                return nullptr;
+        }
+        settle();
+        auto *chevron = outer->findChild<QQuickItem *>(
+            QStringLiteral("fixtureSpeakerChevron"));
+        if (!chevron)
+            return nullptr;
+        auto *menu = chevron->findChild<QObject *>(
+            QStringLiteral("callDeviceMenu"));
+        if (!menu)
+            return nullptr;
+        QMetaObject::invokeMethod(chevron, "openMenu");
+        return menu;
+    }
+
+    QQuickItem *buildCaptionStage(QQmlEngine &engine, AppController &app,
+                                  QQuickWindow &window,
+                                  std::unique_ptr<QObject> &owner,
+                                  bool withSpeakerMenu = false)
+    {
+        engine.rootContext()->setContextProperty(
+            QStringLiteral("app"), static_cast<QObject *>(&app));
+        QQmlComponent component(&engine);
+        component.setData((withSpeakerMenu ? QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+Item {
+    width: 1280
+    height: 720
+    CallDeviceChevron {
+        objectName: "fixtureSpeakerChevron"
+        kind: "speaker"
+        x: 20
+        y: 10
+    }
+    CallStage {
+        objectName: "fixtureCaptionStage"
+        y: 50
+        width: parent.width
+        height: parent.height - 50
+    }
+}
+)") : QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+Item {
+    width: 1280
+    height: 720
+    CallStage {
+        objectName: "fixtureCaptionStage"
+        width: parent.width
+        height: parent.height
+    }
+}
+)")), withSpeakerMenu
+            ? QUrl(QStringLiteral("qrc:/captionstagewithmenu.qml"))
+            : QUrl(QStringLiteral("qrc:/captionstage.qml")));
+        if (!component.errors().isEmpty()) {
+            qWarning("%s", qPrintable(component.errorString()));
+            return nullptr;
+        }
+        owner.reset(component.create());
+        auto *outer = qobject_cast<QQuickItem *>(owner.get());
+        if (!outer)
+            return nullptr;
+        outer->setParentItem(window.contentItem());
+        if (!window.isVisible()) {
+            window.show();
+            if (!QTest::qWaitForWindowExposed(&window))
+                return nullptr;
+        }
+        settle();
+        return outer->findChild<QQuickItem *>(
+            QStringLiteral("fixtureCaptionStage"));
     }
 
     static void settle(int rounds = 3)
@@ -7921,6 +8094,771 @@ Item {
                                 QStringLiteral("active"),
                                 QStringLiteral("Turn off")),
                  "an applied camera did not read as on");
+    }
+
+    void theCaptionToggleOnlyAppearsDuringAnSfuCall()
+    {
+        AppController app(AppController::MockBackend);
+        QSignalSpy loginSpy(app.auth(), &AuthManager::loginSucceeded);
+        app.auth()->login(QStringLiteral("https://mock.local"),
+                          QStringLiteral("alice"), QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+
+        QQmlEngine engine;
+        QQuickWindow window;
+        window.resize(420, 700);
+        {
+            std::unique_ptr<QObject> owner;
+            QObject *menu = openSpeakerMenu(engine, app, window, owner);
+            QVERIFY2(menu != nullptr, "the speaker menu must instantiate");
+            QTRY_VERIFY(menu->property("opened").toBool());
+            auto *toggle = menu->findChild<QObject *>(
+                QStringLiteral("callMenuCaptionsToggle"));
+            QVERIFY2(toggle != nullptr,
+                     "the speaker menu has no live-captions toggle");
+            QVERIFY2(!toggle->property("visible").toBool(),
+                     "the captions toggle is offered outside a call");
+        }
+
+        app.groupCall()->setCallStateForTest(
+            SfuCallController::State::Connected);
+        std::unique_ptr<QObject> owner;
+        QObject *menu = openSpeakerMenu(engine, app, window, owner);
+        QVERIFY2(menu != nullptr, "the speaker menu must instantiate");
+        QTRY_VERIFY(menu->property("opened").toBool());
+        auto *toggle =
+            menu->findChild<QObject *>(QStringLiteral("callMenuCaptionsToggle"));
+        QVERIFY(toggle != nullptr);
+        QTRY_VERIFY2(toggle->property("visible").toBool(),
+                     "the captions toggle is missing from a live SFU call");
+    }
+
+    void theCaptionToggleExplainsHowToEnableLocalAi()
+    {
+        AppController app(AppController::MockBackend);
+        QSignalSpy loginSpy(app.auth(), &AuthManager::loginSucceeded);
+        app.auth()->login(QStringLiteral("https://mock.local"),
+                          QStringLiteral("alice"), QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        app.groupCall()->setCallStateForTest(
+            SfuCallController::State::Connected);
+
+        CallCaptionController *captions = captionController(app);
+        QVERIFY2(captions != nullptr,
+                 "AppController does not expose a caption controller");
+        QCOMPARE(captions->state(), QStringLiteral("unavailable"));
+
+        QQmlEngine engine;
+        QQuickWindow window;
+        window.resize(420, 700);
+        std::unique_ptr<QObject> owner;
+        QObject *menu = openSpeakerMenu(engine, app, window, owner);
+        QVERIFY(menu != nullptr);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        auto *toggle =
+            menu->findChild<QObject *>(QStringLiteral("callMenuCaptionsToggle"));
+        QVERIFY(toggle != nullptr);
+
+        QVERIFY(QMetaObject::invokeMethod(toggle, "triggered"));
+        QObject *explanation = nullptr;
+        QTRY_VERIFY((explanation = menu->findChild<QObject *>(
+                         QStringLiteral("callMenuCaptionsExplanation")))
+                    != nullptr);
+        QTRY_VERIFY(explanation->property("visible").toBool());
+        QVERIFY2(explanation->property("text").toString().contains(
+                     QStringLiteral("Local AI transcription")),
+                 qPrintable(explanation->property("text").toString()));
+        QVERIFY2(!toggle->property("checked").toBool(),
+                 "a missing recognizer must not look enabled");
+        QCOMPARE(captions->state(), QStringLiteral("unavailable"));
+        QVERIFY(!captions->active());
+
+        auto *settings = menu->findChild<QObject *>(
+            QStringLiteral("callMenuCaptionsSettings"));
+        QVERIFY2(settings != nullptr, "the explanation offers no way to Labs");
+        QVERIFY(settings->property("visible").toBool());
+        QSignalSpy sectionSpy(&app, &AppController::settingsSectionRequested);
+        QVERIFY(QMetaObject::invokeMethod(settings, "triggered"));
+        QTRY_COMPARE(sectionSpy.count(), 1);
+        QCOMPARE(sectionSpy.at(0).at(0).toString(), QStringLiteral("labs"));
+    }
+
+    void aReadyCaptionToggleShowsThePanelAndRevisesProvisionalText()
+    {
+        AppController app(AppController::MockBackend);
+        QSignalSpy loginSpy(app.auth(), &AuthManager::loginSucceeded);
+        app.auth()->login(QStringLiteral("https://mock.local"),
+                          QStringLiteral("alice"), QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        app.groupCall()->setCallStateForTest(
+            SfuCallController::State::Connected);
+
+        CallCaptionController *captions = captionController(app);
+        QVERIFY(captions != nullptr);
+        FakeCaptionRecognizer fake;
+        captions->setRecognizer(&fake);
+        captions->setCallContext(0, 1, true);
+
+        QQmlEngine engine;
+        QQuickWindow window;
+        std::unique_ptr<QObject> owner;
+        QQuickItem *stage =
+            buildCaptionStage(engine, app, window, owner, true);
+        QVERIFY2(stage != nullptr, "the call stage must instantiate");
+        auto *chevron = stage->parentItem()->findChild<QQuickItem *>(
+            QStringLiteral("fixtureSpeakerChevron"));
+        QVERIFY(chevron != nullptr);
+        auto *menu = chevron->findChild<QObject *>(
+            QStringLiteral("callDeviceMenu"));
+        QVERIFY(menu != nullptr);
+        QMetaObject::invokeMethod(chevron, "openMenu");
+        QTRY_VERIFY(menu->property("opened").toBool());
+        auto *toggle =
+            menu->findChild<QObject *>(QStringLiteral("callMenuCaptionsToggle"));
+        QVERIFY(toggle != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(toggle, "triggered"));
+
+        QTRY_COMPARE(captions->state(), QStringLiteral("loading"));
+        QVERIFY(captions->active());
+        QCOMPARE(fake.startCount, 1);
+
+        QQuickItem *panel = nullptr;
+        QTRY_VERIFY((panel = captionPanel(stage)) != nullptr);
+        auto *status = panel->findChild<QObject *>(
+            QStringLiteral("callCaptionsStatus"));
+        QVERIFY(status != nullptr);
+        QCOMPARE(status->property("text").toString(),
+                 QStringLiteral("Experimental · processed on this device"));
+
+        fake.emitRunning(fake.startedId());
+        QTRY_COMPARE(captions->state(), QStringLiteral("running"));
+
+        const CaptionStreamId id = fake.startedId();
+        fake.emitSegment(captionSegment(id, 1, QStringLiteral("Hel"), false));
+        settle(4);
+        auto *rows = panel->findChild<QObject *>(
+            QStringLiteral("callCaptionsRows"));
+        QVERIFY(rows != nullptr);
+        QTRY_COMPARE(rows->property("count").toInt(), 1);
+        auto *first = captionRowText(rows, 0);
+        QVERIFY(first != nullptr);
+        QCOMPARE(first->property("text").toString(), QStringLiteral("Hel"));
+
+        fake.emitSegment(captionSegment(id, 1, QStringLiteral("Hello"), false));
+        settle(4);
+        QTRY_COMPARE(rows->property("count").toInt(), 1);
+        QTRY_COMPARE(first->property("text").toString(),
+                     QStringLiteral("Hello"));
+
+        fake.emitSegment(
+            captionSegment(id, 1, QStringLiteral("Hello."), true));
+        settle(4);
+        QTRY_COMPARE(rows->property("count").toInt(), 1);
+        QTRY_COMPARE(first->property("text").toString(),
+                     QStringLiteral("Hello."));
+
+        fake.emitSegment(
+            captionSegment(id, 2, QStringLiteral("World"), true));
+        settle(4);
+        QTRY_COMPARE(rows->property("count").toInt(), 2);
+        auto *second = captionRowText(rows, 1);
+        QVERIFY(second != nullptr);
+        QTRY_COMPARE(second->property("text").toString(),
+                     QStringLiteral("World"));
+    }
+
+    void captionsRenderPlainTextWithoutLinksAndKeepBoundedHistory()
+    {
+        AppController app(AppController::MockBackend);
+        QSignalSpy loginSpy(app.auth(), &AuthManager::loginSucceeded);
+        app.auth()->login(QStringLiteral("https://mock.local"),
+                          QStringLiteral("alice"), QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        app.groupCall()->setCallStateForTest(
+            SfuCallController::State::Connected);
+
+        CallCaptionController *captions = captionController(app);
+        QVERIFY(captions != nullptr);
+        FakeCaptionRecognizer fake;
+        captions->setRecognizer(&fake);
+        captions->setCallContext(0, 1, true);
+        captions->setEnabledForCall(true);
+        fake.emitRunning(fake.startedId());
+        QTRY_COMPARE(captions->state(), QStringLiteral("running"));
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("app", &app);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+Item {
+    width: 700
+    height: 300
+    CallCaptions {
+        width: parent.width
+    }
+}
+)"), QUrl(QStringLiteral("qrc:/captionsplain.qml")));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> owner(component.create());
+        auto *outer = qobject_cast<QQuickItem *>(owner.get());
+        QVERIFY(outer != nullptr);
+        QQuickItem *panel = outer->findChild<QQuickItem *>(
+            QStringLiteral("callCaptionsPanel"));
+        QVERIFY(panel != nullptr);
+
+        const CaptionStreamId id = fake.startedId();
+        const QString markup =
+            QStringLiteral("<b>x</b><img src=\"https://example.org/a.png\">");
+        fake.emitSegment(captionSegment(id, 1, markup, true));
+        settle(4);
+        auto *richRepeater = panel->findChild<QObject *>(
+            QStringLiteral("callCaptionsRows"));
+        QVERIFY(richRepeater != nullptr);
+        QTRY_COMPARE(richRepeater->property("count").toInt(), 1);
+        auto *rich = captionRowText(richRepeater, 0);
+        QVERIFY(rich != nullptr);
+        QTRY_COMPARE(rich->property("text").toString(), markup);
+        QCOMPARE(rich->property("textFormat").toInt(),
+                 panel->property("plainTextFormat").toInt());
+
+        for (quint64 sequence = 2; sequence <= 206; ++sequence)
+            fake.emitSegment(captionSegment(
+                id, sequence, QStringLiteral("line %1").arg(sequence), true));
+        settle(8);
+
+        auto *model = qobject_cast<CallCaptionModel *>(captions->segments());
+        QVERIFY(model != nullptr);
+        QTRY_COMPARE(model->rowCount(), CallCaptionModel::kMaxSegments);
+        auto *rows = panel->findChild<QObject *>(
+            QStringLiteral("callCaptionsRows"));
+        QVERIFY(rows != nullptr);
+        QTRY_COMPARE(rows->property("count").toInt(),
+                     CallCaptionModel::kMaxSegments);
+        auto *viewport = panel->findChild<QQuickItem *>(
+            QStringLiteral("callCaptionsRowsViewport"));
+        QVERIFY(viewport != nullptr);
+        const int rowHeight = panel->property("rowHeight").toInt();
+        const int maxSegments = panel->property("maxSegments").toInt();
+        QCOMPARE(maxSegments, 3);
+        QVERIFY2(viewport->height() <= maxSegments * rowHeight + 0.5,
+                 "the caption strip grew past its bounded row window");
+        auto *last = captionRowText(rows, CallCaptionModel::kMaxSegments - 1);
+        QVERIFY(last != nullptr);
+        QTRY_COMPARE(last->property("text").toString(),
+                     QStringLiteral("line 206"));
+    }
+
+    void captionAnnouncementsQueueEveryFinalOnceAndSpaceThem()
+    {
+        AppController app(AppController::MockBackend);
+        QSignalSpy loginSpy(app.auth(), &AuthManager::loginSucceeded);
+        app.auth()->login(QStringLiteral("https://mock.local"),
+                          QStringLiteral("alice"), QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        app.groupCall()->setCallStateForTest(
+            SfuCallController::State::Connected);
+
+        CallCaptionController *captions = captionController(app);
+        QVERIFY(captions != nullptr);
+        FakeCaptionRecognizer fake;
+        captions->setRecognizer(&fake);
+        captions->setCallContext(0, 1, true);
+        captions->setEnabledForCall(true);
+        fake.emitRunning(fake.startedId());
+        QTRY_COMPARE(captions->state(), QStringLiteral("running"));
+
+        QQmlEngine engine;
+        QQuickWindow window;
+        std::unique_ptr<QObject> owner;
+        QQuickItem *stage = buildCaptionStage(engine, app, window, owner);
+        QVERIFY(stage != nullptr);
+        QQuickItem *panel = nullptr;
+        QTRY_VERIFY((panel = captionPanel(stage)) != nullptr);
+
+        s_captionAnnouncements.clear();
+        QAccessible::setActive(true);
+        const auto previous =
+            QAccessible::installUpdateHandler(captureCaptionAnnouncement);
+        const auto restore = qScopeGuard([&] {
+            QAccessible::installUpdateHandler(previous);
+            QAccessible::setActive(false);
+        });
+
+        const CaptionStreamId id = fake.startedId();
+        fake.emitSegment(captionSegment(id, 1, QStringLiteral("Hel"), false));
+        settle(4);
+        QVERIFY2(s_captionAnnouncements.isEmpty(),
+                 qPrintable(s_captionAnnouncements.join(" | ")));
+
+        fake.emitSegment(captionSegment(id, 1, QStringLiteral("Hello."), true));
+        QTRY_COMPARE(s_captionAnnouncements.size(), 1);
+        QCOMPARE(s_captionAnnouncements.first(),
+                 QStringLiteral("Hello."));
+        QCOMPARE(panel->property("lastAnnouncement").toString(),
+                 QStringLiteral("Hello."));
+
+        fake.emitSegment(captionSegment(id, 2, QStringLiteral("World"), true));
+        fake.emitSegment(captionSegment(id, 3, QStringLiteral("Again."), true));
+        settle(4);
+        QCOMPARE(s_captionAnnouncements.size(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(s_captionAnnouncements.size(), 2, 3000);
+        QCOMPARE(s_captionAnnouncements.at(1), QStringLiteral("World\nAgain."));
+        QTest::qWait(2200);
+        QCOMPARE(s_captionAnnouncements.size(), 2);
+    }
+
+    void queuedCaptionAnnouncementsAreClearedOnAStreamReset()
+    {
+        AppController app(AppController::MockBackend);
+        QSignalSpy loginSpy(app.auth(), &AuthManager::loginSucceeded);
+        app.auth()->login(QStringLiteral("https://mock.local"),
+                          QStringLiteral("alice"), QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        app.groupCall()->setCallStateForTest(
+            SfuCallController::State::Connected);
+
+        CallCaptionController *captions = captionController(app);
+        QVERIFY(captions != nullptr);
+        FakeCaptionRecognizer fake;
+        captions->setRecognizer(&fake);
+        captions->setCallContext(0, 1, true);
+        captions->setEnabledForCall(true);
+        fake.emitRunning(fake.startedId());
+        QTRY_COMPARE(captions->state(), QStringLiteral("running"));
+
+        QQmlEngine engine;
+        QQuickWindow window;
+        std::unique_ptr<QObject> owner;
+        QQuickItem *stage = buildCaptionStage(engine, app, window, owner);
+        QVERIFY(stage != nullptr);
+        QQuickItem *panel = nullptr;
+        QTRY_VERIFY((panel = captionPanel(stage)) != nullptr);
+
+        s_captionAnnouncements.clear();
+        QAccessible::setActive(true);
+        const auto previous =
+            QAccessible::installUpdateHandler(captureCaptionAnnouncement);
+        const auto restore = qScopeGuard([&] {
+            QAccessible::installUpdateHandler(previous);
+            QAccessible::setActive(false);
+        });
+
+        const CaptionStreamId id = fake.startedId();
+        fake.emitSegment(captionSegment(id, 1, QStringLiteral("first"), true));
+        QTRY_COMPARE(s_captionAnnouncements.size(), 1);
+        QCOMPARE(s_captionAnnouncements.first(), QStringLiteral("first"));
+
+        fake.emitSegment(captionSegment(id, 2, QStringLiteral("queued"), true));
+        settle(4);
+        QCOMPARE(s_captionAnnouncements.size(), 1);
+
+        captions->setLanguage(QStringLiteral("de"));
+        QTRY_COMPARE(captions->state(), QStringLiteral("loading"));
+        QTRY_VERIFY(captionPanel(stage) != nullptr);
+        const auto *model = qobject_cast<QAbstractItemModel *>(captions->segments());
+        QVERIFY(model != nullptr);
+        QCOMPARE(model->rowCount(), 2);
+        QCOMPARE(panel->property("lastAnnouncement").toString(), QString());
+        QTest::qWait(2400);
+        QCOMPARE(s_captionAnnouncements.size(), 1);
+        QCOMPARE(s_captionAnnouncements.first(), QStringLiteral("first"));
+
+        fake.emitRunning(fake.startedId());
+        fake.emitSegment(captionSegment(fake.startedId(), 2,
+                                        QStringLiteral("new stream"), true));
+        QTRY_COMPARE(s_captionAnnouncements.size(), 2);
+        QCOMPARE(s_captionAnnouncements.last(), QStringLiteral("new stream"));
+    }
+
+    void anUnsupportedCaptionLanguageExplainsAndOffersRetryAndStop()
+    {
+        AppController app(AppController::MockBackend);
+        QSignalSpy loginSpy(app.auth(), &AuthManager::loginSucceeded);
+        app.auth()->login(QStringLiteral("https://mock.local"),
+                          QStringLiteral("alice"), QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        app.groupCall()->setCallStateForTest(
+            SfuCallController::State::Connected);
+
+        CallCaptionController *captions = captionController(app);
+        QVERIFY(captions != nullptr);
+        FakeCaptionRecognizer fake;
+        captions->setRecognizer(&fake);
+        captions->setCallContext(0, 1, true);
+        captions->setEnabledForCall(true);
+        fake.emitRunning(fake.startedId());
+        QTRY_COMPARE(captions->state(), QStringLiteral("running"));
+
+        QQmlEngine engine;
+        QQuickWindow window;
+        std::unique_ptr<QObject> owner;
+        QQuickItem *stage = buildCaptionStage(engine, app, window, owner);
+        QVERIFY(stage != nullptr);
+        QQuickItem *panel = nullptr;
+        QTRY_VERIFY((panel = captionPanel(stage)) != nullptr);
+
+        fake.emitFailed(fake.startedId(),
+                        QStringLiteral("unsupported_language"));
+        QTRY_COMPARE(captions->state(),
+                     QStringLiteral("unsupported_language"));
+        QVERIFY(!captions->active());
+        QTRY_VERIFY(captionPanel(stage) != nullptr);
+        panel = captionPanel(stage);
+
+        auto *stateText = panel->findChild<QObject *>(
+            QStringLiteral("callCaptionsStateText"));
+        QVERIFY(stateText != nullptr);
+        QCOMPARE(stateText->property("text").toString(),
+                 QStringLiteral("The installed speech model doesn't support "
+                                "this language."));
+
+        auto *retry = panel->findChild<QObject *>(
+            QStringLiteral("callCaptionsRetry"));
+        auto *stop = panel->findChild<QObject *>(
+            QStringLiteral("callCaptionsStop"));
+        QVERIFY2(retry != nullptr, "an unsupported language offers no Retry");
+        QVERIFY2(stop != nullptr, "an unsupported language offers no Stop");
+        QTRY_VERIFY(retry->property("visible").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(retry, "clicked"));
+        QTRY_COMPARE(captions->state(), QStringLiteral("loading"));
+        QTRY_VERIFY(fake.startCount >= 2);
+
+        fake.emitFailed(fake.startedId(),
+                        QStringLiteral("unsupported_language"));
+        QTRY_COMPARE(captions->state(),
+                     QStringLiteral("unsupported_language"));
+
+        QVERIFY(QMetaObject::invokeMethod(stop, "clicked"));
+        QTRY_COMPARE(captions->state(), QStringLiteral("stopped"));
+        QVERIFY(!captions->active());
+        QTRY_VERIFY(captionPanel(stage) == nullptr);
+        auto *model = qobject_cast<CallCaptionModel *>(captions->segments());
+        QVERIFY(model != nullptr);
+        QCOMPARE(model->rowCount(), 0);
+    }
+
+    void captionRowsMirrorRtlTextOnceAndKeepLtrRowsLeft()
+    {
+        AppController app(AppController::MockBackend);
+        QSignalSpy loginSpy(app.auth(), &AuthManager::loginSucceeded);
+        app.auth()->login(QStringLiteral("https://mock.local"),
+                          QStringLiteral("alice"), QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        app.groupCall()->setCallStateForTest(
+            SfuCallController::State::Connected);
+
+        CallCaptionController *captions = captionController(app);
+        QVERIFY(captions != nullptr);
+        FakeCaptionRecognizer fake;
+        captions->setRecognizer(&fake);
+        captions->setCallContext(0, 1, true);
+        captions->setEnabledForCall(true);
+        fake.emitRunning(fake.startedId());
+        QTRY_COMPARE(captions->state(), QStringLiteral("running"));
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("app", &app);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+Item {
+    width: 700
+    height: 300
+    CallCaptions { width: parent.width }
+}
+)"), QUrl(QStringLiteral("qrc:/captionmirror.qml")));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> owner(component.create());
+        auto *outer = qobject_cast<QQuickItem *>(owner.get());
+        QVERIFY(outer != nullptr);
+        QQuickItem *panel = outer->findChild<QQuickItem *>(
+            QStringLiteral("callCaptionsPanel"));
+        QVERIFY(panel != nullptr);
+
+        const QString arabic = QStringLiteral("مرحبا");
+        const QString hebrew = QStringLiteral("שלום");
+        const QString ltr = QStringLiteral("hello");
+        const CaptionStreamId id = fake.startedId();
+        fake.emitSegment(captionSegment(id, 1, arabic, true));
+        fake.emitSegment(captionSegment(id, 2, hebrew, true));
+        fake.emitSegment(captionSegment(id, 3, ltr, true));
+        settle(6);
+
+        auto *rows = panel->findChild<QObject *>(
+            QStringLiteral("callCaptionsRows"));
+        QVERIFY(rows != nullptr);
+        QTRY_COMPARE(rows->property("count").toInt(), 3);
+
+        const auto attached = [](QObject *item, const char *name) {
+            return QQmlProperty::read(item, QString::fromLatin1(name),
+                                      qmlContext(item));
+        };
+        const int left = static_cast<int>(Qt::AlignLeft);
+        const int right = static_cast<int>(Qt::AlignRight);
+        for (int index = 0; index < 2; ++index) {
+            auto *text = captionRowText(rows, index);
+            QVERIFY(text != nullptr);
+            QCOMPARE(attached(text, "LayoutMirroring.enabled").toBool(), true);
+            QCOMPARE(text->property("horizontalAlignment").toInt(), left);
+            QCOMPARE(text->property("effectiveHorizontalAlignment").toInt(),
+                     right);
+        }
+        auto *ltrText = captionRowText(rows, 2);
+        QVERIFY(ltrText != nullptr);
+        QCOMPARE(ltrText->property("text").toString(), ltr);
+        QCOMPARE(attached(ltrText, "LayoutMirroring.enabled").toBool(), false);
+        QCOMPARE(ltrText->property("horizontalAlignment").toInt(), left);
+        QCOMPARE(ltrText->property("effectiveHorizontalAlignment").toInt(),
+                 left);
+    }
+
+    void aCaptionFailureOffersRetryAndRetryRestarts()
+    {
+        AppController app(AppController::MockBackend);
+        QSignalSpy loginSpy(app.auth(), &AuthManager::loginSucceeded);
+        app.auth()->login(QStringLiteral("https://mock.local"),
+                          QStringLiteral("alice"), QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        app.groupCall()->setCallStateForTest(
+            SfuCallController::State::Connected);
+
+        CallCaptionController *captions = captionController(app);
+        QVERIFY(captions != nullptr);
+        FakeCaptionRecognizer fake;
+        captions->setRecognizer(&fake);
+        captions->setCallContext(0, 1, true);
+        captions->setEnabledForCall(true);
+        fake.emitRunning(fake.startedId());
+        QTRY_COMPARE(captions->state(), QStringLiteral("running"));
+
+        QQmlEngine engine;
+        QQuickWindow window;
+        std::unique_ptr<QObject> owner;
+        QQuickItem *stage = buildCaptionStage(engine, app, window, owner);
+        QVERIFY(stage != nullptr);
+        QQuickItem *panel = nullptr;
+        QTRY_VERIFY((panel = captionPanel(stage)) != nullptr);
+
+        fake.emitSegment(captionSegment(fake.startedId(), 1,
+                                        QStringLiteral("before failure"),
+                                        true));
+        fake.emitFailed(fake.startedId(), QStringLiteral("engine_failed"));
+        QTRY_COMPARE(captions->state(), QStringLiteral("failed"));
+        QVERIFY(captions->active() == false);
+
+        auto *retry = panel->findChild<QObject *>(
+            QStringLiteral("callCaptionsRetry"));
+        QVERIFY2(retry != nullptr, "a failed stream offers no Retry");
+        QTRY_VERIFY(retry->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(retry, "clicked"));
+        QTRY_VERIFY(fake.startCount >= 2);
+        QTRY_COMPARE(captions->state(), QStringLiteral("loading"));
+    }
+
+    void stoppingOrEndingTheCallHidesTheCaptionsAndClearsTheirText()
+    {
+        AppController app(AppController::MockBackend);
+        QSignalSpy loginSpy(app.auth(), &AuthManager::loginSucceeded);
+        app.auth()->login(QStringLiteral("https://mock.local"),
+                          QStringLiteral("alice"), QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        app.groupCall()->setCallStateForTest(
+            SfuCallController::State::Connected);
+
+        CallCaptionController *captions = captionController(app);
+        QVERIFY(captions != nullptr);
+        FakeCaptionRecognizer fake;
+        captions->setRecognizer(&fake);
+        captions->setCallContext(0, 1, true);
+        captions->setEnabledForCall(true);
+        fake.emitRunning(fake.startedId());
+        QTRY_COMPARE(captions->state(), QStringLiteral("running"));
+
+        QQmlEngine engine;
+        QQuickWindow window;
+        std::unique_ptr<QObject> owner;
+        QQuickItem *stage = buildCaptionStage(engine, app, window, owner);
+        QVERIFY(stage != nullptr);
+        QQuickItem *panel = nullptr;
+        QTRY_VERIFY((panel = captionPanel(stage)) != nullptr);
+        fake.emitSegment(captionSegment(fake.startedId(), 1,
+                                        QStringLiteral("spoken"), true));
+        settle(4);
+
+        auto *stop =
+            panel->findChild<QObject *>(QStringLiteral("callCaptionsStop"));
+        QVERIFY2(stop != nullptr, "the caption panel has no Stop button");
+        QVERIFY(QMetaObject::invokeMethod(stop, "clicked"));
+        QTRY_COMPARE(captions->state(), QStringLiteral("stopped"));
+        QVERIFY(!captions->active());
+        auto *model = qobject_cast<CallCaptionModel *>(captions->segments());
+        QVERIFY(model != nullptr);
+        QTRY_COMPARE(model->rowCount(), 0);
+        QTRY_VERIFY(captionPanel(stage) == nullptr);
+
+        captions->setEnabledForCall(true);
+        fake.emitRunning(fake.startedId());
+        fake.emitSegment(captionSegment(fake.startedId(), 1,
+                                        QStringLiteral("again"), true));
+        QTRY_COMPARE(model->rowCount(), 1);
+        QTRY_VERIFY(captionPanel(stage) != nullptr);
+
+        captions->setCallContext(0, 1, false);
+        QTRY_VERIFY(!captions->active());
+        QTRY_COMPARE(model->rowCount(), 0);
+        QTRY_VERIFY(captionPanel(stage) == nullptr);
+    }
+
+    void theCaptionPanelReservesItsOwnSpaceAtEveryWindowSize()
+    {
+        AppController app(AppController::MockBackend);
+        QSignalSpy loginSpy(app.auth(), &AuthManager::loginSucceeded);
+        app.auth()->login(QStringLiteral("https://mock.local"),
+                          QStringLiteral("alice"), QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        app.groupCall()->setCallStateForTest(
+            SfuCallController::State::Connected);
+
+        CallCaptionController *captions = captionController(app);
+        QVERIFY(captions != nullptr);
+        FakeCaptionRecognizer fake;
+        captions->setRecognizer(&fake);
+        captions->setCallContext(0, 1, true);
+        captions->setEnabledForCall(true);
+        fake.emitRunning(fake.startedId());
+        fake.emitSegment(captionSegment(fake.startedId(), 1,
+                                        QStringLiteral("caption"), true));
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("app", &app);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+Item {
+    width: 1280
+    height: 720
+    CallHeaderBar {
+        id: fixtureHeader
+        width: parent.width
+        previewMode: true
+    }
+    CallStage {
+        objectName: "geometryStage"
+        y: fixtureHeader.height
+        width: parent.width
+        height: parent.height - fixtureHeader.height
+    }
+}
+)"), QUrl(QStringLiteral("qrc:/captiongeometry.qml")));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        QQuickWindow window;
+        window.resize(1280, 720);
+        std::unique_ptr<QObject> owner(component.create());
+        auto *outer = qobject_cast<QQuickItem *>(owner.get());
+        QVERIFY(outer != nullptr);
+        outer->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+        const auto rectOf = [](QQuickItem *item) {
+            return QRectF(item->mapToItem(nullptr, QPointF(0, 0)),
+                          QSizeF(item->width(), item->height()));
+        };
+        for (const QSize &size : { QSize(1280, 720), QSize(480, 640) }) {
+            window.resize(size);
+            outer->setSize(QSizeF(size));
+            settle(6);
+            QTest::qWait(60);
+            settle(4);
+
+            auto *stage = outer->findChild<QQuickItem *>(
+                QStringLiteral("geometryStage"));
+            QVERIFY(stage != nullptr);
+            auto *header = outer->findChild<QQuickItem *>(
+                QStringLiteral("callHeaderBar"));
+            auto *controls = stage->findChild<QQuickItem *>(
+                QStringLiteral("callStageControls"));
+            QQuickItem *panel = captionPanel(stage);
+            QVERIFY2(header != nullptr, "the fixture has no call header bar");
+            QVERIFY2(controls != nullptr, "the stage has no controls");
+            QVERIFY2(panel != nullptr, "the caption panel did not appear");
+
+            const QRectF panelRect = rectOf(panel);
+            const QRectF headerRect = rectOf(header);
+            const QRectF controlsRect = rectOf(controls);
+            const QRectF stageRect = rectOf(stage);
+            QVERIFY2(!panelRect.intersects(headerRect),
+                     qPrintable(QStringLiteral(
+                         "%1x%2: captions overlap the call header")
+                                    .arg(size.width()).arg(size.height())));
+            QVERIFY2(!panelRect.intersects(controlsRect),
+                     qPrintable(QStringLiteral(
+                         "%1x%2: captions overlap the call controls")
+                                    .arg(size.width()).arg(size.height())));
+            QVERIFY2(panelRect.top() >= stageRect.top() - 0.5,
+                     "the caption panel starts above the call stage");
+            QVERIFY2(panelRect.bottom() <= stageRect.bottom() + 0.5,
+                     "the caption panel runs past the bottom of the stage");
+        }
+    }
+
+    void theCaptionControlsAreReachableFromTheKeyboard()
+    {
+        AppController app(AppController::MockBackend);
+        QSignalSpy loginSpy(app.auth(), &AuthManager::loginSucceeded);
+        app.auth()->login(QStringLiteral("https://mock.local"),
+                          QStringLiteral("alice"), QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        app.groupCall()->setCallStateForTest(
+            SfuCallController::State::Connected);
+
+        CallCaptionController *captions = captionController(app);
+        QVERIFY(captions != nullptr);
+        FakeCaptionRecognizer fake;
+        captions->setRecognizer(&fake);
+        captions->setCallContext(0, 1, true);
+        captions->setEnabledForCall(true);
+        fake.emitRunning(fake.startedId());
+        fake.emitFailed(fake.startedId(), QStringLiteral("engine_failed"));
+        QTRY_COMPARE(captions->state(), QStringLiteral("failed"));
+
+        QQmlEngine engine;
+        QQuickWindow window;
+        std::unique_ptr<QObject> owner;
+        QQuickItem *stage = buildCaptionStage(engine, app, window, owner);
+        QVERIFY(stage != nullptr);
+        QQuickItem *panel = nullptr;
+        QTRY_VERIFY((panel = captionPanel(stage)) != nullptr);
+        auto *stop = qobject_cast<QQuickItem *>(panel->findChild<QObject *>(
+            QStringLiteral("callCaptionsStop")));
+        auto *retry = qobject_cast<QQuickItem *>(panel->findChild<QObject *>(
+            QStringLiteral("callCaptionsRetry")));
+        QVERIFY2(stop != nullptr, "the caption panel has no Stop button");
+        QVERIFY2(retry != nullptr, "a failed caption panel has no Retry");
+
+        const auto accessible = [](QQuickItem *item) {
+            return QQmlProperty::read(item, QStringLiteral("Accessible.name"),
+                                      qmlContext(item))
+                .toString();
+        };
+        QVERIFY(!accessible(stop).isEmpty());
+        QVERIFY(!accessible(retry).isEmpty());
+        QVERIFY(stop->focusPolicy() & Qt::TabFocus);
+        QVERIFY(retry->focusPolicy() & Qt::TabFocus);
+
+        stop->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(stop->hasActiveFocus());
+        QTest::keyClick(&window, Qt::Key_Tab);
+        QTRY_VERIFY2(retry->hasActiveFocus(),
+                     "Tab from Stop does not reach Retry");
     }
 
 private:

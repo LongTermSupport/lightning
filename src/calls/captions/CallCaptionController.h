@@ -41,11 +41,14 @@ public:
     bool wantsAudio() const;
     // The tap captures this at attach time and passes it to every push().
     CaptionStreamId streamId() const;
+    bool drainActive() const { return m_timer.isActive(); }
 
 Q_SIGNALS:
     void stateChanged();
     void gapChanged();
     void languageChanged();
+    void announcementStreamReset();
+    void finalSegmentReady(const QString &text);
 
 private:
     void drain();

@@ -147,6 +147,72 @@ private Q_SLOTS:
         QCOMPARE(fixture.recognizer.stopCount, 1);
     }
 
+    void theDrainTimerRunsOnlyForAnOptedInStream()
+    {
+        CallCaptionController controller;
+        QVERIFY(!controller.drainActive());
+
+        FakeCaptionRecognizer recognizer;
+        controller.setRecognizer(&recognizer);
+        controller.setCallContext(1, 1, true);
+        QVERIFY(!controller.drainActive());
+
+        controller.setEnabledForCall(true);
+        QVERIFY(controller.drainActive());
+        recognizer.emitRunning(recognizer.startedId());
+
+        const QVector<qint16> frame = constantSamples(320, 1000);
+        controller.mixer()->push(QStringLiteral("peer"), 1, frame.constData(),
+                                 frame.size(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(recognizer.feedCount > 0, 1500);
+
+        recognizer.emitFailed(recognizer.startedId(),
+                              QStringLiteral("engine_failed"));
+        QCOMPARE(controller.state(), QStringLiteral("failed"));
+        QVERIFY(!controller.drainActive());
+
+        controller.retry();
+        QCOMPARE(controller.state(), QStringLiteral("loading"));
+        QVERIFY(controller.drainActive());
+
+        controller.setEnabledForCall(false);
+        QCOMPARE(controller.state(), QStringLiteral("stopped"));
+        QVERIFY(!controller.drainActive());
+    }
+
+    void unsupportedLanguageIsABoundedTerminalOutcome()
+    {
+        CaptionFixture fixture;
+        fixture.startReady();
+        fixture.run();
+        fixture.recognizer.emitFailed(fixture.recognizer.startedId(),
+                                      QStringLiteral("unsupported_language"));
+        QCOMPARE(fixture.controller.state(),
+                 QStringLiteral("unsupported_language"));
+        QVERIFY(!fixture.controller.active());
+        QVERIFY(!fixture.controller.drainActive());
+        QVERIFY(fixture.controller.stateText().contains(
+            QStringLiteral("doesn't support this language")));
+
+        fixture.controller.retry();
+        QCOMPARE(fixture.controller.state(), QStringLiteral("loading"));
+        QVERIFY(fixture.controller.drainActive());
+
+        fixture.controller.setCallContext(1, 1, false);
+        QVERIFY(!fixture.controller.drainActive());
+    }
+
+    void anUnknownFailureCategoryStaysAFailedStream()
+    {
+        CaptionFixture fixture;
+        fixture.startReady();
+        fixture.run();
+        fixture.recognizer.emitFailed(fixture.recognizer.startedId(),
+                                      QStringLiteral("renderer spilled text"));
+        QCOMPARE(fixture.controller.state(), QStringLiteral("failed"));
+        QVERIFY(!fixture.controller.drainActive());
+    }
+
     void staleStreamsFromEveryGenerationAreDropped()
     {
         CaptionFixture fixture;
