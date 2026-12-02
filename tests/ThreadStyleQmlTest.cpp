@@ -240,10 +240,13 @@ class ThreadStyleQmlTest : public QObject
             view, "viewRowForStableId", Q_RETURN_ARG(QVariant, row),
             Q_ARG(QVariant, QVariant(out.anchor))));
         QVERIFY(row.toInt() > 0);
+        QVERIFY(QMetaObject::invokeMethod(view, "noteReaderTookControl"));
+        QVERIFY(view->setProperty("stickToBottom", false));
         QVERIFY(QMetaObject::invokeMethod(view, "positionViewAtViewRow",
                                           Q_ARG(QVariant, row),
                                           Q_ARG(QVariant, false)));
         QTest::qWait(50);
+        QVERIFY(!view->property("stickToBottom").toBool());
         if (anchorRowOut)
             *anchorRowOut = row.toInt();
     }
@@ -641,6 +644,15 @@ ApplicationWindow {
     void openRootInRoomStillJumpsToTheThreadRoot()
     {
         BigRoom room = openScrolledThreadRoom();
+        moveRoomToRow(QStringLiteral("$big40"));
+        auto *view = item("timelineListView");
+        QVERIFY(view);
+        QQmlExpression onScreen(
+            qmlContext(view), view,
+            QStringLiteral("(function(id){ return messageIntersectsViewport("
+                           "viewRowForStableId(id)); })('%1')").arg(room.root));
+        QTRY_VERIFY(!onScreen.evaluate().toBool());
+        QVERIFY(!onScreen.hasError());
         openThreadForRoom(room.root);
         QQuickItem *pane = item("timelinePane");
         QVERIFY(pane);
@@ -649,14 +661,25 @@ ApplicationWindow {
             Q_ARG(QVariant, QVariant(room.root))));
         QTRY_VERIFY_WITH_TIMEOUT(!m_controller->thread()->active(), 4000);
         QTRY_VERIFY_WITH_TIMEOUT(item("roomColumn")->isVisible(), 4000);
-        auto *view = item("timelineListView");
-        QVERIFY(view);
-        QQmlExpression onScreen(
-            qmlContext(view), view,
-            QStringLiteral("(function(id){ return messageIntersectsViewport("
-                           "viewRowForStableId(id)); })('%1')").arg(room.root));
         QTRY_VERIFY(onScreen.evaluate().toBool());
         QVERIFY(onScreen.hasError() == false);
+    }
+
+    void aNewReaderActionCancelsAQueuedThreadReturn()
+    {
+        BigRoom room = openScrolledThreadRoom();
+        const QString destination = QStringLiteral("$big40");
+        QVERIFY(roomAnchor().value(0).toString() != destination);
+        openThreadForRoom(room.root);
+        auto *view = item("timelineListView");
+        QVERIFY(view);
+        m_controller->thread()->close();
+        QVERIFY(QMetaObject::invokeMethod(view, "noteReaderTookControl"));
+        moveRoomToRow(destination);
+        QTRY_VERIFY(item("roomColumn")->isVisible());
+        QTRY_COMPARE(roomAnchor().value(0).toString(), destination);
+        QTest::qWait(100);
+        QCOMPARE(roomAnchor().value(0).toString(), destination);
     }
 
     void aMainViewThreadReturnFallsBackToTheNearestSurvivingRow()
@@ -674,6 +697,11 @@ ApplicationWindow {
             Q_ARG(QVariant, QVariant(savedAnchor))));
         const int savedRow = savedRowValue.toInt();
         QVERIFY(savedRow > 0);
+        QVariant expected;
+        QVERIFY(QMetaObject::invokeMethod(
+            view, "eventIdAtViewRow", Q_RETURN_ARG(QVariant, expected),
+            Q_ARG(QVariant, QVariant(savedRow + 1))));
+        QVERIFY(!expected.toString().isEmpty());
         openThreadForRoom(room.root);
 
         const QString roomId = QString::fromLatin1(kDevRoom);
@@ -682,14 +710,26 @@ ApplicationWindow {
             if (e.eventId != savedAnchor)
                 reduced.append(e);
         QCOMPARE(int(reduced.size()), 119);
+        const QDateTime arrival = QDateTime::currentDateTimeUtc();
+        for (int i = 0; i < 25; ++i) {
+            TimelineEvent e;
+            e.eventId = QStringLiteral("$arriving%1").arg(i);
+            e.itemId = QStringLiteral("uid-arriving%1").arg(i);
+            e.roomId = roomId;
+            e.sender = QStringLiteral("@alice:mock.local");
+            e.senderDisplayName = QStringLiteral("Alice");
+            e.body = QStringLiteral("arriving row %1").arg(i);
+            e.timestamp = arrival.addSecs(i);
+            reduced.append(e);
+        }
         mock()->resetTimelineForTest(roomId, reduced, 0);
         QTRY_VERIFY(view->property("presentationReady").toBool());
         QTRY_COMPARE(timeline()->rowCount(), int(reduced.size()));
-        QVariant expected;
+        QVariant shifted;
         QVERIFY(QMetaObject::invokeMethod(
-            view, "eventIdAtViewRow", Q_RETURN_ARG(QVariant, expected),
+            view, "eventIdAtViewRow", Q_RETURN_ARG(QVariant, shifted),
             Q_ARG(QVariant, QVariant(savedRow))));
-        QVERIFY(!expected.toString().isEmpty());
+        QVERIFY(shifted.toString() != expected.toString());
         QVERIFY(expected.toString() != reduced.last().eventId);
 
         m_controller->thread()->close();
@@ -697,6 +737,7 @@ ApplicationWindow {
         QTRY_VERIFY_WITH_TIMEOUT(item("roomColumn")->isVisible(), 4000);
         QTRY_VERIFY_WITH_TIMEOUT(
             roomAnchor().value(0).toString() == expected.toString(), 4000);
+        QVERIFY(qAbs(roomAnchor().value(1).toReal() - before.at(1).toReal()) <= 2.0);
         QVERIFY(roomAnchor().value(0).toString() != reduced.last().eventId);
     }
 

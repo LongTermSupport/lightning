@@ -372,6 +372,12 @@ Rectangle {
     readonly property bool threadInMainView:
         app.thread.active && app.settings.threadPlacement === 1
     property var threadReturnSnapshot: null
+    property int threadReturnEpoch: 0
+    function invalidateThreadReturn() {
+        ++root.threadReturnEpoch
+        root.threadReturnSnapshot = null
+        timeline.lastRoomSnapshot = null
+    }
     readonly property bool callStageOwnsColumn:
         app.groupCall.active && app.groupCall.roomId === app.currentRoomId
         && !(app.groupCall.stageState
@@ -473,12 +479,14 @@ Rectangle {
     // panel's Back, history) must return the reader to the row they left,
     // not to the thread root.
     onThreadInMainViewChanged: {
+        const returnEpoch = ++root.threadReturnEpoch
         if (threadInMainView) {
             var snapshot = timeline.roomPositionSnapshot()
             if (!snapshot)
                 snapshot = timeline.lastRoomSnapshot
             if (!snapshot || snapshot.roomId !== app.currentRoomId)
                 return
+            snapshot.fallbackEventIds = timeline.threadReturnFallbackIds(snapshot)
             root.threadReturnSnapshot = snapshot
             timeline.lastRoomSnapshot = snapshot
             if (snapshot.followingLatest)
@@ -490,8 +498,13 @@ Rectangle {
         } else if (root.threadReturnSnapshot) {
             var snapshot = root.threadReturnSnapshot
             root.threadReturnSnapshot = null
+            const navigationEpoch = timeline.navigationEpoch
             Qt.callLater(function() {
                 if (snapshot.roomId === app.currentRoomId
+                        && returnEpoch === root.threadReturnEpoch
+                        && navigationEpoch === timeline.navigationEpoch
+                        && app.loggedIn && !app.accountSwitching
+                        && !app.eventContext.active
                         && !root.threadInMainView)
                     timeline.restoreRoomPosition(snapshot)
             })
@@ -521,8 +534,8 @@ Rectangle {
             eventId = app.thread.rootEventId
         if (!eventId)
             return
+        root.invalidateThreadReturn()
         if (threadSurfaceOpen && !sideSurface.threadBeside) {
-            root.threadReturnSnapshot = null
             closeThreadSurface()
         }
         app.pagination.jumpToEvent(eventId)
@@ -1070,11 +1083,13 @@ Rectangle {
     Connections {
         target: app
         function onCurrentRoomIdChanged() {
+            root.invalidateThreadReturn()
             root.closeRowAnchoredSurfaces()
             messageDragSelection.clear()
         }
         function onAccountSwitchingChanged() {
             if (app.accountSwitching) {
+                root.invalidateThreadReturn()
                 imageViewer.close()
                 receiptListPopover.close()
                 root.stopAutoscroll()
@@ -3665,28 +3680,49 @@ Rectangle {
                                 snapshot.roomId, snapshot.eventId,
                                 snapshot.pixelOffset, false)
                 }
-                // A row that left the model keeps its distance from the newest
-                // row, so the nearest surviving row is the fallback, never the
-                // live edge.
+                function threadReturnFallbackIds(snapshot) {
+                    var ids = []
+                    var row = snapshot.eventId !== ""
+                            ? app.timeline.rowForStableId(snapshot.eventId) : -1
+                    if (row < 0)
+                        return ids
+                    for (var distance = 1; distance < app.timeline.count; ++distance) {
+                        var older = row - distance
+                        var newer = row + distance
+                        var id = older >= 0 ? app.timeline.eventIdAt(older) : ""
+                        if (id !== "")
+                            ids.push(id)
+                        id = newer < app.timeline.count
+                                ? app.timeline.eventIdAt(newer) : ""
+                        if (id !== "")
+                            ids.push(id)
+                    }
+                    return ids
+                }
+                // New arrivals shift row numbers; prefer the original neighbours by id.
                 function restoreRoomPosition(snapshot) {
                     if (!snapshot || snapshot.roomId !== app.currentRoomId)
                         return
+                    root.stopAutoscroll()
+                    cancelWheelMotion()
                     if (snapshot.followingLatest) {
                         settleAtLatest()
                         return
                     }
-                    var row = snapshot.eventId !== ""
-                            ? viewRowForStableId(snapshot.eventId) : -1
+                    var candidates = [snapshot.eventId].concat(snapshot.fallbackEventIds || [])
+                    var row = -1
+                    var eventId = ""
+                    for (var i = 0; row < 0 && i < candidates.length; ++i) {
+                        eventId = candidates[i]
+                        row = eventId !== "" ? app.timeline.rowForStableId(eventId) : -1
+                    }
+                    if (app.timeline.count === 0)
+                        return
                     if (row < 0)
-                        row = Math.max(0, Math.min(count - 1,
-                                                   snapshot.viewRow))
-                    var item = itemAtViewRow(row)
-                    if (!item) return
-                    setPositionY(anchorPositionForItem(item)
-                                 + snapshot.pixelOffset, "thread-return")
-                    stickToBottom = atBottomEdge()
-                    captureViewAnchor()
-                    saveRoomPosition()
+                        row = Math.max(0, app.timeline.count - 1 - snapshot.viewRow)
+                    eventId = app.timeline.stableIdAt(row)
+                    releasePendingRows()
+                    beginNavigationLanding(row, snapshot.pixelOffset, false, eventId)
                 }
                 function stateGroupExpansionKey(groupId) {
                     return (app.currentRoomId || "") + "\u001f" + groupId
