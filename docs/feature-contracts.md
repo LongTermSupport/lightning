@@ -1394,6 +1394,21 @@ action enables backup, rotates keys, resets identity or runs recovery.
 Recipient-side recovery reconciliation, encrypted-history migration and
 portable key backups remain parked.
 
+The readiness group inside that section reports only what this installation
+observes: session verification, backup existence and usability (separate
+values), local-key upload counts, a known other verified session and a
+recovery-key reminder, each with the time of its accepted observation. The
+backup progress reply carries the bridge's explicit count-observed fact: a
+genuine idle/done `0/0` reads "Nothing to back up", while a failed or
+unanswered count read (including a request still pending after a timeout)
+stays `Unknown`. A successful empty device list means "no other verified
+session"; a failed or unloaded list is `Unknown`. Its `readinessResultType` is always
+`readinessObserved`; `savedKeyChecked` (not implemented) and
+`freshDeviceRestoreExercised` (the parked fresh-device harness) are separate
+result types, and no string or property may present readiness as a restore.
+The section explains the manual separate-device test and states that Lightning
+has not tested a restore.
+
 #### Room-key export (2026-10-13)
 
 Settings → Privacy & security, beside the import (`RoomKeyExportSection`,

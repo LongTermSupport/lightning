@@ -3059,6 +3059,9 @@ true, ringSeconds, acceptOffered,
             m_sessionDevices = sorted;
             m_sessionDevicesLoading = false;
             m_sessionDevicesFailed = !ok;
+            if (m_recoveryCenter) {
+                m_recoveryCenter->setSessionDevices(ok, sorted);
+            }
             Q_EMIT sessionDevicesChanged();
             if (issueQueued) {
                 m_sessionDevicesLoading = true;
