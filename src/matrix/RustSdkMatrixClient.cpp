@@ -6703,18 +6703,18 @@ bool RustSdkMatrixClient::routeTypedOperationTerminal(const QString &type,
         { "room_members", matrix::operations::Family::Rooms, "room_members" },
         { "room_member_check", matrix::operations::Family::Rooms, "room_member_check" },
         { "room_own_permissions", matrix::operations::Family::Rooms, "room_own_permissions" },
-    };
-    // These results name no family: the same wire name carries link media,
-    // attachment fetches and thumbnail reads.
-    static constexpr const char *kContextual[] = {
-        "url_preview_result", "gif_response", "gif_download_result",
-        "media_ready", "media_failed",
         { "space_child_removed_result", matrix::operations::Family::Rooms, "space_child_removed" },
         { "call_turn_servers", matrix::operations::Family::Calls, "turn_servers" },
         { "push_rules_write", matrix::operations::Family::SettingsSync, "" },
         { "report_message_result", matrix::operations::Family::Rooms, "" },
         { "event_cache_cleared", matrix::operations::Family::Rooms, "" },
         { "media_cache_cleared", matrix::operations::Family::Media, "" },
+    };
+    // These results name no family: the same wire name carries link media,
+    // attachment fetches and thumbnail reads.
+    static constexpr const char *kContextual[] = {
+        "url_preview_result", "gif_response", "gif_download_result",
+        "media_ready", "media_failed",
     };
     const WiredTerminal *wired = nullptr;
     for (const WiredTerminal &row : kWired) {
@@ -6967,10 +6967,6 @@ void RustSdkMatrixClient::dispatchGenericOperationTerminal(
         } else {
             qCInfo(lcRust) << "operation outcome has no family signal"
                            << "family=" << matrix::operations::familyLabel(settled.family);
-        } else if (settled.context.kind == QLatin1String("space_child_suggested")) {
-            Q_EMIT spaceChildSuggestedFinished(
-                opId, settled.context.roomId, settled.context.detail,
-                settled.context.value != 0, ok);
         }
         break;
     }
