@@ -22,12 +22,19 @@ Item {
         boundPlayer = null
     }
     function bindPlayer() {
-        if (boundPlayer === player && attached)
+        if (boundPlayer && boundPlayer === player && attached && player.loaded)
             return
         detachBound()
-        boundPlayer = player
-        if (attached && boundPlayer)
-            boundPlayer.attachSink(output)
+        if (attached && player && player.loaded && player.attachSink(output))
+            boundPlayer = player
+    }
+
+    Connections {
+        target: root.player
+        function onLoadedChanged() {
+            if (root.ready)
+                root.bindPlayer()
+        }
     }
 
     onPlayerChanged: if (ready) bindPlayer()

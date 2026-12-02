@@ -122,6 +122,12 @@ ApplicationWindow {
     function closeShared() { overlay.close() }
     function overlayOpened() { return overlay.opened }
     function destroyView() { view.destroy() }
+    function rebindDetachedView() {
+        view.attached = false
+        view.player = null
+        view.player = sharedPlayer
+    }
+    function attachView() { view.attached = true }
 }
 )QML";
 
@@ -213,6 +219,63 @@ private Q_SLOTS:
         QCOMPARE(h.controller.state(),
                  SharedPlaybackController::State::JoinedPaused);
         QCOMPARE(h.controller.sessionId(), SESSION);
+    }
+
+    void aDetachedViewCanBindAndReattach()
+    {
+        Harness h(m_wav);
+        QVERIFY(h.joinAndLoad());
+        Scene scene;
+        QVERIFY(makeScene(h.player, scene));
+        QQuickItem *viewOutput = named(scene, QStringLiteral("sharedPlaybackVideoOutput"));
+        QVERIFY(viewOutput);
+        QMediaPlayer *mediaPlayer = h.player.player();
+        QAudioOutput *audio = h.player.audioOutput();
+        QTRY_VERIFY(mediaPlayer->videoOutput() == static_cast<QObject *>(viewOutput));
+
+        QVERIFY(QMetaObject::invokeMethod(scene.root.get(), "rebindDetachedView"));
+        QCOMPARE(h.player.attachedSinkCountForTest(), 0);
+        QVERIFY(mediaPlayer->videoOutput() == static_cast<QObject *>(h.player.videoSink()));
+        QVERIFY(QMetaObject::invokeMethod(scene.root.get(), "attachView"));
+        QTRY_VERIFY(mediaPlayer->videoOutput() == static_cast<QObject *>(viewOutput));
+        QCOMPARE(h.player.attachedSinkCountForTest(), 1);
+        QVERIFY(h.player.player() == mediaPlayer);
+        QVERIFY(h.player.audioOutput() == audio);
+        QCOMPARE(h.player.pinCountForTest(), 1);
+        QCOMPARE(h.player.unpinCountForTest(), 0);
+        QCOMPARE(scene.warnings, QStringList{});
+    }
+
+    void aViewCreatedBeforeLoadTracksLaterLoads()
+    {
+        Harness h(m_wav);
+        Scene scene;
+        QVERIFY(makeScene(h.player, scene));
+        QQuickItem *viewOutput = named(scene, QStringLiteral("sharedPlaybackVideoOutput"));
+        QVERIFY(viewOutput);
+        QVERIFY(!h.player.loaded());
+
+        QVERIFY(h.joinAndLoad());
+        QMediaPlayer *mediaPlayer = h.player.player();
+        QAudioOutput *audio = h.player.audioOutput();
+        QVERIFY(mediaPlayer);
+        QTRY_VERIFY(mediaPlayer->videoOutput() == static_cast<QObject *>(viewOutput));
+        QCOMPARE(h.player.attachedSinkCountForTest(), 1);
+
+        h.controller.leave();
+        QVERIFY(!h.player.loaded());
+        QCOMPARE(h.player.attachedSinkCountForTest(), 0);
+        QVERIFY(mediaPlayer->videoOutput() == nullptr);
+        QCOMPARE(h.player.unpinCountForTest(), 1);
+
+        QVERIFY(h.joinAndLoad());
+        QTRY_VERIFY(mediaPlayer->videoOutput() == static_cast<QObject *>(viewOutput));
+        QCOMPARE(h.player.attachedSinkCountForTest(), 1);
+        QVERIFY(h.player.player() == mediaPlayer);
+        QVERIFY(h.player.audioOutput() == audio);
+        QCOMPARE(h.player.pinCountForTest(), 2);
+        QCOMPARE(h.player.unpinCountForTest(), 1);
+        QCOMPARE(scene.warnings, QStringList{});
     }
 
     void theOverlayBorrowsTheSinkAndLeavesTheSessionOnClose()
