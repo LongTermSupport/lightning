@@ -562,7 +562,7 @@ private Q_SLOTS:
         input1->forceActiveFocus(Qt::MouseFocusReason);
         QTRY_COMPARE(m_controller->focusedPane(), p1);
 
-        QTest::keyClicks(m_window, QStringLiteral("a"));
+        QTest::keyClick(m_window, 'a');
         QTRY_COMPARE(p1->composer()->text(), QStringLiteral("a"));
 
         QQuickItem *pane2 = timelineForPane(p2->paneId());
@@ -573,7 +573,7 @@ private Q_SLOTS:
         QTest::keyClick(m_window, Qt::Key_F6, Qt::ControlModifier);
         QTRY_COMPARE(m_controller->focusedPane(), p2);
         QTRY_VERIFY(input2->hasActiveFocus());
-        QTest::keyClicks(m_window, QStringLiteral("b"));
+        QTest::keyClick(m_window, 'b');
         QTRY_COMPARE(p2->composer()->text(), QStringLiteral("b"));
         QCOMPARE(p1->composer()->text(), QStringLiteral("a"));
 
@@ -581,7 +581,7 @@ private Q_SLOTS:
                         Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_COMPARE(m_controller->focusedPane(), p1);
         QTRY_VERIFY(input1->hasActiveFocus());
-        QTest::keyClicks(m_window, QStringLiteral("c"));
+        QTest::keyClick(m_window, 'c');
         QTRY_COMPARE(p1->composer()->text(), QStringLiteral("ac"));
         QCOMPARE(p2->composer()->text(), QStringLiteral("b"));
     }
@@ -758,7 +758,8 @@ private Q_SLOTS:
 
         field->setProperty("text", QString());
         field->forceActiveFocus(Qt::MouseFocusReason);
-        QTest::keyClicks(m_window, QString(80, QLatin1Char('a')));
+        for (int i = 0; i < 80; ++i)
+            QTest::keyClick(m_window, 'a');
         QCOMPARE(int(field->property("text").toString().size()), 64);
 
         QTest::keyClick(m_window, Qt::Key_Escape);
