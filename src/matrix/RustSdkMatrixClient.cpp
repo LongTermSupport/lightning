@@ -14891,17 +14891,58 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
     }
 
     if (type == QLatin1String("user_clients")) {
+        // A trust key absent from the payload stays absent here too: an old
+        // or partial event must not read as "not trusted".
+        const auto putPresentBool = [](const QJsonObject &source,
+                                       const char *jsonKey, const char *mapKey,
+                                       QVariantMap &target) {
+            const QString key = QString::fromLatin1(jsonKey);
+            if (!source.contains(key))
+                return;
+            const QJsonValue value = source.value(key);
+            if (value.isBool())
+                target.insert(QString::fromLatin1(mapKey), value.toBool());
+        };
         QVariantList devices;
         for (const QJsonValue &v : event.value(QStringLiteral("devices")).toArray()) {
             const QJsonObject d = v.toObject();
-            devices.append(QVariantMap{
+            QVariantMap entry{
                 {QStringLiteral("deviceId"), d.value(QStringLiteral("device_id")).toString()},
-                {QStringLiteral("name"), d.value(QStringLiteral("name")).toString()}});
+                {QStringLiteral("name"), d.value(QStringLiteral("name")).toString()}};
+            putPresentBool(d, "known", "known", entry);
+            putPresentBool(d, "is_current", "isCurrent", entry);
+            putPresentBool(d, "verified", "verified", entry);
+            putPresentBool(d, "locally_trusted", "locallyTrusted", entry);
+            putPresentBool(d, "cross_signed", "crossSigned", entry);
+            putPresentBool(d, "verified_with_cross_signing",
+                           "verifiedWithCrossSigning", entry);
+            devices.append(entry);
+        }
+        const QJsonObject identityJson =
+            event.value(QStringLiteral("identity")).toObject();
+        const bool identityKnown =
+            identityJson.value(QStringLiteral("known")).toBool(false);
+        QVariantMap identity{{QStringLiteral("known"), identityKnown}};
+        // A missing identity stays unknown: the trust keys exist only when
+        // the SDK actually returned one.
+        if (identityKnown) {
+            putPresentBool(identityJson, "verified", "verified", identity);
+            putPresentBool(identityJson, "previously_verified",
+                           "previouslyVerified", identity);
+            putPresentBool(identityJson, "verification_violation",
+                           "verificationViolation", identity);
         }
         Q_EMIT userClientsListed(
             opId(), QVariantMap{
                 {QStringLiteral("ok"), event.value(QStringLiteral("ok")).toBool()},
                 {QStringLiteral("userId"), event.value(QStringLiteral("user_id")).toString()},
+                {QStringLiteral("accountUserId"),
+                 event.value(QStringLiteral("account_user_id")).toString()},
+                {QStringLiteral("isOwnUser"),
+                 event.value(QStringLiteral("is_own_user")).toBool(false)},
+                {QStringLiteral("identityQuery"),
+                 event.value(QStringLiteral("identity_query")).toString()},
+                {QStringLiteral("identity"), identity},
                 {QStringLiteral("devices"), devices}});
         return true;
     }

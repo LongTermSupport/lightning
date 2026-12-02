@@ -2454,8 +2454,11 @@ char *mx_rust_homeserver_info(void *client, unsigned long long op_id);
 char *mx_rust_account_data_listing(void *client, const char *room_id,
                                    unsigned long long op_id);
 char *mx_rust_event_cache_clear(void *client, unsigned long long op_id);
-/* Sessions (device id + owner-chosen name) the crypto store knows for a user.
- * Result: user_clients. */
+/* Sessions the crypto store knows for a user, with the SDK's separate
+ * trust predicates (local trust, overall verified, cross-signed by owner,
+ * cross-signing verified) and the user's identity facts. Queries that one
+ * profile on demand. Result: user_clients; missing facts stay absent, so
+ * an unknown identity or a partial row never reads as "not trusted". */
 char *mx_rust_user_clients(void *client, const char *user_id,
                            unsigned long long op_id);
 /* v0.7.x server-side message search (POST /_matrix/client/v3/search).
