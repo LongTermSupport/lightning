@@ -718,3 +718,88 @@ fn a_key_import_retries_every_open_view_and_skips_closed_ones() {
     });
     registry.shutdown(&runtime);
 }
+
+#[test]
+fn identity_ownership_follows_visible_views_and_reload_at_live() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let (_server, client, _room_a, _room_b) = runtime.block_on(async {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        client.event_cache().subscribe().unwrap();
+        let a = server
+            .sync_joined_room(&client, room_id!("!a:localhost"))
+            .await;
+        let b = server
+            .sync_joined_room(&client, room_id!("!b:localhost"))
+            .await;
+        server.mock_room_state_encryption().plain().mount().await;
+        (server, client, a, b)
+    });
+    let timeline = registry();
+    let events: crate::EventQueueRef = Arc::new(Mutex::new(VecDeque::new()));
+    let identities = crate::identities::Registry::new();
+
+    runtime.block_on(async {
+        timeline
+            .open_room_view(&runtime, client.clone(), "!a:localhost".to_owned())
+            .unwrap();
+    });
+    let first = identities.sync_visible(&events, &timeline.open_room_ids());
+    assert_eq!(first.len(), 1);
+
+    runtime.block_on(async {
+        timeline
+            .open_room_view(&runtime, client.clone(), "!a:localhost".to_owned())
+            .unwrap();
+    });
+    assert!(identities
+        .sync_visible(&events, &timeline.open_room_ids())
+        .is_empty());
+    assert_eq!(identities.live_handlers(), 1);
+
+    runtime.block_on(async {
+        timeline
+            .open_room_view(&runtime, client.clone(), "!b:localhost".to_owned())
+            .unwrap();
+    });
+    assert_eq!(
+        identities
+            .sync_visible(&events, &timeline.open_room_ids())
+            .len(),
+        1
+    );
+    assert_eq!(identities.live_handlers(), 2);
+
+    let a_generation = first[0].1;
+    assert!(identities.publish_snapshot(&events, "!a:localhost", a_generation, &[]));
+    runtime.block_on(async {
+        timeline.reload_room_at_live(
+            &runtime,
+            client.clone(),
+            "!b:localhost".to_owned(),
+        );
+    });
+    let visible = timeline.open_room_ids();
+    assert_eq!(visible, vec!["!b:localhost".to_owned()]);
+    assert!(identities.sync_visible(&events, &visible).is_empty());
+    assert_eq!(identities.live_handlers(), 1);
+    assert!(!identities.is_current("!a:localhost", a_generation));
+    let queued: Vec<serde_json::Value> = {
+        let mut guard = events.lock().unwrap();
+        guard
+            .drain(..)
+            .map(|line| serde_json::from_str(&line).unwrap())
+            .collect()
+    };
+    assert!(queued
+        .iter()
+        .all(|event| event["room_id"] != "!a:localhost"));
+    runtime.block_on(async {
+        timeline.close_room_view(Some(&client), "!b:localhost");
+    });
+    timeline.shutdown(&runtime);
+}

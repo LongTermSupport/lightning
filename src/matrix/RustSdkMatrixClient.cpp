@@ -4968,14 +4968,12 @@ bool RustSdkMatrixClient::timelineActiveFor(const QString &roomId) const
 {
     if (isThreadTimelineId(roomId))
         return threadTimelineActiveFor(roomId);
-    return m_rustHandle && !roomId.isEmpty()
-        && m_timelineTrackers.contains(roomId);
+    return !roomId.isEmpty() && m_timelineTrackers.contains(roomId);
 }
 
 bool RustSdkMatrixClient::threadTimelineActiveFor(const QString &timelineId) const
 {
-    return m_rustHandle && !timelineId.isEmpty()
-        && m_threadTrackers.contains(timelineId);
+    return !timelineId.isEmpty() && m_threadTrackers.contains(timelineId);
 }
 
 bool RustSdkMatrixClient::timelineReadyForPagination(const QString &roomId) const

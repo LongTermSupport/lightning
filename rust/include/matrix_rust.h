@@ -576,6 +576,9 @@ char *mx_rust_export_room_keys_scoped(void *client,
  * Every event is stamped with room_generation + lifecycle; the C++ side must
  * reject stale generations. Item payloads carry UI-safe metadata only —
  * never ciphertext, keys, or raw event JSON.
+ *
+ * The call also starts the room's identity-warning subscription (see the
+ * timeline_view_open event contract below); timeline_close ends it.
  */
 char *mx_rust_timeline_open(void *client, const char *room_id);
 /* 2026-08-19: re-open the live timeline after letting the SDK event cache
@@ -596,7 +599,20 @@ char *mx_rust_timeline_close(void *client);
 /* Multi-view timelines (up to 4 room views). view_open adds one view without
  * disturbing the others; view_close closes that room's view, its thread views,
  * and the context/thread list if they belong to it. Both keep the existing
- * timeline_open/close semantics. "error: view_limit" when the cap is reached. */
+ * timeline_open/close semantics. "error: view_limit" when the cap is reached.
+ *
+ * Each visible room also owns one identity-warning subscription, keyed by the
+ * timeline registry's actual open-room set: a repeated idempotent open adds no
+ * ownership, reload_at_live retires a room it closes, and the last close or an
+ * account change cancels the stream and discards its queued events. It emits
+ * {type:"identity_warnings", room_id, view_generation, lifecycle, revision,
+ *  state:"ready"|"update"|"failed", complete, warnings:[{user_id, kind}],
+ *  added:[{user_id, kind}], removed:[user_id]}.
+ * state:"ready" with complete:true is the initial snapshot and may be empty;
+ * no event yet means loading. kind is "pin_violation" or
+ * "verification_violation" only; Pinned/Verified/leave remove an entry and
+ * are never reported as verified or trusted. A failed start carries only a
+ * sanitized category. */
 char *mx_rust_timeline_view_open(void *client, const char *room_id);
 char *mx_rust_timeline_view_close(void *client, const char *room_id);
 char *mx_rust_timeline_paginate_back(void *client,
