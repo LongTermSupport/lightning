@@ -3,7 +3,6 @@
 #include "ai/AiTypes.h"
 #include "ai/runtime/AiFrame.h"
 
-#include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
@@ -12,7 +11,6 @@
 #include <QSet>
 #include <QTimer>
 
-#include <functional>
 #include <memory>
 
 namespace lightning::ai {
@@ -28,7 +26,7 @@ public:
     }
     ~AiRuntime() override = default;
 
-    virtual quint64 hello() = 0;
+    virtual void hello() = 0;
     virtual quint64 probe(const QString &modelPath, Capability capability) = 0;
     virtual quint64 load(const QString &modelPath, Capability capability, int threads) = 0;
     virtual void run(quint64 jobId, const JobRequest &request) = 0;
@@ -40,7 +38,7 @@ public:
     virtual void restart() {}
 
 signals:
-    void helloFinished(quint64 requestId, bool ok, const QJsonObject &hello);
+    void helloFinished(bool ok, const QJsonObject &hello);
     void probeFinished(quint64 requestId, bool ok, const QJsonObject &result);
     void loadFinished(quint64 requestId, bool ok, const QString &errorId);
     void jobProgress(quint64 jobId, double fraction);
@@ -65,7 +63,7 @@ public:
     explicit AiRuntimeClient(QString executablePath, QObject *parent = nullptr);
     ~AiRuntimeClient() override;
 
-    quint64 hello() override;
+    void hello() override;
     quint64 probe(const QString &modelPath, Capability capability) override;
     quint64 load(const QString &modelPath, Capability capability, int threads) override;
     void run(quint64 jobId, const JobRequest &request) override;
@@ -83,8 +81,6 @@ public:
     void setIdleTimeoutForTest(int milliseconds);
     void setWatchdogTimeoutForTest(int milliseconds);
     void setExtraEnvironment(const QHash<QString, QString> &values);
-    void setClockForTest(std::function<qint64()> clock);
-    void runDueTimersForTest();
     void setLaunchFailureForTest(bool fail);
 
 private:
@@ -127,24 +123,13 @@ private:
     void flushOutbox();
     void onReadyRead();
     void onStandardError();
-    void readFrames(int generation);
-    bool processFrames(int generation);
-    void drainStopped(int generation);
-    void finishStop(int generation);
-    void handleFrame(const runtime::Frame &frame, int generation,
-                     QHash<quint64, double> &pendingProgress);
+    void handleFrame(const runtime::Frame &frame);
     void onProcessStopped();
     void finishJob(quint64 jobId, JobResult result);
     void startWatchdog(quint64 jobId, int generation);
     void startLoadWatchdog(quint64 requestId, int generation);
     void touchIdle();
-    void stopIdle();
-    void armIdle();
     void onIdleTimeout();
-    int scheduleDeadline(int milliseconds, std::function<void()> action);
-    void cancelDeadline(int id);
-    void fireDeadline(int id);
-    qint64 clockNow() const;
     int watchdogMs(Capability capability) const;
     QProcessEnvironment minimalEnvironment() const;
 
@@ -152,21 +137,11 @@ private:
     QProcess m_process;
     runtime::FrameReader m_reader;
     QList<OutboxFrame> m_outbox;
-    struct Deadline {
-        int id = 0;
-        qint64 at = 0;
-        std::function<void()> action;
-    };
-    QList<Deadline> m_deadlines;
-    std::function<qint64()> m_testClock;
-    QElapsedTimer m_clock;
-    int m_nextDeadlineId = 0;
-    int m_idleDeadline = 0;
+    QTimer m_idleTimer;
 
     QHash<quint64, RequestState> m_requests;
     QHash<quint64, QString> m_loadModels;
     QHash<quint64, ActiveJob> m_jobs;
-    QHash<quint64, int> m_progressFrames;
     QList<DeferredFrame> m_deferredFrames;
     QHash<QString, QString> m_extraEnvironment;
 
@@ -176,7 +151,6 @@ private:
     bool m_stopHandled = true;
     bool m_inStopHandler = false;
     bool m_shuttingDown = false;
-    bool m_protocolFailed = false;
     bool m_launchFailureForTest = false;
     int m_generation = 0;
     int m_spawnCount = 0;

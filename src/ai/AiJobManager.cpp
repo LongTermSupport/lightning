@@ -142,7 +142,7 @@ void AiJobManager::onLoadFinished(AiRuntime *runtime, bool ok, const QString &er
 void AiJobManager::onRuntimeFinished(AiRuntime *runtime, const JobResult &result)
 {
     auto it = m_jobs.find(result.jobId);
-    if (it == m_jobs.end() || it->runtime != runtime)
+    if (it == m_jobs.end())
         return;
 
     const Job job = it.value();

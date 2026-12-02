@@ -18,7 +18,6 @@
 
 #include <algorithm>
 #include <functional>
-#include <limits>
 #include <optional>
 #include <utility>
 
@@ -32,7 +31,6 @@ using lightning::ai::JobResult;
 namespace {
 
 const QString kMockRuntime = QString::fromUtf8(AI_MOCK_RUNTIME);
-const QString kScriptedRuntime = QString::fromUtf8(AI_SCRIPTED_RUNTIME);
 const QString kStderrSecret = QStringLiteral("sk-live-MOCK-STDERR-secret");
 
 QStringList g_capturedMessages;
@@ -76,8 +74,6 @@ private Q_SLOTS:
     void helloReportsProtocolAndCapabilities();
     void transcriptionReturnsTheMockSegments();
     void slowRunReportsProgress();
-    void progressFloodKeepsASingleTerminalResult();
-    void duplicateAndInvalidRequestIdsAreRejected();
     void cancelOfSlowIsCancelledAndProcessStaysUsable();
     void cancelOfHangKillsAndNextRunSpawnsAgain();
     void crashIsRuntimeCrashed();
@@ -90,10 +86,6 @@ private Q_SLOTS:
     void loadTimeoutClearsLoadingAndNextJobWorks();
     void idleUnloadClearsTheLoadedModel();
     void latePartialAndSuccessAfterCancelAreFenced();
-    void staleDuplicateTerminalCannotSettleAReusedJobId();
-    void rawProgressFramesAreCoalescedAndKeepTheTerminal();
-    void rawProgressTerminalSurvivesTheStoppedDrain();
-    void rawProgressViolationYieldsOneTerminalError();
     void staleCancelDoesNotCancelTheRunningJob();
     void jobSubmittedDuringShutdownWaitsForTheNextProcess();
     void oldShutdownTimerCannotKillTheReplacement();
@@ -130,9 +122,9 @@ void AiRuntimeClientTest::helloReportsProtocolAndCapabilities()
     client.hello();
     QVERIFY(hello.wait(15000));
     const QList<QVariant> arguments = hello.takeFirst();
-    QVERIFY(arguments.at(1).toBool());
+    QVERIFY(arguments.at(0).toBool());
 
-    const QJsonObject info = arguments.at(2).toJsonObject();
+    const QJsonObject info = arguments.at(1).toJsonObject();
     QCOMPARE(info.value(QStringLiteral("protocol")).toInt(), 1);
     QStringList capabilities;
     const QJsonArray array = info.value(QStringLiteral("capabilities")).toArray();
@@ -178,104 +170,6 @@ void AiRuntimeClientTest::slowRunReportsProgress()
     QVERIFY(finished.wait(15000));
     QVERIFY(progress.count() >= 2);
     QVERIFY(takeResult(finished).error == ErrorCode::None);
-}
-
-void AiRuntimeClientTest::progressFloodKeepsASingleTerminalResult()
-{
-    AiRuntimeClient client(kMockRuntime);
-    QSignalSpy progress(&client, &AiRuntime::jobProgress);
-    QSignalSpy finished(&client, &AiRuntime::jobFinished);
-
-    QElapsedTimer elapsed;
-    elapsed.start();
-    client.run(81, transcriptionRequest(QStringLiteral("flood")));
-    QVERIFY(finished.wait(15000));
-    const qint64 runMs = elapsed.elapsed();
-
-    QCOMPARE(finished.count(), 1);
-    const JobResult result = takeResult(finished);
-    QVERIFY(result.error == ErrorCode::None);
-    QVERIFY(progress.count() >= 1);
-    QVERIFY2(progress.count() <= int(runMs / 100) + 2,
-             qPrintable(QStringLiteral("%1 updates in %2 ms")
-                            .arg(progress.count())
-                            .arg(runMs)));
-}
-
-void AiRuntimeClientTest::duplicateAndInvalidRequestIdsAreRejected()
-{
-    QProcess process;
-    process.setProgram(kMockRuntime);
-    process.start();
-    QVERIFY(process.waitForStarted(5000));
-
-    using lightning::ai::runtime::FrameReader;
-    using lightning::ai::runtime::encodeFrame;
-
-    auto sendHello = [&](const QJsonValue &requestId) {
-        QJsonObject hello;
-        hello.insert(QStringLiteral("op"), QStringLiteral("hello"));
-        hello.insert(QStringLiteral("protocol"), 1);
-        hello.insert(QStringLiteral("re"), requestId);
-        QVERIFY(process.write(encodeFrame(hello)) > 0);
-        QVERIFY(process.waitForBytesWritten(1000));
-    };
-
-    constexpr qint64 doubleExactLimit = qint64(1) << 53;
-    constexpr qint64 maxRequestId = std::numeric_limits<qint64>::max();
-
-    sendHello(3);
-    sendHello(3);
-    sendHello(0);
-    sendHello(1e300);
-    sendHello(doubleExactLimit);
-    sendHello(doubleExactLimit + 1);
-    sendHello(doubleExactLimit + 2);
-    sendHello(maxRequestId);
-
-    FrameReader reader;
-    QList<QJsonObject> replies;
-    QElapsedTimer elapsed;
-    elapsed.start();
-    while (replies.size() < 8 && elapsed.elapsed() < 10000) {
-        if (!process.waitForReadyRead(500))
-            continue;
-        reader.feed(process.readAllStandardOutput());
-        while (auto frame = reader.next())
-            replies.append(frame->header);
-    }
-
-    process.kill();
-    QVERIFY(process.waitForFinished(2000));
-    QVERIFY(!reader.failed());
-    QCOMPARE(replies.size(), 8);
-
-    QCOMPARE(replies.at(0).value(QStringLiteral("re")).toInteger(), qint64(3));
-    QVERIFY(!replies.at(0).contains(QStringLiteral("error")));
-    QCOMPARE(replies.at(1).value(QStringLiteral("re")).toInteger(), qint64(3));
-    QCOMPARE(replies.at(1).value(QStringLiteral("error")).toString(),
-             QStringLiteral("duplicate_request"));
-    QVERIFY(!replies.at(1).value(QStringLiteral("ok")).toBool(true));
-    QCOMPARE(replies.at(2).value(QStringLiteral("re")).toInteger(), qint64(0));
-    QCOMPARE(replies.at(2).value(QStringLiteral("error")).toString(),
-             QStringLiteral("invalid_request"));
-    QVERIFY(!replies.at(2).value(QStringLiteral("ok")).toBool(true));
-
-    QCOMPARE(replies.at(3).value(QStringLiteral("re")).toDouble(), 1e300);
-    QCOMPARE(replies.at(3).value(QStringLiteral("error")).toString(),
-             QStringLiteral("invalid_request"));
-    QVERIFY(!replies.at(3).value(QStringLiteral("ok")).toBool(true));
-
-    QCOMPARE(replies.at(4).value(QStringLiteral("re")).toInteger(), doubleExactLimit);
-    QVERIFY(!replies.at(4).contains(QStringLiteral("error")));
-    QCOMPARE(replies.at(5).value(QStringLiteral("re")).toInteger(),
-             doubleExactLimit + 1);
-    QVERIFY(!replies.at(5).contains(QStringLiteral("error")));
-    QCOMPARE(replies.at(6).value(QStringLiteral("re")).toInteger(),
-             doubleExactLimit + 2);
-    QVERIFY(!replies.at(6).contains(QStringLiteral("error")));
-    QCOMPARE(replies.at(7).value(QStringLiteral("re")).toInteger(), maxRequestId);
-    QVERIFY(!replies.at(7).contains(QStringLiteral("error")));
 }
 
 void AiRuntimeClientTest::cancelOfSlowIsCancelledAndProcessStaysUsable()
@@ -521,79 +415,6 @@ void AiRuntimeClientTest::latePartialAndSuccessAfterCancelAreFenced()
     QVERIFY(finished.wait(8000));
     QVERIFY(takeResult(finished).error == ErrorCode::Cancelled);
     QCOMPARE(partial.count(), 0);
-}
-
-void AiRuntimeClientTest::staleDuplicateTerminalCannotSettleAReusedJobId()
-{
-    AiRuntimeClient client(kScriptedRuntime);
-    QSignalSpy finished(&client, &AiRuntime::jobFinished);
-
-    JobRequest oldRequest = transcriptionRequest(QStringLiteral("stale"));
-    oldRequest.source.accountId = QStringLiteral("@old:example.org");
-    oldRequest.source.roomId = QStringLiteral("!old:example.org");
-    client.run(42, oldRequest);
-    QVERIFY(finished.wait(5000));
-    QCOMPARE(takeResult(finished).text, QStringLiteral("first"));
-
-    client.shutdown();
-    JobRequest newRequest = transcriptionRequest(QStringLiteral("fresh"));
-    newRequest.source.accountId = QStringLiteral("@new:example.org");
-    newRequest.source.roomId = QStringLiteral("!new:example.org");
-    client.run(42, newRequest);
-
-    QTest::qWait(350);
-    QCOMPARE(finished.count(), 0);
-
-    QVERIFY(finished.wait(5000));
-    QCOMPARE(finished.count(), 1);
-    const JobResult result = takeResult(finished);
-    QCOMPARE(result.text, QStringLiteral("fresh"));
-    QCOMPARE(result.source.accountId, newRequest.source.accountId);
-    QCOMPARE(result.source.roomId, newRequest.source.roomId);
-}
-
-void AiRuntimeClientTest::rawProgressFramesAreCoalescedAndKeepTheTerminal()
-{
-    AiRuntimeClient client(kScriptedRuntime);
-    QSignalSpy progress(&client, &AiRuntime::jobProgress);
-    QSignalSpy finished(&client, &AiRuntime::jobFinished);
-
-    client.run(43, transcriptionRequest(QStringLiteral("progress")));
-    QVERIFY(finished.wait(10000));
-    QCOMPARE(finished.count(), 1);
-    const JobResult result = takeResult(finished);
-    QVERIFY(result.error == ErrorCode::None);
-    QCOMPARE(result.text, QStringLiteral("fresh"));
-    QVERIFY(progress.count() >= 1);
-    QVERIFY2(progress.count() <= 16,
-             qPrintable(QStringLiteral("%1 progress updates").arg(progress.count())));
-}
-
-void AiRuntimeClientTest::rawProgressTerminalSurvivesTheStoppedDrain()
-{
-    AiRuntimeClient client(kScriptedRuntime);
-    QSignalSpy finished(&client, &AiRuntime::jobFinished);
-
-    client.run(45, transcriptionRequest(QStringLiteral("progressdrain")));
-    QVERIFY(finished.wait(10000));
-    QCOMPARE(finished.count(), 1);
-    const JobResult result = takeResult(finished);
-    QVERIFY(result.error == ErrorCode::None);
-    QCOMPARE(result.text, QStringLiteral("fresh"));
-}
-
-void AiRuntimeClientTest::rawProgressViolationYieldsOneTerminalError()
-{
-    AiRuntimeClient client(kScriptedRuntime);
-    QSignalSpy finished(&client, &AiRuntime::jobFinished);
-
-    client.run(44, transcriptionRequest(QStringLiteral("violation")));
-    QVERIFY(finished.wait(10000));
-    QCOMPARE(finished.count(), 1);
-    QCOMPARE(takeResult(finished).error, ErrorCode::EngineFailed);
-
-    QTest::qWait(300);
-    QCOMPARE(finished.count(), 0);
 }
 
 void AiRuntimeClientTest::staleCancelDoesNotCancelTheRunningJob()

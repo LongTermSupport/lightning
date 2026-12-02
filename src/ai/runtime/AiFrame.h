@@ -25,7 +25,6 @@ public:
     std::optional<Frame> next();
     bool failed() const { return m_failed; }
     bool atFrameBoundary() const;
-    bool hasReadyFrame() const { return !m_ready.isEmpty(); }
     qsizetype bufferedBytes() const;
 
 private:

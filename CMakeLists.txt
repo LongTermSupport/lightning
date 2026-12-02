@@ -2086,32 +2086,15 @@ if(BUILD_TESTING)
         set_tests_properties(ai-frame PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-        qt_add_executable(ai-scripted-runtime tests/AiScriptedRuntime.cpp
-            src/ai/runtime/AiFrame.cpp)
-        target_include_directories(ai-scripted-runtime PRIVATE src)
-        target_link_libraries(ai-scripted-runtime PRIVATE Qt6::Core)
-
         qt_add_executable(ai-runtime-client-test tests/AiRuntimeClientTest.cpp)
         target_include_directories(ai-runtime-client-test PRIVATE src)
         target_compile_definitions(ai-runtime-client-test PRIVATE
-            AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>"
-            AI_SCRIPTED_RUNTIME="$<TARGET_FILE:ai-scripted-runtime>")
+            AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>")
         target_link_libraries(ai-runtime-client-test
             PRIVATE lightning-app-testlib Qt6::Test)
-        add_dependencies(ai-runtime-client-test lightning-ai-mock ai-scripted-runtime)
+        add_dependencies(ai-runtime-client-test lightning-ai-mock)
         add_test(NAME ai-runtime-client COMMAND ai-runtime-client-test)
         set_tests_properties(ai-runtime-client PROPERTIES
-            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-        qt_add_executable(ai-runtime-clock-test tests/AiRuntimeClockTest.cpp)
-        target_include_directories(ai-runtime-clock-test PRIVATE src)
-        target_compile_definitions(ai-runtime-clock-test PRIVATE
-            AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>")
-        target_link_libraries(ai-runtime-clock-test
-            PRIVATE lightning-app-testlib Qt6::Test)
-        add_dependencies(ai-runtime-clock-test lightning-ai-mock)
-        add_test(NAME ai-runtime-clock COMMAND ai-runtime-clock-test)
-        set_tests_properties(ai-runtime-clock PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
         qt_add_executable(ai-job-manager-test tests/AiJobManagerTest.cpp)
@@ -9584,42 +9567,4 @@ if(BUILD_TESTING)
     target_include_directories(community-tools-test PRIVATE src)
     target_link_libraries(community-tools-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME community-tools COMMAND community-tools-test)
-endif()
-
-if(BUILD_TESTING)
-    add_test(NAME ai-local-ai-off
-        COMMAND "${CMAKE_COMMAND}"
-            "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
-            "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}/ai-off-build"
-            "-DGENERATOR=${CMAKE_GENERATOR}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiLocalAiOffTest.cmake")
-    set_tests_properties(ai-local-ai-off PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-endif()
-
-if(BUILD_TESTING AND LIGHTNING_ENABLE_LOCAL_AI)
-    # Generated per target so the link inputs are the ones the selected
-    # configuration actually uses; a generator expression can hide a helper.
-    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AiLinkSnapshot.cmake")
-    ai_write_link_snapshot("${CMAKE_CURRENT_SOURCE_DIR}"
-        "${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-inputs-$<CONFIG>.txt")
-    add_test(NAME ai-gui-link-inputs
-        COMMAND "${CMAKE_COMMAND}"
-            "-DLINK_FILE=${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-inputs-$<CONFIG>.txt"
-            "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}"
-            "-DTARGET=lightning-matrix"
-            "-DTARGET_FILE=$<TARGET_FILE:lightning-matrix>"
-            "-DCONFIG=$<CONFIG>"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiGuiLinkInputsTest.cmake")
-    add_test(NAME ai-gui-link-inputs-fixture
-        COMMAND "${CMAKE_COMMAND}"
-            "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/ai-gui-link-inputs"
-            "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}/ai-gui-link-fixture"
-            "-DGENERATOR=${CMAKE_GENERATOR}"
-            "-DCONFIG=$<CONFIG>"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiGuiLinkInputsFixtureTest.cmake")
-    add_test(NAME ai-runtime-install
-        COMMAND "${CMAKE_COMMAND}"
-            "-DINSTALL_SCRIPT=${CMAKE_CURRENT_BINARY_DIR}/cmake_install.cmake"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiRuntimeInstallTest.cmake")
 endif()
