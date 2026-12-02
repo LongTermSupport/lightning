@@ -253,8 +253,9 @@ pub(crate) async fn resolve_focus_hosts(
     Ok(addresses)
 }
 
-/// The foci the user's own homeserver advertises in its `.well-known`, the only
-/// source trusted to name a non-public focus. `None` when it could not be read.
+/// The transports the user's own homeserver advertises: its authenticated
+/// endpoint, else its public `.well-known`. These two are the only sources
+/// trusted to name a non-public focus. `None` when neither could be read.
 pub(crate) async fn own_homeserver_transports(
     client: &matrix_sdk::Client,
     store_path: &std::path::Path,
@@ -1449,17 +1450,28 @@ mod transports_endpoint {
         well_known_urls: &[String],
         timeout: std::time::Duration,
     ) -> Result<Answer, DiscoveryError> {
+        let mut empty_answer = None;
         for (url, path) in endpoints {
             match fetch(endpoint_http, url, *path, bearer, timeout).await {
-                Ok(fetched) if fetched.succeeded() => {
+                Ok(fetched) if fetched.succeeded() && fetched.has_usable_transport() => {
                     return Ok(fetched.into_answer())
+                }
+                Ok(fetched) if fetched.succeeded() => {
+                    empty_answer = Some(fetched);
+                    break;
                 }
                 Ok(fetched) if fetched.is_absent() => continue,
                 Ok(fetched) => return Err(fetched.failure()),
                 Err(err) => return Err(err),
             }
         }
-        well_known(well_known_http, well_known_urls, timeout).await
+        match well_known(well_known_http, well_known_urls, timeout).await {
+            Ok(answer) => Ok(answer),
+            Err(err) => match empty_answer {
+                Some(fetched) => Ok(fetched.into_answer()),
+                None => Err(err),
+            },
+        }
     }
 
     async fn well_known(
@@ -1500,6 +1512,14 @@ mod transports_endpoint {
     impl Fetched {
         fn succeeded(&self) -> bool {
             (200..300).contains(&self.status) && !self.invalid && !self.oversized
+        }
+
+        /// Only a transport Lightning can actually use may end discovery; an
+        /// endpoint answer with none is as good as an empty one.
+        fn has_usable_transport(&self) -> bool {
+            self.transports
+                .iter()
+                .any(|entry| super::parse_transport(entry).is_some())
         }
 
         /// A well-formed "I do not have this endpoint" reply, as opposed to
@@ -7744,25 +7764,21 @@ mod tests {
 
     #[tokio::test]
     async fn both_capabilities_keep_terminal_failures_from_reaching_unstable() {
-        for (label, primary, empty_ok) in [
-            ("empty", RequestReply::ok(r#"{"transports":[]}"#), true),
+        for (label, primary) in [
             (
                 "unauthorized",
                 RequestReply::status(401, r#"{"errcode":"M_UNKNOWN_TOKEN"}"#),
-                false,
             ),
             (
                 "forbidden",
                 RequestReply::status(403, r#"{"errcode":"M_FORBIDDEN"}"#),
-                false,
             ),
             (
                 "rate_limited",
                 RequestReply::status(429, r#"{"errcode":"M_LIMIT_EXCEEDED"}"#),
-                false,
             ),
-            ("malformed", RequestReply::ok("not json"), false),
-            ("network", RequestReply::close(), false),
+            ("malformed", RequestReply::ok("not json")),
+            ("network", RequestReply::close()),
         ] {
             let versions = versions_body(
                 r#"{"org.matrix.msc4143.stable":true,"org.matrix.msc4143":true}"#,
@@ -7797,12 +7813,7 @@ mod tests {
                 !requested(&server, WELL_KNOWN_FALLBACK_PATH),
                 "{label} reached the secondary well-known"
             );
-            if empty_ok {
-                assert!(result.is_ok(), "an empty stable answer is terminal");
-                assert!(result.unwrap().transports.is_empty());
-            } else {
-                assert!(result.is_err(), "{label} is terminal");
-            }
+            assert!(result.is_err(), "{label} is terminal");
         }
     }
 
@@ -7855,11 +7866,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_empty_transports_endpoint_is_no_transport() {
-        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+    async fn an_empty_transports_endpoint_falls_back_to_the_well_known() {
+        let versions = versions_body(
+            r#"{"org.matrix.msc4143.stable":true,"org.matrix.msc4143":true}"#,
+        );
         let server = discovery_server(vec![
             (VERSIONS_PATH, RequestReply::ok(&versions)),
             (STABLE_PATH, RequestReply::ok(r#"{"transports":[]}"#)),
+            (UNSTABLE_PATH, RequestReply::ok(UNSTABLE_TRANSPORT)),
             (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
         ]);
         let client = discovery_client(&server).await;
@@ -7869,13 +7883,104 @@ mod tests {
             std::time::Duration::from_secs(2),
         )
         .await
-        .expect("an empty answer is still an answer");
-        assert!(answer.transports.is_empty());
+        .expect("the well-known must answer");
+        assert_eq!(service_urls(&answer), vec!["https://legacy.example.org"]);
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            !requested(&server, UNSTABLE_PATH),
+            "the stable capability's answer settles the endpoint stage"
+        );
+        assert!(
+            requested(&server, WELL_KNOWN_PATH),
+            "an empty endpoint answer must not hide a dual deployment's focus"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unusable_transport_in_the_endpoint_falls_back_to_the_well_known() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let unusable = r#"{"transports":[
+            {"type":"m.livekit","url":"wss://livekit.example.org/sfu"}]}"#;
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(unusable)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the well-known must answer");
+        assert_eq!(service_urls(&answer), vec!["https://legacy.example.org"]);
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            requested(&server, WELL_KNOWN_PATH),
+            "a transport with no JWT service cannot configure a call"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_livekit_jwt_entry_in_the_endpoint_wins_over_the_well_known() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let dual = r#"{"transports":[
+            {"type":"m.livekit","url":"wss://livekit.example.org/sfu"},
+            {"type":"livekit","url":"wss://livekit.example.org/sfu",
+             "livekit_service_url":"https://livekit.example.org/jwt"}]}"#;
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(dual)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the endpoint must answer");
+        assert_eq!(
+            service_urls(&answer),
+            vec!["https://livekit.example.org/jwt"],
+            "only the livekit entry with a JWT service is usable"
+        );
         assert!(requested(&server, STABLE_PATH));
         assert!(
             !requested(&server, WELL_KNOWN_PATH),
-            "a valid empty answer must not fall back"
+            "a usable endpoint transport must not be overridden"
         );
+    }
+
+    #[tokio::test]
+    async fn an_unusable_endpoint_without_a_well_known_is_still_a_server_answer() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let unusable = r#"{"transports":[
+            {"type":"m.livekit","url":"wss://livekit.example.org/sfu"}]}"#;
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(unusable)),
+            (
+                WELL_KNOWN_PATH,
+                RequestReply::status(404, r#"{"errcode":"M_UNRECOGNIZED"}"#),
+            ),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("a 200 with no usable transport is still an answer");
+        assert!(
+            service_urls(&answer).is_empty(),
+            "an unusable endpoint entry must never be advertised"
+        );
+        assert!(requested(&server, STABLE_PATH));
+        assert!(requested(&server, WELL_KNOWN_PATH));
     }
 
     #[tokio::test]
@@ -8162,13 +8267,13 @@ mod tests {
             std::time::Duration::from_secs(2),
         )
         .await
-        .expect("the endpoint answer is accepted");
+        .expect("the well-known answer is accepted");
         assert!(requested(&server, STABLE_PATH));
+        assert_eq!(service_urls(&answer), vec!["https://legacy.example.org"]);
         assert!(
-            service_urls(&answer).is_empty(),
-            "a private focus URL must never be advertised"
+            requested(&server, WELL_KNOWN_PATH),
+            "private literals are unusable and fall back to the well-known"
         );
-        assert!(!requested(&server, WELL_KNOWN_PATH));
     }
 
     #[test]
