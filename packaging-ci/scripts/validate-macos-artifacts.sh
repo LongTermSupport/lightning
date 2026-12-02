@@ -4,6 +4,8 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./scripts/lib.sh
 source "$SCRIPT_DIR/lib.sh"
+# shellcheck source=./macos-floor.sh
+source "$SCRIPT_DIR/macos-floor.sh"
 
 # Structural validation of the assembled Lightning.app: well-formed,
 # self-contained, arm64 and runnable here. It does not prove distributability;
@@ -53,6 +55,16 @@ check "Info.plist declares NSMicrophoneUsageDescription" \
 BUNDLE_VERSION="$(plist_get CFBundleShortVersionString || true)"
 BUNDLE_ID="$(plist_get CFBundleIdentifier || true)"
 printf '  bundle: %s %s\n' "$BUNDLE_ID" "$BUNDLE_VERSION"
+
+# --- deployment floor --------------------------------------------------------
+# LSMinimumSystemVersion is derived from the linked Qt frameworks' minos, so a
+# bundled binary built for a NEWER macOS than the bundle claims can only appear
+# if bundling leaked one in; that binary would not load on the claimed floor.
+FLOOR="$(plist_get LSMinimumSystemVersion || true)"
+[[ -n "$FLOOR" ]] || die "no LSMinimumSystemVersion to audit against"
+if ! macos_floor_audit_bundle "$APP_DIR" "$FLOOR"; then
+    failures=$((failures + 1))
+fi
 
 # --- architecture ------------------------------------------------------------
 ARCHS="$(lipo -archs "$CONTENTS/MacOS/$APP_NAME" 2>/dev/null || echo unknown)"

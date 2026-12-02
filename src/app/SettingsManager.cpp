@@ -123,6 +123,7 @@ constexpr auto kGifProvider         = "gif/provider";
 constexpr auto kShowRoomActivity    = "timeline/showRoomActivity";
 constexpr auto kHideThreadReplies   = "timeline/hideThreadReplies";
 constexpr auto kThreadRootCollapsed = "timeline/threadRootCollapsed";
+constexpr auto kThreadRootBodyHeight = "timeline/threadRootBodyHeight";
 constexpr auto kCallFormat          = "calls/format";
 constexpr auto kShowMembership      = "timeline/showMembershipEvents";
 constexpr auto kShowProfileChanges  = "timeline/showProfileChangeEvents";
@@ -5104,6 +5105,26 @@ void SettingsManager::setThreadRootCollapsed(bool collapsed)
         return;
     m_store->setValue(kThreadRootCollapsed, collapsed);
     Q_EMIT threadRootCollapsedChanged();
+}
+
+int SettingsManager::threadRootBodyHeight() const
+{
+    bool ok = false;
+    const int stored = m_store->value(kThreadRootBodyHeight,
+                                      kThreadRootBodyHeightDefault).toInt(&ok);
+    if (!ok)
+        return kThreadRootBodyHeightDefault;
+    return std::clamp(stored, kThreadRootBodyHeightMin, kThreadRootBodyHeightMax);
+}
+
+void SettingsManager::setThreadRootBodyHeight(int perMille)
+{
+    const int clamped =
+        std::clamp(perMille, kThreadRootBodyHeightMin, kThreadRootBodyHeightMax);
+    if (threadRootBodyHeight() == clamped)
+        return;
+    m_store->setValue(kThreadRootBodyHeight, clamped);
+    Q_EMIT threadRootBodyHeightChanged();
 }
 
 bool SettingsManager::showRoomActivity() const
