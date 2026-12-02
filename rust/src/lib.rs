@@ -110,6 +110,8 @@ mod storelocking;
 mod storecrypt;
 mod sendrecovery;
 mod outbox;
+#[cfg_attr(not(test), allow(dead_code))]
+mod secretenvelope;
 mod sessiontokens;
 mod namecolor;
 mod widgets;
