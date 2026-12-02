@@ -25710,6 +25710,518 @@ mod media_family_outcome_tests {
 }
 
 #[cfg(test)]
+mod privacy_settings_outcome_tests {
+    use std::ffi::{c_void, CStr, CString};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use matrix_sdk::ruma::api::client::media::get_content_thumbnail::v3::Method;
+    use matrix_sdk::ruma::{room_id, RoomId};
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk::Client;
+    use serde_json::Value;
+
+    use super::opoutcome;
+
+    unsafe fn take(ptr: *mut std::ffi::c_char) -> String {
+        if ptr.is_null() {
+            return String::new();
+        }
+        let text = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+        unsafe { super::mx_rust_free_cstring(ptr) };
+        text
+    }
+
+    fn bridge(prefix: &str) -> (*mut c_void, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "lightning-{prefix}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("store dir");
+        let store = CString::new(dir.to_string_lossy().as_ref()).expect("store path");
+        let handle = unsafe { super::mx_rust_create(store.as_ptr()) };
+        assert!(!handle.is_null(), "bridge handle");
+        (handle, dir)
+    }
+
+    unsafe fn finish(handle: *mut c_void, dir: PathBuf) {
+        let _ = unsafe { take(super::mx_rust_shutdown_tasks(handle)) };
+        unsafe { super::mx_rust_destroy(handle) };
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn state(handle: *mut c_void) -> &'static super::RustClient {
+        unsafe { &*(handle as *const super::RustClient) }
+    }
+
+    fn delivery_reserved(bridge: &super::RustClient) -> usize {
+        if let super::LaneLookup::Lane(lane) =
+            super::terminal_delivery(&bridge.command_events)
+        {
+            lane.lock().map(|lane| lane.reserved()).unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    fn delivery_undelivered(bridge: &super::RustClient) -> usize {
+        if let super::LaneLookup::Lane(lane) =
+            super::terminal_delivery(&bridge.command_events)
+        {
+            lane.lock().map(|lane| lane.undelivered()).unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    unsafe fn drain(handle: *mut c_void, command: bool) -> Vec<Value> {
+        let mut out = Vec::new();
+        loop {
+            let raw = if command {
+                unsafe { take(super::mx_rust_poll_command_event(handle)) }
+            } else {
+                unsafe { take(super::mx_rust_poll_event(handle)) }
+            };
+            if raw.is_empty() {
+                return out;
+            }
+            out.push(serde_json::from_str(&raw).expect("queued JSON"));
+        }
+    }
+
+    unsafe fn wait_any(
+        handle: *mut c_void,
+        what: &str,
+        op_id: u64,
+        mut pred: impl FnMut(&Value) -> bool,
+    ) -> (bool, Value) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut observed = Vec::new();
+        loop {
+            for command in [true, false] {
+                observed.extend(unsafe { drain(handle, command) }
+                    .into_iter().map(|value| (command, value)));
+            }
+            let finished = state(handle).room_action_tasks.lock().expect("action tasks")
+                .iter().all(|task| task.is_finished());
+            if finished && observed.iter().any(|(_, value)| pred(value)) {
+                for command in [true, false] {
+                    observed.extend(unsafe { drain(handle, command) }
+                        .into_iter().map(|value| (command, value)));
+                }
+                let mut terminals = observed.into_iter()
+                    .filter(|(_, value)| value["op_id"].as_u64() == Some(op_id));
+                let found = terminals.next().expect("operation terminal");
+                assert!(terminals.next().is_none(), "duplicate operation terminal for {what}");
+                assert!(pred(&found.1), "unexpected terminal for {what}");
+                return found;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn terminal_collector_rejects_duplicates_in_either_lane() {
+        for (index, duplicate_command) in [true, false].into_iter().enumerate() {
+            let (handle, dir) = bridge(&format!("ffi-privacy-duplicate-{index}"));
+            let bridge = state(handle);
+            bridge.command_events.lock().expect("command events").push_back(
+                serde_json::json!({"type": "ignored_users_list", "op_id": 12101}).to_string());
+            let duplicate_lane = if duplicate_command {
+                &bridge.command_events
+            } else {
+                &bridge.events
+            };
+            duplicate_lane.lock().expect("duplicate events").push_back(
+                serde_json::json!({"type": "op_outcome", "op_id": 12101}).to_string());
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+                wait_any(handle, "duplicate", 12101, |value| {
+                    value["type"] == "ignored_users_list" && value["op_id"] == 12101
+                })
+            }));
+            unsafe { finish(handle, dir) };
+            assert!(result.is_err(), "duplicate terminal was discarded");
+        }
+    }
+
+    fn wait_settled(bridge: &super::RustClient, op_id: u64, lifecycle: u64) {
+        let key = opoutcome::OperationKey::new(bridge.bridge_id, lifecycle, op_id);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if bridge.completions.state(&key).is_none()
+                && bridge.completions.reserved() == 0
+                && delivery_reserved(bridge) == 0
+                && delivery_undelivered(bridge) == 0
+            {
+                return;
+            }
+            assert!(Instant::now() < deadline, "operation {op_id} did not settle");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn attach_session(bridge: &super::RustClient) -> Client {
+        let client = bridge.runtime.block_on(async {
+            let client = matrix_sdk::Client::builder()
+                .homeserver_url("http://127.0.0.1:1")
+                .build()
+                .await
+                .expect("test client");
+            let session = matrix_sdk::authentication::matrix::MatrixSession {
+                meta: matrix_sdk::SessionMeta {
+                    user_id: "@alice:example.org".parse().expect("user id"),
+                    device_id: "TESTDEVICE".to_owned().into(),
+                },
+                tokens: matrix_sdk::SessionTokens {
+                    access_token: "test-access-token".to_owned(),
+                    refresh_token: None,
+                },
+            };
+            client
+                .matrix_auth()
+                .restore_session(session, matrix_sdk::store::RoomLoadSettings::default())
+                .await
+                .expect("restore test session");
+            client
+        });
+        *bridge.client.lock().expect("client slot") = Some(client.clone());
+        client
+    }
+
+    fn attach_mock(bridge: &super::RustClient) -> MatrixMockServer {
+        let server = bridge.runtime.block_on(MatrixMockServer::new());
+        let client = bridge.runtime.block_on(server.client_builder().build());
+        *bridge.client.lock().expect("client slot") = Some(client);
+        server
+    }
+
+    fn attach_mock_joined(bridge: &super::RustClient, room: &RoomId) -> MatrixMockServer {
+        let (server, client) = bridge.runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            let _ = server.sync_joined_room(&client, room).await;
+            (server, client)
+        });
+        *bridge.client.lock().expect("client slot") = Some(client);
+        server
+    }
+
+    fn account_data_writes(bridge: &super::RustClient, server: &MatrixMockServer) -> usize {
+        bridge
+            .runtime
+            .block_on(server.server().received_requests())
+            .unwrap_or_default()
+            .iter()
+            .filter(|request| request.url.path().contains("/account_data/"))
+            .filter(|request| request.method.as_str() == "PUT")
+            .count()
+    }
+
+    #[test]
+    fn the_privacy_and_settings_wrappers_refuse_without_a_session_and_queue_nothing() {
+        let (handle, dir) = bridge("ffi-privacy-no-session");
+        let user = CString::new("@bob:example.org").unwrap();
+        let room = CString::new("!missing:localhost").unwrap();
+        let body = CString::new("hello").unwrap();
+        let mxc = CString::new("mxc://example.org/thumb").unwrap();
+        unsafe {
+            for (label, err) in [
+                ("set ignore", take(super::mx_rust_set_user_ignored(
+                    handle, user.as_ptr(), 1, 11001))),
+                ("list ignored", take(super::mx_rust_list_ignored_users(handle, 11002))),
+                ("push rules", take(super::mx_rust_push_rules_snapshot(handle, 11003))),
+                ("simulate", take(super::mx_rust_push_rules_simulate(
+                    handle, room.as_ptr(), body.as_ptr(), 0, 11004))),
+                ("thumbnail", take(super::mx_rust_media_fetch_mxc(
+                    handle, mxc.as_ptr(), 96, 96, 11005))),
+            ] {
+                assert!(err.contains("no active Matrix session"), "{label}: {err}");
+            }
+            let bridge = state(handle);
+            assert_eq!(bridge.completions.reserved(), 0);
+            assert_eq!(delivery_reserved(bridge), 0);
+            assert!(drain(handle, true).is_empty(), "a refusal queued a terminal");
+            assert!(drain(handle, false).is_empty(), "a refusal queued an event");
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn invalid_privacy_and_settings_arguments_refuse_before_admission() {
+        let (handle, dir) = bridge("ffi-privacy-invalid");
+        let bridge = state(handle);
+        let _client = attach_session(bridge);
+        let bad_user = CString::new("not-a-user").unwrap();
+        let bad_room = CString::new("not-a-room").unwrap();
+        let body = CString::new("hello").unwrap();
+        let bad_mxc = CString::new("https://example.org/thumb").unwrap();
+        unsafe {
+            assert_eq!(
+                take(super::mx_rust_set_user_ignored(
+                    handle, bad_user.as_ptr(), 1, 11101)),
+                "error: invalid user id",
+            );
+            assert_eq!(
+                take(super::mx_rust_push_rules_simulate(
+                    handle, bad_room.as_ptr(), body.as_ptr(), 0, 11102)),
+                "error: invalid room id",
+            );
+            assert_eq!(
+                take(super::mx_rust_media_fetch_mxc(
+                    handle, bad_mxc.as_ptr(), 96, 96, 11103)),
+                "error: not an mxc URI",
+            );
+            assert_eq!(bridge.completions.reserved(), 0);
+            assert_eq!(delivery_reserved(bridge), 0);
+            assert!(drain(handle, true).is_empty(), "a refusal queued a terminal");
+            assert!(drain(handle, false).is_empty(), "a refusal queued an event");
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn ignored_users_list_success_is_one_reserved_typed_terminal() {
+        let (handle, dir) = bridge("ffi-ignored-users-success");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let _client = attach_session(bridge);
+        unsafe {
+            let err = take(super::mx_rust_list_ignored_users(handle, 11201));
+            assert!(err.is_empty(), "ignored-users read refused: {err}");
+            let (command, found) = wait_any(handle, "ignored users", 11201, |value| {
+                value["type"] == "ignored_users_list" && value["op_id"] == 11201
+            });
+            assert!(command, "the typed result did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["ok"], true);
+            assert_eq!(found["users"].as_array().map(Vec::len), Some(0));
+            wait_settled(bridge, 11201, lifecycle);
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn push_rules_snapshot_success_is_one_reserved_typed_terminal() {
+        let (handle, dir) = bridge("ffi-push-rules-success");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let _client = attach_session(bridge);
+        unsafe {
+            let err = take(super::mx_rust_push_rules_snapshot(handle, 11301));
+            assert!(err.is_empty(), "push-rules read refused: {err}");
+            let (command, found) = wait_any(handle, "push rules", 11301, |value| {
+                value["type"] == "push_rules_snapshot" && value["op_id"] == 11301
+            });
+            assert!(command, "the typed result did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["ok"], true);
+            assert_eq!(found["master_mute"], false);
+            assert_eq!(found["keywords"].as_array().map(Vec::len), Some(0));
+            wait_settled(bridge, 11301, lifecycle);
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn push_rule_simulation_failure_is_one_reserved_typed_terminal() {
+        let (handle, dir) = bridge("ffi-push-simulate-failure");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let _client = attach_session(bridge);
+        let room = CString::new("!missing:localhost").unwrap();
+        let body = CString::new("hello").unwrap();
+        unsafe {
+            let err = take(super::mx_rust_push_rules_simulate(
+                handle, room.as_ptr(), body.as_ptr(), 0, 11401));
+            assert!(err.is_empty(), "simulation refused: {err}");
+            let (command, found) = wait_any(handle, "push simulation", 11401, |value| {
+                value["type"] == "push_rules_simulation" && value["op_id"] == 11401
+            });
+            assert!(command, "the typed failure did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["ok"], false);
+            assert_eq!(found["category"], "room_not_found");
+            wait_settled(bridge, 11401, lifecycle);
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn ignoring_a_user_sends_one_mutation_and_reports_it_on_the_reserved_lane() {
+        let (handle, dir) = bridge("ffi-ignore-failure");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let server = attach_mock(bridge);
+        let user = CString::new("@bob:example.org").unwrap();
+        unsafe {
+            let err = take(super::mx_rust_set_user_ignored(
+                handle, user.as_ptr(), 1, 11601));
+            assert!(err.is_empty(), "ignore refused: {err}");
+            let (command, found) = wait_any(handle, "ignore result", 11601, |value| {
+                value["type"] == "ignore_user_result" && value["op_id"] == 11601
+            });
+            assert!(command, "the typed failure did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["user_id"], "@bob:example.org");
+            assert_eq!(found["ignored"], true);
+            assert_eq!(found["ok"], false);
+            assert!(!found["category"].as_str().unwrap_or_default().is_empty());
+            wait_settled(bridge, 11601, lifecycle);
+            assert_eq!(
+                account_data_writes(bridge, &server), 1,
+                "one accepted ignore is exactly one backend write",
+            );
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn unignoring_an_absent_user_succeeds_without_a_backend_write() {
+        let (handle, dir) = bridge("ffi-unignore-noop");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let server = attach_mock(bridge);
+        let user = CString::new("@carol:example.org").unwrap();
+        unsafe {
+            let err = take(super::mx_rust_set_user_ignored(
+                handle, user.as_ptr(), 0, 11701));
+            assert!(err.is_empty(), "unignore refused: {err}");
+            let (command, found) = wait_any(handle, "unignore result", 11701, |value| {
+                value["type"] == "ignore_user_result" && value["op_id"] == 11701
+            });
+            assert!(command, "the typed result did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["ignored"], false);
+            assert_eq!(found["ok"], true);
+            wait_settled(bridge, 11701, lifecycle);
+            assert_eq!(
+                account_data_writes(bridge, &server), 0,
+                "removing an absent ignore must not write account data",
+            );
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn thumbnail_success_is_one_reserved_typed_terminal() {
+        let (handle, dir) = bridge("ffi-thumbnail-success");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let server = attach_mock(bridge);
+        bridge.runtime.block_on(
+            server.mock_authed_media_thumbnail(Method::Scale, 96, 96, false).ok().mount());
+        bridge.runtime.block_on(
+            server.mock_media_thumbnail(Method::Scale, 96, 96, false).ok().mount());
+        let mxc = CString::new("mxc://example.org/thumb").unwrap();
+        unsafe {
+            let err = take(super::mx_rust_media_fetch_mxc(
+                handle, mxc.as_ptr(), 96, 96, 11801));
+            assert!(err.is_empty(), "thumbnail refused: {err}");
+            let (command, found) = wait_any(handle, "thumbnail", 11801, |value| {
+                value["type"] == "media_ready" && value["op_id"] == 11801
+            });
+            assert!(command, "the typed result did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["key"], "mxc://example.org/thumb");
+            assert!(found["size"].as_u64().unwrap_or(0) > 0);
+            wait_settled(bridge, 11801, lifecycle);
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn a_full_terminal_lane_refuses_every_group_wrapper_before_it_starts() {
+        let (handle, dir) = bridge("ffi-privacy-busy");
+        let bridge = state(handle);
+        let _server = attach_mock_joined(bridge, room_id!("!busy:localhost"));
+        for op_id in 20_000..20_512 {
+            assert!(
+                super::reserve_terminal(&bridge.command_events, op_id),
+                "the terminal lane refused a reservation below its capacity",
+            );
+        }
+        let user = CString::new("@bob:example.org").unwrap();
+        let room = CString::new("!busy:localhost").unwrap();
+        let body = CString::new("hello").unwrap();
+        let mxc = CString::new("mxc://example.org/thumb").unwrap();
+        unsafe {
+            for (label, err) in [
+                ("set ignore", take(super::mx_rust_set_user_ignored(
+                    handle, user.as_ptr(), 1, 20_600))),
+                ("list ignored", take(super::mx_rust_list_ignored_users(handle, 20_601))),
+                ("push rules", take(super::mx_rust_push_rules_snapshot(handle, 20_602))),
+                ("simulate", take(super::mx_rust_push_rules_simulate(
+                    handle, room.as_ptr(), body.as_ptr(), 0, 20_603))),
+                ("thumbnail", take(super::mx_rust_media_fetch_mxc(
+                    handle, mxc.as_ptr(), 96, 96, 20_604))),
+            ] {
+                assert_eq!(
+                    err, "error: the operation queue is busy",
+                    "{label} started with no terminal capacity",
+                );
+            }
+            assert_eq!(bridge.completions.reserved(), 0);
+            assert_eq!(delivery_reserved(bridge), 512);
+            assert!(drain(handle, true).is_empty(), "a refusal queued a terminal");
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn a_late_settings_result_is_dropped_and_releases_its_slot() {
+        let (handle, dir) = bridge("ffi-settings-stale");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let terminal = Arc::clone(&bridge.command_events);
+        let timelines = Arc::clone(&bridge.timelines);
+        assert!(bridge.spawn_correlated_action(
+            "push_rules_snapshot", opoutcome::Family::SettingsSync, 11901,
+            async move {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                if !timelines.lifecycle_current(lifecycle) {
+                    return;
+                }
+                super::enqueue_terminal_routed(&terminal, None, None, serde_json::json!({
+                    "type": "push_rules_snapshot", "op_id": 11901,
+                    "lifecycle": lifecycle, "ok": true,
+                }));
+            }));
+        bridge.timelines.advance_lifecycle();
+        wait_settled(bridge, 11901, lifecycle);
+        unsafe {
+            assert!(drain(handle, true).is_empty(), "a stale result was delivered");
+            assert!(drain(handle, false).is_empty(), "a stale result was delivered");
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn cancelling_an_admitted_thumbnail_fetch_settles_its_slot() {
+        let (handle, dir) = bridge("ffi-thumbnail-cancel");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let ran = Arc::new(AtomicBool::new(false));
+        let marker = Arc::clone(&ran);
+        assert!(bridge.spawn_correlated_media_fetch(
+            "media_fetch_mxc", opoutcome::Family::Media, 12001, async move {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                marker.store(true, Ordering::SeqCst);
+            }));
+        assert_eq!(delivery_reserved(bridge), 1);
+        unsafe { super::mx_rust_media_cancel(handle, 12001) };
+        wait_settled(bridge, 12001, lifecycle);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!ran.load(Ordering::SeqCst), "the aborted fetch kept running");
+        unsafe {
+            assert!(drain(handle, true).is_empty(), "a cancelled fetch queued a terminal");
+            finish(handle, dir);
+        }
+    }
+}
+
+#[cfg(test)]
 mod delegation_tests {
     use super::{build_client, build_client_for_restore, read_resolved_homeserver};
     use std::collections::VecDeque;
