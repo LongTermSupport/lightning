@@ -291,6 +291,8 @@ impl RustClient {
             Some(profile) => labs::TrustPolicy::from_background_profile(profile.strict_trust),
             None => labs::TrustPolicy::from_setting(STRICT_DEVICE_TRUST.load(Ordering::SeqCst)),
         };
+        let command_events: EventQueueRef = Arc::new(Mutex::new(VecDeque::new()));
+        register_terminal_delivery(&command_events);
         Ok(Self {
             store_path,
             serial: labs::next_handle_serial(),
@@ -344,7 +346,7 @@ impl RustClient {
             personal_background_results: Arc::new(Mutex::new(HashMap::new())),
             personal_switch_cache: Arc::new(tokio::sync::Mutex::new(None)),
             media_fetch_aborts: Arc::new(Mutex::new(HashMap::new())),
-            command_events: Arc::new(Mutex::new(VecDeque::new())),
+            command_events,
             bootstrap_task: Mutex::new(None),
             recovery_nudges: Arc::new(Mutex::new(None)),
             sync_notify: Arc::new(syncnotify::SyncNotify::default()),
@@ -595,6 +597,11 @@ impl RustClient {
 
         if let Ok(mut guard) = self.media_results.lock() {
             guard.clear();
+        }
+        if let LaneLookup::Lane(lane) = terminal_delivery(&self.command_events) {
+            if let Ok(mut lane) = lane.lock() {
+                lane.retire();
+            }
         }
         if let Ok(mut guard) = self.personal_background_results.lock() {
             guard.clear();
@@ -3405,13 +3412,7 @@ pub unsafe extern "C" fn mx_rust_poll_command_event(ptr: *mut c_void) -> *mut c_
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
         bridge.token_ledger.note_drain();
-        let event = bridge
-            .command_events
-            .lock()
-            .map_err(|_| "Rust SDK command queue lock poisoned.".to_owned())?
-            .pop_front()
-            .unwrap_or_default();
-        Ok(event)
+        poll_terminal_event(&bridge.command_events)
     })
 }
 
@@ -11150,6 +11151,11 @@ pub unsafe extern "C" fn mx_rust_bg_promote(ptr: *mut c_void) -> *mut c_char {
         if let Ok(mut queue) = bridge.command_events.lock() {
             queue.clear();
         }
+        if let LaneLookup::Lane(lane) = terminal_delivery(&bridge.command_events) {
+            if let Ok(mut lane) = lane.lock() {
+                lane.retire();
+            }
+        }
         let outbox_generation = bridge.stop_outbox();
         {
             let _runtime = bridge.runtime.enter();
@@ -15554,6 +15560,139 @@ const EVENT_QUEUE_CAP: usize = 4096;
 
 pub(crate) const COMMAND_QUEUE_CAP: usize = 512;
 
+type CommandLane = Arc<Mutex<opoutcome::Delivery>>;
+type LaneRegistry =
+    HashMap<usize, (std::sync::Weak<Mutex<VecDeque<String>>>, CommandLane)>;
+
+fn lane_registry() -> &'static Mutex<LaneRegistry> {
+    static LANES: std::sync::OnceLock<Mutex<LaneRegistry>> = std::sync::OnceLock::new();
+    LANES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Registers the reserved-terminal bookkeeping for one command queue. The
+/// registry holds only a weak queue reference, so a retired bridge is purged.
+pub(crate) fn register_terminal_delivery(queue: &EventQueueRef) -> CommandLane {
+    let lane = Arc::new(Mutex::new(opoutcome::Delivery::new(COMMAND_QUEUE_CAP)));
+    if let Ok(mut lanes) = lane_registry().lock() {
+        lanes.retain(|_, (queued, _)| queued.strong_count() > 0);
+        lanes.insert(
+            Arc::as_ptr(queue) as usize,
+            (Arc::downgrade(queue), Arc::clone(&lane)),
+        );
+    }
+    lane
+}
+
+pub(crate) fn unregister_terminal_delivery(queue: &EventQueueRef) {
+    if let Ok(mut lanes) = lane_registry().lock() {
+        lanes.remove(&(Arc::as_ptr(queue) as usize));
+    }
+}
+
+enum LaneLookup {
+    Lane(CommandLane),
+    Missing,
+    Poisoned,
+}
+
+fn terminal_delivery(queue: &EventQueueRef) -> LaneLookup {
+    let mut lanes = match lane_registry().lock() {
+        Ok(lanes) => lanes,
+        Err(_) => return LaneLookup::Poisoned,
+    };
+    lanes.retain(|_, (queued, _)| queued.strong_count() > 0);
+    let Some((queued, lane)) = lanes.get(&(Arc::as_ptr(queue) as usize)) else {
+        return LaneLookup::Missing;
+    };
+    if !queued.upgrade().is_some_and(|q| Arc::ptr_eq(&q, queue)) {
+        return LaneLookup::Missing;
+    }
+    LaneLookup::Lane(Arc::clone(lane))
+}
+
+/// Reserves one terminal slot before an operation has any side effect.
+/// Unregistered queues (bare test lanes) keep the legacy path.
+pub(crate) fn reserve_terminal(queue: &EventQueueRef, op_id: u64) -> bool {
+    match terminal_delivery(queue) {
+        LaneLookup::Lane(lane) => lane
+            .lock()
+            .map(|mut lane| lane.reserve(op_id) == opoutcome::Reservation::Granted)
+            .unwrap_or(false),
+        LaneLookup::Missing => true,
+        LaneLookup::Poisoned => false,
+    }
+}
+
+fn event_op_id(value: &serde_json::Value) -> Option<u64> {
+    value.get("op_id").and_then(|op| op.as_u64())
+}
+
+fn event_type(value: &serde_json::Value) -> &str {
+    value.get("type").and_then(|kind| kind.as_str()).unwrap_or_default()
+}
+
+fn is_export_progress(value: &serde_json::Value) -> bool {
+    event_type(value) == "room_export_page" && value["done"].as_bool() != Some(true)
+}
+
+fn terminal_op_id(value: &serde_json::Value) -> Option<u64> {
+    if is_export_progress(value) {
+        return None;
+    }
+    event_op_id(value)
+}
+
+fn cleanup_owned_payload(
+    dropped: &serde_json::Value,
+    media: Option<&Arc<Mutex<HashMap<u64, Vec<u8>>>>>,
+    personal: Option<&Arc<Mutex<HashMap<u64, Vec<u8>>>>>,
+) {
+    let Some(op) = terminal_op_id(dropped) else { return };
+    let owned_by_personal = event_type(dropped).starts_with("personal_background");
+    let owner = if owned_by_personal { personal } else { media };
+    if let Some(map) = owner {
+        if let Ok(mut results) = map.lock() {
+            results.remove(&op);
+        }
+    }
+}
+
+/// Evicts the oldest entry that does not hold a reserved terminal. Reserved
+/// finals are never displaced by legacy events or progress floods.
+fn evict_unreserved(
+    queue: &mut VecDeque<String>,
+    lane: Option<&Mutex<opoutcome::Delivery>>,
+) -> Option<String> {
+    let lane = lane.and_then(|lane| lane.lock().ok());
+    let protected = |raw: &str| {
+        lane.as_ref().is_some_and(|lane| {
+            serde_json::from_str::<serde_json::Value>(raw)
+                .ok()
+                .and_then(|value| terminal_op_id(&value))
+                .is_some_and(|op| lane.is_undelivered(op))
+        })
+    };
+    let index = (0..queue.len()).find(|index| !protected(&queue[*index]))?;
+    queue.remove(index)
+}
+
+fn discard_command_event(
+    lane: Option<&Mutex<opoutcome::Delivery>>,
+    value: &serde_json::Value,
+    media: Option<&Arc<Mutex<HashMap<u64, Vec<u8>>>>>,
+    personal: Option<&Arc<Mutex<HashMap<u64, Vec<u8>>>>>,
+) {
+    if event_type(value) == "session_tokens_refreshed" {
+        if let (Some(lane), Some(generation)) = (lane, value["generation"].as_u64()) {
+            if let Ok(mut lane) = lane.lock() {
+                lane.retain_overflow_custody(generation, value.to_string());
+            }
+        }
+    } else {
+        cleanup_owned_payload(value, media, personal);
+    }
+}
+
 pub(crate) fn enqueue_terminal(
     queue: &EventQueueRef,
     parked: &Arc<Mutex<HashMap<u64, Vec<u8>>>>,
@@ -15568,8 +15707,19 @@ pub(crate) fn enqueue_terminal_routed(
     personal: Option<&Arc<Mutex<HashMap<u64, Vec<u8>>>>>,
     value: serde_json::Value,
 ) {
+    let lane = match terminal_delivery(queue) {
+        LaneLookup::Lane(lane) => Some(lane),
+        LaneLookup::Missing => None,
+        LaneLookup::Poisoned => return,
+    };
+    let op = terminal_op_id(&value);
     if labs::active() && bgsession::refuses_command(queue) {
-        if let Some(op) = value.get("op_id").and_then(|o| o.as_u64()) {
+        if let (Some(lane), Some(op)) = (&lane, op) {
+            if let Ok(mut lane) = lane.lock() {
+                lane.abandon(op);
+            }
+        }
+        if let Some(op) = op {
             for map in [media, personal].into_iter().flatten() {
                 if let Ok(mut results) = map.lock() {
                     results.remove(&op);
@@ -15578,26 +15728,89 @@ pub(crate) fn enqueue_terminal_routed(
         }
         return;
     }
-    let Ok(mut guard) = queue.lock() else { return };
+    let Ok(mut guard) = queue.lock() else {
+        if let (Some(lane), Some(op)) = (&lane, op) {
+            if let Ok(mut lane) = lane.lock() {
+                lane.abandon(op);
+            }
+        }
+        cleanup_owned_payload(&value, media, personal);
+        return;
+    };
+    let mut holds_reservation = false;
+    if let Some(lane) = &lane {
+        let Ok(mut lane) = lane.lock() else { return };
+        let kind = event_type(&value);
+        if labs::classify(kind).is_none() {
+            lane.note_unknown_event_name(kind);
+        }
+        if let Some(op) = op {
+            match lane.route_final(op) {
+                opoutcome::Route::Duplicate | opoutcome::Route::Settled => return,
+                opoutcome::Route::Final => holds_reservation = true,
+                opoutcome::Route::Legacy => {}
+            }
+        } else if let Some(op) = event_op_id(&value) {
+            lane.note_progress(op);
+        }
+    }
     while guard.len() >= COMMAND_QUEUE_CAP {
-        if let Some(dropped) = guard.pop_front() {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&dropped) {
-                if let Some(op) = v.get("op_id").and_then(|o| o.as_u64()) {
-                    let owned_by_personal = v
-                        .get("type")
-                        .and_then(|t| t.as_str())
-                        .is_some_and(|t| t.starts_with("personal_background"));
-                    let owner = if owned_by_personal { personal } else { media };
-                    if let Some(map) = owner {
-                        if let Ok(mut results) = map.lock() {
-                            results.remove(&op);
+        match evict_unreserved(&mut guard, lane.as_deref()) {
+            Some(dropped) => {
+                if let Ok(value) = serde_json::from_str(&dropped) {
+                    discard_command_event(lane.as_deref(), &value, media, personal);
+                }
+            }
+            None => {
+                if let Some(lane) = &lane {
+                    if let Ok(mut lane) = lane.lock() {
+                        lane.note_dropped_when_full();
+                        if holds_reservation {
+                            if let Some(op) = op {
+                                lane.abandon(op);
+                            }
                         }
                     }
                 }
+                discard_command_event(lane.as_deref(), &value, media, personal);
+                return;
             }
         }
     }
     guard.push_back(value.to_string());
+}
+
+fn poll_terminal_event(queue: &EventQueueRef) -> Result<String, String> {
+    let mut events = queue
+        .lock()
+        .map_err(|_| "Rust SDK command queue lock poisoned.".to_owned())?;
+    if let LaneLookup::Lane(lane) = terminal_delivery(queue) {
+        if let Ok(mut lane) = lane.lock() {
+            if let Some(event) = lane.take_overflow_custody() {
+                return Ok(event);
+            }
+        }
+    }
+    let event = events.pop_front().unwrap_or_default();
+    release_consumed_terminal(queue, &event);
+    Ok(event)
+}
+
+/// Releases the reserved slot once its final record leaves the command lane.
+pub(crate) fn release_consumed_terminal(queue: &EventQueueRef, event: &str) {
+    if event.is_empty() {
+        return;
+    }
+    let LaneLookup::Lane(lane) = terminal_delivery(queue) else {
+        return;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(event) else {
+        return;
+    };
+    let Some(op) = terminal_op_id(&value) else { return };
+    if let Ok(mut lane) = lane.lock() {
+        lane.consumed(op);
+    };
 }
 
 pub(crate) fn sync_trace_stamp_ms() -> Option<u64> {
@@ -17347,6 +17560,125 @@ mod tests {
         assert!(parked.lock().unwrap().contains_key(&2));
         let front = queue.lock().unwrap().front().cloned().unwrap();
         assert!(front.contains("\"op_id\":2"));
+    }
+
+    #[test]
+    fn delivery_reserved_terminals_survive_a_legacy_flood_and_consume_once() {
+        use std::collections::{HashMap, VecDeque};
+        use std::sync::{Arc, Mutex};
+        let queue: super::EventQueueRef = Arc::new(Mutex::new(VecDeque::new()));
+        let lane = super::register_terminal_delivery(&queue);
+        let media: Arc<Mutex<HashMap<u64, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
+        let personal: Arc<Mutex<HashMap<u64, Vec<u8>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let cap = super::COMMAND_QUEUE_CAP as u64;
+
+        for op in 1..=cap {
+            assert!(super::reserve_terminal(&queue, op), "reservation {op}");
+            media.lock().unwrap().insert(op, vec![op as u8]);
+        }
+        assert_eq!(lane.lock().unwrap().reserved() as u64, cap);
+
+        super::enqueue_terminal_routed(
+            &queue,
+            Some(&media),
+            Some(&personal),
+            serde_json::json!({ "type": "room_export_page", "op_id": 1, "done": false }),
+        );
+        assert_eq!(lane.lock().unwrap().reserved() as u64, cap);
+        assert_eq!(lane.lock().unwrap().progress_of(1), Some(1));
+        assert!(!super::poll_terminal_event(&queue).unwrap().is_empty());
+        assert!(!super::reserve_terminal(&queue, cap + 1));
+
+        for _ in 0..1_000 {
+            let mut lane = lane.lock().unwrap();
+            for op in 1..=cap {
+                assert!(lane.note_progress(op));
+            }
+        }
+        assert!(lane.lock().unwrap().progress_len() <= super::opoutcome::PROGRESS_CAP);
+        assert_eq!(
+            lane.lock().unwrap().reserved() as u64,
+            cap,
+            "progress never frees a terminal reservation"
+        );
+
+        let mut order: Vec<u64> = (1..=cap).collect();
+        order.sort_by_key(|op| op.wrapping_mul(2_654_435_761) % 1_009);
+        for op in &order {
+            super::enqueue_terminal_routed(
+                &queue,
+                Some(&media),
+                Some(&personal),
+                serde_json::json!({ "kind": "done", "op_id": op }),
+            );
+        }
+        assert_eq!(queue.lock().unwrap().len(), super::COMMAND_QUEUE_CAP);
+
+        for op in 100_000..100_000 + 2 * cap {
+            super::enqueue_terminal_routed(
+                &queue,
+                Some(&media),
+                Some(&personal),
+                serde_json::json!({ "kind": "progress", "op_id": op }),
+            );
+        }
+        assert!(queue.lock().unwrap().len() <= super::COMMAND_QUEUE_CAP);
+
+        let overflow_op = 100_000 + 2 * cap;
+        media.lock().unwrap().insert(overflow_op, vec![1]);
+        personal.lock().unwrap().insert(overflow_op + 1, vec![1]);
+        for (kind, id) in [("media_ready", overflow_op), ("personal_background_result", overflow_op + 1)] {
+            super::enqueue_terminal_routed(
+                &queue,
+                Some(&media),
+                Some(&personal),
+                serde_json::json!({ "type": kind, "op_id": id }),
+            );
+        }
+        assert!(!media.lock().unwrap().contains_key(&overflow_op));
+        assert!(personal.lock().unwrap().is_empty());
+
+        for generation in [2, 1, 3] {
+            super::enqueue_terminal_routed(
+                &queue,
+                None,
+                None,
+                serde_json::json!({ "type": "session_tokens_refreshed", "generation": generation }),
+            );
+        }
+        let event: serde_json::Value =
+            serde_json::from_str(&super::poll_terminal_event(&queue).unwrap()).unwrap();
+        assert_eq!(event["generation"].as_u64(), Some(3));
+        assert_eq!(queue.lock().unwrap().len(), cap as usize);
+
+        let mut seen = HashMap::<u64, usize>::new();
+        loop {
+            let event = super::poll_terminal_event(&queue).unwrap();
+            if event.is_empty() {
+                break;
+            }
+            let value: serde_json::Value = serde_json::from_str(&event).unwrap();
+            if value["kind"] == "done" {
+                *seen.entry(value["op_id"].as_u64().unwrap()).or_default() += 1;
+            }
+        }
+        for op in 1..=cap {
+            assert_eq!(seen.get(&op), Some(&1), "op {op} polled exactly once");
+        }
+        assert_eq!(
+            media.lock().unwrap().len(),
+            cap as usize,
+            "no reserved payload was evicted"
+        );
+        assert_eq!(lane.lock().unwrap().undelivered(), 0);
+        assert!(!lane.lock().unwrap().consumed(1), "a terminal is pollable once");
+
+        for op in 1_000..1_000 + cap {
+            assert!(super::reserve_terminal(&queue, op), "re-admit {op}");
+        }
+        assert!(!super::reserve_terminal(&queue, 9_999));
+        super::unregister_terminal_delivery(&queue);
     }
 
     #[test]
