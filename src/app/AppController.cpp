@@ -425,6 +425,17 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             this, &AppController::refreshTrayState);
     connect(m_accounts.get(), &AccountManager::accountsChanged,
             this, &AppController::refreshTrayAccountLabel);
+    connect(m_accounts.get(), &AccountManager::activeUserIdChanged, this, [this] {
+        const QString current =
+            m_settings ? m_settings->activeAccountUserId() : QString();
+        for (auto it = m_mediaClearRequests.begin();
+             it != m_mediaClearRequests.end();) {
+            if (it->accountUserId != current)
+                it = m_mediaClearRequests.erase(it);
+            else
+                ++it;
+        }
+    });
     connect(this, &AppController::trayAvailableChanged,
             this, &AppController::applyTrayState);
     refreshTrayState();
@@ -2201,8 +2212,18 @@ true, ringSeconds, acceptOffered,
         }
     });
     connect(m_client.get(), &MatrixClient::storedMediaCleared, this,
-            [this](quint64, bool ok, qint64 files, qint64 bytes) {
-        Q_EMIT storedMediaCleared(ok, files, bytes);
+            [this](quint64 opId, bool ok, qint64 files, qint64 bytes,
+                   const QString &outcome) {
+        const auto request = m_mediaClearRequests.find(opId);
+        if (request == m_mediaClearRequests.end())
+            return;  // not a Settings request: AboutController tracks its own
+        const QString account = request->accountUserId;
+        const QString device = request->sessionDeviceId;
+        m_mediaClearRequests.erase(request);
+        if (!m_settings || account != m_settings->activeAccountUserId()
+            || device != m_settings->deviceId())
+            return;  // the account or session changed since the request
+        Q_EMIT storedMediaCleared(opId, ok, files, bytes, outcome);
     });
     connect(m_client.get(), &MatrixClient::mediaKeepStateChanged, this,
             &AppController::mediaKeepStateChanged);
@@ -2843,6 +2864,8 @@ true, ringSeconds, acceptOffered,
             m_client->fetchUserProfile(uid);
         Q_EMIT ownDisplayNameSaved();
     });
+    connect(m_client.get(), &MatrixClient::loggedOut, this,
+            [this] { m_mediaClearRequests.clear(); });
     connect(m_client.get(), &MatrixClient::loggedOut, this,
             &AppController::retireOwnDisplayNameWrite);
     connect(m_client.get(), &MatrixClient::loggedOut, this,
@@ -3575,9 +3598,15 @@ QString AppController::mediaKeepState() const
     return m_client ? m_client->mediaKeepState() : QString();
 }
 
-bool AppController::clearStoredMedia()
+quint64 AppController::clearStoredMedia()
 {
-    return m_client && m_client->clearStoredMedia() != 0;
+    if (!m_client)
+        return 0;
+    const quint64 opId = m_client->clearStoredMedia();
+    if (opId != 0 && m_settings)
+        m_mediaClearRequests.insert(opId, {m_settings->activeAccountUserId(),
+                                           m_settings->deviceId()});
+    return opId;
 }
 
 void AppController::applyPrivacyPreferences()
