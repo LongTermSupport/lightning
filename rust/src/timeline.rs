@@ -651,6 +651,9 @@ impl StartCheckClaim<'_> {
 pub struct TimelineRegistry {
     events: EventQueue,
     views: Mutex<HashMap<String, ActiveTimeline>>,
+    /// The view the user last opened or focused; only it may fetch backup keys
+    /// immediately after an account-wide recovery reset.
+    focused: Mutex<Option<String>>,
     thread_views: Mutex<HashMap<(String, String), ActiveThread>>,
     active_thread_list: Mutex<Option<ActiveThreadList>>,
     active_context: Mutex<Option<ActiveContext>>,
@@ -725,6 +728,7 @@ impl TimelineRegistry {
         Self {
             events,
             views: Mutex::new(HashMap::new()),
+            focused: Mutex::new(None),
             thread_views: Mutex::new(HashMap::new()),
             active_thread_list: Mutex::new(None),
             active_context: Mutex::new(None),
@@ -957,6 +961,7 @@ impl TimelineRegistry {
     #[cfg(test)]
     pub(crate) fn set_active_room_for_test(&self, room_id: &str) {
         self.reserve_room_view(room_id).unwrap();
+        *self.focused.lock().unwrap() = Some(room_id.to_owned());
     }
 
     #[cfg(test)]
@@ -965,6 +970,58 @@ impl TimelineRegistry {
         if let Some(view) = self.views.lock().unwrap().get_mut(room_id) {
             view.timeline = Some(timeline);
         }
+    }
+
+    fn view_generation(&self, room_id: &str) -> Option<u64> {
+        self.views.lock().ok()?.get(room_id).map(|view| view.room_gen)
+    }
+
+    /// The view allowed a backup pass after the account-wide epoch reset.
+    pub(crate) fn focused_view(&self) -> Option<(String, u64)> {
+        let focused = self.focused.lock().ok()?.clone()?;
+        let room_gen = self.view_generation(&focused)?;
+        Some((focused, room_gen))
+    }
+
+    /// Focuses an open view and admits one bounded whole-room backup pass for
+    /// it, so a room that waited out the recovery reset retries on focus.
+    pub(crate) fn focus_room_view(
+        self: &Arc<Self>,
+        runtime: &tokio::runtime::Runtime,
+        client: Client,
+        room_id: &str,
+    ) -> bool {
+        let Some(room_gen) = self.view_generation(room_id) else {
+            return false;
+        };
+        if let Ok(mut guard) = self.focused.lock() {
+            *guard = Some(room_id.to_owned());
+        }
+        let registry = Arc::clone(self);
+        let room_id = room_id.to_owned();
+        runtime.spawn(async move {
+            registry
+                .download_backup_keys_for_view(&client, &room_id, room_gen)
+                .await;
+        });
+        true
+    }
+
+    fn refocus_after_close(&self, closed_room: &str) {
+        let Ok(mut focused) = self.focused.lock() else { return };
+        if focused.as_deref() != Some(closed_room) {
+            return;
+        }
+        *focused = self
+            .views
+            .lock()
+            .ok()
+            .and_then(|guard| {
+                guard
+                    .values()
+                    .max_by_key(|view| view.room_gen)
+                    .map(|view| view.room_id.clone())
+            });
     }
 
     pub(crate) fn any_view_open(&self) -> bool {
@@ -1358,8 +1415,10 @@ impl TimelineRegistry {
             return;
         };
         self.spawn_room_view_task(
-            runtime, client, room_id, room_gen, lifecycle, previous_task,
+            runtime, client.clone(), room_id.clone(), room_gen, lifecycle,
+            previous_task,
         );
+        self.focus_room_view(runtime, client, &room_id);
     }
 
     /// Reserves a room view slot and its generation before anything can fail.
@@ -1405,11 +1464,13 @@ impl TimelineRegistry {
         room_id: String,
     ) -> Result<(), String> {
         let Some((room_gen, lifecycle)) = self.reserve_room_view(&room_id)? else {
+            self.focus_room_view(runtime, client, &room_id);
             return Ok(());
         };
         self.spawn_room_view_task(
-            runtime, client, room_id, room_gen, lifecycle, None,
+            runtime, client.clone(), room_id.clone(), room_gen, lifecycle, None,
         );
+        self.focus_room_view(runtime, client, &room_id);
         Ok(())
     }
 
@@ -1466,6 +1527,7 @@ impl TimelineRegistry {
             if let Ok(mut covers) = self.unthreaded_read_cover.lock() {
                 covers.remove(room_id);
             }
+            self.refocus_after_close(room_id);
         }
     }
 
@@ -1506,6 +1568,7 @@ impl TimelineRegistry {
         if list_room.as_deref() == Some(room_id) {
             self.close_thread_list();
         }
+        self.refocus_after_close(room_id);
     }
 
     pub fn close(&self) {
@@ -1529,6 +1592,9 @@ impl TimelineRegistry {
                     "lifecycle": self.lifecycle_gen.load(Ordering::SeqCst),
                 }),
             );
+        }
+        if let Ok(mut focused) = self.focused.lock() {
+            *focused = None;
         }
     }
 
@@ -2453,7 +2519,7 @@ impl TimelineRegistry {
         client: &Client,
         room_id: &str,
     ) {
-        self.backup_keys_pass(client, room_id, true).await;
+        self.backup_keys_pass(client, room_id, None, true).await;
     }
 
     pub async fn prefetch_backup_keys_for_room(
@@ -2461,19 +2527,45 @@ impl TimelineRegistry {
         client: &Client,
         room_id: &str,
     ) {
-        self.backup_keys_pass(client, room_id, false).await;
+        self.backup_keys_pass(client, room_id, None, false).await;
+    }
+
+    /// One bounded whole-room pass for an open view; its result is dropped if
+    /// that exact generation closed while the request was in flight.
+    pub async fn download_backup_keys_for_view(
+        self: &Arc<Self>,
+        client: &Client,
+        room_id: &str,
+        room_gen: u64,
+    ) {
+        self.backup_keys_pass(client, room_id, Some(room_gen), true).await;
+    }
+
+    pub(crate) async fn download_focused_backup_keys(
+        self: &Arc<Self>,
+        client: &Client,
+    ) {
+        let Some((room_id, room_gen)) = self.focused_view() else {
+            return;
+        };
+        self.download_backup_keys_for_view(client, &room_id, room_gen).await;
     }
 
     async fn backup_keys_pass(
         self: &Arc<Self>,
         client: &Client,
         room_id: &str,
+        view_gen: Option<u64>,
         report: bool,
     ) {
         let lifecycle = self.lifecycle();
         let epoch = self.backup_epoch();
+        let view_current = || match view_gen {
+            Some(room_gen) => self.view_current(room_id, room_gen, lifecycle),
+            None => true,
+        };
         let emit = |state: &str| {
-            if report && self.lifecycle_current(lifecycle) {
+            if report && self.lifecycle_current(lifecycle) && view_current() {
                 enqueue(
                     &self.events,
                     json!({
@@ -2490,6 +2582,9 @@ impl TimelineRegistry {
                 );
             }
         };
+        if !view_current() {
+            return;
+        }
         let backups = client.encryption().backups();
         if !backups.are_enabled().await {
             emit("skipped_no_backup_key");
@@ -2503,24 +2598,50 @@ impl TimelineRegistry {
             emit("skipped_already_attempted");
             return;
         }
+        if !view_current() {
+            return;
+        }
         emit("started");
-        if !self.lifecycle_current(lifecycle) || self.backup_epoch() != epoch {
+        if !self.lifecycle_current(lifecycle) || self.backup_epoch() != epoch || !view_current() {
             return;
         }
         let mut result = backups.download_room_keys_for_room(&room_ref).await;
         if result.is_err()
             && self.lifecycle_current(lifecycle)
             && self.backup_epoch() == epoch
+            && view_current()
         {
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-            if self.lifecycle_current(lifecycle) && self.backup_epoch() == epoch {
+            if self.lifecycle_current(lifecycle) && self.backup_epoch() == epoch && view_current() {
                 result = backups.download_room_keys_for_room(&room_ref).await;
             }
         }
-        emit(if result.is_ok() { "ok" } else { "failed" });
-        if result.is_err() {
+        let ok = result.is_ok();
+        if !self.finish_backup_pass_in_view(
+            epoch, room_id, view_gen, lifecycle, ok,
+        ) {
+            return;
+        }
+        emit(if ok { "ok" } else { "failed" });
+    }
+
+    fn finish_backup_pass_in_view(
+        &self,
+        epoch: u64,
+        room_id: &str,
+        view_gen: Option<u64>,
+        lifecycle: u64,
+        ok: bool,
+    ) -> bool {
+        if let Some(room_gen) = view_gen {
+            if !self.view_current(room_id, room_gen, lifecycle) {
+                return false;
+            }
+        }
+        if !ok {
             self.clear_backup_attempt_in(epoch, room_id);
         }
+        true
     }
 
     /// Runs `job` after every earlier job for the same lane key. Spawning each
@@ -2616,6 +2737,9 @@ impl TimelineRegistry {
         }
         if let Ok(mut book) = self.backup_download_attempts.lock() {
             book.marks.clear();
+        }
+        if let Ok(mut focused) = self.focused.lock() {
+            *focused = None;
         }
         if let Ok(mut guard) = self.reaction_inflight.lock() {
             guard.clear();
@@ -8977,8 +9101,8 @@ mod tests {
             .unwrap_or_else(|| panic!("{import_def} has no end"));
         let after_import = &after[..cut];
         assert!(
-            after_import.contains("active_thread")
-                && after_import.contains("thread.retry_decryption("),
+            after_import.contains("thread_views")
+                && after_import.contains("timeline.retry_decryption("),
             "retry_decryption_after_import no longer retries the open thread",
         );
     }

@@ -1,9 +1,60 @@
 use super::*;
 use matrix_sdk::ruma::room_id;
 use matrix_sdk::test_utils::mocks::MatrixMockServer;
+use matrix_sdk::Client;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("runtime")
+}
+
+async fn encrypted_client(server: &MatrixMockServer) -> Client {
+    let client = server
+        .client_builder()
+        .on_builder(|builder| {
+            builder.with_encryption_settings(crate::encryption_settings())
+        })
+        .build()
+        .await;
+    client.encryption().wait_for_e2ee_initialization_tasks().await;
+    client
+}
+
+async fn enable_backup(client: &Client) {
+    let machine = client.olm_machine_for_testing().await;
+    let backup = machine.as_ref().expect("olm machine").backup_machine();
+    let key = matrix_sdk_base::crypto::store::types::BackupDecryptionKey::new();
+    let public = key.megolm_v1_public_key();
+    public.set_version("1".to_owned());
+    backup
+        .save_decryption_key(Some(key), Some("1".to_owned()))
+        .await
+        .expect("backup key stored");
+    backup.enable_backup_v1(public).await.expect("backup enabled");
+    assert!(client.encryption().backups().are_enabled().await);
+}
+
+async fn key_fetches_ending(server: &MatrixMockServer, suffix: &str) -> usize {
+    server
+        .server()
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|request| {
+            let path = request.url.path();
+            request.method.as_str() == "GET"
+                && path.contains("/room_keys/keys/")
+                && path.ends_with(suffix)
+        })
+        .count()
+}
 
 fn registry() -> Arc<TimelineRegistry> {
     Arc::new(TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new()))))
@@ -343,7 +394,7 @@ fn media_provenance_overflow_is_fail_closed_and_evicts_sources() {
 }
 
 #[test]
-fn backup_download_targets_every_open_view_once() {
+fn backup_attempt_marks_are_per_room() {
     let registry = registry();
     insert_view(&registry, "!b:x", 1);
     insert_view(&registry, "!a:x", 2);
@@ -366,6 +417,87 @@ fn backup_download_targets_every_open_view_once() {
     assert!(registry.mark_backup_attempt("!a:x\u{1f}SESSION"));
     registry.clear_backup_attempt("!a:x");
     assert!(registry.mark_backup_attempt("!a:x"));
+}
+
+#[test]
+fn backup_epoch_admits_only_the_focused_view_then_focus_admits_the_other_once() {
+    let runtime = runtime();
+    let (server, client) = runtime.block_on(async {
+        let server = MatrixMockServer::new().await;
+        let client = encrypted_client(&server).await;
+        enable_backup(&client).await;
+        (server, client)
+    });
+    let registry = registry();
+    let focused = "!focused:aaa.localhost";
+    let other = "!other:bbb.localhost";
+    insert_view(&registry, other, 1);
+    insert_view(&registry, focused, 2);
+    *registry.focused.lock().unwrap() = Some(focused.to_owned());
+
+    runtime.block_on(async {
+        registry.reset_backup_attempts();
+        registry.download_focused_backup_keys(&client).await;
+        assert_eq!(
+            key_fetches_ending(&server, "aaa.localhost").await, 2,
+            "the focused view gets its one bounded whole-room pass"
+        );
+        assert_eq!(
+            key_fetches_ending(&server, "bbb.localhost").await, 0,
+            "the other open view must wait for its own admission"
+        );
+
+        assert!(registry.focus_room_view(&runtime, client.clone(), other));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while key_fetches_ending(&server, "bbb.localhost").await == 0 {
+            assert!(Instant::now() < deadline, "focus did not admit the view");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(registry.focus_room_view(&runtime, client.clone(), other));
+        while key_fetches_ending(&server, "bbb.localhost").await < 2 {
+            assert!(Instant::now() < deadline, "the bounded pass did not finish");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            key_fetches_ending(&server, "bbb.localhost").await, 2,
+            "focusing again inside the same attempt budget must not fetch again"
+        );
+        assert_eq!(
+            key_fetches_ending(&server, "aaa.localhost").await, 2,
+            "focusing the other view must not disturb the first one"
+        );
+    });
+    registry.shutdown(&runtime);
+}
+
+#[test]
+fn a_backup_completion_from_a_closed_view_is_ignored() {
+    let registry = registry();
+    let room = "!a:x";
+    insert_view(&registry, room, 5);
+    let lifecycle = registry.lifecycle();
+    let epoch = registry.backup_epoch();
+    assert!(registry.mark_backup_attempt_in(epoch, room, Instant::now()));
+    registry.close_room_view(None, room);
+    insert_view(&registry, room, 9);
+
+    assert!(
+        !registry.finish_backup_pass_in_view(epoch, room, Some(5), lifecycle, false),
+        "a pass for the closed generation is stale"
+    );
+    assert!(
+        !registry.mark_backup_attempt_in(epoch, room, Instant::now()),
+        "a stale completion must not clear the reopened view's mark"
+    );
+    assert!(
+        registry.finish_backup_pass_in_view(epoch, room, Some(9), lifecycle, false),
+        "the current generation's completion is accepted"
+    );
+    assert!(
+        registry.mark_backup_attempt_in(epoch, room, Instant::now()),
+        "the current view's failed pass frees its mark"
+    );
 }
 
 fn ffi_error(result: *mut std::ffi::c_char) -> String {
@@ -516,4 +648,73 @@ fn a_refused_fifth_view_leaves_subscriptions_unchanged() {
         before,
         "a refused view must not touch the warm subscription set"
     );
+}
+
+#[test]
+fn a_key_import_retries_every_open_view_and_skips_closed_ones() {
+    let runtime = runtime();
+    let (server, client) = runtime.block_on(async {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        client.event_cache().subscribe().unwrap();
+        server
+            .sync_joined_room(&client, room_id!("!a:localhost"))
+            .await;
+        server
+            .sync_joined_room(&client, room_id!("!b:localhost"))
+            .await;
+        server.mock_room_state_encryption().plain().mount().await;
+        (server, client)
+    });
+    let _ = server;
+    let events: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+    let registry = Arc::new(TimelineRegistry::new(events.clone()));
+    runtime.block_on(async {
+        registry
+            .open_room_view(&runtime, client.clone(), "!a:localhost".to_owned())
+            .unwrap();
+        registry
+            .open_room_view(&runtime, client.clone(), "!b:localhost".to_owned())
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while registry.timeline_for("!a:localhost").is_none()
+            || registry.timeline_for("!b:localhost").is_none()
+        {
+            assert!(Instant::now() < deadline, "both views must build");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let started = |events: &Arc<Mutex<VecDeque<String>>>, room: &str| {
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|raw| {
+                    raw.contains("\"type\":\"timeline_retry_decryption\"")
+                        && raw.contains("\"state\":\"started\"")
+                        && raw.contains(room)
+                })
+                .count()
+        };
+        let sessions = || {
+            vec![
+                ("!a:localhost".to_owned(), vec!["SESSION_A".to_owned()]),
+                ("!b:localhost".to_owned(), vec!["SESSION_B".to_owned()]),
+            ]
+        };
+
+        events.lock().unwrap().clear();
+        registry.retry_decryption_after_import(&sessions()).await;
+        assert_eq!(started(&events, "!a:localhost"), 1);
+        assert_eq!(started(&events, "!b:localhost"), 1);
+
+        registry.close_room_view(Some(&client), "!b:localhost");
+        events.lock().unwrap().clear();
+        registry.retry_decryption_after_import(&sessions()).await;
+        assert_eq!(started(&events, "!a:localhost"), 1);
+        assert_eq!(
+            started(&events, "!b:localhost"), 0,
+            "a closed view must not be retried"
+        );
+    });
+    registry.shutdown(&runtime);
 }

@@ -2351,11 +2351,7 @@ async fn run_backup_download_pass(
     client: &Client,
     timelines: &Arc<timeline::TimelineRegistry>,
 ) {
-    for room_id in timelines.open_room_ids() {
-        timelines
-            .download_backup_keys_for_room(client, &room_id)
-            .await;
-    }
+    timelines.download_focused_backup_keys(client).await;
 }
 
 #[no_mangle]
@@ -3530,7 +3526,7 @@ enum BackupRecoveryOutcome {
     Failed,
 }
 
-/// A usable backup frees every exhausted room but fetches only the open views;
+/// A usable backup frees every exhausted room but fetches only the focused view;
 /// every other outcome leaves the counters alone and downloads nothing.
 async fn apply_backup_recovery_outcome(
     timelines: &Arc<timeline::TimelineRegistry>,
@@ -3541,9 +3537,7 @@ async fn apply_backup_recovery_outcome(
         return;
     }
     timelines.reset_backup_attempts();
-    for room_id in timelines.open_room_ids() {
-        timelines.download_backup_keys_for_room(client, &room_id).await;
-    }
+    timelines.download_focused_backup_keys(client).await;
 }
 
 #[no_mangle]
