@@ -490,6 +490,17 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     connect(AppLocale::instance(), &AppLocale::changed,
             m_mediaHistory.get(), &MediaHistoryModel::retranslate);
     m_cryptoBootstrap = std::make_unique<CryptoBootstrapModel>(this);
+    m_recoveryCenter = std::make_unique<RecoveryCenterModel>(this);
+    m_recoveryCenter->setSources(m_cryptoHealth.get(), m_cryptoBootstrap.get(),
+                                 m_backup.get());
+    m_recoveryCenter->setHealthRefresh([this] { refreshCryptoHealth(); });
+    m_recoveryCenter->setAccountUserId(
+        m_settings ? m_settings->activeAccountUserId() : QString());
+    m_recoveryCenter->setCredentialsUnavailable(m_keyringUnavailable);
+    connect(this, &AppController::keyringUnavailableChanged, m_recoveryCenter.get(),
+            [this] {
+        m_recoveryCenter->setCredentialsUnavailable(m_keyringUnavailable);
+    });
     m_spaces       = std::make_unique<SpaceManager>(this);
     m_threads      = std::make_unique<ThreadManager>(this);
     m_presence     = std::make_unique<PresenceManager>(this);
@@ -2979,6 +2990,10 @@ true, ringSeconds, acceptOffered,
             m_crypto->retireOwnDeviceTrust();
             m_cryptoHealth->resetForNewGeneration();
             m_cryptoQueryGeneration = m_cryptoHealth->generation();
+            if (m_recoveryCenter) {
+                m_recoveryCenter->resetForAccount(
+                    m_settings ? m_settings->activeAccountUserId() : QString());
+            }
             rust->queryCryptoHealth();
         });
         // Re-read once sync has run: loginSucceeded fires before the first
@@ -3016,6 +3031,10 @@ true, ringSeconds, acceptOffered,
         connect(rust, &MatrixClient::loggedOut, this, [this] {
             m_cryptoHealth->resetForNewGeneration();
             m_cryptoBootstrap->reset();
+            if (m_recoveryCenter) {
+                m_recoveryCenter->resetForAccount(
+                    m_settings ? m_settings->activeAccountUserId() : QString());
+            }
             m_sessionDevices.clear();
             m_sessionDevicesLoading = false;
             m_sessionDevicesFailed = false;
@@ -8292,6 +8311,8 @@ void AppController::switchToAccount(const QString &userId)
     trace::stepBegin(trace::Step::S4);
     m_settings->setActiveAccountUserId(target);
     trace::stepEnd(trace::Step::S4);
+    if (m_recoveryCenter)
+        m_recoveryCenter->resetForAccount(m_settings->activeAccountUserId());
     clearCrossAccountCaches();
     if (m_shortcuts)
         m_shortcuts->reload();
@@ -8357,6 +8378,8 @@ void AppController::failAccountSwitch(const QString &message)
             return;
         }
         m_settings->setActiveAccountUserId(fallback);
+        if (m_recoveryCenter)
+            m_recoveryCenter->resetForAccount(m_settings->activeAccountUserId());
         clearCrossAccountCaches();
         if (m_client->restoreSession())
             return;
@@ -8748,6 +8771,8 @@ void AppController::removeAccount(const QString &userId)
     }
     m_accounts->removeAccount(target);
     if (isActive) {
+        if (m_recoveryCenter)
+            m_recoveryCenter->resetForAccount(QString());
         m_lastSessionUserId.clear();
         m_sessionAccountRoot.clear();
         refreshTrayAccountLabel();
@@ -9328,6 +9353,8 @@ void AppController::finishFallbackRelease(const QString &fallback, int result)
     if (Release(result) == Release::Free && m_settings->hasSavedAccount(fallback)) {
         noteLiveAccountsStep(QStringLiteral("switch:fallback-free"), fallback);
         m_settings->setActiveAccountUserId(fallback);
+        if (m_recoveryCenter)
+            m_recoveryCenter->resetForAccount(m_settings->activeAccountUserId());
         clearCrossAccountCaches();
         if (m_client->restoreSession())
             return;

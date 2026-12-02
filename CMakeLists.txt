@@ -1023,6 +1023,8 @@ set(APP_SOURCES
     src/crypto/TrustOnboarding.cpp
     src/crypto/BackupController.h
     src/crypto/BackupController.cpp
+    src/crypto/RecoveryCenterModel.h
+    src/crypto/RecoveryCenterModel.cpp
     src/crypto/SignOutKeyRisk.h
     src/crypto/SignOutKeyRisk.cpp
     src/privacy/AccountPrefs.h
@@ -5882,6 +5884,18 @@ if(BUILD_TESTING)
     target_link_libraries(crypto-bootstrap-model-test PRIVATE
         Qt6::Core Qt6::Qml Qt6::Test)
     add_test(NAME crypto-bootstrap-model COMMAND crypto-bootstrap-model-test)
+
+    # Unified recovery center: one row per observed dimension, unknown kept
+    # distinct from no, stale generations dropped and no secret-bearing role.
+    qt_add_executable(recovery-center-model-test
+        tests/RecoveryCenterModelTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(recovery-center-model-test)
+    target_link_libraries(recovery-center-model-test PRIVATE Qt6::Test)
+    add_test(NAME recovery-center-model COMMAND recovery-center-model-test)
+    set_tests_properties(recovery-center-model PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Verification UI state machine: sas_ready -> confirming (synchronous)
     # -> waiting_for_peer -> done, no-op guards, stale-flow rejection, and
