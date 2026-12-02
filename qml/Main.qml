@@ -357,6 +357,11 @@ ApplicationWindow {
     }
     Binding {
         target: app.composer
+        property: "undoSendSeconds"
+        value: app.settings ? app.settings.undoSendSeconds : 0
+    }
+    Binding {
+        target: app.composer
         property: "imageMetadataMode"
         value: app.settings ? app.settings.imageMetadataMode : "location"
     }

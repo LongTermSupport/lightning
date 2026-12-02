@@ -168,6 +168,7 @@ constexpr auto kCompactRoomList     = "ui/compactRoomList";
 constexpr auto kHiddenComposerButtons = "ui/hiddenComposerButtons";
 constexpr auto kClockFormat         = "ui/clockFormat";
 constexpr auto kEnterNewline        = "composer/enterInsertsNewline";
+constexpr auto kUndoSendSeconds     = "composer/undoSendSeconds";
 constexpr auto kVimComposer         = "composer/vimEditing";
 constexpr auto kComposerMode        = "composer/mode";
 constexpr auto kComposerMarkdownMarker = "composer/markdownDefaultMigrated";
@@ -3728,6 +3729,72 @@ void SettingsManager::setScratchpadText(const QString &text)
         m_store->setValue(key, text);
 }
 
+QString SettingsManager::draftKeyHash(const QString &draftKey)
+{
+    return videoDimsHash(draftKey);
+}
+
+QVariantList SettingsManager::roomDraftEntries() const
+{
+    const QString slug = activeAccountSlugCached();
+    if (slug.isEmpty())
+        return {};
+    const QString base = QLatin1String(kAccountsGroup) + QLatin1Char('/')
+        + slug + QLatin1String("/drafts/");
+    QVariantList out;
+    const QStringList index = m_store->value(base + QLatin1String("index"))
+                                  .toStringList();
+    for (const QString &hash : index) {
+        const QVariantMap draft = m_store->value(base + hash).toMap();
+        if (draft.isEmpty())
+            continue;
+        out.append(QVariantMap{ { QStringLiteral("hash"), hash },
+                                { QStringLiteral("draft"), draft } });
+    }
+    return out;
+}
+
+QVariantList SettingsManager::roomDrafts() const
+{
+    const QString slug = activeAccountSlugCached();
+    if (slug.isEmpty())
+        return {};
+    const QString base = QLatin1String(kAccountsGroup) + QLatin1Char('/')
+        + slug + QLatin1String("/drafts/");
+    QVariantList out;
+    const QStringList index = m_store->value(base + QLatin1String("index"))
+                                  .toStringList();
+    for (const QString &hash : index) {
+        const QVariantMap draft = m_store->value(base + hash).toMap();
+        if (!draft.isEmpty())
+            out.append(draft);
+    }
+    return out;
+}
+
+QVariantList SettingsManager::localSnippets() const
+{
+    const QString slug = activeAccountSlugCached();
+    if (slug.isEmpty())
+        return {};
+    return m_store->value(QLatin1String(kAccountsGroup) + QLatin1Char('/')
+                          + slug + QLatin1String("/snippets"))
+        .toList();
+}
+
+void SettingsManager::setLocalSnippets(const QVariantList &snippets)
+{
+    const QString slug = activeAccountSlugCached();
+    if (slug.isEmpty())
+        return;
+    const QString key = QLatin1String(kAccountsGroup) + QLatin1Char('/')
+        + slug + QLatin1String("/snippets");
+    if (snippets.isEmpty())
+        m_store->remove(key);
+    else
+        m_store->setValue(key, snippets);
+}
+
 QSize SettingsManager::knownVideoDimensions(const QString &mediaKey) const
 {
     if (mediaKey.isEmpty())
@@ -5721,6 +5788,20 @@ void SettingsManager::setEnterInsertsNewline(bool v)
         return;
     m_store->setValue(kEnterNewline, v);
     Q_EMIT enterInsertsNewlineChanged();
+}
+
+int SettingsManager::undoSendSeconds() const
+{
+    return qBound(0, m_store->value(kUndoSendSeconds, 0).toInt(), 15);
+}
+
+void SettingsManager::setUndoSendSeconds(int seconds)
+{
+    const int value = qBound(0, seconds, 15);
+    if (undoSendSeconds() == value)
+        return;
+    m_store->setValue(kUndoSendSeconds, value);
+    Q_EMIT undoSendSecondsChanged();
 }
 
 bool SettingsManager::vimComposer() const

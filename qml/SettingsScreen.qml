@@ -407,6 +407,11 @@ Item {
           section: "chat", breadcrumb: qsTr("Chat · Message box"),
           control: "enterInsertsNewline",
           anchor: "enterInsertsNewlineCheck" },
+        { title: qsTr("Undo send delay"),
+          keywords: QT_TR_NOOP("undo send grace delay cancel take back recall "
+                               + "composer message box seconds"),
+          section: "chat", breadcrumb: qsTr("Chat · Message box"),
+          anchor: "undoSendCombo" },
         { title: qsTr("Vim-style editing in the composer"),
           keywords: QT_TR_NOOP("vim modal normal insert mode keys editor composer "
                          + "message box hjkl"),
@@ -5598,6 +5603,51 @@ Item {
                                     text: app.settings.enterInsertsNewline
                                         ? qsTr("Enter starts a new line; Ctrl+Enter sends.")
                                         : qsTr("Enter sends; Shift+Enter starts a new line.")
+                                }
+                                Label {
+                                    Layout.topMargin: AppTheme.spacing8
+                                    Layout.leftMargin: AppTheme.spacing4
+                                    text: qsTr("Undo send delay")
+                                    color: AppTheme.stormText
+                                    font.pixelSize: AppTheme.settingsOptionSize
+                                }
+                                AppComboBox {
+                                    id: undoSendCombo
+                                    objectName: "undoSendCombo"
+                                    storm: true
+                                    Layout.fillWidth: true
+                                    textRole: "label"
+                                    valueRole: "value"
+                                    model: [
+                                        { label: qsTr("Off"), value: 0 },
+                                        { label: qsTr("3 seconds"), value: 3 },
+                                        { label: qsTr("5 seconds"), value: 5 },
+                                        { label: qsTr("10 seconds"), value: 10 }
+                                    ]
+                                    function syncFromSetting() {
+                                        syncToValue(app.settings.undoSendSeconds)
+                                    }
+                                    Component.onCompleted: syncFromSetting()
+                                    Connections {
+                                        target: app.settings
+                                        function onUndoSendSecondsChanged() {
+                                            undoSendCombo.syncFromSetting()
+                                        }
+                                    }
+                                    onActivated: app.settings.undoSendSeconds = currentValue
+                                    Accessible.name: qsTr("Undo send delay")
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: AppTheme.spacing4
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("Holds a text message briefly so it can be "
+                                               + "taken back before it is sent. It cannot "
+                                               + "recall a message the server already has.")
                                 }
                                 SettingsCheckBox {
                                     palette.windowText: AppTheme.stormText

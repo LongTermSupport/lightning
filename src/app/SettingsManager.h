@@ -368,6 +368,8 @@ class SettingsManager : public QObject
     Q_PROPERTY(bool enterInsertsNewline READ enterInsertsNewline
                    WRITE setEnterInsertsNewline
                    NOTIFY enterInsertsNewlineChanged)
+    Q_PROPERTY(int undoSendSeconds READ undoSendSeconds
+                   WRITE setUndoSendSeconds NOTIFY undoSendSecondsChanged)
     Q_PROPERTY(bool vimComposer READ vimComposer WRITE setVimComposer
                    NOTIFY vimComposerChanged)
     Q_PROPERTY(QString composerMode READ composerMode WRITE setComposerMode
@@ -666,6 +668,14 @@ public:
 
     QVariantMap roomDraft(const QString &draftKey) const;
     void setRoomDraft(const QString &draftKey, const QVariantMap &draft);
+    // Saved room/thread drafts for the active account, in last-saved order.
+    QVariantList roomDrafts() const;
+    // Hashed draft entries, so legacy drafts without key metadata can be matched
+    // against known room/thread routes.
+    QVariantList roomDraftEntries() const;
+    static QString draftKeyHash(const QString &draftKey);
+    QVariantList localSnippets() const;
+    void setLocalSnippets(const QVariantList &snippets);
 
     // The scratchpad's plain text, scoped to the active account like a room
     // draft and refused (never stored) without one.
@@ -957,6 +967,9 @@ public:
 
     bool enterInsertsNewline() const;
     void setEnterInsertsNewline(bool v);
+    // 0 turns the local undo grace period off.
+    int undoSendSeconds() const;
+    void setUndoSendSeconds(int seconds);
     bool vimComposer() const;
     void setVimComposer(bool enabled);
     QString composerMode() const;
@@ -1288,6 +1301,7 @@ Q_SIGNALS:
     void callShareVolumeChanged(const QString &userId, int percent);
     void clockFormatChanged();
     void enterInsertsNewlineChanged();
+    void undoSendSecondsChanged();
     void vimComposerChanged();
     void composerModeChanged();
     void spellCheckEnabledChanged();

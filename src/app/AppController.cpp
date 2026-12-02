@@ -595,6 +595,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_scratchpad->setSettings(m_settings.get());
     m_scratchpad->setDrafts(m_draftStore.get());
     m_scratchpad->setComposer(primaryPane()->composer());
+    m_snippets     = std::make_unique<SnippetStore>(this);
+    m_snippets->setSettings(m_settings.get());
     m_emojiCatalog = std::make_unique<EmojiCatalog>(m_settings.get(), this);
     m_notifications= std::make_unique<NotificationManager>(this);
     m_media        = std::make_unique<MediaManager>(this);

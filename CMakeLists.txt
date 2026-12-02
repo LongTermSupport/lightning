@@ -675,6 +675,8 @@ set(APP_SOURCES
     src/app/PaneManager.cpp
     src/app/WorkspaceController.h
     src/app/WorkspaceController.cpp
+    src/app/SnippetStore.h
+    src/app/SnippetStore.cpp
     src/app/RichComposerBridge.h
     src/app/RichComposerBridge.cpp
     src/app/SessionDiagnostics.h
@@ -1393,6 +1395,8 @@ set(APP_QML_FILES
     qml/EventSourceDialog.qml
     qml/StatusDialog.qml
     qml/SendLaterDialog.qml
+    qml/SnippetPicker.qml
+    qml/DraftShelfDialog.qml
     qml/HandoffDialog.qml
     qml/ShareTargetDialog.qml
     qml/ActivityCenterPanel.qml
@@ -5217,6 +5221,25 @@ if(BUILD_TESTING)
     add_test(NAME scratchpad-qml COMMAND scratchpad-qml-test)
     set_tests_properties(scratchpad-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Local snippets: account scoping, bounded storage, placeholders and the
+    # literal-slash insertion rule.
+    qt_add_executable(snippet-store-test
+        tests/SnippetStoreTest.cpp
+        src/app/SnippetStore.h
+        src/app/SnippetStore.cpp
+        src/app/SettingsManager.h
+        src/app/SettingsManager.cpp
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.cpp
+        # Header only: AUTOMOC supplies the SecretStore metaobject; the .cpp
+        # would pull in the real backends.
+        src/storage/SecretStore.h
+    )
+    target_include_directories(snippet-store-test PRIVATE src)
+    target_link_libraries(snippet-store-test PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Test)
+    add_test(NAME snippet-store COMMAND snippet-store-test)
 
     # Opt-in GUI stall heartbeat (LIGHTNING_GUI_STALL_TRACE).
     qt_add_executable(gui-stall-trace-test

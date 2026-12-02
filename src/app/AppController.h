@@ -6,6 +6,7 @@
 #include "app/WorkspaceController.h"
 #include "app/RoomDiscoveryController.h"
 #include "app/DraftStore.h"
+#include "app/SnippetStore.h"
 #include "app/ForwardController.h"
 #include "app/BulkRedactionController.h"
 #include "app/ModerationController.h"
@@ -389,6 +390,8 @@ class AppController : public QObject
     Q_PROPERTY(QObject* backup READ backup CONSTANT)
     Q_PROPERTY(QObject* accountPrefs READ accountPrefs CONSTANT)
     Q_PROPERTY(QObject* scheduledSends READ scheduledSends CONSTANT)
+    Q_PROPERTY(QObject* drafts READ drafts CONSTANT)
+    Q_PROPERTY(QObject* snippets READ snippets CONSTANT)
     Q_PROPERTY(QObject* activity READ activity CONSTANT)
     Q_PROPERTY(QObject* outbox READ outbox CONSTANT)
     Q_PROPERTY(QObject* mediaHistory READ mediaHistory CONSTANT)
@@ -680,6 +683,8 @@ public:
     QObject *backup() const;
     QObject *accountPrefs() const;
     QObject *scheduledSends() const;
+    QObject *drafts() const { return m_draftStore.get(); }
+    QObject *snippets() const { return m_snippets.get(); }
     QObject *activity() const;
     QObject *outbox() const;
     QObject *mediaHistory() const;
@@ -1533,6 +1538,7 @@ private:
     bool m_workspaceLoading = false;
     std::unique_ptr<DraftStore> m_draftStore;
     std::unique_ptr<class ScratchpadController> m_scratchpad;
+    std::unique_ptr<SnippetStore> m_snippets;
     std::unique_ptr<EmojiCatalog> m_emojiCatalog;
     std::unique_ptr<NotificationManager> m_notifications;
     std::unique_ptr<MediaManager> m_media;
