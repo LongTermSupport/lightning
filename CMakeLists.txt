@@ -812,6 +812,8 @@ set(APP_SOURCES
     src/storage/CacheStore.cpp
     src/storage/SecretStore.h
     src/storage/SecretStore.cpp
+    src/storage/StoreKeyCustody.h
+    src/storage/StoreKeyCustody.cpp
     src/storage/TwoBackendSecretStore.h
     src/storage/PortableSecretStore.h
     src/storage/PortableSecretStore.cpp
@@ -2612,6 +2614,8 @@ if(BUILD_TESTING)
         tests/MediaStoreKeyTest.cpp
         src/matrix/MediaStoreKey.h
         src/matrix/MediaStoreKey.cpp
+        src/storage/StoreKeyCustody.h
+        src/storage/StoreKeyCustody.cpp
         src/app/SettingsManager.h
         src/app/SettingsManager.cpp
         src/media/MediaVisibilityStore.h
