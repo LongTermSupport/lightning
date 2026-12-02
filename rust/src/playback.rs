@@ -1858,3 +1858,177 @@ mod tests {
         r.state()
     }
 }
+
+#[cfg(test)]
+mod live_delivery_tests {
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use matrix_sdk::ruma::serde::Raw;
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk_base::RequestedRequiredStates;
+    use serde_json::json;
+
+    const PLAIN: &str = "!plain:localhost";
+    const LOCKED: &str = "!locked:localhost";
+    const ME: &str = "@alice:localhost";
+    const HEX32: &str = "0123456789abcdef0123456789abcdef";
+    const HEX64: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn raw<T>(value: serde_json::Value) -> Raw<T> {
+        Raw::from_json_string(value.to_string()).unwrap()
+    }
+
+    fn member(user: &str) -> Raw<matrix_sdk::ruma::events::AnySyncStateEvent> {
+        raw(json!({
+            "type": "m.room.member", "state_key": user, "sender": user,
+            "event_id": "$me", "origin_server_ts": 1_700_000_000_000u64,
+            "content": { "membership": "join" },
+        }))
+    }
+
+    fn create() -> Raw<matrix_sdk::ruma::events::AnySyncStateEvent> {
+        raw(json!({
+            "type": "m.room.create", "state_key": "", "sender": ME,
+            "event_id": "$create", "origin_server_ts": 1_700_000_000_000u64,
+            "content": { "creator": ME, "room_version": "10" },
+        }))
+    }
+
+    fn encryption() -> Raw<matrix_sdk::ruma::events::AnySyncStateEvent> {
+        raw(json!({
+            "type": "m.room.encryption", "state_key": "", "sender": ME,
+            "event_id": "$encryption", "origin_server_ts": 1_700_000_000_000u64,
+            "content": { "algorithm": "m.megolm.v1.aes-sha2" },
+        }))
+    }
+
+    fn control(event_id: &str) -> serde_json::Value {
+        json!({
+            "type": "org.lightning.playback",
+            "event_id": event_id,
+            "sender": "@bob:localhost",
+            "origin_server_ts": 1_700_000_000_001u64,
+            "content": {
+                "v": 1, "kind": "control", "clock": 7, "control_id": HEX32,
+                "source_revision": HEX64, "position_ms": 42_000, "playing": true,
+                "rate_milli": 1000,
+                "m.relates_to": { "rel_type": "m.reference", "event_id": "$session:localhost" },
+            },
+        })
+    }
+
+    fn message(event_id: &str) -> serde_json::Value {
+        json!({
+            "type": "m.room.message",
+            "event_id": event_id,
+            "sender": "@bob:localhost",
+            "origin_server_ts": 1_700_000_000_002u64,
+            "content": { "msgtype": "m.text", "body": "barrier" },
+        })
+    }
+
+    fn delivery_events(events: &Arc<Mutex<VecDeque<String>>>) -> Vec<serde_json::Value> {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|raw| serde_json::from_str(raw).ok())
+            .filter(|value: &serde_json::Value| value["type"] == "product_event")
+            .collect()
+    }
+
+    fn timeline_events(events: &Arc<Mutex<VecDeque<String>>>) -> usize {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|raw| raw.contains("\"type\":\"timeline_event\""))
+            .count()
+    }
+
+    #[test]
+    fn a_live_sdk_control_reaches_the_view_and_a_plaintext_injection_does_not() {
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let (client, _server) = rt.block_on(async {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            let client = server.client_builder().build().await;
+            let mut response =
+                matrix_sdk::ruma::api::client::sync::sync_events::v5::Response::new("pos-1".to_owned());
+            let mut plain = matrix_sdk::ruma::api::client::sync::sync_events::v5::response::Room::default();
+            plain.required_state = vec![create(), member(ME)];
+            response.rooms.insert(
+                matrix_sdk::ruma::room_id!("!plain:localhost").to_owned(),
+                plain,
+            );
+            let mut locked = matrix_sdk::ruma::api::client::sync::sync_events::v5::response::Room::default();
+            locked.required_state = vec![create(), encryption(), member(ME)];
+            response.rooms.insert(
+                matrix_sdk::ruma::room_id!("!locked:localhost").to_owned(),
+                locked,
+            );
+            client
+                .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+                .await
+                .expect("initial sync processed");
+            (client, server)
+        });
+
+        let events: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        crate::install_event_handlers(
+            &client,
+            Arc::clone(&events),
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Arc::new(crate::syncnotify::SyncNotify::default()),
+        );
+
+        rt.block_on(async {
+            let mut response =
+                matrix_sdk::ruma::api::client::sync::sync_events::v5::Response::new("pos-2".to_owned());
+            let mut plain = matrix_sdk::ruma::api::client::sync::sync_events::v5::response::Room::default();
+            plain.timeline = vec![
+                raw(control("$live-control:localhost")),
+                raw(message("$plain-barrier:localhost")),
+            ];
+            response.rooms.insert(
+                matrix_sdk::ruma::room_id!("!plain:localhost").to_owned(),
+                plain,
+            );
+            let mut locked = matrix_sdk::ruma::api::client::sync::sync_events::v5::response::Room::default();
+            locked.timeline = vec![
+                raw(control("$injected:localhost")),
+                raw(message("$locked-barrier:localhost")),
+            ];
+            response.rooms.insert(
+                matrix_sdk::ruma::room_id!("!locked:localhost").to_owned(),
+                locked,
+            );
+            client
+                .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+                .await
+                .expect("live sync processed");
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while timeline_events(&events) < 2 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let delivered = delivery_events(&events);
+        assert_eq!(
+            delivered.len(),
+            1,
+            "only the plaintext room's decrypted control may reach the view: {delivered:?}"
+        );
+        assert_eq!(delivered[0]["room_id"], PLAIN);
+        assert_eq!(delivered[0]["session_id"], "$session:localhost");
+        assert_eq!(delivered[0]["event_id"], "$live-control:localhost");
+        assert_eq!(delivered[0]["sender"], "@bob:localhost");
+        assert_eq!(delivered[0]["encrypted"], false);
+        assert_eq!(delivered[0]["from_history"], false);
+
+    }
+}
