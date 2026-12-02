@@ -1845,6 +1845,7 @@ endfunction()
 # and links it into the C++ executable. Kept off by default so a fresh
 # `cmake -B build` never requires the Rust toolchain.
 # ---------------------------------------------------------------------------
+include(cmake/LightningDocumentWorker.cmake)
 if(ENABLE_RUST_SDK_BACKEND)
     # No find_package(SQLite3): the Rust staticlib bundles SQLite (matrix-sdk
     # `bundled-sqlite`), and linking the system library too would put two
@@ -1869,13 +1870,15 @@ if(ENABLE_RUST_SDK_BACKEND)
     set(_rust_dir "${CMAKE_SOURCE_DIR}/rust")
     set(_rust_out_dir "${CMAKE_BINARY_DIR}/rust")
     set(_rust_staticlib "${_rust_out_dir}/${_cargo_profile}/libmatrix_client_rust.a")
+    lightning_document_worker_artifact_name(_document_worker_name)
+    set(_rust_document_worker "${_rust_out_dir}/${_cargo_profile}/${_document_worker_name}")
 
     # Glob the crate's sources so editing any of them re-runs cargo;
     # CONFIGURE_DEPENDS picks up added or removed files.
     file(GLOB_RECURSE _rust_sources CONFIGURE_DEPENDS "${_rust_dir}/src/*.rs")
 
     add_custom_command(
-        OUTPUT ${_rust_staticlib}
+        OUTPUT ${_rust_staticlib} "${_rust_document_worker}"
         COMMAND ${CMAKE_COMMAND} -E env
             CARGO_TARGET_DIR=${_rust_out_dir}
             ${CARGO_EXECUTABLE} build ${_cargo_profile_flag}
@@ -1891,7 +1894,8 @@ if(ENABLE_RUST_SDK_BACKEND)
         VERBATIM
     )
 
-    add_custom_target(matrix-client-rust-build DEPENDS ${_rust_staticlib})
+    add_custom_target(matrix-client-rust-build
+        DEPENDS ${_rust_staticlib} "${_rust_document_worker}")
 
     add_library(matrix-client-rust STATIC IMPORTED GLOBAL)
     set_target_properties(matrix-client-rust PROPERTIES
@@ -1903,6 +1907,10 @@ if(ENABLE_RUST_SDK_BACKEND)
 else()
     message(STATUS "Rust SDK backend disabled (use -DENABLE_RUST_SDK_BACKEND=ON to build it)")
 endif()
+
+# Document helper: built with the Rust backend, installed beside the app.
+lightning_document_worker_configure(
+    "${ENABLE_RUST_SDK_BACKEND}" "${CMAKE_BINARY_DIR}/rust" "${_cargo_profile}")
 
 # The shipped executable's sources. LIGHTNING_RUST_ONLY drops the HTTP and mock
 # backends (both .h and .cpp, so AUTOMOC skips them too); the shared lists keep
@@ -1921,6 +1929,8 @@ endif()
 # (Lightning.exe, Lightning.app). The persistent settings/store identity is a
 # separate literal in src/main.cpp and must not follow this name.
 qt_add_executable(lightning-matrix ${APP_MAIN_SOURCES})
+target_compile_definitions(lightning-matrix PRIVATE
+    LIGHTNING_DOCUMENT_WORKER_PROTOCOL_VERSION=${LIGHTNING_DOCUMENT_WORKER_PROTOCOL_VERSION})
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LIGHTNING_LD_NOEXECSTACK)
     find_program(LIGHTNING_READELF readelf)
     if(LIGHTNING_READELF)
@@ -2015,6 +2025,40 @@ if(BUILD_TESTING)
         COMMAND "${CMAKE_COMMAND}"
             "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/SignPathComplianceTest.cmake")
+
+    # Document helper admission: only a Ready platform guard admits the start
+    # frame or untrusted payload; absent/mismatched artifacts stay unavailable.
+    qt_add_executable(document-worker-admission-test
+        tests/DocumentWorkerLimitsTest.cpp
+    )
+    target_include_directories(document-worker-admission-test PRIVATE src)
+    target_compile_definitions(document-worker-admission-test PRIVATE
+        LIGHTNING_DOCUMENT_WORKER_PROTOCOL_VERSION=${LIGHTNING_DOCUMENT_WORKER_PROTOCOL_VERSION})
+    target_link_libraries(document-worker-admission-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME document-worker-admission COMMAND document-worker-admission-test)
+
+    # Package layout: the helper is a platform-named artifact installed beside
+    # the app, with the version the app was configured against.
+    set(_document_worker_generated FALSE)
+    if(ENABLE_RUST_SDK_BACKEND)
+        get_source_file_property(_document_worker_generated
+            "${LIGHTNING_DOCUMENT_WORKER_HELPER_PATH}" GENERATED)
+    endif()
+    get_property(_document_worker_configure_inputs DIRECTORY PROPERTY CMAKE_CONFIGURE_DEPENDS)
+    list(FIND _document_worker_configure_inputs
+        "${CMAKE_SOURCE_DIR}/rust/src/document/worker.rs" _document_worker_protocol_source_index)
+    add_test(NAME document-worker-layout
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+            "-DBINARY_DIR=${CMAKE_BINARY_DIR}"
+            "-DMODULE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/LightningDocumentWorker.cmake"
+            "-DEXPECTED_PROTOCOL=${LIGHTNING_DOCUMENT_WORKER_PROTOCOL_VERSION}"
+            "-DRUST_ENABLED=${ENABLE_RUST_SDK_BACKEND}"
+            "-DARTIFACT_NAME=${LIGHTNING_DOCUMENT_WORKER_ARTIFACT_NAME}"
+            "-DHELPER_PATH=${LIGHTNING_DOCUMENT_WORKER_HELPER_PATH}"
+            "-DHELPER_GENERATED=${_document_worker_generated}"
+            "-DPROTOCOL_SOURCE_INDEX=${_document_worker_protocol_source_index}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/DocumentWorkerLayoutTest.cmake")
 
     qt_add_executable(app-data-paths-test
         tests/AppDataPathsTest.cpp
