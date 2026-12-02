@@ -2770,6 +2770,143 @@ private slots:
         QCOMPARE(resolved, index.size());
     }
 
+    void settingsSearchFindsShortcutActionsAndTheirKeys()
+    {
+        m_controller->showSettingsSection(QStringLiteral("appearance"));
+        QCoreApplication::processEvents();
+        auto *screen = item("settingsScreenRoot");
+        auto *search = item("settingsSearchField");
+        QVERIFY(screen && search);
+        const auto anchorsFor = [&](const QString &query) {
+            search->setProperty("text", query);
+            QCoreApplication::processEvents();
+            QStringList anchors;
+            const QVariantList hits =
+                screen->property("matchedSearchResults").toList();
+            for (const QVariant &hit : hits)
+                anchors.append(hit.toMap().value(QStringLiteral("anchor"))
+                                   .toString());
+            return anchors;
+        };
+
+        const QStringList threads = anchorsFor(QStringLiteral("Threads"));
+        for (const char *id : { "nav.threadsActivity", "thread.togglePlacement",
+                                "thread.openRootInRoom", "timeline.replyInThread",
+                                "menu.replyInThread" }) {
+            const QString anchor = QStringLiteral("shortcutRow_")
+                                   + QLatin1String(id);
+            QVERIFY2(threads.contains(anchor),
+                     qPrintable(QStringLiteral(
+                         "searching \"Threads\" does not return %1").arg(anchor)));
+        }
+
+        const QStringList altLeft = anchorsFor(QStringLiteral("Alt+Left"));
+        QVERIFY2(altLeft.contains(QStringLiteral("shortcutRow_nav.historyBack")),
+                 "searching the bound key \"Alt+Left\" does not return its action");
+
+        const QStringList reserved = anchorsFor(QStringLiteral("Esc"));
+        QVERIFY2(reserved.contains(QStringLiteral("shortcutReservedKeysHelp")),
+                 "searching the reserved key \"Esc\" finds no shortcuts result");
+
+        search->setProperty("text", QString());
+        QCoreApplication::processEvents();
+    }
+
+    void selectingAShortcutSearchResultRevealsItsRow()
+    {
+        m_controller->showSettingsSection(QStringLiteral("appearance"));
+        QCoreApplication::processEvents();
+        auto *screen = item("settingsScreenRoot");
+        auto *search = item("settingsSearchField");
+        auto *flick = item("settingsContentFlick");
+        QVERIFY(screen && search && flick);
+        search->setProperty("text", QStringLiteral("Alt+Left"));
+        QCoreApplication::processEvents();
+        int hitIndex = -1;
+        const QVariantList hits =
+            screen->property("matchedSearchResults").toList();
+        for (int i = 0; i < hits.size(); ++i) {
+            if (hits.at(i).toMap().value(QStringLiteral("anchor")).toString()
+                == QStringLiteral("shortcutRow_nav.historyBack"))
+                hitIndex = i;
+        }
+        QVERIFY2(hitIndex >= 0,
+                 "searching \"Alt+Left\" returns no History Back shortcut");
+        auto *title = item(qPrintable(
+            QStringLiteral("settingsSearchResultTitle_%1").arg(hitIndex)));
+        QVERIFY2(title, "the shortcut search result has no title item");
+
+        clickItem(title);
+        auto *row = item("shortcutRow_nav.historyBack");
+        auto *halo = item("settingsSearchRevealHalo");
+        QVERIFY(row && halo);
+        for (int i = 0; i < 200; ++i) {
+            if (screen->property("section").toString()
+                    == QLatin1String("shortcuts")
+                && row->isVisible() && halo->opacity() > 0.5)
+                break;
+            QTest::qWait(10);
+        }
+        auto *content = flick->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content);
+        const qreal top = row->mapToItem(content, QPointF(0, 0)).y();
+        const qreal contentY = flick->property("contentY").toReal();
+        search->setProperty("text", QString());
+        QCoreApplication::processEvents();
+
+        QCOMPARE(screen->property("section").toString(),
+                 QStringLiteral("shortcuts"));
+        QVERIFY2(row->isVisible(), "the shortcut row never became visible");
+        QVERIFY2(contentY > 0.0,
+                 "clicking a shortcut result left the page at the top");
+        QVERIFY2(top >= contentY && top <= contentY + flick->height(),
+                 qPrintable(QStringLiteral(
+                     "the shortcut row is at %1 and the viewport shows %2..%3")
+                         .arg(top).arg(contentY)
+                         .arg(contentY + flick->height())));
+        QVERIFY2(halo->opacity() > 0.5, "the reveal halo never lit");
+        QVERIFY2(qAbs(halo->y() - top) < 12.0,
+                 qPrintable(QStringLiteral(
+                     "the halo is at y=%1 and the row it names at y=%2")
+                         .arg(halo->y()).arg(top)));
+    }
+
+    void shortcutSearchFollowsARebind()
+    {
+        auto *shortcuts = m_controller->shortcuts();
+        const QString id = QStringLiteral("nav.historyBack");
+        const QString oldKey = shortcuts->sequenceFor(id);
+        QVERIFY(!oldKey.isEmpty());
+        const QString newKey = QStringLiteral("Ctrl+Alt+Shift+F12");
+        QCOMPARE(shortcuts->setBinding(id, newKey), QString());
+        const auto restore = qScopeGuard([&] { shortcuts->resetToDefault(id); });
+
+        m_controller->showSettingsSection(QStringLiteral("appearance"));
+        QCoreApplication::processEvents();
+        auto *screen = item("settingsScreenRoot");
+        auto *search = item("settingsSearchField");
+        QVERIFY(screen && search);
+        const auto anchorsFor = [&](const QString &query) {
+            search->setProperty("text", query);
+            QCoreApplication::processEvents();
+            QStringList anchors;
+            const QVariantList hits =
+                screen->property("matchedSearchResults").toList();
+            for (const QVariant &hit : hits)
+                anchors.append(hit.toMap().value(QStringLiteral("anchor"))
+                                   .toString());
+            return anchors;
+        };
+
+        const QString anchor = QStringLiteral("shortcutRow_") + id;
+        QVERIFY2(anchorsFor(newKey).contains(anchor),
+                 "a rebound key does not find its action");
+        QVERIFY2(!anchorsFor(oldKey).contains(anchor),
+                 "the old key still finds the action after a rebind");
+        search->setProperty("text", QString());
+        QCoreApplication::processEvents();
+    }
+
     void aSearchResultInTheSectionYouAreAlreadyOnStillTakesYouToTheControl()
     {
         m_controller->showSettingsSection(QStringLiteral("layout"));
