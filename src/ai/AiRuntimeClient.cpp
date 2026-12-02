@@ -948,6 +948,13 @@ void ProcessRuntimeFactory::retire(AiRuntimeClient *runtime)
     });
 }
 
+void ProcessRuntimeFactory::shutdownAll()
+{
+    const auto runtimes = m_runtimes.values();
+    for (AiRuntimeClient *runtime : runtimes)
+        runtime->shutdown();
+}
+
 void ProcessRuntimeFactory::shutdownEngine(const QString &engineId)
 {
     const auto it = m_runtimes.constFind(engineId);
