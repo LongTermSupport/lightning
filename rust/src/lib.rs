@@ -21316,6 +21316,22 @@ mod room_outcome_adapter_tests {
         terminal
     }
 
+    fn wait_terminal(bridge: &RustClient, kind: &str, op_id: u64) -> serde_json::Value {
+        let deadline = std::time::Instant::now()
+            + std::time::Duration::from_secs(10);
+        loop {
+            if let Some(found) = terminal_of_type(bridge, kind)
+                .into_iter()
+                .find(|event| event["op_id"].as_u64() == Some(op_id))
+            {
+                return found;
+            }
+            assert!(std::time::Instant::now() < deadline,
+                    "no {kind} terminal for op {op_id}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn space_child_starts_refuse_before_mutating_when_the_ledger_is_full() {
         let space = "!space:example.org".to_owned();
@@ -21355,6 +21371,17 @@ mod room_outcome_adapter_tests {
                 assert!(bridge.room_action_tasks.lock().expect("pool").is_empty(),
                         "a refused start still spawned a room action");
                 assert!(terminals_for_operation(&bridge, op_id).is_empty());
+                answer
+            },
+            {
+                let bridge = bridge_with_sessionless_client();
+                let _guards = fill_completion_ledger(&bridge);
+                let answer = rooms::remove_room_from_space(
+                    &bridge, space.clone(), room.clone(), 204,
+                );
+                assert!(bridge.room_action_tasks.lock().expect("pool").is_empty(),
+                        "a refused start still spawned a room action");
+                assert!(terminal_of_type(&bridge, "space_child_removed_result").is_empty());
                 answer
             },
         ] {
@@ -21399,6 +21426,35 @@ mod room_outcome_adapter_tests {
         assert_eq!(event["room_id"].as_str(), Some(room.as_str()));
         assert_eq!(event["suggested"].as_bool(), Some(true));
         assert_eq!(event["ok"].as_bool(), Some(false));
+
+        let bridge = bridge_with_sessionless_client();
+        assert!(rooms::remove_room_from_space(
+            &bridge, space.clone(), room.clone(), 214,
+        )
+        .is_ok());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !bridge.room_action_tasks.lock().expect("room action pool")
+            .iter().all(|task| task.is_finished())
+        {
+            assert!(std::time::Instant::now() < deadline, "space child removal did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let events: Vec<serde_json::Value> = bridge.command_events.lock()
+            .expect("command events").iter()
+            .map(|raw| serde_json::from_str(raw).expect("queued JSON"))
+            .filter(|event: &serde_json::Value| event["op_id"] == 214)
+            .collect();
+        assert_eq!(events.len(), 1, "one typed terminal and no generic duplicate");
+        assert_eq!(events[0]["type"], "space_child_removed_result");
+        assert_eq!(events[0]["op_id"].as_u64(), Some(214));
+        assert_eq!(events[0]["space_id"].as_str(), Some(space.as_str()));
+        assert_eq!(events[0]["room_id"].as_str(), Some(room.as_str()));
+        assert_eq!(events[0]["ok"].as_bool(), Some(false));
+        assert!(bridge.events.lock().expect("events").iter().all(|raw| {
+            serde_json::from_str::<serde_json::Value>(raw)
+                .map(|event| event["op_id"] != 214)
+                .unwrap_or(false)
+        }));
     }
 }
 #[cfg(test)]
@@ -23768,6 +23824,56 @@ mod event_lookup_outcome_tests {
 
             assert!(drain(handle, true).iter().all(|value| value["type"] != "op_outcome"));
             assert!(drain(handle, false).is_empty());
+        }
+        drop(server);
+        unsafe { finish(handle, dir) };
+    }
+
+    #[test]
+    fn space_child_removal_writes_once_and_answers_on_the_terminal_lane() {
+        let (handle, dir) = bridge("ffi-space-remove-ok");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let space = room_id!("!space-remove:localhost");
+        let child = room_id!("!child-remove:localhost");
+        let server = attach_mock_joined(bridge, space);
+        bridge.runtime.block_on(async {
+            server
+                .mock_room_send_state()
+                .for_type(StateEventType::SpaceChild)
+                .ok(event_id!("$removed:localhost"))
+                .expect(1)
+                .mount()
+                .await;
+        });
+        let space_c = CString::new(space.as_str()).unwrap();
+        let child_c = CString::new(child.as_str()).unwrap();
+        unsafe {
+            let err = take(super::mx_rust_remove_room_from_space(
+                handle, space_c.as_ptr(), child_c.as_ptr(), 9151));
+            assert!(err.is_empty(), "space child removal refused: {err}");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !bridge.room_action_tasks.lock().expect("room action pool")
+                .iter().all(|task| task.is_finished())
+            {
+                assert!(Instant::now() < deadline, "space child removal did not finish");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let command = drain(handle, true);
+            let legacy = drain(handle, false);
+            let terminals: Vec<_> = command.iter().chain(legacy.iter())
+                .filter(|value| value["op_id"] == 9151)
+                .collect();
+            assert_eq!(terminals.len(), 1, "exactly one terminal across both lanes");
+            let found = terminals[0];
+            assert_eq!(found["type"], "space_child_removed_result");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["space_id"].as_str(), Some(space.as_str()));
+            assert_eq!(found["room_id"].as_str(), Some(child.as_str()));
+            assert_eq!(found["ok"], true);
+            assert!(command.iter().all(|value| value["type"] != "op_outcome"));
+            assert!(legacy.is_empty(), "the typed result did not use the reserved terminal lane");
+            wait_settled(bridge, 9151, lifecycle);
         }
         drop(server);
         unsafe { finish(handle, dir) };

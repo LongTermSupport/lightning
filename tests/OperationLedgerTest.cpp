@@ -122,6 +122,19 @@ QJsonObject spaceChildSuggestedResult(quint64 opId, const QString &spaceId,
     };
 }
 
+QJsonObject spaceChildRemovedResult(quint64 opId, const QString &spaceId,
+                                    const QString &roomId, bool ok)
+{
+    return QJsonObject{
+        { QStringLiteral("type"),
+          QStringLiteral("space_child_removed_result") },
+        { QStringLiteral("op_id"), static_cast<double>(opId) },
+        { QStringLiteral("space_id"), spaceId },
+        { QStringLiteral("room_id"), roomId },
+        { QStringLiteral("ok"), ok },
+    };
+}
+
 } // namespace
 
 class OperationLedgerTest : public QObject
@@ -1618,6 +1631,8 @@ private Q_SLOTS:
         QSignalSpy order(&client, &MatrixClient::spaceChildOrderFinished);
         QSignalSpy suggested(&client,
                              &MatrixClient::spaceChildSuggestedFinished);
+        QSignalSpy remove(&client,
+                          &MatrixClient::spaceChildRemoveFinished);
 
         quint64 op = client.m_opCounter + 1;
         QCOMPARE(client.setRoomAltAliases(
@@ -1651,10 +1666,16 @@ private Q_SLOTS:
         QCOMPARE(client.m_opCounter, op);
         deliver(client, spaceChildSuggestedResult(op, space, room, true, true));
 
+        op = client.m_opCounter + 1;
+        QCOMPARE(client.removeRoomFromSpace(space, room), 0ull);
+        QCOMPARE(client.m_opCounter, op);
+        deliver(client, spaceChildRemovedResult(op, space, room, true));
+
         QCOMPARE(edit.count(), 0);
         QCOMPARE(add.count(), 0);
         QCOMPARE(order.count(), 0);
         QCOMPARE(suggested.count(), 0);
+        QCOMPARE(remove.count(), 0);
     }
 
     void roomPolicyTypedTerminalsSettleOncePerFamily()
@@ -1794,12 +1815,15 @@ private Q_SLOTS:
         QSignalSpy order(&client, &MatrixClient::spaceChildOrderFinished);
         QSignalSpy suggested(&client,
                              &MatrixClient::spaceChildSuggestedFinished);
-        for (quint64 op = 90; op <= 94; ++op) {
+        QSignalSpy remove(&client,
+                          &MatrixClient::spaceChildRemoveFinished);
+        for (quint64 op = 90; op <= 95; ++op) {
             const QString kind = op == 90 ? QStringLiteral("alt_aliases")
                 : op == 91 ? QStringLiteral("canonical_alias")
                 : op == 92 ? QStringLiteral("space_child")
                 : op == 93 ? QStringLiteral("space_child_order")
-                           : QStringLiteral("space_child_suggested");
+                : op == 94 ? QStringLiteral("space_child_suggested")
+                           : QStringLiteral("space_child_removed");
             QCOMPARE(client.admitOperationForTest(
                          op, matrix::operations::Family::Rooms, kind, space),
                      op);
@@ -1813,11 +1837,13 @@ private Q_SLOTS:
         deliver(client, spaceChildResult(92, space, room, true));
         deliver(client, spaceChildOrderResult(93, space, true));
         deliver(client, spaceChildSuggestedResult(94, space, room, true, true));
+        deliver(client, spaceChildRemovedResult(95, space, room, true));
         QCOMPARE(edit.count(), 0);
         QCOMPARE(add.count(), 0);
         QCOMPARE(order.count(), 0);
         QCOMPARE(suggested.count(), 0);
-        QCOMPARE(client.operationDiagnosticsForTest().stale, 5ull);
+        QCOMPARE(remove.count(), 0);
+        QCOMPARE(client.operationDiagnosticsForTest().stale, 6ull);
     }
 
     void roomPolicyGenericFailureReachesAliasesAndOrder()
@@ -1907,6 +1933,109 @@ private Q_SLOTS:
         QCOMPARE(suggested.last().at(2).toString(), room);
         QCOMPARE(suggested.last().at(3).toBool(), true);
         QCOMPARE(suggested.last().at(4).toBool(), false);
+    }
+
+    void spaceChildRemovalTypedTerminalSettlesOnce()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        client.handleRustEventForTest(QJsonObject{});
+        const QString room = QStringLiteral("!child:example.org");
+        const QString space = QStringLiteral("!space:example.org");
+        const quint64 generation = client.m_lifecycle.activeGeneration();
+        QSignalSpy remove(&client, &MatrixClient::spaceChildRemoveFinished);
+
+        QCOMPARE(client.m_operations.begin(
+                     120, generation, matrix::operations::Family::Rooms,
+                     { QStringLiteral("space_child_removed"), space, room }),
+                 matrix::operations::Admission::Accepted);
+        QVERIFY(client.m_operations.accept(120));
+        deliver(client, spaceChildRemovedResult(120, space, room, true));
+        QCOMPARE(remove.count(), 1);
+        QCOMPARE(remove.last().at(0).toULongLong(), 120ull);
+        QCOMPARE(remove.last().at(1).toString(), space);
+        QCOMPARE(remove.last().at(2).toString(), room);
+        QCOMPARE(remove.last().at(3).toBool(), true);
+        deliver(client, spaceChildRemovedResult(120, space, room, false));
+        QCOMPARE(remove.count(), 1);
+        deliver(client, genericOutcome(120, QStringLiteral("rooms"),
+                                       QStringLiteral("failed"),
+                                       QStringLiteral("network")));
+        QCOMPARE(remove.count(), 1);
+    }
+
+    void spaceChildRemovalGenericFailureKeepsItsPayload()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        client.handleRustEventForTest(QJsonObject{});
+        const QString room = QStringLiteral("!child:example.org");
+        const QString space = QStringLiteral("!space:example.org");
+        const quint64 generation = client.m_lifecycle.activeGeneration();
+        QSignalSpy remove(&client, &MatrixClient::spaceChildRemoveFinished);
+
+        QCOMPARE(client.m_operations.begin(
+                     121, generation, matrix::operations::Family::Rooms,
+                     { QStringLiteral("space_child_removed"), space, room }),
+                 matrix::operations::Admission::Accepted);
+        QVERIFY(client.m_operations.accept(121));
+        deliver(client, genericOutcome(121, QStringLiteral("rooms"),
+                                       QStringLiteral("failed"),
+                                       QStringLiteral("network")));
+        QCOMPARE(remove.count(), 1);
+        QCOMPARE(remove.last().at(0).toULongLong(), 121ull);
+        QCOMPARE(remove.last().at(1).toString(), space);
+        QCOMPARE(remove.last().at(2).toString(), room);
+        QCOMPARE(remove.last().at(3).toBool(), false);
+        deliver(client, spaceChildRemovedResult(121, space, room, true));
+        QCOMPARE(remove.count(), 1);
+    }
+
+    void anUnownedSpaceChildRemovalTerminalIsDropped()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy remove(&client, &MatrixClient::spaceChildRemoveFinished);
+        const QString room = QStringLiteral("!child:example.org");
+        const QString space = QStringLiteral("!space:example.org");
+        deliver(client, spaceChildRemovedResult(122, space, room, true));
+        QCOMPARE(remove.count(), 0);
+    }
+
+    void anEvictedSpaceChildRemovalTerminalIsDropped()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        client.handleRustEventForTest(QJsonObject{});
+        const QString room = QStringLiteral("!child:example.org");
+        const QString space = QStringLiteral("!space:example.org");
+        const quint64 generation = client.m_lifecycle.activeGeneration();
+        QSignalSpy remove(&client, &MatrixClient::spaceChildRemoveFinished);
+        QCOMPARE(client.m_operations.begin(
+                     123, generation, matrix::operations::Family::Rooms,
+                     { QStringLiteral("space_child_removed"), space, room }),
+                 matrix::operations::Admission::Accepted);
+        QVERIFY(client.m_operations.accept(123));
+        deliver(client, spaceChildRemovedResult(123, space, room, true));
+        QCOMPARE(remove.count(), 1);
+
+        for (int i = 0; i < client.m_operations.capacity(); ++i) {
+            const quint64 op = 124 + static_cast<quint64>(i);
+            QCOMPARE(client.m_operations.begin(
+                         op, generation, matrix::operations::Family::Rooms),
+                     matrix::operations::Admission::Accepted);
+            QVERIFY(client.m_operations.accept(op));
+            QCOMPARE(client.m_operations.settle(
+                         op, generation, matrix::operations::Family::Rooms,
+                         matrix::operations::Outcome::Succeeded).verdict,
+                     matrix::operations::Settlement::Won);
+        }
+        deliver(client, spaceChildRemovedResult(123, space, room, true));
+        QCOMPARE(remove.count(), 1);
     }
 #endif
 };
