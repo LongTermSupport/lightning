@@ -32,7 +32,7 @@ use matrix_sdk_ui::timeline::AttachmentSource;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{enqueue, RustClient};
+use crate::{enqueue, enqueue_terminal_routed, opoutcome, RustClient};
 
 const MEMBER_SNAPSHOT_CAP: usize = 500;
 
@@ -4631,10 +4631,10 @@ pub(crate) fn event_at_timestamp(
                     .map_err(|_| "invalid timestamp".to_owned())?),
     )
     .ok_or_else(|| "invalid timestamp".to_owned())?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let request = get_event_by_timestamp::v1::Request::new(
             parsed_room, ts, Direction::Forward);
         let answer = client.send(request).await;
@@ -4642,20 +4642,24 @@ pub(crate) fn event_at_timestamp(
             return;
         }
         match answer {
-            Ok(response) => enqueue(&events, json!({
+            Ok(response) => enqueue_terminal_routed(&terminal, None, None, json!({
                 "type": "timestamp_event", "lifecycle": lifecycle,
                 "op_id": op_id, "room_id": room_id, "ok": true,
                 "event_id": response.event_id.to_string(),
                 "timestamp_ms": u64::from(response.origin_server_ts.0),
             })),
-            Err(error) => enqueue(&events, json!({
+            Err(error) => enqueue_terminal_routed(&terminal, None, None, json!({
                 "type": "timestamp_event", "lifecycle": lifecycle,
                 "op_id": op_id, "room_id": room_id, "ok": false,
                 "event_id": "",
                 "category": classify_room_error(&error.to_string()),
             })),
         }
-    });
+    };
+    if !bridge.spawn_correlated_action(
+        opoutcome::Family::Rooms, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -4670,10 +4674,10 @@ pub(crate) fn request_event_source(
     let client = require_client(bridge)?;
     let room = joined_room(&client, &room_id)?;
     let target = EventId::parse(&event_id).map_err(|_| "invalid event id".to_owned())?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         use matrix_sdk::room::{IncludeRelations, RelationsOptions};
         use matrix_sdk::ruma::UInt;
         let loaded = room.load_or_fetch_event(&target, None).await;
@@ -4684,7 +4688,7 @@ pub(crate) fn request_event_source(
             Ok(event) => event,
             Err(error) => {
                 let category = classify_send_error(&error);
-                enqueue(&events, json!({
+                enqueue_terminal_routed(&terminal, None, None, json!({
                     "type": "event_source", "lifecycle": lifecycle, "op_id": op_id,
                     "room_id": room_id, "event_id": event_id, "ok": false,
                     "retryable": event_source_retryable(category),
@@ -4739,13 +4743,17 @@ pub(crate) fn request_event_source(
             }),
             None => json!({ "encrypted": false }),
         };
-        enqueue(&events, json!({
+        enqueue_terminal_routed(&terminal, None, None, json!({
             "type": "event_source", "lifecycle": lifecycle, "op_id": op_id,
             "room_id": room_id, "event_id": event_id, "ok": true,
             "json": pretty, "encryption": encryption,
             "effective_content": effective, "edit_unreadable": edit_unreadable,
         }));
-    });
+    };
+    if !bridge.spawn_correlated_action(
+        opoutcome::Family::Rooms, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 

@@ -755,6 +755,14 @@ impl Delivery {
     }
 
     /// A refused or abandoned operation gives its slot back.
+    pub(crate) fn release_reserved(&mut self, op_id: u64) {
+        if self.reserved.remove(&op_id) {
+            self.remove_progress(op_id);
+            self.diagnostics.detached = self.diagnostics.detached.saturating_add(1);
+            self.remember_settled(op_id);
+        }
+    }
+
     pub(crate) fn abandon(&mut self, op_id: u64) {
         let reserved = self.reserved.remove(&op_id);
         let undelivered = self.undelivered.remove(&op_id);
@@ -904,6 +912,14 @@ impl CompletionGuard {
         }
         self.0.ledger.settle(self.0.key, self.0.family, terminal)
     }
+    pub(crate) fn finish_typed(&self) -> Settlement {
+        let settlement = self.finish(Terminal::Succeeded);
+        if settlement == Settlement::Won {
+            let _ = self.0.ledger.take_terminal(&self.0.key);
+        }
+        settlement
+    }
+
 }
 
 impl Drop for GuardInner {
@@ -1432,5 +1448,28 @@ mod tests {
         );
         delivery.retire();
         assert_eq!(delivery.diagnostics().unknown, [0; UnknownEvent::COUNT]);
+    }
+
+    #[test]
+    fn every_migrated_family_drops_its_terminal_after_lifecycle_retirement() {
+        let families = [
+            Family::Media,
+            Family::Rooms,
+            Family::RoomWidgets,
+            Family::Search,
+        ];
+        for (index, family) in families.into_iter().enumerate() {
+            let ledger = Ledger::new(8);
+            let key = OperationKey::new(1, 7, 9_000 + index as u64);
+            let guard = admit(&ledger, key, family);
+            assert_eq!(ledger.retire_lifecycle(1, 7), 1);
+            assert_eq!(
+                guard.finish(Terminal::Failed(Category::Network)),
+                Settlement::Stale,
+                "{family:?} settled a retired lifecycle",
+            );
+            assert_eq!(ledger.poll_terminal(), None, "{family:?} delivered a stale terminal");
+            assert_eq!(ledger.reserved(), 0, "{family:?} kept a slot");
+        }
     }
 }
