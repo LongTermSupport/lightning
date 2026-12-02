@@ -81,6 +81,13 @@ public:
     void setLiveAccountsLabs(bool on);
     bool liveAccountsLabs() const { return m_liveAccountsLabs; }
 
+    // The Labs request to open genuinely fresh stores with the account's typed
+    // store keys. A request only; storeProtectionState() reports what the last
+    // open actually established.
+    void setStoreProtectionRequested(bool requested);
+    bool storeProtectionRequested() const { return m_storeProtectionRequested; }
+    QString storeProtectionState() const;
+
     QString rustBackendName() const;
     QString rustBackendStatus() const;
     QString rustBackendVersion() const;
@@ -1010,6 +1017,7 @@ private:
     void reconcileAdoptedTokens();
     bool ensureRustHandleForStorePath(const QString &storePath,
                                       const QString &slug);
+    void applyStoreProtection(const QString &slug);
     void applyMediaStoreKey(const QString &slug);
     bool applyNetworkRoute(const QString &slug);
     void refreshMediaKeepState();
@@ -1393,6 +1401,7 @@ private:
     bool m_loggedIn = false;
     bool m_restoredOffline = false;
     QString m_mediaKeyOutcome;
+    bool m_storeProtectionRequested = false;
     bool m_networkRouteActive = false;
     QString m_mediaKeepState;
     bool m_ownIdentityKeyMismatchLogged = false;

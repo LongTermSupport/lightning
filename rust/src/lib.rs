@@ -1075,8 +1075,10 @@ struct PersistentSessionFile {
 impl Drop for RustClient {
     fn drop(&mut self) {
         let _ = self.shutdown_managed_tasks();
-        mediastore::forget(self as *const RustClient as usize, &self.store_path);
-        route::forget(self as *const RustClient as usize, &self.store_path);
+        let owner = self as *const RustClient as usize;
+        mediastore::forget(owner, &self.store_path);
+        mediastore::forget_protection(owner, &self.store_path);
+        route::forget(owner, &self.store_path);
     }
 }
 
@@ -12301,6 +12303,80 @@ pub unsafe extern "C" fn mx_rust_set_media_store_key(
         };
         mediastore::set_key(ptr as usize, &bridge.store_path, key, admit_encrypted != 0);
         Ok(String::new())
+    })
+}
+
+/// Whether fresh stores of this account should be opened with the delivered
+/// per-store keys. `account_record_id` is the recorded store slug that the
+/// protection marker names. Called before any sign-in or restore build.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_set_store_protection(
+    ptr: *mut c_void,
+    requested: c_int,
+    account_record_id: *const c_char,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let account = unsafe { cstr_arg(account_record_id) }.unwrap_or_default();
+        mediastore::set_protection(
+            ptr as usize,
+            &bridge.store_path,
+            requested != 0,
+            &account,
+        );
+        Ok(String::new())
+    })
+}
+
+/// One typed store key for this handle, delivered before the store opens.
+/// Kinds match `matrix::store_key::StoreKeyKind`: 0 state, 1 event cache,
+/// 2 crypto. A null or non-32-byte key records absence so a keyed store
+/// refuses rather than falling back to plaintext. Never logged or echoed.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_set_store_key(
+    ptr: *mut c_void,
+    kind: c_uint,
+    key: *const u8,
+    key_len: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let kind = match kind {
+            0 => crate::storecrypt::StoreKind::State,
+            1 => crate::storecrypt::StoreKind::EventCache,
+            2 => crate::storecrypt::StoreKind::Crypto,
+            _ => return Err("unknown store key kind".to_owned()),
+        };
+        let key = if key.is_null() || key_len != 32 {
+            None
+        } else {
+            let mut bytes = mediastore::KeyBytes([0u8; 32]);
+            unsafe { std::ptr::copy_nonoverlapping(key, bytes.0.as_mut_ptr(), 32) };
+            Some(bytes)
+        };
+        mediastore::set_protection_key(ptr as usize, &bridge.store_path, kind, key);
+        Ok(String::new())
+    })
+}
+
+/// Read-only classification used to decide whether a key may be created:
+/// `fresh`, `existing`, `protected` or `refused`.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_store_protection_plan(ptr: *mut c_void) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        Ok(mediastore::protection_plan(&bridge.store_path).to_owned())
+    })
+}
+
+/// The protection state the last open actually established, never the
+/// requested preference: `unprotected`, `partial`, `needs_inspection`,
+/// `locked` or `protected`.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_store_protection_state(ptr: *mut c_void) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        Ok(mediastore::protection_state(&bridge.store_path).to_owned())
     })
 }
 
