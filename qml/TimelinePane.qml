@@ -149,7 +149,8 @@ Rectangle {
             var seq = app.shortcuts.sequenceFor("timeline.jumpToLatestAndCompose")
             return seq === "" ? [] : [seq]
         }
-        enabled: root.composerShortcutAvailable && !root.focusInOverlay
+        enabled: !app.appLock.locked && root.composerShortcutAvailable
+                 && !root.focusInOverlay
         onActivated: root.jumpToLatestAndCompose()
     }
 
@@ -757,7 +758,7 @@ Rectangle {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("room.find")]
         }
-        enabled: pane.roomId !== ""
+        enabled: !app.appLock.locked && pane.roomId !== ""
         onActivated: root.openFind()
     }
     Shortcut {
@@ -765,7 +766,7 @@ Rectangle {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("room.findNext")]
         }
-        enabled: app.currentScreen === 1 && pane.roomId !== ""
+        enabled: !app.appLock.locked && app.currentScreen === 1 && pane.roomId !== ""
                  && pane.timeline.searchActive
         onActivated: { if (!root.findHistoryMode) root.stepFind(true) }
     }
@@ -774,7 +775,7 @@ Rectangle {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("room.findPrevious")]
         }
-        enabled: app.currentScreen === 1 && pane.roomId !== ""
+        enabled: !app.appLock.locked && app.currentScreen === 1 && pane.roomId !== ""
                  && pane.timeline.searchActive
         onActivated: { if (!root.findHistoryMode) root.stepFind(false) }
     }
@@ -783,7 +784,7 @@ Rectangle {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("room.togglePeople")]
         }
-        enabled: app.currentScreen === 1 && pane.roomId !== ""
+        enabled: !app.appLock.locked && app.currentScreen === 1 && pane.roomId !== ""
         onActivated: root.toggleMemberPanel()
     }
     Shortcut {
@@ -791,7 +792,7 @@ Rectangle {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("room.togglePinned")]
         }
-        enabled: app.currentScreen === 1 && pane.roomId !== ""
+        enabled: !app.appLock.locked && app.currentScreen === 1 && pane.roomId !== ""
         onActivated: root.togglePinnedPanel()
     }
     Connections {
@@ -809,7 +810,7 @@ Rectangle {
         // neither, so exclude the owners explicitly: an active autoscroll and a
         // forward selection have their own Escape. Also gated to this screen,
         // since Settings keeps MainScreen loaded and Shortcuts match by window.
-        enabled: app.currentScreen === 1
+        enabled: !app.appLock.locked && app.currentScreen === 1
                  && !timeline.emojiPickerOpen && !middleClickScroller.active
                  && !app.forward.selecting
                  && !root.focusedContextActive
@@ -6259,7 +6260,8 @@ Rectangle {
             }
             Shortcut {
                 sequence: "Escape"
-                enabled: app.forward.selecting === true
+                enabled: !app.appLock.locked
+                         && app.forward.selecting === true
                          && app.currentScreen === 1
                          && !middleClickScroller.active
                 onActivated: app.forward.cancelSelecting()

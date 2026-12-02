@@ -84,6 +84,7 @@ Rectangle {
             roomLinkClipboard.text = link
             roomLinkClipboard.selectAll()
             roomLinkClipboard.copy()
+            if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function") app.noteClipboardCopy()
             roomLinkClipboard.text = ""
         }
     }
@@ -367,6 +368,21 @@ Rectangle {
                             Layout.fillHeight: true
                             placeholderText: qsTr("Search")
                             Accessible.name: qsTr("Search rooms")
+                            Keys.onPressed: (event) => {
+                                if (!event.matches(StandardKey.Copy)
+                                        && !event.matches(StandardKey.Cut))
+                                    return
+                                if (roomSearch.selectedText.length > 0) {
+                                    if (event.matches(StandardKey.Cut))
+                                        roomSearch.cut()
+                                    else
+                                        roomSearch.copy()
+                                    if (typeof app !== "undefined"
+                                            && typeof app.noteClipboardCopy === "function")
+                                        app.noteClipboardCopy()
+                                    event.accepted = true
+                                }
+                            }
                             Keys.onEscapePressed: (event) => {
                                 if (roomSearch.text.length > 0)
                                     roomSearch.clear()

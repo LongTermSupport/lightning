@@ -166,6 +166,10 @@ public:
     /// a chime the player then cannot play falls back to the desktop's sound
     /// (without it a refusal by the player could be the policy, not a fault).
     void setSoundAllowedCheck(std::function<bool()> check);
+    // A locked app keeps no message preview or generic card on the desktop.
+    // Incoming call cards stay so the call can still be answered.
+    void setAppLocked(bool locked);
+    bool appLocked() const { return m_appLocked; }
     bool desktopInhibited() const
     { return m_daemonInhibited || m_bannersOff; }
     bool inlineReplySupported() const { return m_inlineReply; }
@@ -269,6 +273,8 @@ public:
                             quint32 id, const QVariantMap &payload);
     bool callRingActiveForTest() const { return m_callRingTimer.isActive(); }
     bool callSoundActiveForTest() const { return m_activeCallSound; }
+    bool callAcceptOfferedForTest() const { return m_activeCallAcceptOffered; }
+    QStringList lastCallActionsForTest() const { return m_lastCallActions; }
     bool callSilenceOfferedForTest() const
     { return m_activeCallSilenceOffered; }
     QString activeCallIdForTest() const { return m_activeCallId; }
@@ -299,6 +305,14 @@ public:
     { return m_lastTrayPlatformSound; }
     QString lastTrayTitleForTest() const { return m_lastTrayTitle; }
     QString lastTrayBodyForTest() const { return m_lastTrayBody; }
+    QString lastDeliveredTitleForTest() const { return m_lastDeliveredTitle; }
+    QString lastDeliveredBodyForTest() const { return m_lastDeliveredBody; }
+    bool lastDeliveredHadAvatarForTest() const
+    { return m_lastDeliveredHadAvatar; }
+    QStringList lastDeliveredActionsForTest() const
+    { return m_lastDeliveredActions; }
+    bool lastDeliveredInlineReplyForTest() const
+    { return m_lastDeliveredInlineReply; }
     void setTrayCarriesSoundForTest(bool carries)
     { m_trayCarriesSoundOverride = carries ? 1 : 0; }
     int avatarWaitCountForTest() const
@@ -509,6 +523,11 @@ private:
     bool m_lastTrayPlatformSound = false;
     QString m_lastTrayTitle;
     QString m_lastTrayBody;
+    QString m_lastDeliveredTitle;
+    QString m_lastDeliveredBody;
+    bool m_lastDeliveredHadAvatar = false;
+    QStringList m_lastDeliveredActions;
+    bool m_lastDeliveredInlineReply = false;
     int m_trayCarriesSoundOverride = -1;
 
     static constexpr int kMaxPendingPayloads = 64;
@@ -615,6 +634,7 @@ private:
     QString m_activeCallBody;
     bool m_activeCallSound = false;
     bool m_activeCallAcceptOffered = false;
+    QStringList m_lastCallActions;
     bool m_activeCallRtcLane = false;
     bool m_activeCallSilenceOffered = false;
     quint32 m_activeCallNotificationId = 0;
@@ -645,6 +665,7 @@ private:
     QList<Card> m_avatarWaits;
     QTimer m_avatarWaitTimer;
 
+    bool m_appLocked = false;
     bool m_liveAccountsMode = false;
     bool m_accountLabelsShown = false;
     int m_hostCardIntervalMs = 2000;

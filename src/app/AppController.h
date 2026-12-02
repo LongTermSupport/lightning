@@ -26,6 +26,7 @@
 #include "app/OrganizationUndoController.h"
 #include "app/AutoMarkReadController.h"
 #include "app/SettingsManager.h"
+#include "app/AppLockController.h"
 #include "app/CustomThemeStore.h"
 #include "app/NetworkRouteController.h"
 #include "media/MediaVisibilityStore.h"
@@ -144,6 +145,7 @@
 #include <QObject>
 #include <QRect>
 #include <QString>
+#include <QList>
 #include <QPointer>
 #include <QSet>
 #include <QStringList>
@@ -388,6 +390,7 @@ class AppController : public QObject
     Q_PROPERTY(CryptoHealthModel* cryptoHealth READ cryptoHealth CONSTANT)
     Q_PROPERTY(RecoveryCenterModel* recoveryCenter READ recoveryCenter CONSTANT)
     Q_PROPERTY(QObject* backup READ backup CONSTANT)
+    Q_PROPERTY(AppLockController* appLock READ appLock CONSTANT)
     Q_PROPERTY(QObject* accountPrefs READ accountPrefs CONSTANT)
     Q_PROPERTY(QObject* scheduledSends READ scheduledSends CONSTANT)
     Q_PROPERTY(QObject* drafts READ drafts CONSTANT)
@@ -614,6 +617,7 @@ public:
     QString mediaKeepState() const;
 
     SettingsManager *settings() const;
+    AppLockController *appLock() const { return m_appLock.get(); }
     ShortcutRegistry *shortcuts() const;
     GlobalShortcutsPortal *globalShortcuts() const { return m_globalShortcuts.get(); }
     LocalizationManager *localization() const;
@@ -1009,6 +1013,11 @@ public:
     // recovery material, message bodies, room ids or paths.
     Q_INVOKABLE QString sessionDiagnosticsText() const;
     Q_INVOKABLE void copySessionDiagnostics();
+    // QML calls this after a text copy so the local lock may clear only
+    // content Lightning put on the clipboard.
+    Q_INVOKABLE void noteClipboardCopy();
+    Q_INVOKABLE void closeTransientPopupsForLock(QObject *window);
+    Q_INVOKABLE void reopenTransientPopupsAfterUnlock();
 
     void retryDecryptionInCurrentRoom();
 
@@ -1018,6 +1027,8 @@ public:
     Q_INVOKABLE void dismissStatusError();
     static int statusErrorExpiryMs(int length);
     void setStatusErrorExpiryMsForTest(int ms);
+    void setAccountRootCleanupFailureForTest(bool fail)
+    { m_accountRootCleanupFailureForTest = fail; }
 
     Q_INVOKABLE bool trimHistoryAndJumpToLive();
     static bool historyTrimAllowed(bool rustBackend, bool roomOpen,
@@ -1296,10 +1307,16 @@ private:
     void adoptLegacyAccountFiles(const QString &userId, const QString &root);
     void removeSignedOutAccountFiles(const QString &userId);
     bool removeAccountLocalState(const matrix::app_data::AccountIdentity &identity,
-                                 bool *refused = nullptr);
+                                 bool *refused = nullptr,
+                                 const QString &keyringBackend = QString());
     bool removeAccountLocalStateFiles(
         const matrix::app_data::AccountIdentity &identity,
-        bool *refused = nullptr);
+        bool *refused = nullptr,
+        const QString &keyringBackend = QString());
+    void finishPendingBackendRemoval(bool ok);
+    void recordPendingRemovalIdentity(
+        const matrix::app_data::AccountIdentity &identity);
+    bool retryPendingRemovalCleanup(const QString &userId);
 
     // ── Concurrent live accounts (Labs). Nothing here runs while
     // liveAccountsActive() is false; every caller checks m_sessionPool. ──
@@ -1423,6 +1440,9 @@ private:
     QString m_pendingRemovalUserId;
     matrix::app_data::AccountIdentity m_pendingRemovalIdentity;
     bool m_pendingRemovalResolved = false;
+    bool m_pendingRemovalAwaitBackendCleanup = false;
+    QString m_pendingRemovalKeyringBackend;
+    bool m_accountRootCleanupFailureForTest = false;
     quint64 m_displayNameOp = 0;
     quint64 m_avatarOp = 0;
     quint64 m_avatarOpCounter = 0;
@@ -1544,6 +1564,8 @@ private:
     std::unique_ptr<SnippetStore> m_snippets;
     std::unique_ptr<EmojiCatalog> m_emojiCatalog;
     std::unique_ptr<NotificationManager> m_notifications;
+    std::unique_ptr<AppLockController> m_appLock;
+    QList<QPointer<QObject>> m_lockHiddenPopups;
     std::unique_ptr<MediaManager> m_media;
     std::unique_ptr<CryptoManager> m_crypto;
     std::unique_ptr<CryptoHealthModel> m_cryptoHealth;

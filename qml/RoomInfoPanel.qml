@@ -746,6 +746,7 @@ Rectangle {
                             copyHelper.text = app.roomInfo.roomId
                             copyHelper.selectAll()
                             copyHelper.copy()
+                            if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function") app.noteClipboardCopy()
                         }
                         ToolTip.text: app.roomInfo.roomId
                         ToolTip.visible: hovered
@@ -2259,6 +2260,7 @@ Rectangle {
         copyHelper.text = app.roomInfo.canonicalAlias
         copyHelper.selectAll()
         copyHelper.copy()
+        if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function") app.noteClipboardCopy()
     }
     property var roomPermissionsDialog: null
     Component {

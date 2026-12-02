@@ -1300,6 +1300,7 @@ private:
     friend class OperationLedgerTest;
     friend class ProductEventBridgeTest;
     friend class RoomKeyImportTest;
+    friend class AccountRemovalRetryTest;
 
     void finishSignOut(const QString &serverResult, const QString &serverMessage);
     bool clearPersistedAccount(const matrix::app_data::AccountIdentity &identity,

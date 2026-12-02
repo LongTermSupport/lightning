@@ -796,6 +796,21 @@ public:
     static constexpr int sidePanelMaxWidth() { return kSidePanelMaxWidth; }
     bool verificationWarningDismissed() const;
     void setVerificationWarningDismissed(bool v);
+    // Local app-lock material. The passcode itself is never stored.
+    QString appLockVerifier() const;
+    void setAppLockVerifier(const QString &verifier);
+    int appLockFailures() const;
+    void setAppLockFailures(int failures);
+    qint64 appLockRetryAfterMs() const;
+    void setAppLockRetryAfterMs(qint64 epochMs);
+    int appLockTimeoutMinutes() const;
+    void setAppLockTimeoutMinutes(int minutes);
+    bool appLockWhenHidden() const;
+    void setAppLockWhenHidden(bool on);
+    bool appLockClearClipboard() const;
+    void setAppLockClearClipboard(bool on);
+    QStringList appLockPendingCleanup() const;
+    void setAppLockPendingCleanup(const QStringList &userIds);
     QStringList dismissedSpaceBanners() const;
     Q_INVOKABLE void dismissSpaceBanner(const QString &spaceId);
     Q_INVOKABLE QString spaceColour(const QString &spaceId) const;
@@ -1150,16 +1165,33 @@ public:
 
     bool clearSessionForAccount(const QString &userId);
     bool clearSessionForAccount(const QString &userId, bool *matchedRecord);
+    // `keyringBackend` is the backend recorded with the removal itself; it
+    // still addresses the secret after the account record is gone.
+    bool clearSessionForAccount(const QString &userId, bool *matchedRecord,
+                                const QString &keyringBackend);
 
     // A sign-out that began and has not yet deleted its store (B044). Written
     // (and flushed) before the server logout, cleared once the store is gone,
     // so a quit, crash or kill in between leaves a record the next start
     // finishes. It names the store the session opened, never a secret. A new
     // sign-in of the account (saveSession) supersedes it.
-    void recordPendingSignOut(const matrix::app_data::AccountIdentity &identity);
+    void recordPendingSignOut(
+        const matrix::app_data::AccountIdentity &identity,
+        const QString &keyringBackend = QString(),
+        bool removeAccountRoot = false);
+    bool hasPendingSignOut(const QString &userId) const;
     void clearPendingSignOut(const QString &userId);
     QList<matrix::app_data::AccountIdentity> pendingSignOuts();
-
+    QString pendingSignOutBackend(const QString &userId) const;
+    bool pendingSignOutRemovesAccountRoot(const QString &userId) const;
+    // The identity a confirmed lock reset must still clean up. Kept apart
+    // from pendingSignOut because the Rust client may finish that record
+    // before the lock has reconciled the outcome.
+    void recordAppLockCleanupIdentity(
+        const matrix::app_data::AccountIdentity &identity);
+    void clearAppLockCleanupIdentity(const QString &userId);
+    QString appLockCleanupBackend(const QString &userId) const;
+    QList<matrix::app_data::AccountIdentity> appLockCleanupIdentities();
     // A fresh sign-in whose store the SDK is about to create, before the
     // server has accepted the password (R6). Written and flushed before the
     // store exists, under the identity as TYPED (a bare username's stand-in,

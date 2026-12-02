@@ -132,6 +132,21 @@ Dialog {
             placeholderText: qsTr("Filter saved messages")
             text: root.saved ? root.saved.query : ""
             onTextEdited: if (root.saved) root.saved.query = text
+            Keys.onPressed: (event) => {
+                if (!event.matches(StandardKey.Copy)
+                        && !event.matches(StandardKey.Cut))
+                    return
+                if (searchField.selectedText.length > 0) {
+                    if (event.matches(StandardKey.Cut))
+                        searchField.cut()
+                    else
+                        searchField.copy()
+                    if (typeof app !== "undefined"
+                            && typeof app.noteClipboardCopy === "function")
+                        app.noteClipboardCopy()
+                    event.accepted = true
+                }
+            }
         }
         RowLayout {
             Layout.fillWidth: true
