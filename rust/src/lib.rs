@@ -717,7 +717,25 @@ impl RustClient {
         }
     }
 
-    /// Run a detached FFI action on the tracked room-action pool.
+    /// Join the tracked room-action pool with the shutdown budget, leaving the
+    /// sync loop and the client alive. Returns (missed, ms).
+    fn drain_room_actions(&self) -> (usize, u64) {
+        let actions = self.room_action_tasks.lock().ok()
+            .map(|mut guard| std::mem::take(&mut *guard))
+            .unwrap_or_default();
+        if actions.is_empty() {
+            return (0, 0);
+        }
+        let began = std::time::Instant::now();
+        let missed = self.runtime.block_on(Self::join_or_abort(
+            actions,
+            SHUTDOWN_ACTION_JOIN_MS,
+        ));
+        (missed, began.elapsed().as_millis() as u64)
+    }
+
+    /// Run a detached FFI action on the tracked room-action pool, reporting a
+    /// panic as an `error` event.
     ///
     /// Tracking matters for data at rest: an untracked thread owning a Client
     /// (e.g. `Recovery::recover()` importing Megolm sessions) could still be
@@ -12416,6 +12434,15 @@ pub unsafe extern "C" fn mx_rust_shutdown_tasks(ptr: *mut c_void) -> *mut c_char
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn mx_rust_drain_room_actions(ptr: *mut c_void) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let (missed, ms) = bridge.drain_room_actions();
+        Ok(format!("missed={missed} ms={ms}"))
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn mx_rust_final_session_tokens(ptr: *mut c_void) -> *mut c_char {
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
@@ -18639,6 +18666,47 @@ mod tests {
              detached OS thread that no registry knew about"
         );
         let _ = release.send(());
+    }
+
+    #[test]
+    fn drain_room_actions_joins_a_pending_action() {
+        let bridge = test_bridge();
+        let (release, hold) = tokio::sync::oneshot::channel::<()>();
+        bridge.spawn_room_action(async move {
+            let _ = hold.await;
+        });
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let _ = release.send(());
+        });
+        let began = std::time::Instant::now();
+        let (missed, _) = bridge.drain_room_actions();
+        assert_eq!(missed, 0, "the drain abandoned a live action");
+        assert!(
+            began.elapsed() >= std::time::Duration::from_millis(200),
+            "the drain returned before the action could have finished"
+        );
+        releaser.join().expect("releaser");
+    }
+
+    #[test]
+    fn drain_room_actions_is_bounded_and_aborts_a_stuck_action() {
+        let bridge = test_bridge();
+        let (_release, hold) = tokio::sync::oneshot::channel::<()>();
+        bridge.spawn_room_action(async move {
+            let _ = hold.await;
+        });
+        let began = std::time::Instant::now();
+        let (missed, ms) = bridge.drain_room_actions();
+        assert_eq!(missed, 1, "a stuck action was not reported");
+        assert!(
+            began.elapsed() >= std::time::Duration::from_millis(1000),
+            "the drain did not wait out its budget"
+        );
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(5),
+            "the drain outlived its budget: elapsed_ms={ms}"
+        );
     }
 
     #[test]

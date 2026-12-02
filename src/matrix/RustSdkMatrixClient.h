@@ -46,6 +46,10 @@ public:
 
     Q_INVOKABLE void beginQuitRetirement();
 
+    /// Join the tracked room actions with the same budget the shutdown uses,
+    /// while the client and its sync loop stay alive.
+    Q_INVOKABLE void drainShutdownActions();
+
     static void retireRustHandleAsync(void *handle, const QString &typingRoom);
 
     struct RetiringSignIn {

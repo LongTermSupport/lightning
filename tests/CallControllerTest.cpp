@@ -101,8 +101,11 @@ public:
     {
         sent.append({QStringLiteral("hangup"), roomId, callId, partyId,
                      reason});
+        if (refuseHangupDispatch)
+            return 0;
         return ++opCounter;
     }
+    bool refuseHangupDispatch = false;
     quint64 callSelectAnswer(const QString &roomId, const QString &callId,
                              const QString &partyId,
                              const QString &selectedPartyId) override
@@ -4344,6 +4347,29 @@ true));
                 && event.extra == QLatin1String("user_hangup"))
                 hungUp = true;
         QVERIFY(hungUp);
+    }
+
+    void hangupClosesLocalMediaWhenDispatchFails()
+    {
+        RecordingCallClient client;
+        FakeMediaBackend media;
+        CallController calls;
+        calls.setClient(&client);
+        calls.setMediaBackend(&media);
+        QSignalSpy terminal(&calls, callEndedMethod());
+        QSignalSpy failed(&calls, &CallController::sendFailed);
+
+        QVERIFY(calls.placeCallWithOffer(QStringLiteral("!r:x"),
+                                         QStringLiteral("v=0 sdp")));
+        const QString callId = calls.activeCallId();
+        media.deliverOffer(callId, QStringLiteral("v=0 sdp"));
+        client.refuseHangupDispatch = true;
+        QVERIFY(calls.hangup());
+
+        QCOMPARE(calls.state(), CallController::State::Ended);
+        QCOMPARE(media.closed.count(callId), 1);
+        QCOMPARE(terminal.count(), 1);
+        QCOMPARE(failed.count(), 0);
     }
 
     void completedInboundCallIsNotMissed()

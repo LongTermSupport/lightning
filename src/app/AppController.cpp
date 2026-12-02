@@ -4030,9 +4030,28 @@ void AppController::prepareForShutdown()
     // mid-join; the client's bounded Rust task join gives the sends time to
     // land. teardown() also drains the media engine (webrtcbin/ICE), which
     // docs/open-items.md records as bounded at up to 2 s on its own.
+    bool callActionsQueued = false;
     if (m_groupCall) {
+        callActionsQueued = m_groupCall->active();
         stalltrace::Scope stallScope("quit-leave-call");
         m_groupCall->leave();
+    }
+
+    if (m_calls && m_calls->sessionLive()) {
+        stalltrace::Scope stallScope("quit-legacy-hangup");
+        callActionsQueued = m_calls->hangup() || callActionsQueued;
+    }
+
+    // The sends above ride the backend's tracked action pool. Join that pool
+    // now, with the shutdown's own action-join budget, while the client can
+    // still send; a blocked network cannot hold the quit past that budget.
+    if (m_client && callActionsQueued) {
+        stalltrace::Scope stallScope("quit-drain-actions");
+#ifdef ENABLE_RUST_SDK_BACKEND
+        if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get()))
+            rust->drainShutdownActions();
+#endif
+        noteLiveAccountsStep(QStringLiteral("quit:actions-drained"), QString());
     }
 
     const bool farewell = m_presence && m_presence->withdrawActivityLine();
@@ -4049,11 +4068,10 @@ void AppController::prepareForShutdown()
         stalltrace::Scope stallScope("quit-stop-sync");
         m_client->stopSync();
     }
+    noteLiveAccountsStep(QStringLiteral("quit:foreground-stopped"), QString());
 
     if (m_sessionPool) {
         stalltrace::Scope stallScope("quit-live-accounts");
-        noteLiveAccountsStep(QStringLiteral("quit:foreground-stopped"),
-                             QString());
 #ifdef ENABLE_RUST_SDK_BACKEND
         if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get())) {
             noteLiveAccountsStep(QStringLiteral("quit:foreground-retiring"),

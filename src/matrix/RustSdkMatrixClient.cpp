@@ -287,6 +287,15 @@ void RustSdkMatrixClient::beginQuitRetirement()
                    << "sign_out=" << m_retireAsSignOut;
 }
 
+void RustSdkMatrixClient::drainShutdownActions()
+{
+    if (!m_rustHandle)
+        return;
+    const QString report =
+        takeRustString(mx_rust_drain_room_actions(m_rustHandle));
+    qCInfo(lcRust) << "quit: room actions drained" << report;
+}
+
 RustSdkMatrixClient::~RustSdkMatrixClient()
 {
     m_pollTimer.stop();

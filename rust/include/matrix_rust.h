@@ -2790,6 +2790,13 @@ char *mx_rust_fetch_upload_limit(void *client);
 char *mx_rust_shutdown_tasks(void *client);
 
 /*
+ * Join the tracked room-action pool with the shutdown action-join budget
+ * without stopping sync or retiring the handle. Returns a short safe status
+ * string ("missed=<n> ms=<n>") for logging.
+ */
+char *mx_rust_drain_room_actions(void *client);
+
+/*
  * SENSITIVE. The session's tokens as they are NOW, as JSON
  * {"access_token","refresh_token"}, or "" without a session. Called after
  * mx_rust_shutdown_tasks by the retiring worker: a rotation that landed after
