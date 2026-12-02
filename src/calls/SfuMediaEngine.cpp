@@ -6555,15 +6555,21 @@ void SfuMediaEngine::enablePublishRetransmission(GstPad *webrtcSinkPad)
     gst_object_unref(transceiver);
 }
 
-QList<lightning::calls::ReceiveVideoCodec> SfuMediaEngine::receivableVideoCodecs(
-    bool encrypted)
+QList<lightning::calls::ReceiveVideoCodec>
+SfuMediaEngine::receivableVideoCodecsForReason(bool encrypted)
 {
     if (!lightning::gst::ensureInitialised())
         return {};
-    auto codecs = lightning::calls::receivableVideoCodecs(
+    return lightning::calls::receivableVideoCodecs(
         [](const QByteArray &name) {
             return firstMissingElement({name}).isEmpty();
         }, encrypted);
+}
+
+QList<lightning::calls::ReceiveVideoCodec> SfuMediaEngine::receivableVideoCodecs(
+    bool encrypted)
+{
+    auto codecs = receivableVideoCodecsForReason(encrypted);
     const bool vp8Only = qEnvironmentVariable("LIGHTNING_RECEIVE_VIDEO_CODEC")
         == QLatin1String("vp8");
     codecs.removeIf([&](const lightning::calls::ReceiveVideoCodec &codec) {

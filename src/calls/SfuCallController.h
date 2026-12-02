@@ -290,6 +290,8 @@ public:
     /// The codec to name when this build can decode none of the codecs the
     /// track is published in, else empty.
     Q_INVOKABLE QString unsupportedVideoCodec(const QString &trackKey) const;
+    /// `missing_plugin` or `unsupported_codec` for that same track, else empty.
+    Q_INVOKABLE QString unsupportedVideoReason(const QString &trackKey) const;
     int participantCount() const;
     int participantsRevision() const { return m_participantsRevision; }
     CallParticipantModel *participantModel() const
@@ -687,6 +689,7 @@ private Q_SLOTS:
     void setScreenShareSourcesForTest(const QVariantList &rows);
 
 private:
+    QStringList offeredVideoCodecs(const QString &trackKey) const;
     bool startScreenShareWithTarget(int nodeId, int pipewireFd, quint64 windowHandle,
                                     const QRect &captureRect, std::optional<quint64> serial,
                                     bool viaPortal = false, bool paused = false);

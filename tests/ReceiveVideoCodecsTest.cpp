@@ -99,6 +99,80 @@ private Q_SLOTS:
         QCOMPARE(encodings(av1, true), QStringList{});
     }
 
+    void aMissingDecoderIsNotTheSameShapeAsAnUnsupportedCodec()
+    {
+        QCOMPARE(unsupportedVideoReason({"video/VP8"}, {"VP8"}, true),
+                 QString());
+        QCOMPARE(unsupportedVideoCodec({"video/VP8"}, {"VP8"}, true),
+                 QString());
+        QCOMPARE(unsupportedVideoCodec(
+                     {"video/H264"},
+                     {"VP8"}, true),
+                 QStringLiteral("H.264"));
+        QCOMPARE(unsupportedVideoReason(
+                     {"video/H264"},
+                     {"VP8"}, true),
+                 QStringLiteral("missing_plugin"));
+        QCOMPARE(unsupportedVideoReason(
+                     {"video/VP9"},
+                     {"VP8"}, true),
+                 QStringLiteral("missing_plugin"));
+        QCOMPARE(unsupportedVideoReason(
+                     {"video/VP9"},
+                     {"VP8"}, false),
+                 QStringLiteral("unsupported_codec"));
+        QCOMPARE(unsupportedVideoReason(
+                     {"video/AV1"},
+                     {"VP8", "H264", "VP9"}, true),
+                 QStringLiteral("unsupported_codec"));
+        // AV1 comes first, but the pair must name the offer whose plugin is
+        // actually absent.
+        QCOMPARE(unsupportedVideoCodec(
+                     {"video/AV1", "video/H264"},
+                     {"VP8"}, true),
+                 QStringLiteral("H.264"));
+        QCOMPARE(unsupportedVideoReason(
+                     {"video/AV1", "video/H264"},
+                     {"VP8"}, true),
+                 QStringLiteral("missing_plugin"));
+        QCOMPARE(unsupportedVideoCodec(
+                     {"video/AV1", "video/H264"},
+                     {}, true),
+                 QStringLiteral("H.264"));
+        QCOMPARE(unsupportedVideoReason(
+                     {"video/AV1", "video/H264"},
+                     {}, true),
+                 QStringLiteral("missing_plugin"));
+        QCOMPARE(unsupportedVideoCodec(
+                     {"video/AV1"},
+                     {}, true),
+                 QStringLiteral("AV1"));
+        QCOMPARE(unsupportedVideoReason(
+                     {"video/AV1"},
+                     {}, true),
+                 QStringLiteral("unsupported_codec"));
+        // Factories present, but the VP8-only override removed the codec from
+        // what may be negotiated: that is not a missing decoder.
+        QCOMPARE(unsupportedVideoCodec(
+                     {"video/H264"},
+                     {"VP8"}, {"VP8", "H264"}, true),
+                 QStringLiteral("H.264"));
+        QCOMPARE(unsupportedVideoReason(
+                     {"video/H264"},
+                     {"VP8"}, {"VP8", "H264"}, true),
+                 QStringLiteral("unsupported_codec"));
+        QCOMPARE(unsupportedVideoReason(
+                     {"video/VP9"},
+                     {"VP8"}, {"VP8", "VP9"}, true),
+                 QStringLiteral("unsupported_codec"));
+        QCOMPARE(unsupportedVideoReason(
+                     {"video/H264"},
+                     {"VP8"}, {"VP8"}, true),
+                 QStringLiteral("missing_plugin"));
+        QCOMPARE(unsupportedVideoReason({}, {"VP8"}, true), QString());
+        QCOMPARE(unsupportedVideoReason({}, {}, true), QString());
+    }
+
     void av1IsNeverOfferedEvenWithAWholeChain()
     {
         QCOMPARE(encodings({"rtpvp8depay", "vp8dec", "rtpav1depay", "dav1ddec",
