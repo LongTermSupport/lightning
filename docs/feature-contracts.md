@@ -1381,6 +1381,19 @@ delete: the shelf shows only what the saved reference still resolves to.
 These mechanisms cannot guarantee recovery of historical messages whose keys
 were never backed up or shared.
 
+**Recovery center.** Settings → Privacy & security shows one section built
+from the separate dimensions the crypto health and bootstrap models already
+observe: device verification, whether a key backup exists and whether this
+session can use it, upload progress, interrupted setup and credential
+availability. Each row keeps `unknown` and `checking` distinct from a definite
+"absent", and a verified session never implies that every older message is
+recoverable. Opening the section performs observational checks only. Its
+refresh row action re-runs those checks; every other row action navigates to
+the existing verification, recovery-key, setup or progress control. No row
+action enables backup, rotates keys, resets identity or runs recovery.
+Recipient-side recovery reconciliation, encrypted-history migration and
+portable key backups remain parked.
+
 #### Room-key export (2026-10-13)
 
 Settings → Privacy & security, beside the import (`RoomKeyExportSection`,
