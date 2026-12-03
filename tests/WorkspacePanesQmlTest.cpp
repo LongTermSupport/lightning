@@ -82,6 +82,12 @@ private:
     QObject *m_root = nullptr;
     QQuickWindow *m_window = nullptr;
 
+    static void keyClicksWindow(QWindow *window, const QString &text)
+    {
+        for (const QChar ch : text)
+            QTest::keyEvent(QTest::Click, window, ch.toLatin1());
+    }
+
     static QQuickItem *findItem(QQuickItem *parent, const QString &name)
     {
         if (!parent)
@@ -562,7 +568,7 @@ private Q_SLOTS:
         input1->forceActiveFocus(Qt::MouseFocusReason);
         QTRY_COMPARE(m_controller->focusedPane(), p1);
 
-        QTest::keyClicks(m_window, QStringLiteral("a"));
+        keyClicksWindow(m_window, QStringLiteral("a"));
         QTRY_COMPARE(p1->composer()->text(), QStringLiteral("a"));
 
         QQuickItem *pane2 = timelineForPane(p2->paneId());
@@ -573,7 +579,7 @@ private Q_SLOTS:
         QTest::keyClick(m_window, Qt::Key_F6, Qt::ControlModifier);
         QTRY_COMPARE(m_controller->focusedPane(), p2);
         QTRY_VERIFY(input2->hasActiveFocus());
-        QTest::keyClicks(m_window, QStringLiteral("b"));
+        keyClicksWindow(m_window, QStringLiteral("b"));
         QTRY_COMPARE(p2->composer()->text(), QStringLiteral("b"));
         QCOMPARE(p1->composer()->text(), QStringLiteral("a"));
 
@@ -581,7 +587,7 @@ private Q_SLOTS:
                         Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_COMPARE(m_controller->focusedPane(), p1);
         QTRY_VERIFY(input1->hasActiveFocus());
-        QTest::keyClicks(m_window, QStringLiteral("c"));
+        keyClicksWindow(m_window, QStringLiteral("c"));
         QTRY_COMPARE(p1->composer()->text(), QStringLiteral("ac"));
         QCOMPARE(p2->composer()->text(), QStringLiteral("b"));
     }
