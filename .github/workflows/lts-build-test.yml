@@ -1,0 +1,36 @@
+# Builds the non-Rust tree inside the repository's own Nix dev shell on every push to any branch
+# and runs the whole CTest suite, which includes the context-menu contract and the localization
+# test. The Rust backend is not built here: it is slow and these QML/C++ suites do not need it.
+name: lts build and test
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Configure
+        run: nix develop -c cmake -S . -B build -G Ninja
+      - name: Build
+        run: nix develop -c cmake --build build -j"$(nproc)"
+      - name: Test
+        run: |
+          set -o pipefail
+          export QT_QPA_PLATFORM=offscreen
+          nix develop -c dbus-run-session -- ctest --test-dir build \
+            --output-on-failure -j"$(nproc)" --no-tests=error
