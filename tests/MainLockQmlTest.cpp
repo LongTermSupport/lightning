@@ -339,14 +339,13 @@ HandoffDialog { objectName: "lockHandoff" }
                                 QStringLiteral("$report-event"));
         QTRY_VERIFY_WITH_TIMEOUT(moderation->reportPromptActive(), 3000);
         auto *dialog = m_window->findChild<QObject *>(
-            QStringLiteral("reportDialog"));
+            QStringLiteral("reportMessageDialog"));
         QVERIFY(dialog);
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(), 3000);
         auto *reason = dialog->findChild<QQuickItem *>(
-            QStringLiteral("reportNoteField"));
+            QStringLiteral("reportReasonField"));
         QVERIFY(reason);
-        QVERIFY(dialog->setProperty("step", 3));
-        QVERIFY(reason->setProperty("text", QStringLiteral("kept report reason")));
+        reason->setProperty("text", QStringLiteral("kept report reason"));
         QCoreApplication::processEvents();
 
         lockNow();
@@ -355,10 +354,7 @@ HandoffDialog { objectName: "lockHandoff" }
 
         unlockNow();
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(), 3000);
-        QCOMPARE(dialog->property("step").toInt(), 3);
         QCOMPARE(reason->property("text").toString(),
-                 QStringLiteral("kept report reason"));
-        QCOMPARE(moderation->reportDraft().value(QStringLiteral("note")).toString(),
                  QStringLiteral("kept report reason"));
         QVERIFY(moderation->reportPromptActive());
         moderation->cancelReport();
@@ -368,8 +364,7 @@ HandoffDialog { objectName: "lockHandoff" }
                                 QStringLiteral("$report-event-2"));
         QTRY_VERIFY_WITH_TIMEOUT(moderation->reportPromptActive(), 3000);
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(), 3000);
-        QVERIFY(dialog->setProperty("step", 3));
-        QVERIFY(reason->setProperty("text", QStringLiteral("cancelled reason")));
+        reason->setProperty("text", QStringLiteral("cancelled reason"));
         lockNow();
         QTRY_VERIFY_WITH_TIMEOUT(!dialog->property("visible").toBool(), 3000);
         moderation->cancelReport();

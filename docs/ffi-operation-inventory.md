@@ -47,8 +47,8 @@ specification.
 
 ## Totals
 
-- Exported declarations: **357** (332 string/buffer-returning `char*`/`unsigned char*`, 25 handle/status/void/number returns).
-- Kinds: accepted 161, send 72, auth 35, sub 36, sync 29, control 14, job 10.
+- Exported declarations: **355** (330 string/buffer-returning `char*`/`unsigned char*`, 25 handle/status/void/number returns).
+- Kinds: accepted 159, send 72, auth 35, sub 36, sync 29, control 14, job 10.
 - Asynchronous rows without a usable correlation key: **51** (recorded per row above).
 - Ignored-return call sites in `src/matrix/RustSdkMatrixClient.cpp`: **55**
   (31 legacy-contract, 24 fire-and-forget).
@@ -410,8 +410,6 @@ mx_rust_room_redact_own_scheduled	accepted	requestScheduledOwnRedaction	op_id	ch
 mx_rust_outbox_snapshot	accepted	requestOutboxSnapshot	op_id	checked (error string)	outbox_update	lifecycle	handleRustEvent	ffi-wrapper-contract	Reads the active account queue.
 mx_rust_outbox_retry	accepted	retryOutboxItem	op_id	checked (error string)	outbox_update	lifecycle+room	handleRustEvent	ffi-wrapper-contract	Retries an existing SDK queue item.
 mx_rust_outbox_cancel	accepted	cancelOutboxItem	op_id	checked (error string)	outbox_update	lifecycle+room	handleRustEvent	ffi-wrapper-contract	Cancels an existing SDK queue item.
-mx_rust_report_room	accepted	reportRoom	op_id	checked (error string)	report_room_result	lifecycle+room	handleRoomCommandEvent	ffi-wrapper-contract	Submits a room report.
-mx_rust_report_user	accepted	reportUser	op_id	checked (error string)	report_user_result	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	Submits a user report.
 mx_rust_set_store_protection	control	applyStoreProtection	none	checked (error string)	n/a (synchronous config)	lifecycle	none (no poll event)	ffi-wrapper-contract	Records the store protection preference before opening.
 mx_rust_set_store_key	control	applyStoreProtection	none	checked (error string)	n/a (synchronous config)	lifecycle	none (no poll event)	ffi-wrapper-contract	Copies one typed store key into the opening handle.
 mx_rust_store_protection_plan	sync	applyStoreProtection	none	n/a (synchronous)	n/a (synchronous value)	lifecycle	none (no poll event)	ffi-wrapper-contract	Describes the next store open without creating keys.

@@ -480,23 +480,23 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>AccountMenu</name>
     <message>
-        <location filename="../qml/AccountMenu.qml" line="+20"/>
+        <location filename="../qml/AccountMenu.qml" line="+22"/>
         <location line="+29"/>
         <source>Connected</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+280"/>
+        <location line="+285"/>
         <source>Accounts</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+148"/>
+        <location line="+147"/>
         <source>Encryption ready. Open Security and Recovery.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+226"/>
+        <location line="+233"/>
         <source>Add</source>
         <translation type="unfinished"></translation>
     </message>
@@ -507,12 +507,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+7"/>
-        <location line="+284"/>
+        <location line="+283"/>
         <source>Sign out</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-335"/>
+        <location line="-341"/>
         <source>Edit status…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -598,7 +598,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+69"/>
+        <location line="+75"/>
         <source>Remove account?</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1447,7 +1447,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+9448"/>
+        <location filename="../src/app/AppController.cpp" line="+9428"/>
         <source>Room invitation</source>
         <translation type="unfinished"></translation>
     </message>
@@ -12420,7 +12420,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+2"/>
-        <location filename="../qml/MessageDelegate.qml" line="+5982"/>
+        <location filename="../qml/MessageDelegate.qml" line="+5981"/>
         <source>Image %1 of %2</source>
         <translation type="unfinished"></translation>
     </message>
@@ -14338,7 +14338,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>MainScreen</name>
     <message>
-        <location filename="../qml/MainScreen.qml" line="+727"/>
+        <location filename="../qml/MainScreen.qml" line="+732"/>
         <source>Resize room list</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15020,7 +15020,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>MemberProfilePopover</name>
     <message>
-        <location filename="../qml/MemberProfilePopover.qml" line="+533"/>
+        <location filename="../qml/MemberProfilePopover.qml" line="+530"/>
         <source>Profile for %1</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15177,17 +15177,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+22"/>
-        <source>Report user…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Report %1 to the administrators of your server</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+14"/>
+        <location line="+19"/>
         <source>Unmute notifications from this user</source>
         <translation type="unfinished"></translation>
     </message>
@@ -15353,7 +15343,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-1383"/>
+        <location line="-1364"/>
         <source>Matrix ID copied</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16236,12 +16226,12 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-2180"/>
+        <location line="-2179"/>
         <source>Link</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1493"/>
+        <location line="+1492"/>
         <source>Open this thread</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16414,7 +16404,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-4262"/>
+        <location line="-4261"/>
         <source>sending…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16424,7 +16414,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+674"/>
+        <location line="+673"/>
         <source>Copied</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16828,7 +16818,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-4056"/>
+        <location line="-4055"/>
         <source>%1 B</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16844,24 +16834,24 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+19"/>
-        <location line="+654"/>
+        <location line="+653"/>
         <source>Sticker</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-651"/>
+        <location line="-650"/>
         <source>Voice message</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+648"/>
+        <location line="+647"/>
         <source>Audio</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-646"/>
-        <location line="+644"/>
+        <location line="-645"/>
+        <location line="+643"/>
         <location line="+4097"/>
         <location line="+468"/>
         <location line="+799"/>
@@ -16869,20 +16859,20 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-6008"/>
+        <location line="-6007"/>
         <location line="+53"/>
-        <location line="+590"/>
+        <location line="+589"/>
         <location line="+4990"/>
         <source>Image</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-5631"/>
+        <location line="-5630"/>
         <source>Attachment</source>
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
-        <location line="+627"/>
+        <location line="+626"/>
         <source>%n image(s)</source>
         <translation>
             <numerusform>%n image</numerusform>
@@ -16913,8 +16903,8 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-1802"/>
-        <location line="+1825"/>
+        <location line="-1801"/>
+        <location line="+1824"/>
         <source>in thread</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16939,8 +16929,8 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-2634"/>
-        <location line="+2641"/>
+        <location line="-2633"/>
+        <location line="+2640"/>
         <source>(edited)</source>
         <translation type="unfinished"></translation>
     </message>
@@ -17203,9 +17193,9 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-6425"/>
+        <location line="-6424"/>
         <location line="+57"/>
-        <location line="+593"/>
+        <location line="+592"/>
         <location line="+4988"/>
         <location line="+1066"/>
         <location line="+93"/>
@@ -17219,8 +17209,8 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-6808"/>
-        <location line="+646"/>
+        <location line="-6807"/>
+        <location line="+645"/>
         <location line="+5091"/>
         <location line="+1270"/>
         <location line="+2"/>
@@ -17581,7 +17571,7 @@ Signing out and signing in again is the only fix.</source>
         <location line="+33"/>
         <location line="+28"/>
         <location line="+46"/>
-        <location line="+912"/>
+        <location line="+913"/>
         <location line="+26"/>
         <source>Unknown room: %1</source>
         <translation type="unfinished"></translation>
@@ -17615,7 +17605,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>ModerationController</name>
     <message>
-        <location filename="../src/app/ModerationController.cpp" line="+721"/>
+        <location filename="../src/app/ModerationController.cpp" line="+154"/>
         <source>%1 is now ignored. You will no longer see their messages.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -17625,42 +17615,12 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-706"/>
-        <source>Spam</source>
+        <location line="+38"/>
+        <source>The message was reported to the server administrator.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>Harassment</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Illegal content</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Impersonation</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Other</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+644"/>
-        <source>Report sent to the administrators of your homeserver.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Report sent to the administrators of %1.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+170"/>
+        <location line="+48"/>
         <source>The server refused this action.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -17675,28 +17635,8 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+5"/>
-        <source>This server does not support this kind of report.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>The server did not answer, so this report may already have been sent. It will not be sent again.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+5"/>
+        <location line="+4"/>
         <source>Could not reach the server. Try again.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>This server does not accept room reports. You can still report a message in the room instead.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>This server does not accept user reports. You can still report a message from them instead.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -19570,7 +19510,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>PaneManager</name>
     <message>
-        <location filename="../src/app/PaneManager.cpp" line="+738"/>
+        <location filename="../src/app/PaneManager.cpp" line="+747"/>
         <source>Side-by-side panes need the Matrix SDK backend.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -21852,22 +21792,9 @@ Signing out and signing in again is the only fix.</source>
     </message>
 </context>
 <context>
-    <name>ReportComposer</name>
-    <message>
-        <location filename="../src/app/ReportComposer.cpp" line="+134"/>
-        <source>The reported message&apos;s link is too long to send in one report.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>This report has too much evidence to send in one request. Remove some messages and try again.</source>
-        <translation type="unfinished"></translation>
-    </message>
-</context>
-<context>
     <name>ReportDialog</name>
     <message>
-        <location filename="../qml/ReportDialog.qml" line="+31"/>
+        <location filename="../qml/ReportDialog.qml" line="+34"/>
         <source>Spam</source>
         <translation type="unfinished"></translation>
     </message>
@@ -21967,7 +21894,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+105"/>
+        <location line="+108"/>
         <source>Sending report…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -22092,12 +22019,12 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+14"/>
         <source>Discard report?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+12"/>
         <source>Discard this report draft? Nothing has been sent.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -22109,6 +22036,39 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+11"/>
         <source>Discard</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>ReportMessageDialog</name>
+    <message>
+        <location filename="../qml/ReportMessageDialog.qml" line="+57"/>
+        <source>Report message</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>The report goes to the administrator of your homeserver, together with a reference to this one message. It is not sent to the message&apos;s author.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Reason (optional)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Report reason</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Cancel</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Report</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -23271,11 +23231,6 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+10"/>
-        <source>Report room…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <location line="+8"/>
         <source>Ignore user</source>
         <translation type="unfinished"></translation>
@@ -23730,12 +23685,12 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+2204"/>
+        <location line="+2196"/>
         <source>Open</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-1504"/>
+        <location line="-1496"/>
         <source>Export room…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -23996,13 +23951,13 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+21"/>
-        <location line="+791"/>
+        <location line="+783"/>
         <location line="+101"/>
         <source>Remove</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-872"/>
+        <location line="-864"/>
         <source>#another-name</source>
         <translation type="unfinished"></translation>
     </message>
@@ -24017,12 +23972,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+18"/>
-        <source>Report room…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+7"/>
+        <location line="+17"/>
         <source>Leave room</source>
         <translation type="unfinished"></translation>
     </message>
@@ -24236,7 +24186,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-840"/>
+        <location line="-832"/>
         <source>Members of selected spaces can join</source>
         <translation type="unfinished"></translation>
     </message>
@@ -24316,7 +24266,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+573"/>
+        <location line="+565"/>
         <source>Invite people</source>
         <translation type="unfinished"></translation>
     </message>
@@ -25992,7 +25942,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+42"/>
-        <location line="+1058"/>
+        <location line="+1061"/>
         <source>Failed to create Rust SDK backend handle.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -26179,12 +26129,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+7"/>
         <location line="+10"/>
         <location line="+51"/>
-        <location line="+3231"/>
+        <location line="+3225"/>
         <source>Lightning could not completely reset the local session for this account. Check the application logs and filesystem permissions, then try again.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-3245"/>
+        <location line="-3239"/>
         <source>Local Lightning session rebuilt. The previous encryption store was moved aside, not deleted, and is still in this account&apos;s data directory. You can sign in again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -26197,7 +26147,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+195"/>
         <location line="+57"/>
         <location line="+142"/>
-        <location line="+5976"/>
+        <location line="+5970"/>
         <location line="+69"/>
         <location line="+13"/>
         <location line="+47"/>
@@ -26206,15 +26156,15 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-6332"/>
+        <location line="-6326"/>
         <location line="+57"/>
         <location line="+142"/>
-        <location line="+6139"/>
+        <location line="+6133"/>
         <source>Unknown room: %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-6334"/>
+        <location line="-6328"/>
         <location line="+57"/>
         <location line="+142"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -26222,7 +26172,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+877"/>
-        <location line="+3686"/>
+        <location line="+3680"/>
         <location line="+97"/>
         <source>The sticker could not be sent.</source>
         <translation type="unfinished"></translation>
@@ -26320,7 +26270,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7843"/>
+        <location line="-7840"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -26335,7 +26285,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+686"/>
+        <location line="+689"/>
         <source>Enter your username.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -26350,7 +26300,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+6874"/>
+        <location line="+6868"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -41082,7 +41032,7 @@ Proposed audience
 <context>
     <name>ThreadPanel</name>
     <message>
-        <location filename="../qml/ThreadPanel.qml" line="+522"/>
+        <location filename="../qml/ThreadPanel.qml" line="+523"/>
         <location line="+48"/>
         <source>Mark this thread read</source>
         <translation type="unfinished"></translation>
@@ -41101,7 +41051,7 @@ Proposed audience
         </translation>
     </message>
     <message>
-        <location line="-2053"/>
+        <location line="-2054"/>
         <source>This room has been replaced.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -41116,7 +41066,7 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+184"/>
+        <location line="+186"/>
         <location line="+1"/>
         <source>Back to the room</source>
         <translation type="unfinished"></translation>
@@ -41137,7 +41087,7 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+37"/>
         <source>Unfollow</source>
         <translation type="unfinished"></translation>
     </message>
@@ -41167,12 +41117,12 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-113"/>
+        <location line="-114"/>
         <source>Close thread</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+183"/>
+        <location line="+184"/>
         <source>Loading threads…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -41232,7 +41182,7 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-837"/>
+        <location line="-838"/>
         <source>Message deleted</source>
         <translation type="unfinished"></translation>
     </message>
@@ -41247,7 +41197,7 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+285"/>
+        <location line="+286"/>
         <location line="+90"/>
         <source>Open in new pane</source>
         <translation type="unfinished"></translation>
@@ -41837,12 +41787,12 @@ Proposed audience
 <context>
     <name>TimelinePane</name>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="+7215"/>
+        <location filename="../qml/TimelinePane.qml" line="+7218"/>
         <source>Only Space admins can change this.</source>
         <translation>Only Space admins can change this.</translation>
     </message>
     <message>
-        <location line="-6301"/>
+        <location line="-6295"/>
         <source>Seen by 1 person</source>
         <translation type="unfinished"></translation>
     </message>
@@ -41862,12 +41812,12 @@ Proposed audience
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
         <location filename="../qml/TimelinePane.qml" line="+320"/>
-        <location line="+5695"/>
+        <location line="+5689"/>
         <source>Space</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-5694"/>
+        <location filename="../qml/TimelinePane.qml" line="-5688"/>
         <source>Home</source>
         <translation type="unfinished"></translation>
     </message>
@@ -41907,12 +41857,12 @@ Proposed audience
     </message>
     <message>
         <location line="+20"/>
-        <location line="+335"/>
+        <location line="+332"/>
         <source>Show thread replies</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-334"/>
+        <location line="-331"/>
         <source>Hide thread replies</source>
         <translation type="unfinished"></translation>
     </message>
@@ -41969,12 +41919,12 @@ Proposed audience
     <message>
         <location line="+16"/>
         <location line="+2"/>
-        <location line="+4126"/>
+        <location line="+4120"/>
         <source>Room information</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-4115"/>
+        <location line="-4109"/>
         <location line="+1"/>
         <source>More room actions</source>
         <translation type="unfinished"></translation>
@@ -41990,12 +41940,7 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+26"/>
-        <source>Report room…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+8"/>
+        <location line="+31"/>
         <source>Chat background…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -42035,7 +41980,7 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+191"/>
+        <location line="+188"/>
         <location line="+7"/>
         <source>Redial</source>
         <translation type="unfinished"></translation>
@@ -42621,8 +42566,8 @@ Proposed audience
     </message>
     <message>
         <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-7042"/>
-        <location line="+7219"/>
+        <location filename="../qml/TimelinePane.qml" line="-7045"/>
+        <location line="+7222"/>
         <source>Room</source>
         <translation type="unfinished"></translation>
     </message>
@@ -42689,13 +42634,13 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-6294"/>
+        <location line="-6288"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+5514"/>
+        <location line="+5508"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
         <translation type="unfinished"></translation>
     </message>
@@ -44499,12 +44444,12 @@ Proposed audience
 <context>
     <name>WorkspacePanes</name>
     <message>
-        <location filename="../qml/WorkspacePanes.qml" line="+163"/>
+        <location filename="../qml/WorkspacePanes.qml" line="+169"/>
         <source>Resize panes</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+48"/>
+        <location line="+49"/>
         <source>Room</source>
         <translation type="unfinished"></translation>
     </message>
