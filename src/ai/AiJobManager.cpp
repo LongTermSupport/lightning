@@ -160,13 +160,6 @@ void AiJobManager::onLoadFinished(AiRuntime *runtime, bool ok, const QString &er
 
 void AiJobManager::cancelRunning(AiRuntime *runtime, quint64 jobId)
 {
-    const auto load = m_loads.find(runtime);
-    if (load != m_loads.end() && load->jobId == jobId) {
-        m_loads.erase(load);
-        dropQueued(jobId);
-        schedule();
-        return;
-    }
     auto it = m_jobs.find(jobId);
     if (it == m_jobs.end())
         return;
@@ -293,11 +286,13 @@ void AiJobManager::schedule()
                 const QStringList paths = it->modelPaths.isEmpty()
                     ? QStringList{it->modelPath} : it->modelPaths;
                 const auto loaded = m_loaded.value(it->runtime);
-                if (loaded.first != it->request.capability || loaded.second != paths) {
+                if (loaded.first != it->request.capability || loaded.second != paths
+                    || it->runtime->loadedModel() != paths.value(0)) {
                     LoadState load;
                     load.jobId = it->id;
                     load.capability = it->request.capability;
                     load.paths = paths;
+                    m_loaded.remove(it->runtime);
                     m_loads.insert(it->runtime, load);
                     it->runtime->loadModels(paths, it->request.capability, 0);
                     return;
@@ -315,12 +310,7 @@ void AiJobManager::schedule()
 
 void AiJobManager::dropQueued(quint64 jobId)
 {
-    for (auto it = m_loads.begin(); it != m_loads.end();) {
-        if (it->jobId == jobId)
-            it = m_loads.erase(it);
-        else
-            ++it;
-    }
+    // A cancelled load still owns the runtime until its reply or exit.
     if (!m_queue.removeOne(jobId))
         return;
     auto it = m_jobs.find(jobId);

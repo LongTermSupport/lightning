@@ -953,6 +953,9 @@ void ProcessRuntimeFactory::shutdownAll()
     const auto runtimes = m_runtimes.values();
     for (AiRuntimeClient *runtime : runtimes)
         runtime->shutdown();
+    const auto retired = m_retired.values();
+    for (AiRuntimeClient *runtime : retired)
+        runtime->shutdown();
 }
 
 void ProcessRuntimeFactory::shutdownEngine(const QString &engineId)

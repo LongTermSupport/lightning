@@ -96,9 +96,11 @@ public:
         emit loadFinished(pending.first, ok, errorId);
     }
 
+    void forgetLoadedModel() { m_loadedModel.clear(); }
+
     void simulateExit()
     {
-        m_loadedModel.clear();
+        forgetLoadedModel();
         emit exited();
     }
 
@@ -220,9 +222,12 @@ private Q_SLOTS:
     void invalidateEventCancelsRunningAndDropsQueued();
     void cancelAllEmptiesEverything();
     void loadsTheModelBeforeTheFirstRun();
+    void cancelledLoadCannotSettleTheNextJob();
+    void cancelledModelSwitchInvalidatesThePreviousLoad();
     void loadFailureFinishesTheJob();
     void loadTimeoutClearsLoadingAndRetries();
     void reloadsAfterTheProcessExits();
+    void reloadsWhenTheRuntimeNoLongerHasTheModel();
     void switchingModelReloads();
     void lateSuccessAfterInvalidationIsFenced();
     void latePartialAndSuccessAfterCancelAreFenced();
@@ -414,6 +419,78 @@ void AiJobManagerTest::loadsTheModelBeforeTheFirstRun()
     QVERIFY(manager.isRunning(id));
 }
 
+void AiJobManagerTest::cancelledLoadCannotSettleTheNextJob()
+{
+    AiFakeFactory factory;
+    factory.runtime.autoLoad = false;
+    QString model = QStringLiteral("/models/a");
+    AiJobManager manager(&factory, [&model](Capability capability) {
+        auto selection = resolved(capability);
+        selection->second = model;
+        return selection;
+    });
+    manager.setCapabilityEnabled(Capability::Transcription, true);
+    QSignalSpy finished(&manager, &AiJobManager::jobFinished);
+
+    const quint64 first = manager.submit(makeRequest(Capability::Transcription));
+    manager.cancel(first);
+    QCOMPARE(finished.count(), 1);
+    const JobResult cancelled = takeResult(finished);
+    QCOMPARE(cancelled.jobId, first);
+    QVERIFY(cancelled.error == ErrorCode::Cancelled);
+
+    model = QStringLiteral("/models/b");
+    const quint64 second = manager.submit(makeRequest(Capability::Transcription));
+    QCOMPARE(factory.runtime.loadCalls, 1);
+    QVERIFY(factory.runtime.runs.isEmpty());
+
+    factory.runtime.completeLastLoad();
+    QCOMPARE(factory.runtime.loadCalls, 2);
+    QCOMPARE(factory.runtime.loadPaths.last(), model);
+    QVERIFY(factory.runtime.runs.isEmpty());
+    QCOMPARE(finished.count(), 0);
+
+    factory.runtime.completeLastLoad();
+    QCOMPARE(factory.runtime.loadedModel(), model);
+    QCOMPARE(factory.runtime.runs.size(), 1);
+    QCOMPARE(factory.runtime.runs.first().first, second);
+    QVERIFY(manager.isRunning(second));
+}
+
+void AiJobManagerTest::cancelledModelSwitchInvalidatesThePreviousLoad()
+{
+    AiFakeFactory factory;
+    QString model = QStringLiteral("/models/a");
+    AiJobManager manager(&factory, [&model](Capability capability) {
+        auto selection = resolved(capability);
+        selection->second = model;
+        return selection;
+    });
+    manager.setCapabilityEnabled(Capability::Transcription, true);
+    const quint64 first = manager.submit(makeRequest(Capability::Transcription));
+    factory.runtime.finish(first);
+    QCOMPARE(factory.runtime.runs.size(), 1);
+
+    factory.runtime.autoLoad = false;
+    model = QStringLiteral("/models/b");
+    const quint64 switching = manager.submit(makeRequest(Capability::Transcription));
+    QCOMPARE(factory.runtime.loadCalls, 2);
+    manager.cancel(switching);
+    model = QStringLiteral("/models/a");
+    const quint64 next = manager.submit(makeRequest(Capability::Transcription));
+    QCOMPARE(factory.runtime.runs.size(), 1);
+    QCOMPARE(factory.runtime.loadCalls, 2);
+
+    factory.runtime.completeLastLoad();
+    QCOMPARE(factory.runtime.loadCalls, 3);
+    QCOMPARE(factory.runtime.loadPaths.last(), model);
+    QCOMPARE(factory.runtime.runs.size(), 1);
+    factory.runtime.completeLastLoad();
+    QCOMPARE(factory.runtime.loadedModel(), model);
+    QCOMPARE(factory.runtime.runs.size(), 2);
+    QCOMPARE(factory.runtime.runs.last().first, next);
+}
+
 void AiJobManagerTest::loadFailureFinishesTheJob()
 {
     AiFakeFactory factory;
@@ -465,6 +542,25 @@ void AiJobManagerTest::reloadsAfterTheProcessExits()
     manager.submit(makeRequest(Capability::Transcription));
     QCOMPARE(factory.runtime.loadCalls, 2);
     QCOMPARE(factory.runtime.runs.size(), 2);
+}
+
+void AiJobManagerTest::reloadsWhenTheRuntimeNoLongerHasTheModel()
+{
+    AiFakeFactory factory;
+    AiJobManager manager(&factory, resolved);
+    manager.setCapabilityEnabled(Capability::Transcription, true);
+
+    const quint64 first = manager.submit(makeRequest(Capability::Transcription));
+    factory.runtime.finish(first);
+    factory.runtime.forgetLoadedModel();
+    factory.runtime.autoLoad = false;
+
+    const quint64 second = manager.submit(makeRequest(Capability::Transcription));
+    QCOMPARE(factory.runtime.loadCalls, 2);
+    QCOMPARE(factory.runtime.runs.size(), 1);
+    factory.runtime.completeLastLoad();
+    QCOMPARE(factory.runtime.runs.size(), 2);
+    QCOMPARE(factory.runtime.runs.last().first, second);
 }
 
 void AiJobManagerTest::switchingModelReloads()

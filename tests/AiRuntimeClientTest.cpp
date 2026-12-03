@@ -98,6 +98,7 @@ private Q_SLOTS:
     void jobSubmittedDuringShutdownWaitsForTheNextProcess();
     void oldShutdownTimerCannotKillTheReplacement();
     void factoryReplacementKeepsTheOldRuntimeAlive();
+    void factoryShutdownStopsRetiredRuntimes();
     void replacingAStoppedRuntimeDeletesItImmediately();
     void overlappingRunsRejectTheSecondAndTheActiveJobCancels();
     void oversizedResultTerminatesImmediately();
@@ -724,6 +725,39 @@ void AiRuntimeClientTest::factoryReplacementKeepsTheOldRuntimeAlive()
     second->run(51, transcriptionRequest());
     QVERIFY(secondFinished.wait(8000));
     QVERIFY(takeResult(secondFinished).error == ErrorCode::None);
+}
+
+void AiRuntimeClientTest::factoryShutdownStopsRetiredRuntimes()
+{
+    const QFileInfo mock(kMockRuntime);
+    const QString alternatePath =
+        mock.absolutePath() + QStringLiteral("/./") + mock.fileName();
+    QVERIFY(alternatePath != kMockRuntime);
+
+    lightning::ai::ProcessRuntimeFactory factory;
+    auto *first = static_cast<AiRuntimeClient *>(
+        factory.runtimeFor(QStringLiteral("mock"), kMockRuntime));
+    QVERIFY(first);
+    first->setIdleTimeoutForTest(60000);
+    QSignalSpy firstHello(first, &AiRuntime::helloFinished);
+    first->hello();
+    QTRY_COMPARE(firstHello.count(), 1);
+    QVERIFY(first->isRunning());
+    QPointer<QObject> old(first);
+
+    auto *second = static_cast<AiRuntimeClient *>(
+        factory.runtimeFor(QStringLiteral("mock"), alternatePath));
+    QVERIFY(second && second != first);
+    QVERIFY(!old.isNull());
+    second->setIdleTimeoutForTest(60000);
+    QSignalSpy secondHello(second, &AiRuntime::helloFinished);
+    second->hello();
+    QTRY_COMPARE(secondHello.count(), 1);
+    QVERIFY(second->isRunning());
+
+    factory.shutdownAll();
+    QTRY_VERIFY_WITH_TIMEOUT(old.isNull(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!second->isRunning(), 5000);
 }
 
 void AiRuntimeClientTest::replacingAStoppedRuntimeDeletesItImmediately()
