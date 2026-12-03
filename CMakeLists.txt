@@ -1062,6 +1062,10 @@ set(APP_SOURCES
     src/crypto/BackupController.cpp
     src/crypto/RecoveryCenterModel.h
     src/crypto/RecoveryCenterModel.cpp
+    src/backup/BackupManifest.h
+    src/backup/BackupManifest.cpp
+    src/backup/PortableBackupController.h
+    src/backup/PortableBackupController.cpp
     src/crypto/SignOutKeyRisk.h
     src/crypto/SignOutKeyRisk.cpp
     src/privacy/AccountPrefs.h
@@ -9301,6 +9305,38 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME backup-file COMMAND backup-file-test)
     set_tests_properties(backup-file PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Recovery-bundle restore: whole-envelope preview, separate SDK key import
+    # and portable-settings outcomes, and account/generation/op isolation.
+    qt_add_executable(portable-backup-controller-test
+        tests/PortableBackupControllerTest.cpp
+        src/backup/PortableBackupController.h
+        src/backup/PortableBackupController.cpp
+        src/backup/BackupManifest.h
+        src/backup/BackupManifest.cpp
+        src/settings/SettingsPortable.h
+        src/settings/SettingsPortable.cpp
+        src/app/SettingsManager.h
+        src/app/SettingsManager.cpp
+        src/storage/SecretStore.h
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.cpp
+        src/app/LogExport.h
+        src/app/LogExport.cpp
+        src/app/AsyncLogSink.h
+        src/app/AsyncLogSink.cpp
+        src/app/SessionDiagnostics.h
+        src/app/SessionDiagnostics.cpp
+        src/crypto/E2eeDiagnostics.h
+        src/crypto/E2eeDiagnostics.cpp
+    )
+    target_include_directories(portable-backup-controller-test PRIVATE src)
+    target_link_libraries(portable-backup-controller-test PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Test)
+    add_test(NAME portable-backup-controller
+        COMMAND portable-backup-controller-test)
+    set_tests_properties(portable-backup-controller PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Labs settings: the switch and the warm slot, export-only portability, the
