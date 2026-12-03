@@ -4566,7 +4566,7 @@ void AppController::prepareForShutdown()
         if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get()))
             rust->drainShutdownActions();
 #endif
-        noteLiveAccountsStep(QStringLiteral("quit:actions-drained"), QString());
+        noteShutdownStep(QStringLiteral("quit:actions-drained"));
     }
 
     const bool farewell = m_presence && m_presence->withdrawActivityLine();
@@ -4583,7 +4583,7 @@ void AppController::prepareForShutdown()
         stalltrace::Scope stallScope("quit-stop-sync");
         m_client->stopSync();
     }
-    noteLiveAccountsStep(QStringLiteral("quit:foreground-stopped"), QString());
+    noteShutdownStep(QStringLiteral("quit:foreground-stopped"));
     if (m_sessionPool) {
         stalltrace::Scope stallScope("quit-live-accounts");
 #ifdef ENABLE_RUST_SDK_BACKEND
@@ -10429,6 +10429,15 @@ void AppController::noteLiveAccountsStep(const QString &step,
         m_liveAccountsSteps.removeFirst();
     qCInfo(lcApp) << "live accounts" << step << "acct="
                   << matrix::app_data::safeUserSlug(userId);
+}
+
+// Shutdown ordering is traced with live accounts off too; it is not Labs behaviour.
+void AppController::noteShutdownStep(const QString &step)
+{
+    m_liveAccountsSteps.append(step);
+    while (m_liveAccountsSteps.size() > kMaxLiveAccountsSteps)
+        m_liveAccountsSteps.removeFirst();
+    qCInfo(lcApp) << "shutdown" << step;
 }
 
 QString AppController::liveAccountLabel(const QString &userId) const

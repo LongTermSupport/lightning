@@ -1345,6 +1345,7 @@ private:
     void onHostSignInExpired(const QString &userId);
     QString liveAccountLabel(const QString &userId) const;
     void noteLiveAccountsStep(const QString &step, const QString &userId);
+    void noteShutdownStep(const QString &step);
     QStringList accountRemovalLeftoversFor(
         const matrix::app_data::AccountIdentity &identity) const;
 
