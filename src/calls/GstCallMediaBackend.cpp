@@ -2718,18 +2718,6 @@ void GstCallMediaBackend::handleConnectionState(quintptr token, int state)
     }
 }
 
-void GstCallMediaBackend::handleCameraLost(quintptr token,
-                                           const QString &category)
-{
-    handleCameraLost(token, m_session.serial, 0, category);
-}
-
-void GstCallMediaBackend::handleFailure(quintptr token,
-                                        const QString &category)
-{
-    handleFailure(token, m_session.serial, category);
-}
-
 void GstCallMediaBackend::handleFailure(quintptr token, quint64 sessionSerial,
                                         const QString &category)
 {
