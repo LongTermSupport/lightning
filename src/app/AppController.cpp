@@ -6037,12 +6037,10 @@ void AppController::onIdleLiveTrimTimeout()
                       << "paginationBusy=" << (primaryPane()->pagination() && primaryPane()->pagination()->busy())
                       << "threadOpen=" << (primaryPane()->thread() && (primaryPane()->thread()->active() || primaryPane()->thread()->listOpen()));
     }
-    if (!idleLiveTrimDue(following, idle, m_timelineWindowActive, blocked,
-                         m_accountSwitching)) {
+    if (!idleLiveTrimDue(following, idle, blocked, m_accountSwitching)) {
         // Only a short quiet period is worth waiting out; anything else waits
         // for the next row to re-arm the timer.
-        if (idleLiveTrimDue(following, kIdleLiveTrimQuietMs,
-                            m_timelineWindowActive, blocked,
+        if (idleLiveTrimDue(following, kIdleLiveTrimQuietMs, blocked,
                             m_accountSwitching))
             m_idleLiveTrimTimer.start(int(kIdleLiveTrimQuietMs - idle));
         return;

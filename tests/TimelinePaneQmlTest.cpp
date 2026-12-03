@@ -2450,9 +2450,9 @@ false, rows, threshold));
     void idleLiveTrimRunsForAQuietUnfocusedReaderAtTheLiveEdge()
     {
         const qint64 q = AppController::kIdleLiveTrimQuietMs;
-        QVERIFY(AppController::idleLiveTrimDue(true, q, false, false, false));
-        QVERIFY(!AppController::idleLiveTrimDue(true, q - 1, false, false, false));
-        QVERIFY(!AppController::idleLiveTrimDue(false, q * 10, false, false, false));
+        QVERIFY(AppController::idleLiveTrimDue(true, q, false, false));
+        QVERIFY(!AppController::idleLiveTrimDue(true, q - 1, false, false));
+        QVERIFY(!AppController::idleLiveTrimDue(false, q * 10, false, false));
     }
 
     void idleLiveTrimArmsWhenTheReaderReturnsToTheLiveEdge()
@@ -2563,22 +2563,22 @@ false, rows, threshold));
                                   older, 5000);
     }
 
-    void idleLiveTrimIsRefusedWhileTheWindowIsActive()
+    void idleLiveTrimIsNotRefusedBecauseTheWindowIsFocused()
     {
         const qint64 q = AppController::kIdleLiveTrimQuietMs;
-        QVERIFY(!AppController::idleLiveTrimDue(true, q * 10, true, false, false));
+        QVERIFY(AppController::idleLiveTrimDue(true, q * 10, false, false));
     }
 
     void idleLiveTrimIsRefusedWhileAResetWouldDestroySomething()
     {
         const qint64 q = AppController::kIdleLiveTrimQuietMs;
-        QVERIFY(!AppController::idleLiveTrimDue(true, q * 10, false, true, false));
+        QVERIFY(!AppController::idleLiveTrimDue(true, q * 10, true, false));
     }
 
     void idleLiveTrimIsRefusedDuringAnAccountSwitch()
     {
         const qint64 q = AppController::kIdleLiveTrimQuietMs;
-        QVERIFY(!AppController::idleLiveTrimDue(true, q * 10, false, false, true));
+        QVERIFY(!AppController::idleLiveTrimDue(true, q * 10, false, true));
     }
 
     void jumpToLiveTrimIsRefusedByABackendWithNoEventCacheAndIsThenANoOp()

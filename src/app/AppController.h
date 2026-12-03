@@ -959,11 +959,10 @@ public:
 
     static constexpr qint64 kIdleLiveTrimQuietMs = 2 * 60 * 1000;
     static bool idleLiveTrimDue(bool followingLatest, qint64 msSinceInput,
-                                bool windowActive, bool blocked,
-                                bool accountSwitching)
+                                bool blocked, bool accountSwitching)
     {
         return followingLatest && msSinceInput >= kIdleLiveTrimQuietMs
-            && !windowActive && !blocked && !accountSwitching;
+            && !blocked && !accountSwitching;
     }
     void setInputIdleProbe(std::function<qint64()> probe)
     { m_inputIdleMs = std::move(probe); }

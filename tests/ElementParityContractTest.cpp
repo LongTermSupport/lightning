@@ -191,7 +191,7 @@ private Q_SLOTS:
             QStringLiteral("if (trimHistoryAndJumpToLive())"), fn);
         QVERIFY(call > fn);
         const QString scope = cpp.mid(fn, call - fn);
-        QVERIFY(scope.contains(QStringLiteral("idleLiveTrimDue(following, idle, m_timelineWindowActive, blocked, m_accountSwitching)")));
+        QVERIFY(scope.contains(QStringLiteral("idleLiveTrimDue(following, idle, blocked, m_accountSwitching)")));
         QVERIFY(scope.contains(QStringLiteral("m_idleTrimBlocked || anyPopupOpen()")));
     }
 
