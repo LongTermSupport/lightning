@@ -1257,6 +1257,12 @@ public:
     {
         Q_UNUSED(filePath); Q_UNUSED(passphrase); return 0;
     }
+    virtual quint64 exportSelectedRoomKeys(const QString &filePath,
+                                           const QString &passphrase,
+                                           const QStringList &roomIds)
+    {
+        Q_UNUSED(filePath); Q_UNUSED(passphrase); Q_UNUSED(roomIds); return 0;
+    }
     virtual bool supportsMessageSearch() const { return false; }
     virtual quint64 searchMessages(const QString &term, const QString &roomId,
                                    const QString &nextBatch, int limit,
@@ -1280,19 +1286,21 @@ public:
 
     virtual quint64 sendAttachment(const QString &roomId,
                                    const QString &localPath,
+                                   const QString &filename,
                                    const QString &mime,
                                    const QString &caption,
                                    int width, int height, bool animated,
                                    qint64 durationMs,
                                    const QString &replyToEventId)
     {
-        Q_UNUSED(roomId); Q_UNUSED(localPath); Q_UNUSED(mime);
+        Q_UNUSED(roomId); Q_UNUSED(localPath); Q_UNUSED(filename); Q_UNUSED(mime);
         Q_UNUSED(caption); Q_UNUSED(width); Q_UNUSED(height);
         Q_UNUSED(animated); Q_UNUSED(durationMs); Q_UNUSED(replyToEventId);
         return 0;
     }
     virtual quint64 sendVideo(const QString &roomId,
                               const QString &localPath,
+                              const QString &filename,
                               const QString &mime,
                               const QString &caption,
                               int width, int height, qint64 durationMs,
@@ -1302,8 +1310,8 @@ public:
     {
         Q_UNUSED(durationMs); Q_UNUSED(thumbnail);
         Q_UNUSED(thumbnailWidth); Q_UNUSED(thumbnailHeight);
-        return sendAttachment(roomId, localPath, mime, caption, width, height,
-                              false, 0, replyToEventId);
+        return sendAttachment(roomId, localPath, filename, mime, caption,
+                              width, height, false, 0, replyToEventId);
     }
     virtual quint64 sendImageWithThumbnail(const QString &roomId,
                                            const QString &localPath,
@@ -1317,8 +1325,8 @@ public:
     {
         Q_UNUSED(thumbnail); Q_UNUSED(thumbnailWidth);
         Q_UNUSED(thumbnailHeight);
-        return sendAttachment(roomId, localPath, mime, caption, width, height,
-                              false, 0, replyToEventId);
+        return sendAttachment(roomId, localPath, localPath, mime, caption,
+                              width, height, false, 0, replyToEventId);
     }
     virtual quint64 sendAttachmentBytes(const QString &roomId,
                                         const QByteArray &bytes,
@@ -1418,6 +1426,7 @@ public:
     virtual quint64 sendThreadAttachment(const QString &roomId,
                                          const QString &rootEventId,
                                          const QString &localPath,
+                                         const QString &filename,
                                          const QString &mime,
                                          const QString &caption,
                                          int width, int height, bool animated,
@@ -1425,7 +1434,7 @@ public:
                                          const QString &replyToEventId)
     {
         Q_UNUSED(roomId); Q_UNUSED(rootEventId); Q_UNUSED(localPath);
-        Q_UNUSED(mime); Q_UNUSED(caption); Q_UNUSED(width);
+        Q_UNUSED(filename); Q_UNUSED(mime); Q_UNUSED(caption); Q_UNUSED(width);
         Q_UNUSED(height); Q_UNUSED(animated); Q_UNUSED(durationMs);
         Q_UNUSED(replyToEventId);
         return 0;
@@ -1443,13 +1452,14 @@ public:
     {
         Q_UNUSED(thumbnail); Q_UNUSED(thumbnailWidth);
         Q_UNUSED(thumbnailHeight);
-        return sendThreadAttachment(roomId, rootEventId, localPath, mime,
-                                    caption, width, height, false, 0,
+        return sendThreadAttachment(roomId, rootEventId, localPath, localPath,
+                                    mime, caption, width, height, false, 0,
                                     replyToEventId);
     }
     virtual quint64 sendThreadVideo(const QString &roomId,
                                     const QString &rootEventId,
                                     const QString &localPath,
+                                    const QString &filename,
                                     const QString &mime,
                                     const QString &caption,
                                     int width, int height, qint64 durationMs,
@@ -1459,8 +1469,8 @@ public:
     {
         Q_UNUSED(durationMs); Q_UNUSED(thumbnail);
         Q_UNUSED(thumbnailWidth); Q_UNUSED(thumbnailHeight);
-        return sendThreadAttachment(roomId, rootEventId, localPath, mime,
-                                    caption, width, height, false, 0,
+        return sendThreadAttachment(roomId, rootEventId, localPath, filename,
+                                    mime, caption, width, height, false, 0,
                                     replyToEventId);
     }
     virtual quint64 sendThreadAttachmentBytes(const QString &roomId,
@@ -1798,6 +1808,9 @@ Q_SIGNALS:
                                  const QString &category);
     void roomSendFinished(quint64 opId, const QString &roomId, bool ok,
                           const QString &category);
+    // Public user ids named by a local identity-policy refusal for the same
+    // operation; sent before roomSendFinished so the completion stays one event.
+    void roomSendFailureUsers(quint64 opId, const QStringList &userIds);
     // The backend handle went away: no pending send will be answered.
     void sendsAbandoned();
     // `encrypted`: the content carries file keys and must stay in memory.

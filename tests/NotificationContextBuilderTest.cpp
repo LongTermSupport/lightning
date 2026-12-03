@@ -376,16 +376,18 @@ private Q_SLOTS:
             {QStringLiteral("currentRoomId"), QStringLiteral("m_currentRoomId")},
             {QStringLiteral("activeRoomAtLatest"), QStringLiteral("m_activeRoomAtLatest")},
             {QStringLiteral("activeRoomHydrating"), QStringLiteral("m_activeRoomHydrating")},
-            {QStringLiteral("threadPanelPresent"), QStringLiteral("m_thread != nullptr")},
+            {QStringLiteral("threadPanelPresent"), QStringLiteral("primaryPane()->thread() != nullptr")},
             {QStringLiteral("threadPanelRootId"), QStringLiteral(
-                 "m_thread ? m_thread->rootEventId() : QString()")},
+                 "primaryPane()->thread() ? primaryPane()->thread()->rootEventId() : QString()")},
             {QStringLiteral("threadPanelAtLatest"), QStringLiteral(
-                 "m_thread && m_thread->viewerAtLatest()")},
+                 "primaryPane()->thread() && primaryPane()->thread()->viewerAtLatest()")},
             {QStringLiteral("initialSyncComplete"),
              QStringLiteral("m_client->initialSyncDone()")},
             {QStringLiteral("soundMode"), QStringLiteral("m_settings->notificationSound()")},
             {QStringLiteral("senderIsIgnored"), QStringLiteral(
                  "m_moderation && m_moderation->isIgnored(event.sender)")},
+            {QStringLiteral("senderMuted"), QStringLiteral(
+                 "m_settings->isSenderMutedFor(uid, event.sender)")},
             {QStringLiteral("senderMemberName"), QStringLiteral(
                  "m_client->displayNameFor(roomId, event.sender)")},
             {QStringLiteral("senderProfileName"), QStringLiteral(

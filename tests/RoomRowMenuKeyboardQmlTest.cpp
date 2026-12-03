@@ -635,6 +635,122 @@ Item {
         AppLocale::instance()->setToday(QDate::currentDate());
         QCOMPARE(after, QStringLiteral("Yesterday"));
     }
+
+    void hiddenRoomMenuRowsTakeNoSpace()
+    {
+        QQmlEngine engine;
+        std::unique_ptr<QObject> app;
+        QVERIFY(makeApp(engine, kMenuApp, app));
+        QQmlComponent c(&engine);
+        c.setData(QByteArray(kMenuScene), QUrl(QStringLiteral("qrc:/menugaps.qml")));
+        std::unique_ptr<QObject> root(c.create());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *menu = root->findChild<QObject *>(QStringLiteral("menu"));
+        QVERIFY(menu);
+
+        int hiddenSeen = 0;
+        int pairsChecked = 0;
+        for (const bool unread : { true, false }) {
+            menu->setProperty("isUnread", unread);
+            QMetaObject::invokeMethod(root.get(), "openIt");
+            QTRY_VERIFY(menu->property("opened").toBool());
+            const int count = menu->property("count").toInt();
+            const auto rowAt = [menu](int i) {
+                QQuickItem *row = nullptr;
+                QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, row),
+                                          Q_ARG(int, i));
+                return row;
+            };
+            // The menu's ListView lays rows out on its next polish after they show.
+            QTest::qWaitFor([&] {
+                QQuickItem *last = nullptr;
+                for (int i = 0; i < count; ++i) {
+                    QQuickItem *row = rowAt(i);
+                    if (!row || !row->isVisible())
+                        continue;
+                    if (last && qAbs(row->y() - (last->y() + last->height())) >= 0.5)
+                        return false;
+                    last = row;
+                }
+                return true;
+            }, 3000);
+            QQuickItem *prev = nullptr;
+            const char *hiddenName = unread ? "roomMarkUnreadItem" : "roomMarkReadItem";
+            bool hiddenFound = false;
+            for (int i = 0; i < count; ++i) {
+                QQuickItem *row = rowAt(i);
+                QVERIFY(row);
+                if (!row->isVisible()) {
+                    QVERIFY2(row->height() == 0,
+                             qPrintable(QStringLiteral("hidden row %1 ('%2') is %3px tall")
+                                            .arg(i).arg(row->objectName())
+                                            .arg(row->height())));
+                    ++hiddenSeen;
+                    if (row->objectName() == QLatin1String(hiddenName))
+                        hiddenFound = true;
+                    continue;
+                }
+                if (prev) {
+                    const qreal gap = row->y() - (prev->y() + prev->height());
+                    QVERIFY2(qAbs(gap) < 0.5,
+                             qPrintable(QStringLiteral("%1px between '%2' and '%3' (unread=%4)")
+                                            .arg(gap).arg(prev->objectName(),
+                                                          row->objectName())
+                                            .arg(unread ? 1 : 0)));
+                    ++pairsChecked;
+                }
+                prev = row;
+            }
+            QVERIFY2(hiddenFound, hiddenName);
+            QMetaObject::invokeMethod(menu, "close");
+            QTRY_VERIFY(!menu->property("opened").toBool());
+        }
+        QVERIFY2(hiddenSeen >= 2, qPrintable(QString::number(hiddenSeen)));
+        QVERIFY2(pairsChecked >= 16, qPrintable(QString::number(pairsChecked)));
+    }
+
+    void everyRoomMenuSeparatorIsAtLeastOneDevicePixel()
+    {
+        QQmlEngine engine;
+        std::unique_ptr<QObject> app;
+        QVERIFY(makeApp(engine, kMenuApp, app));
+        QQmlComponent c(&engine);
+        c.setData(QByteArray(kMenuScene), QUrl(QStringLiteral("qrc:/menulines.qml")));
+        std::unique_ptr<QObject> root(c.create());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *menu = root->findChild<QObject *>(QStringLiteral("menu"));
+        QVERIFY(menu);
+        menu->setProperty("isUnread", false);
+        QMetaObject::invokeMethod(root.get(), "openIt");
+        QTRY_VERIFY(menu->property("opened").toBool());
+
+        QList<QQuickItem *> lines;
+        const int count = menu->property("count").toInt();
+        for (int i = 0; i < count; ++i) {
+            QQuickItem *row = nullptr;
+            QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, row),
+                                      Q_ARG(int, i));
+            if (row && row->isVisible() && row->inherits("QQuickMenuSeparator"))
+                lines << row->property("contentItem").value<QQuickItem *>();
+        }
+        QCOMPARE(lines.size(), 3);
+        const qreal dpr = lines.first()->window()->effectiveDevicePixelRatio();
+        QCOMPARE(dpr, qEnvironmentVariable("QT_SCALE_FACTOR", QStringLiteral("1")).toDouble());
+        for (QQuickItem *line : lines) {
+            QVERIFY(line->width() > 100);
+            // A non-antialiased line under one device pixel covers no pixel
+            // centre at some offsets and is not drawn there.
+            QVERIFY2(line->height() * dpr >= 0.999,
+                     qPrintable(QStringLiteral("a separator line is %1 device px at dpr %2")
+                                    .arg(line->height() * dpr).arg(dpr)));
+        }
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("opened").toBool());
+    }
 };
 
 QTEST_MAIN(RoomRowMenuKeyboardQmlTest)

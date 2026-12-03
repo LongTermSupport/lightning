@@ -410,6 +410,9 @@ public:
     {
         return m_publishedBins.value(cid, nullptr);
     }
+    /// Whether the published screen share's local video gate is dropping.
+    bool shareVideoGateClosedForTest() const;
+    bool shareBackupVideoGateClosedForTest() const;
     // False when the bin carries no gate.
     static bool probeGateOpenForTest(GstElement *bin);
 
@@ -623,6 +626,7 @@ public:
 
     void setMicrophoneMuted(bool muted);
     void setShareAudioMuted(bool muted);
+    void setScreenShareVideoPaused(bool paused);
     bool shareAudioMuted() const { return m_shareAudioMuted; }
     void setMicrophoneGain(int percent);
     void setNoiseSuppressionMode(calls::noise::Mode mode);
@@ -777,6 +781,9 @@ private:
         QString remoteIceUfrag;
         bool iceRestarting = false;
         QList<QString> restartCandidates;
+        // mid -> offered encodings of a video section answered inactive because
+        // this build knows the codecs but cannot decode any of them.
+        QHash<QString, QStringList> declinedVideoSections;
     };
 
     Peer &peerFor(Target target)
@@ -787,6 +794,7 @@ private:
     bool ensurePeer(Target target);
     void destroyPeer(Peer &peer);
     void applyIceTo(Peer &peer);
+    void declineUndecodableVideoSections(Peer &peer);
     void renegotiatePublisher();
     void releasePublishedFd(const QString &cid);
     void awaitPublishTeardowns();
@@ -896,6 +904,10 @@ private:
     bool m_shareGlEncode = false;
     QString m_shareEncoderInUse;
     QString m_shareEncoderCid;
+    QSet<QString> m_screenVideoCids;
+    bool m_screenShareVideoPaused = false;
+    void applyScreenShareVideoPause(GstElement *bin, bool paused);
+    void requestScreenShareKeyframe(GstElement *bin);
     std::shared_ptr<calls::noise::EchoReference> echoReference() const;
     std::shared_ptr<calls::noise::EchoReference> m_echoReference;
     std::atomic<bool> m_echoCancel{false};

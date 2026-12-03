@@ -48,6 +48,35 @@ public:
     QString lastFilename;
     qint64 serverLimit = 0;
     bool rejectSends = false;
+    bool capturePathBytes = false;
+    bool rejectUnreadablePaths = false;
+    QByteArray lastPathBytes;
+    QByteArray handedBytes;
+    int handoffs = 0;
+
+    void recordBytes(const QByteArray &bytes)
+    {
+        if (!capturePathBytes)
+            return;
+        handedBytes = bytes;
+        ++handoffs;
+    }
+    QByteArray payload() const { return handedBytes; }
+
+    // The real backend reopens a path at dispatch; capture what it would read.
+    bool readPath(const QString &path)
+    {
+        if (!capturePathBytes)
+            return true;
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            lastPathBytes.clear();
+            return false;
+        }
+        lastPathBytes = file.readAll();
+        recordBytes(lastPathBytes);
+        return !lastPathBytes.isEmpty();
+    }
 
     void login(const QString &, const QString &, const QString &) override {}
     void logout() override { Q_EMIT loggedOut(); }
@@ -86,15 +115,19 @@ public:
     int lastFileWidth = 0;
     int lastFileHeight = 0;
     quint64 sendAttachment(const QString &room, const QString &path,
-                           const QString &mime, const QString &caption,
+                           const QString &filename, const QString &mime,
+                           const QString &caption,
                            int width, int height, bool, qint64 durationMs,
                            const QString &replyTo) override
     {
         if (rejectSends)
             return 0;
+        if (!readPath(path) && rejectUnreadablePaths)
+            return 0;
         ++fileSends;
         sent << room + QLatin1Char('|') + path;
         lastFilePath = path;
+        lastFilename = filename;
         lastFileWidth = width;
         lastFileHeight = height;
         lastReplyTo = replyTo;
@@ -107,26 +140,34 @@ public:
     QString lastReplyTo;
     QString lastCaption;
     QStringList scheduledCaptions;
+    QString lastScheduledName;
     quint64 prepareScheduledMedia(const QString &, const QString &,
-                                  const QString &, const QByteArray &,
-                                  const QString &, const QString &,
+                                  const QString &localPath, const QByteArray &,
+                                  const QString &filename, const QString &,
                                   const QString &caption, int, int, qint64, bool,
                                   bool, const QByteArray &, int, int,
                                   const QString &) override
     {
+        if (!readPath(localPath) && rejectUnreadablePaths)
+            return 0;
         scheduledCaptions << caption;
+        lastScheduledName = filename;
         return nextOp++;
     }
     int threadFileSends = 0;
     QString lastThreadRoot;
     quint64 sendThreadAttachment(const QString &, const QString &root,
-                                 const QString &path, const QString &mime,
-                                 const QString &caption, int width, int height,
+                                 const QString &path, const QString &filename,
+                                 const QString &mime, const QString &caption,
+                                 int width, int height,
                                  bool, qint64, const QString &replyTo) override
     {
+        if (!readPath(path) && rejectUnreadablePaths)
+            return 0;
         ++threadFileSends;
         lastThreadRoot = root;
         lastFilePath = path;
+        lastFilename = filename;
         lastMime = mime;
         lastCaption = caption;
         lastFileWidth = width;
@@ -142,7 +183,8 @@ public:
     int lastVideoWidth = 0;
     int lastVideoHeight = 0;
     qint64 lastDurationMs = 0;
-    quint64 sendVideo(const QString &, const QString &, const QString &mime,
+    quint64 sendVideo(const QString &, const QString &path,
+                      const QString &filename, const QString &mime,
                       const QString &, int width, int height,
                       qint64 durationMs, const QByteArray &thumbnail,
                       int thumbnailWidth, int thumbnailHeight,
@@ -150,9 +192,12 @@ public:
     {
         if (rejectSends)
             return 0;
+        if (!readPath(path) && rejectUnreadablePaths)
+            return 0;
         ++videoSends;
         lastReplyTo = replyTo;
         lastMime = mime;
+        lastFilename = filename;
         lastVideoWidth = width;
         lastVideoHeight = height;
         lastDurationMs = durationMs;
@@ -194,6 +239,7 @@ public:
                                       int) override
     {
         ++roomBytesSends;
+        recordBytes(bytes);
         lastBytes = bytes;
         lastMime = mime;
         lastCaption = caption;
@@ -211,6 +257,7 @@ public:
     {
         ++captionedByteSends;
         lastCaptionedRoot = root;
+        recordBytes(bytes);
         lastBytes = bytes;
         lastCaption = caption;
         lastReplyTo = replyTo;
@@ -225,6 +272,7 @@ public:
         if (rejectSends)
             return 0;
         ++byteSends;
+        recordBytes(bytes);
         lastBytes = bytes;
         lastReplyTo = replyTo;
         lastFilename = filename;
@@ -750,6 +798,7 @@ private Q_SLOTS:
         QVERIFY(request);
         QTRY_COMPARE(inspected.size(), 1);
         const auto summary = inspected.first()[1].toMap();
+        QCOMPARE(summary.value("filename").toString(), QStringLiteral("camera.jpg"));
         const bool keepGps = mode == QStringLiteral("keep");
         const bool keepDevice = mode != QStringLiteral("all");
         QCOMPARE(summary.value("location").toString(), keepGps ? QString("Retained") : QString("Removed"));
@@ -943,6 +992,54 @@ private Q_SLOTS:
         QVERIFY(decoded.loadFromData(sent));
         QCOMPARE(decoded.pixelColor(0, 0).alpha(), 0);
         QCOMPARE(decoded.pixelColor(3, 3), QColor(Qt::red));
+    }
+
+    void anAccessibleDescriptionBecomesTheCaptionWhenNoTextIsTyped()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        composer.addAttachment(QUrl::fromLocalFile(
+            writeFile(dir, QStringLiteral("login.png"), decodablePng())));
+        auto *queue = composer.attachments();
+        QString readBack;
+        QVERIFY(QMetaObject::invokeMethod(
+            queue, "setAltDescriptionAt",
+            Q_ARG(int, 0),
+            Q_ARG(QString, QStringLiteral("A screenshot of the sign-in screen"))));
+        QVERIFY(QMetaObject::invokeMethod(
+            queue, "altDescriptionAt", Q_RETURN_ARG(QString, readBack),
+            Q_ARG(int, 0)));
+        QCOMPARE(readBack, QStringLiteral("A screenshot of the sign-in screen"));
+
+        composer.send();
+        QCOMPARE(client.fileSends, 1);
+        QCOMPARE(client.lastCaption, QStringLiteral("A screenshot of the sign-in screen"));
+        QVERIFY(client.lastFilePath.endsWith(QStringLiteral("login.png")));
+        QCOMPARE(composer.text(), QString());
+    }
+
+    void typedTextStillWinsOverTheDescription()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        composer.setSendTextAsCaption(true);
+        QTemporaryDir dir;
+        composer.addAttachment(QUrl::fromLocalFile(
+            writeFile(dir, QStringLiteral("login.png"), decodablePng())));
+        auto *queue = composer.attachments();
+        QVERIFY(QMetaObject::invokeMethod(
+            queue, "setAltDescriptionAt",
+            Q_ARG(int, 0),
+            Q_ARG(QString, QStringLiteral("A screenshot of the sign-in screen"))));
+        composer.setText(QStringLiteral("look at this"));
+        composer.send();
+        QCOMPARE(client.fileSends, 1);
+        QCOMPARE(client.lastCaption, QStringLiteral("look at this"));
     }
 
     void editedImageKeepsThreadCaptionAndReplyRouting()
@@ -1161,6 +1258,142 @@ private Q_SLOTS:
                  QStringLiteral("rtxt.exe.txt"));
     }
 
+    QString renameOne(AttachmentQueueModel *queue, int row, const QString &base)
+    {
+        QString error;
+        QMetaObject::invokeMethod(queue, "renameAt", Q_RETURN_ARG(QString, error),
+                                  Q_ARG(int, row), Q_ARG(QString, base));
+        return error;
+    }
+
+    void renameAtEditsTheOutgoingNameAndKeepsTheExtension()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        const QString path =
+            writeFile(dir, QStringLiteral("IMG_0001.jpg"), tinyPng());
+        composer.addAttachment(QUrl::fromLocalFile(path));
+        auto *queue = composer.attachments();
+
+        QCOMPARE(renameOne(queue, 0, QStringLiteral("verano café")), QString());
+        QCOMPARE(queue->data(queue->index(0, 0),
+                             AttachmentQueueModel::FileNameRole).toString(),
+                 QStringLiteral("verano café.jpg"));
+        // The source file keeps its own name and bytes.
+        QCOMPARE(queue->entries().at(0).localPath, path);
+        QCOMPARE(readAll(path), tinyPng());
+    }
+
+    void renameResetRestoresTheSourceName()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        composer.addAttachment(QUrl::fromLocalFile(
+            writeFile(dir, QStringLiteral("IMG_0001.jpg"), tinyPng())));
+        auto *queue = composer.attachments();
+
+        QCOMPARE(renameOne(queue, 0, QStringLiteral("sunset")), QString());
+        QCOMPARE(queue->data(queue->index(0, 0),
+                             AttachmentQueueModel::FileNameRole).toString(),
+                 QStringLiteral("sunset.jpg"));
+        QString original;
+        QMetaObject::invokeMethod(queue, "originalBaseNameAt",
+                                  Q_RETURN_ARG(QString, original),
+                                  Q_ARG(int, 0));
+        QCOMPARE(original, QStringLiteral("IMG_0001"));
+
+        QCOMPARE(renameOne(queue, 0, original), QString());
+        QCOMPARE(queue->data(queue->index(0, 0),
+                             AttachmentQueueModel::FileNameRole).toString(),
+                 QStringLiteral("IMG_0001.jpg"));
+    }
+
+    void renameRefusesSeparatorsReservedNamesAndOversizedNames()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        composer.addAttachment(QUrl::fromLocalFile(
+            writeFile(dir, QStringLiteral("plan.txt"), QByteArray("hi"))));
+        auto *queue = composer.attachments();
+        const QString original = queue->entries().at(0).fileName;
+
+        for (const QString &bad : { QStringLiteral("a/b"), QStringLiteral("a\\b"),
+                                    QStringLiteral("a:b"), QStringLiteral("CON"),
+                                    QStringLiteral("con"), QStringLiteral("Lpt4"),
+                                    QString(), QStringLiteral(" "),
+                                    QString(300, QLatin1Char('a')) }) {
+            QVERIFY2(!renameOne(queue, 0, bad).isEmpty(),
+                     qPrintable(QStringLiteral("renaming to %1 was allowed")
+                                    .arg(bad)));
+        }
+        QCOMPARE(queue->entries().at(0).fileName, original);
+        // Two rows may share a display name: the name is not an identity.
+        composer.addAttachment(QUrl::fromLocalFile(
+            writeFile(dir, QStringLiteral("other.txt"), QByteArray("ho"))));
+        QCOMPARE(renameOne(queue, 1, QStringLiteral("plan")), QString());
+        QCOMPARE(queue->entries().at(1).fileName, QStringLiteral("plan.txt"));
+    }
+
+    void renamedAttachmentSendsUnderTheEditedName()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        const QString path =
+            writeFile(dir, QStringLiteral("IMG_0001.jpg"), tinyPng());
+        composer.addAttachment(QUrl::fromLocalFile(path));
+        auto *queue = composer.attachments();
+        QCOMPARE(renameOne(queue, 0, QStringLiteral("sunset")), QString());
+
+        composer.send();
+        QCOMPARE(client.fileSends, 1);
+        QCOMPARE(client.lastFilename, QStringLiteral("sunset.jpg"));
+        // The send still reads the original file.
+        QCOMPARE(client.lastFilePath, path);
+    }
+
+    void aScheduledSendAndARetryKeepTheEditedName()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        composer.addAttachment(QUrl::fromLocalFile(
+            writeFile(dir, QStringLiteral("IMG_0001.jpg"), tinyPng())));
+        auto *queue = composer.attachments();
+        QCOMPARE(renameOne(queue, 0, QStringLiteral("sunset")), QString());
+
+        const QVariantMap prepared = composer.prepareAttachmentsForSchedule(
+            QStringLiteral("!room:example.org"), QString(), {});
+        QCOMPARE(client.lastScheduledName, QStringLiteral("sunset.jpg"));
+        const QVariantList media = prepared.value(QStringLiteral("media")).toList();
+        QCOMPARE(media.size(), 1);
+
+        Q_EMIT client.attachmentQueueFinished(
+            media.first().toMap().value(QStringLiteral("op")).toULongLong(),
+            QStringLiteral("!room:example.org"), false,
+            QStringLiteral("rejected"));
+        QCOMPARE(queue->data(queue->index(0, 0),
+                             AttachmentQueueModel::StateRole).toString(),
+                 QStringLiteral("failed"));
+        queue->retryAt(0);
+        composer.send();
+        QCOMPARE(client.fileSends, 1);
+        QCOMPARE(client.lastFilename, QStringLiteral("sunset.jpg"));
+    }
+
     void duplicatePathIsRejected()
     {
         FakeClient client;
@@ -1198,6 +1431,265 @@ private Q_SLOTS:
         Q_EMIT client.attachmentQueueFinished(
             client.lastOpId, QStringLiteral("!room:example.org"), true, {});
         QCOMPARE(composer.attachments()->rowCount(), 0);
+    }
+
+    void aFileReplacedAfterReviewIsNotSentInstead()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        const QByteArray reviewed = QByteArrayLiteral("reviewed attachment v1\n")
+            + QByteArray(48, 'a');
+        const QString path =
+            writeFile(dir, QStringLiteral("notes.txt"), reviewed);
+        composer.addAttachment(QUrl::fromLocalFile(path));
+        const QByteArray replacement =
+            QByteArrayLiteral("replacement content\n") + QByteArray(60, 'b');
+        QVERIFY(writeFile(dir, QStringLiteral("notes.txt"), replacement)
+                == path);
+        QVERIFY(replacement.size() != reviewed.size());
+        client.capturePathBytes = true;
+        composer.send();
+        QCOMPARE(client.fileSends, 1);
+        QEXPECT_FAIL("", "REL-I gap: path reopened at dispatch", Continue);
+        QCOMPARE(client.payload(), reviewed);
+    }
+
+    void aFileRewrittenAtTheSameLengthAfterReviewIsNotSentInstead()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        const QByteArray reviewed(64, 'a');
+        const QString path =
+            writeFile(dir, QStringLiteral("payload.bin"), reviewed);
+        composer.addAttachment(QUrl::fromLocalFile(path));
+        const QByteArray replacement(64, 'b');
+        QVERIFY(writeFile(dir, QStringLiteral("payload.bin"), replacement)
+                == path);
+        QCOMPARE(replacement.size(), reviewed.size());
+        client.capturePathBytes = true;
+        composer.send();
+        QCOMPARE(client.fileSends, 1);
+        QEXPECT_FAIL("", "REL-I gap: path reopened at dispatch", Continue);
+        QCOMPARE(client.payload(), reviewed);
+    }
+
+    void aThreadFileReplacedAfterReviewIsNotSentInstead()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        composer.setThreadTargetRootId(QStringLiteral("$root:example.org"));
+        QTemporaryDir dir;
+        const QByteArray reviewed = QByteArrayLiteral("thread attachment\n")
+            + QByteArray(32, 'a');
+        const QString path =
+            writeFile(dir, QStringLiteral("notes.txt"), reviewed);
+        composer.addAttachment(QUrl::fromLocalFile(path));
+        const QByteArray replacement =
+            QByteArrayLiteral("thread replacement\n") + QByteArray(40, 'b');
+        QVERIFY(writeFile(dir, QStringLiteral("notes.txt"), replacement)
+                == path);
+        client.capturePathBytes = true;
+        composer.send();
+        QCOMPARE(client.threadFileSends, 1);
+        QEXPECT_FAIL("", "REL-I gap: path reopened at dispatch", Continue);
+        QCOMPARE(client.payload(), reviewed);
+    }
+
+    void aFileDeletedBeforeDispatchFailsInsteadOfSending()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        const QString path = writeFile(dir, QStringLiteral("notes.txt"),
+                                       QByteArrayLiteral("reviewed attachment\n"));
+        composer.addAttachment(QUrl::fromLocalFile(path));
+        QVERIFY(QFile::remove(path));
+        client.capturePathBytes = true;
+        client.rejectUnreadablePaths = true;
+        composer.send();
+        QCOMPARE(client.fileSends, 0);
+        QCOMPARE(client.byteSends, 0);
+        QCOMPARE(client.handoffs, 0);
+        QCOMPARE(composer.attachments()->entries().at(0).state,
+                 QStringLiteral("failed"));
+        QVERIFY(!composer.attachments()->entries().at(0).error.isEmpty());
+        QCOMPARE(client.payload(), QByteArray());
+    }
+
+    void aMetadataStrippedImageIsStrippedFromTheReplacedFile()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        const QByteArray reviewed = jpegWithGps();
+        const QString path =
+            writeFile(dir, QStringLiteral("holiday.jpg"), reviewed);
+        composer.addAttachment(QUrl::fromLocalFile(path));
+        const QByteArray replacement = rotatedJpeg(1);
+        QVERIFY(writeFile(dir, QStringLiteral("holiday.jpg"), replacement)
+                == path);
+        client.capturePathBytes = true;
+        composer.send();
+        QCOMPARE(client.fileSends, 1);
+        const QByteArray expected = imagemeta::strip(
+            reviewed, imagemeta::modeFromString(QStringLiteral("location")))
+                                        .bytes;
+        QEXPECT_FAIL("", "REL-I gap: path reopened at dispatch", Continue);
+        QCOMPARE(client.payload(), expected);
+    }
+
+    void aVideoMutatedDuringPosterPreparationIsNotSentInstead()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        const QByteArray reviewed =
+            tinyMatroskaHeader() + QByteArrayLiteral("reviewed video");
+        const QString path =
+            writeFile(dir, QStringLiteral("clip.mkv"), reviewed);
+        QString tag;
+        composer.attachments()->setPosterRequestHook(
+            [&tag, path](const QString &captured, const QString &source) {
+                tag = captured;
+                QCOMPARE(source, path);
+                // The poster job is still outstanding while the source changes.
+                QFile file(source);
+                QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+                file.write(tinyMatroskaHeader()
+                           + QByteArrayLiteral("replacement video"));
+            });
+        composer.addAttachment(QUrl::fromLocalFile(path));
+        QVERIFY(!tag.isEmpty());
+        client.capturePathBytes = true;
+        composer.send();
+        QCOMPARE(client.videoSends, 0);
+        composer.attachments()->applyPoster(tag, tinyJpeg(), QSize(320, 180),
+                                            QSize(1920, 1080), 4200);
+        QCOMPARE(client.videoSends, 1);
+        QEXPECT_FAIL("", "REL-I gap: path reopened at dispatch", Continue);
+        QCOMPARE(client.payload(), reviewed);
+    }
+
+    void aScheduledFileKeepsTheReviewedBytesNotAReplacement()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        composer.setSendTextAsCaption(true);
+        QTemporaryDir dir;
+        const QByteArray reviewed = QByteArrayLiteral("scheduled attachment\n")
+            + QByteArray(24, 'a');
+        const QString path =
+            writeFile(dir, QStringLiteral("notes.txt"), reviewed);
+        composer.addAttachment(QUrl::fromLocalFile(path));
+        const QByteArray replacement =
+            QByteArrayLiteral("scheduled replacement\n") + QByteArray(30, 'b');
+        QVERIFY(writeFile(dir, QStringLiteral("notes.txt"), replacement)
+                == path);
+        client.capturePathBytes = true;
+        composer.setText(QStringLiteral("later"));
+        const QVariantMap prepared = composer.prepareAttachmentsForSchedule(
+            QStringLiteral("!room:example.org"), QStringLiteral("later"), {});
+        QCOMPARE(prepared.value(QStringLiteral("media")).toList().size(), 1);
+        QCOMPARE(client.scheduledCaptions,
+                 QStringList{ QStringLiteral("later") });
+        QEXPECT_FAIL("", "REL-I gap: path reopened at dispatch", Continue);
+        QCOMPARE(client.payload(), reviewed);
+    }
+
+    void anEditedImageRenditionSurvivesItsSourceRewrite()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        const QString path = writeFile(dir, QStringLiteral("holiday.jpg"),
+                                       jpegWithGps());
+        composer.addAttachment(QUrl::fromLocalFile(path));
+        auto *queue = composer.attachments();
+        const QVariantList stroke{QVariantMap{{QStringLiteral("x"), 0.1},
+                                             {QStringLiteral("y"), 0.1}},
+                                  QVariantMap{{QStringLiteral("x"), 0.9},
+                                             {QStringLiteral("y"), 0.9}}};
+        const QVariantMap preview = queue->renderImageEdit(
+            0, 0.0, 0.0, 0.5, 1.0, 1, true, QVariantList{stroke});
+        QVERIFY(preview.contains(QStringLiteral("url")));
+        const QByteArray rendition = readAll(
+            preview.value(QStringLiteral("url")).toUrl().toLocalFile());
+        QVERIFY(!rendition.isEmpty());
+        QVERIFY(queue->commitImageEdit(0));
+        QVERIFY(writeFile(dir, QStringLiteral("holiday.jpg"), rotatedJpeg(1))
+                == path);
+
+        client.capturePathBytes = true;
+        composer.send();
+        QCOMPARE(client.fileSends, 1);
+        QCOMPARE(client.payload(), rendition);
+    }
+
+    void anInspectedPhotoRenditionSurvivesItsSourceRewrite()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        const QByteArray original = jpegWithGps();
+        const QString path =
+            writeFile(dir, QStringLiteral("camera.jpg"), original);
+        composer.addAttachment(QUrl::fromLocalFile(path));
+        auto *queue = composer.attachments();
+        QSignalSpy inspected(queue, SIGNAL(photoInspected(quint64,QVariantMap)));
+        QVERIFY(inspected.isValid());
+        quint64 request = 0;
+        QVERIFY(QMetaObject::invokeMethod(queue, "inspectPhoto",
+                    Q_RETURN_ARG(quint64, request), Q_ARG(int, 0),
+                    Q_ARG(QString, QStringLiteral("location"))));
+        QVERIFY(request);
+        QTRY_COMPARE(inspected.size(), 1);
+        QVERIFY(!inspected.first()[1].toMap().contains(QStringLiteral("error")));
+        const QByteArray expected = imagemeta::strip(
+            original, imagemeta::modeFromString(QStringLiteral("location")))
+                                        .bytes;
+        QVERIFY(writeFile(dir, QStringLiteral("camera.jpg"), rotatedJpeg(1))
+                == path);
+
+        client.capturePathBytes = true;
+        composer.send();
+        QCOMPARE(client.fileSends, 1);
+        QCOMPARE(client.payload(), expected);
+    }
+
+    void aPastedImageBytesAreTheReviewedBytes()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QVERIFY(composer.attachments()
+                    ->addImageData(tinyPng(), QStringLiteral("image/png"), 1, 1)
+                    .isEmpty());
+
+        client.capturePathBytes = true;
+        composer.send();
+        QCOMPARE(client.byteSends, 1);
+        QCOMPARE(client.payload(), tinyPng());
     }
 
     void anAttachmentSentWhileReplyingCarriesTheReplyAndSpendsIt()

@@ -80,10 +80,72 @@ pub(crate) fn classify_room_error(message: &str) -> &'static str {
     }
 }
 
+/// A local encryption-policy refusal, with the public identity of any verified
+/// user whose change caused it. Categories are fixed; never carry SDK text.
+pub(crate) struct SendPolicyRefusal {
+    pub category: &'static str,
+    pub users: Vec<String>,
+}
+
+fn refusal_users(users: impl IntoIterator<Item = OwnedUserId>) -> Vec<String> {
+    let mut users: Vec<String> = users.into_iter().map(|user| user.to_string()).collect();
+    users.sort();
+    users.dedup();
+    users
+}
+
+/// Match only the SDK's typed encryption-policy refusals. The send queue
+/// flattens the two cross-signing causes into `CrossVerificationRequired`, so
+/// that persisted wedge stays ambiguous rather than being re-derived later.
+pub(crate) fn send_policy_refusal(err: &matrix_sdk::Error) -> Option<SendPolicyRefusal> {
+    use matrix_sdk_base::crypto::{OlmError, SessionRecipientCollectionError};
+
+    let (category, users) = match err {
+        matrix_sdk::Error::OlmError(error) => match &**error {
+            OlmError::SessionRecipientCollectionError(error) => match error {
+                SessionRecipientCollectionError::CrossSigningNotSetup => {
+                    ("cross_signing_missing", Vec::new())
+                }
+                SessionRecipientCollectionError::SendingFromUnverifiedDevice => {
+                    ("own_session_unverified", Vec::new())
+                }
+                SessionRecipientCollectionError::VerifiedUserChangedIdentity(users) => (
+                    "verified_identity_changed",
+                    refusal_users(users.iter().cloned()),
+                ),
+                SessionRecipientCollectionError::VerifiedUserHasUnsignedDevice(devices) => (
+                    "verified_user_unsigned_device",
+                    refusal_users(devices.keys().cloned()),
+                ),
+            },
+            _ => return None,
+        },
+        matrix_sdk::Error::SendQueueWedgeError(wedge) => match &**wedge {
+            matrix_sdk::QueueWedgeError::IdentityViolations { users } => (
+                "verified_identity_changed",
+                refusal_users(users.iter().cloned()),
+            ),
+            matrix_sdk::QueueWedgeError::InsecureDevices { user_device_map } => (
+                "verified_user_unsigned_device",
+                refusal_users(user_device_map.keys().cloned()),
+            ),
+            matrix_sdk::QueueWedgeError::CrossVerificationRequired => {
+                ("cross_verification_required", Vec::new())
+            }
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(SendPolicyRefusal { category, users })
+}
+
 /// A room send's failure: "network" / "rate_limited" only when the request may
 /// not have got through (transport failure, timeout, 429, 5xx bar 520), so it is
 /// worth retrying; an unclassified refusal is "unknown", never "network".
 pub(crate) fn classify_send_error(err: &matrix_sdk::Error) -> &'static str {
+    if let Some(refusal) = send_policy_refusal(err) {
+        return refusal.category;
+    }
     let http = match err {
         matrix_sdk::Error::Http(http) => match http.as_ref() {
             matrix_sdk::HttpError::Cached(inner) => Some(inner.as_ref()),
@@ -112,6 +174,11 @@ pub(crate) fn classify_send_error(err: &matrix_sdk::Error) -> &'static str {
         "network" | "rate_limited" => "unknown",
         other => other,
     }
+}
+
+/// A lookup is retryable unless the server definitely refused it.
+pub(crate) fn event_source_retryable(category: &str) -> bool {
+    !matches!(category, "not_found" | "forbidden")
 }
 
 pub(crate) fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
@@ -4613,12 +4680,17 @@ pub(crate) fn request_event_source(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        let Ok(event) = loaded else {
-            enqueue(&events, json!({
-                "type": "event_source", "lifecycle": lifecycle, "op_id": op_id,
-                "room_id": room_id, "event_id": event_id, "ok": false,
-            }));
-            return;
+        let event = match loaded {
+            Ok(event) => event,
+            Err(error) => {
+                let category = classify_send_error(&error);
+                enqueue(&events, json!({
+                    "type": "event_source", "lifecycle": lifecycle, "op_id": op_id,
+                    "room_id": room_id, "event_id": event_id, "ok": false,
+                    "retryable": event_source_retryable(category),
+                }));
+                return;
+            }
         };
         let mut options = RelationsOptions::default();
         options.include_relations =
@@ -4946,17 +5018,27 @@ pub(crate) fn send_room_content(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        enqueue(&events, match result {
+        let payload = match result {
             Ok(_) => json!({
                 "type": "room_send_result", "lifecycle": lifecycle,
                 "op_id": op_id, "room_id": room_id, "ok": true,
             }),
-            Err(err) => json!({
-                "type": "room_send_result", "lifecycle": lifecycle,
-                "op_id": op_id, "room_id": room_id, "ok": false,
-                "category": classify_send_error(&err),
-            }),
-        });
+            Err(err) => {
+                let refusal = send_policy_refusal(&err);
+                let mut payload = json!({
+                    "type": "room_send_result", "lifecycle": lifecycle,
+                    "op_id": op_id, "room_id": room_id, "ok": false,
+                    "category": refusal
+                        .as_ref()
+                        .map_or_else(|| classify_send_error(&err), |r| r.category),
+                });
+                if let Some(users) = refusal.filter(|r| !r.users.is_empty()) {
+                    payload["send_error_users"] = json!(users.users);
+                }
+                payload
+            }
+        };
+        enqueue(&events, payload);
     });
     Ok(())
 }
@@ -5386,11 +5468,32 @@ pub(crate) fn send_thread_voice_path(
     )
 }
 
+/// The source a path send goes out as: the SDK's own File source unless the
+/// caller edited the outgoing name away from the path's own.
+pub(crate) fn attachment_source_for(
+    path: &str,
+    filename: &str,
+) -> crate::timeline::OutgoingSource {
+    use crate::timeline::OutgoingSource;
+    if filename.is_empty()
+        || std::path::Path::new(path).file_name()
+            == Some(std::ffi::OsStr::new(filename))
+    {
+        OutgoingSource::Plain(AttachmentSource::File(std::path::PathBuf::from(path)))
+    } else {
+        OutgoingSource::FileNamed {
+            path: std::path::PathBuf::from(path),
+            filename: filename.to_owned(),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn send_video_path(
     bridge: &RustClient,
     room_id: String,
     path: String,
+    filename: String,
     mime: String,
     caption: String,
     width: u64,
@@ -5414,7 +5517,7 @@ pub(crate) fn send_video_path(
     bridge.timelines.send_attachment(
         &bridge.runtime,
         room_id,
-        AttachmentSource::File(std::path::PathBuf::from(path)),
+        attachment_source_for(&path, &filename),
         mime,
         caption,
         info,
@@ -5430,6 +5533,7 @@ pub(crate) fn send_thread_video_path(
     room_id: String,
     root_event_id: String,
     path: String,
+    filename: String,
     mime: String,
     caption: String,
     width: u64,
@@ -5458,7 +5562,7 @@ pub(crate) fn send_thread_video_path(
         client,
         room_id,
         root_event_id,
-        AttachmentSource::File(std::path::PathBuf::from(path)),
+        attachment_source_for(&path, &filename),
         mime,
         caption,
         info,
@@ -5473,6 +5577,7 @@ pub(crate) fn send_attachment_path(
     bridge: &RustClient,
     room_id: String,
     path: String,
+    filename: String,
     mime: String,
     caption: String,
     width: u64,
@@ -5496,7 +5601,7 @@ pub(crate) fn send_attachment_path(
     bridge.timelines.send_attachment(
         &bridge.runtime,
         room_id,
-        AttachmentSource::File(std::path::PathBuf::from(path)),
+        attachment_source_for(&path, &filename),
         mime,
         caption,
         info,
@@ -5598,6 +5703,7 @@ pub(crate) fn send_thread_attachment_path(
     room_id: String,
     root_event_id: String,
     path: String,
+    filename: String,
     mime: String,
     caption: String,
     width: u64,
@@ -5626,7 +5732,7 @@ pub(crate) fn send_thread_attachment_path(
         client,
         room_id,
         root_event_id,
-        AttachmentSource::File(std::path::PathBuf::from(path)),
+        attachment_source_for(&path, &filename),
         mime,
         caption,
         info,
@@ -6213,6 +6319,10 @@ mod tests {
             let (effective, unreadable) =
                 effective_revision(original, case.original_encrypted, &candidates);
             assert!(!unreadable, "{}", case.name);
+            if want.is_none() {
+                assert!(effective.is_none(), "{}", case.name);
+                continue;
+            }
             let shown = effective.unwrap_or_else(|| original["content"].clone());
             assert_eq!(Some(&shown), want, "{}", case.name);
         }
@@ -6240,6 +6350,50 @@ mod tests {
                 "{name} does not pass its caption on"
             );
         }
+    }
+
+    #[test]
+    fn the_path_sends_carry_an_explicit_name_to_the_timeline() {
+        let source = include_str!("rooms.rs");
+        for name in [
+            "pub(crate) fn send_attachment_path(",
+            "pub(crate) fn send_thread_attachment_path(",
+            "pub(crate) fn send_video_path(",
+            "pub(crate) fn send_thread_video_path(",
+        ] {
+            let body = source
+                .split(name)
+                .nth(1)
+                .unwrap_or_else(|| panic!("{name} is gone"))
+                .split("\n}\n")
+                .next()
+                .unwrap();
+            assert!(
+                body.contains("filename: String,"),
+                "{name} takes no outgoing name"
+            );
+            assert!(
+                body.contains("attachment_source_for(&path, &filename)"),
+                "{name} does not hand its outgoing name to the timeline"
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_send_keeps_the_file_source_until_the_name_is_edited() {
+        use crate::timeline::OutgoingSource;
+        assert!(matches!(
+            attachment_source_for("/tmp/report.pdf", ""),
+            OutgoingSource::Plain(_)
+        ));
+        assert!(matches!(
+            attachment_source_for("/tmp/report.pdf", "report.pdf"),
+            OutgoingSource::Plain(_)
+        ));
+        assert!(matches!(
+            attachment_source_for("/tmp/report.pdf", "holiday.pdf"),
+            OutgoingSource::FileNamed { .. }
+        ));
     }
 
     #[test]
@@ -7205,6 +7359,84 @@ mod tests {
         assert_eq!(classify_send_error(&send_error(413, ErrorKind::TooLarge)), "unknown");
         assert_eq!(classify_send_error(&send_error(400, ErrorKind::BadJson)), "unknown");
         assert_eq!(classify_send_error(&matrix_sdk::Error::InsufficientData), "unknown");
+    }
+
+    fn olm_policy_error(
+        cause: matrix_sdk_base::crypto::SessionRecipientCollectionError,
+    ) -> matrix_sdk::Error {
+        matrix_sdk::Error::OlmError(Box::new(
+            matrix_sdk_base::crypto::OlmError::SessionRecipientCollectionError(cause),
+        ))
+    }
+
+    fn send_refusal_error(kind: matrix_sdk::QueueWedgeError) -> matrix_sdk::Error {
+        matrix_sdk::Error::SendQueueWedgeError(Box::new(kind))
+    }
+
+    #[test]
+    fn send_refusal_maps_every_typed_policy_variant() {
+        use matrix_sdk_base::crypto::SessionRecipientCollectionError as Cause;
+        let alice = matrix_sdk::ruma::UserId::parse("@alice:example.org").unwrap();
+        let bob = matrix_sdk::ruma::UserId::parse("@bob:example.org").unwrap();
+
+        let cases = [
+            (olm_policy_error(Cause::CrossSigningNotSetup), "cross_signing_missing"),
+            (olm_policy_error(Cause::SendingFromUnverifiedDevice), "own_session_unverified"),
+            (
+                olm_policy_error(Cause::VerifiedUserChangedIdentity(vec![bob, alice.clone()])),
+                "verified_identity_changed",
+            ),
+        ];
+        for (error, category) in cases {
+            assert_eq!(classify_send_error(&error), category);
+        }
+
+        let mut devices = std::collections::BTreeMap::new();
+        devices.insert(alice, vec![matrix_sdk::ruma::OwnedDeviceId::from("DEV1")]);
+        let unsigned = olm_policy_error(Cause::VerifiedUserHasUnsignedDevice(devices));
+        assert_eq!(classify_send_error(&unsigned), "verified_user_unsigned_device");
+    }
+
+    #[test]
+    fn send_refusal_maps_the_send_queue_wedge_variants() {
+        let alice = matrix_sdk::ruma::UserId::parse("@alice:example.org").unwrap();
+
+        let changed = send_refusal_error(matrix_sdk::QueueWedgeError::IdentityViolations {
+            users: vec![alice.clone()],
+        });
+        assert_eq!(classify_send_error(&changed), "verified_identity_changed");
+
+        let mut devices = std::collections::BTreeMap::new();
+        devices.insert(alice, vec![matrix_sdk::ruma::OwnedDeviceId::from("DEV1")]);
+        let unsigned = send_refusal_error(matrix_sdk::QueueWedgeError::InsecureDevices {
+            user_device_map: devices,
+        });
+        assert_eq!(classify_send_error(&unsigned), "verified_user_unsigned_device");
+
+        let required = send_refusal_error(matrix_sdk::QueueWedgeError::CrossVerificationRequired);
+        assert_eq!(classify_send_error(&required), "cross_verification_required");
+    }
+
+    #[test]
+    fn send_refusal_falls_back_without_quoting_the_sdk_error() {
+        let sentinel = "SECRET-SENTINEL-https://matrix.example/token=abc";
+        let error = matrix_sdk::Error::UnknownError(Box::new(std::io::Error::other(sentinel.to_owned())));
+        let category = classify_send_error(&error);
+        assert_eq!(category, "unknown");
+        assert!(!category.contains("SECRET"));
+        assert!(!category.contains("matrix.example"));
+    }
+
+    #[test]
+    fn only_a_definite_refusal_withholds_a_lookup_retry() {
+        use matrix_sdk::ruma::api::error::ErrorKind;
+        assert!(event_source_retryable(classify_send_error(&matrix_sdk::Error::Timeout)));
+        assert!(event_source_retryable(
+            classify_send_error(&send_error(429, ErrorKind::LimitExceeded(Default::default())))));
+        assert!(event_source_retryable(classify_send_error(&matrix_sdk::Error::InsufficientData)));
+        assert!(event_source_retryable(classify_send_error(&send_error(401, ErrorKind::Unknown))));
+        assert!(!event_source_retryable(classify_send_error(&send_error(404, ErrorKind::NotFound))));
+        assert!(!event_source_retryable(classify_send_error(&send_error(403, ErrorKind::Forbidden))));
     }
 
     #[test]
@@ -9078,5 +9310,160 @@ mod member_freshness_tests {
         assert_eq!(member_refresh_backoff(3, gap), Duration::from_secs(120));
         assert_eq!(member_refresh_backoff(50, gap), MEMBER_REFRESH_BACKOFF_MAX);
         assert_eq!(member_refresh_backoff(1, Duration::from_secs(45)), Duration::from_secs(45));
+    }
+
+    fn direct_attachment_result(bridge: &crate::RustClient, op: u64) -> serde_json::Value {
+        let started = std::time::Instant::now();
+        loop {
+            let found = bridge.events.lock().unwrap().iter().find_map(|raw| {
+                let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+                (value["type"] == "attachment_send_result" && value["op_id"] == json!(op))
+                    .then_some(value)
+            });
+            if let Some(value) = found {
+                return value;
+            }
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(20),
+                "no attachment_send_result for op {op}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    fn direct_attachment_jobs(
+        rt: &tokio::runtime::Runtime,
+        client: &matrix_sdk::Client,
+        room: &matrix_sdk::ruma::RoomId,
+    ) -> Vec<matrix_sdk::send_queue::LocalEcho> {
+        rt.block_on(async {
+            let (queued, _updates) = client
+                .get_room(room)
+                .expect("joined room")
+                .send_queue()
+                .subscribe()
+                .await
+                .expect("queue snapshot");
+            queued
+        })
+    }
+
+    #[test]
+    fn a_refused_direct_room_attachment_leaves_no_queued_job() {
+        use matrix_sdk::ruma::{mxc_uri, room_id};
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        let room = room_id!("!direct-refused:example.org");
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let (server, client) = rt.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            server
+                .mock_authenticated_media_config()
+                .ok_default()
+                .mount()
+                .await;
+            server
+                .mock_upload()
+                .ok(mxc_uri!("mxc://localhost/direct-refused"))
+                .expect(1)
+                .mount()
+                .await;
+            server.mock_room_send().error500().expect(1).mount().await;
+            server.sync_joined_room(&client, room).await;
+            (server, client)
+        });
+
+        let dir = std::env::temp_dir()
+            .join(format!("lightning-direct-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bridge = crate::RustClient::new(dir).expect("bridge");
+        *bridge.client.lock().unwrap() = Some(client.clone());
+
+        send_attachment_bytes_to_room(
+            &bridge,
+            room.to_string(),
+            b"not an image".to_vec(),
+            "note.bin".to_owned(),
+            "application/octet-stream".to_owned(),
+            String::new(),
+            0,
+            0,
+            71,
+        )
+        .expect("a joined room accepts the call");
+
+        let result = direct_attachment_result(&bridge, 71);
+        let queued = direct_attachment_jobs(&rt, &client, room);
+        assert!(queued.is_empty(), "the direct route queued a job: {queued:?}");
+        assert_eq!(result["ok"], json!(false), "{result}");
+        assert_eq!(result["category"], json!("rejected"), "{result}");
+        drop(bridge);
+        drop(server);
+    }
+
+    #[test]
+    fn an_accepted_direct_room_attachment_leaves_no_queued_job() {
+        use matrix_sdk::ruma::{event_id, mxc_uri, room_id};
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        let room = room_id!("!direct-sent:example.org");
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let (server, client) = rt.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            server
+                .mock_authenticated_media_config()
+                .ok_default()
+                .mount()
+                .await;
+            server
+                .mock_upload()
+                .ok(mxc_uri!("mxc://localhost/direct-sent"))
+                .expect(1)
+                .mount()
+                .await;
+            server
+                .mock_room_send()
+                .ok(event_id!("$direct-sent"))
+                .expect(1)
+                .mount()
+                .await;
+            server.sync_joined_room(&client, room).await;
+            (server, client)
+        });
+
+        let dir = std::env::temp_dir()
+            .join(format!("lightning-direct-sent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bridge = crate::RustClient::new(dir).expect("bridge");
+        *bridge.client.lock().unwrap() = Some(client.clone());
+
+        send_attachment_bytes_to_room(
+            &bridge,
+            room.to_string(),
+            b"not an image".to_vec(),
+            "note.bin".to_owned(),
+            "application/octet-stream".to_owned(),
+            String::new(),
+            0,
+            0,
+            72,
+        )
+        .expect("a joined room accepts the call");
+
+        let result = direct_attachment_result(&bridge, 72);
+        let queued = direct_attachment_jobs(&rt, &client, room);
+        assert!(queued.is_empty(), "the direct route queued a job: {queued:?}");
+        let echoes = rt
+            .block_on(client.send_queue().local_echoes())
+            .expect("local echoes");
+        assert!(echoes.values().all(Vec::is_empty), "{echoes:?}");
+        assert_eq!(result["ok"], json!(true), "{result}");
+        assert_eq!(result["category"], json!(""), "{result}");
+        drop(bridge);
+        drop(server);
     }
 }

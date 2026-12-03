@@ -1,3 +1,4 @@
+#include <QAccessible>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
@@ -139,6 +140,151 @@ public:
 
 private:
     VolumeGroupCall *m_call = nullptr;
+};
+
+class OtherRoomCall : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(int state READ stateInt NOTIFY changed)
+    Q_PROPERTY(QString activeRoomId READ activeRoomId NOTIFY changed)
+    Q_PROPERTY(bool microphoneMuted READ microphoneMuted NOTIFY changed)
+    Q_PROPERTY(bool deafened READ deafened NOTIFY changed)
+    Q_PROPERTY(bool muteControlAvailable READ muteControlAvailable CONSTANT)
+    Q_PROPERTY(bool videoSupported READ videoSupported CONSTANT)
+    Q_PROPERTY(bool videoCall READ videoCall NOTIFY changed)
+    Q_PROPERTY(bool cameraOn READ cameraOn NOTIFY changed)
+public:
+    using QObject::QObject;
+
+    int stateInt() const { return static_cast<int>(m_state); }
+    void setState(CallController::State state)
+    {
+        if (m_state == state)
+            return;
+        m_state = state;
+        Q_EMIT changed();
+    }
+    QString activeRoomId() const { return m_roomId; }
+    void setActiveRoomId(const QString &roomId)
+    {
+        if (m_roomId == roomId)
+            return;
+        m_roomId = roomId;
+        Q_EMIT changed();
+    }
+    bool microphoneMuted() const { return false; }
+    bool deafened() const { return false; }
+    bool muteControlAvailable() const { return true; }
+    bool videoSupported() const { return false; }
+    bool videoCall() const { return false; }
+    bool cameraOn() const { return false; }
+
+    Q_INVOKABLE void toggleMicrophoneMuted() { ++micToggles; }
+    Q_INVOKABLE void toggleDeafened() { ++deafenToggles; }
+    Q_INVOKABLE void toggleCamera() { ++cameraToggles; }
+    Q_INVOKABLE void hangup() { ++hangups; }
+
+    int hangups = 0;
+    int micToggles = 0;
+    int deafenToggles = 0;
+    int cameraToggles = 0;
+
+Q_SIGNALS:
+    void changed();
+
+private:
+    CallController::State m_state = CallController::State::Idle;
+    QString m_roomId;
+};
+
+class OtherRoomGroupCall : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool active READ active CONSTANT)
+    Q_PROPERTY(QString roomId READ roomId CONSTANT)
+public:
+    using QObject::QObject;
+    bool active() const { return false; }
+    QString roomId() const { return {}; }
+};
+
+class OtherRoomDevices : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool preferredMicrophoneMissing READ missing CONSTANT)
+    Q_PROPERTY(bool preferredMicrophoneUnusable READ unusable CONSTANT)
+public:
+    using QObject::QObject;
+    bool missing() const { return false; }
+    bool unusable() const { return false; }
+};
+
+class OtherRoomList : public QObject
+{
+    Q_OBJECT
+public:
+    using QObject::QObject;
+    Q_INVOKABLE QVariantMap findRoom(const QString &roomId) const
+    {
+        if (!m_names.contains(roomId))
+            return {};
+        return { { QStringLiteral("name"), m_names.value(roomId) } };
+    }
+    void setName(const QString &roomId, const QString &name)
+    {
+        m_names.insert(roomId, name);
+    }
+private:
+    QHash<QString, QString> m_names;
+};
+
+class OtherRoomApp : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QObject *calls READ calls CONSTANT)
+    Q_PROPERTY(QObject *groupCall READ groupCall CONSTANT)
+    Q_PROPERTY(QObject *callDevices READ callDevices CONSTANT)
+    Q_PROPERTY(QObject *roomList READ roomList CONSTANT)
+    Q_PROPERTY(QString currentRoomId READ currentRoomId NOTIFY changed)
+public:
+    explicit OtherRoomApp(QObject *parent = nullptr)
+        : QObject(parent), m_calls(new OtherRoomCall(this)),
+          m_groupCall(new OtherRoomGroupCall(this)),
+          m_devices(new OtherRoomDevices(this)),
+          m_roomList(new OtherRoomList(this))
+    {
+    }
+
+    QObject *calls() const { return m_calls; }
+    QObject *groupCall() const { return m_groupCall; }
+    QObject *callDevices() const { return m_devices; }
+    QObject *roomList() const { return m_roomList; }
+    OtherRoomCall *call() const { return m_calls; }
+    OtherRoomList *rooms() const { return m_roomList; }
+    QString currentRoomId() const { return m_currentRoomId; }
+    void setCurrentRoomId(const QString &roomId)
+    {
+        if (m_currentRoomId == roomId)
+            return;
+        m_currentRoomId = roomId;
+        Q_EMIT changed();
+    }
+    Q_INVOKABLE void openRoom(const QString &roomId)
+    {
+        openedRooms.append(roomId);
+    }
+
+    QStringList openedRooms;
+
+Q_SIGNALS:
+    void changed();
+
+private:
+    OtherRoomCall *m_calls = nullptr;
+    OtherRoomGroupCall *m_groupCall = nullptr;
+    OtherRoomDevices *m_devices = nullptr;
+    OtherRoomList *m_roomList = nullptr;
+    QString m_currentRoomId;
 };
 
 class StubMediaBackend : public CallMediaBackend
@@ -354,6 +500,47 @@ private Q_SLOTS:
         QVERIFY(bar.contains(QStringLiteral("app.groupCall.requestScreenShare()")));
     }
 
+    void theShareBarSaysWhatTheAudienceSeesAndCanPause()
+    {
+        const QString bar = normalized(
+            read(QStringLiteral(QML_DIR "/CallHeaderBar.qml")));
+        QVERIFY(!bar.isEmpty());
+        QVERIFY2(bar.contains(QStringLiteral(
+                     "objectName: \"callBarSharePauseButton\"")),
+                 "sharing has no pause control beside the stop control");
+        QVERIFY(bar.contains(
+            QStringLiteral("app.groupCall.toggleScreenSharePaused()")));
+        QVERIFY(bar.contains(
+            QStringLiteral("qsTr(\"Pause sharing the screen\")")));
+        QVERIFY(bar.contains(
+            QStringLiteral("qsTr(\"Resume sharing the screen\")")));
+
+        const QString tile = normalized(
+            read(QStringLiteral(QML_DIR "/CallShareTile.qml")));
+        QVERIFY(!tile.isEmpty());
+        QVERIFY2(tile.contains(QStringLiteral(
+                     "objectName: \"callSharePresenterState\"")),
+                 "the presenter cannot see what the audience receives");
+        QVERIFY(tile.contains(
+            QStringLiteral("app.groupCall.screenSharePointerVisible")));
+        QVERIFY(tile.contains(QStringLiteral("app.groupCall.screenShareBoundary")));
+        QVERIFY(tile.contains(QStringLiteral("qsTr(\"pointer shown\")")));
+        QVERIFY(tile.contains(QStringLiteral("qsTr(\"pointer hidden\")")));
+        QVERIFY(tile.contains(QStringLiteral("qsTr(\"Sharing a window\")")));
+        QVERIFY(tile.contains(QStringLiteral("qsTr(\"Sharing a display\")")));
+        QVERIFY2(tile.contains(QStringLiteral(
+                     "visible: root.local && root._presenterSummary.length > 0")),
+                 "the pointer state must stay local chrome, never part of the "
+                 "captured picture");
+
+        const QString main = normalized(
+            read(QStringLiteral(QML_DIR "/MainScreen.qml")));
+        QVERIFY(main.contains(
+            QStringLiteral("call.toggleScreenSharePause")));
+        QVERIFY(main.contains(
+            QStringLiteral("app.groupCall.toggleScreenSharePaused()")));
+    }
+
     void theCornerCardNoLongerOwnsALiveCall()
     {
         const QString card = normalized(
@@ -412,9 +599,9 @@ private Q_SLOTS:
         QVERIFY(button >= 0);
         const QString scope = norm.mid(button, 2000);
         QVERIFY(scope.contains(
-            QStringLiteral("app.canStartCall(app.currentRoomId)")));
+            QStringLiteral("app.canStartCall(pane.roomId)")));
         QVERIFY(scope.contains(QStringLiteral(
-            "onClicked: app.startCall(app.currentRoomId, false)")));
+            "onClicked: app.startCall(pane.roomId, false)")));
         QVERIFY(scope.contains(QStringLiteral("!app.groupCall.active")));
         QVERIFY(scope.contains(QStringLiteral("enabled: true")));
         QVERIFY2(!norm.contains(QStringLiteral("Voice calls are coming soon")),
@@ -496,6 +683,168 @@ private Q_SLOTS:
                      qPrintable(QStringLiteral("%1 has no size")
                                     .arg(QLatin1String(name))));
         }
+    }
+
+    void aCallControlButtonExposesItsToggledStateToScreenReaders()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+Item {
+    implicitWidth: 132
+    implicitHeight: 44
+    CallControlButton {
+        objectName: "accessibleToggleProbe"
+        x: 0
+        toggle: true
+        tooltip: "Probe toggle"
+    }
+    CallControlButton {
+        objectName: "accessibleActiveActionProbe"
+        x: 44
+        role: "active"
+        tooltip: "Probe active action"
+    }
+    CallControlButton {
+        objectName: "accessibleDangerProbe"
+        x: 88
+        role: "danger"
+        tooltip: "Probe danger action"
+    }
+}
+)"),
+                          QUrl());
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> holder(component.create());
+        auto *root = qobject_cast<QQuickItem *>(holder.get());
+        QVERIFY(root != nullptr);
+        auto *toggle = root->findChild<QQuickItem *>(
+            QStringLiteral("accessibleToggleProbe"));
+        auto *activeAction = root->findChild<QQuickItem *>(
+            QStringLiteral("accessibleActiveActionProbe"));
+        auto *danger = root->findChild<QQuickItem *>(
+            QStringLiteral("accessibleDangerProbe"));
+        QVERIFY2(toggle && activeAction && danger,
+                 "the probe controls must instantiate");
+        QQuickWindow window;
+        window.resize(132, 44);
+        root->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+        QAccessibleInterface *toggleIface =
+            QAccessible::queryAccessibleInterface(toggle);
+        QVERIFY2(toggleIface != nullptr,
+                 "the call control must have an accessible interface");
+        QVERIFY2(toggleIface->state().checkable,
+                 "a toggle control must read as checkable while it is off");
+        QVERIFY2(!toggleIface->state().checked,
+                 "an off toggle must not read as checked");
+        QVERIFY(toggle->setProperty("role",
+                                    QVariant(QStringLiteral("active"))));
+        toggleIface = QAccessible::queryAccessibleInterface(toggle);
+        QVERIFY2(toggleIface->state().checkable,
+                 "a toggle control must stay checkable while it is on");
+        QVERIFY2(toggleIface->state().checked,
+                 "the mute/deafen state must reach screen readers as checked");
+
+        QAccessibleInterface *activeIface =
+            QAccessible::queryAccessibleInterface(activeAction);
+        QVERIFY2(activeIface != nullptr,
+                 "the probe action must have an accessible interface");
+        QVERIFY2(!activeIface->state().checkable,
+                 "an action that merely looks active is not a toggle");
+        QVERIFY2(!activeIface->state().checked,
+                 "an action that merely looks active must not read as checked");
+
+        QAccessibleInterface *dangerIface =
+            QAccessible::queryAccessibleInterface(danger);
+        QVERIFY2(dangerIface != nullptr,
+                 "the danger probe must have an accessible interface");
+        QVERIFY2(!dangerIface->state().checkable,
+                 "a danger action is not a toggle");
+        QVERIFY2(!dangerIface->state().checked,
+                 "a danger action must not read as checked");
+    }
+
+    void theHeaderMicAndDeafenTogglesCarryTheCallStateToScreenReaders()
+    {
+        AppController controller(AppController::MockBackend);
+        QSignalSpy loginSpy(controller.auth(),
+                            &AuthManager::loginSucceeded);
+        controller.auth()->login(QStringLiteral("https://mock.local"),
+                                 QStringLiteral("alice"),
+                                 QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QSignalSpy createdSpy(&engine,
+                              &QQmlApplicationEngine::objectCreated);
+        engine.loadFromModule(QStringLiteral("MatrixClient"),
+                              QStringLiteral("CallHeaderBar"));
+        if (createdSpy.isEmpty())
+            QVERIFY(createdSpy.wait(3000));
+        auto *root = qobject_cast<QQuickItem *>(
+            createdSpy.at(0).at(0).value<QObject *>());
+        QVERIFY2(root != nullptr, "CallHeaderBar must instantiate");
+
+        auto *mic = root->findChild<QQuickItem *>(
+            QStringLiteral("callBarMicButton"));
+        auto *deafen = root->findChild<QQuickItem *>(
+            QStringLiteral("callBarDeafenButton"));
+        QVERIFY2(mic && deafen, "the header's mic and deafen controls exist");
+        QAccessibleInterface *micIface = QAccessible::queryAccessibleInterface(mic);
+        QAccessibleInterface *deafenIface =
+            QAccessible::queryAccessibleInterface(deafen);
+        QVERIFY(micIface && deafenIface);
+        QVERIFY2(micIface->state().checkable,
+                 "the mic control must be a toggle while it is off");
+        QVERIFY2(deafenIface->state().checkable,
+                 "the deafen control must be a toggle while it is off");
+        QVERIFY2(!micIface->state().checked,
+                 "an unmuted microphone must not read as checked");
+        QVERIFY2(!deafenIface->state().checked,
+                 "an undeafened output must not read as checked");
+
+        auto *hangUp = root->findChild<QQuickItem *>(
+            QStringLiteral("callBarHangUpButton"));
+        QVERIFY2(hangUp != nullptr, "the header's leave-call control exists");
+        QAccessibleInterface *hangUpIface =
+            QAccessible::queryAccessibleInterface(hangUp);
+        QVERIFY(hangUpIface != nullptr);
+        QVERIFY2(!hangUpIface->state().checkable,
+                 "leaving the call is an action, not a toggle");
+        QVERIFY2(!hangUpIface->state().checked,
+                 "leaving the call must not read as checked");
+
+        QVERIFY(QMetaObject::invokeMethod(controller.calls(),
+                                          "toggleDeafened"));
+        QTRY_VERIFY(deafenIface->state().checked);
+        QVERIFY2(deafenIface->state().checkable,
+                 "the deafen toggle must stay checkable while it is on");
+        QVERIFY2(micIface->state().checked,
+                 "deafening mutes the microphone too");
+
+        QVERIFY(QMetaObject::invokeMethod(controller.calls(),
+                                          "toggleDeafened"));
+        QTRY_VERIFY(!deafenIface->state().checked);
+        QVERIFY2(!micIface->state().checked,
+                 "undeafening restores the pre-deafen mute state");
+
+        QVERIFY(QMetaObject::invokeMethod(controller.calls(),
+                                          "toggleMicrophoneMuted"));
+        QTRY_VERIFY(micIface->state().checked);
+        QVERIFY2(micIface->state().checkable,
+                 "the mic toggle must stay checkable while it is on");
+        QVERIFY2(!deafenIface->state().checked,
+                 "muting must not mark the deafen control checked");
+
+        QVERIFY(QMetaObject::invokeMethod(controller.calls(),
+                                          "toggleMicrophoneMuted"));
+        QTRY_VERIFY(!micIface->state().checked);
     }
 
     void theHeaderPlacementFoldsInsteadOfOverflowingANarrowPane()
@@ -1906,6 +2255,274 @@ Item {
                  QStringLiteral("!general:mock.local"));
     }
 
+    void otherRoomCallBarReturnsToTheLiveCallOnly()
+    {
+        const QString roomName =
+            QStringLiteral("<b>Devices</b> &amp; <img src=x>");
+        OtherRoomApp fake;
+        fake.setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        fake.rooms()->setName(QStringLiteral("!devices:mock.local"), roomName);
+        fake.call()->setActiveRoomId(QStringLiteral("!devices:mock.local"));
+        fake.call()->setState(CallController::State::Active);
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("app", &fake);
+        QQmlComponent component(&engine);
+        component.loadFromModule(QStringLiteral("MatrixClient"),
+                                 QStringLiteral("CallHeaderBar"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> holder(component.create());
+        auto *bar = qobject_cast<QQuickItem *>(holder.get());
+        QVERIFY(bar != nullptr);
+
+        QQuickWindow window;
+        window.resize(700, 120);
+        bar->setParentItem(window.contentItem());
+        bar->setWidth(700);
+        bar->setProperty("placement", "otherRoom");
+        bar->setProperty("compact", true);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        settle(6);
+
+        QCOMPARE(bar->property("visible").toBool(), true);
+        QVERIFY(bar->implicitHeight() > 0);
+        QCOMPARE(bar->property("otherRoomLabel").toString(), roomName);
+
+        auto *label = bar->findChild<QQuickItem *>(
+            QStringLiteral("callBarFormatLabel"));
+        auto *back = bar->findChild<QQuickItem *>(
+            QStringLiteral("callBarReturnButton"));
+        auto *hangUp = bar->findChild<QQuickItem *>(
+            QStringLiteral("callBarHangUpButton"));
+        QVERIFY(label != nullptr && back != nullptr && hangUp != nullptr);
+        QVERIFY(label->isVisible());
+        QCOMPARE(label->property("text").toString(), roomName);
+        QCOMPARE(label->property("textFormat").toInt(), int(Qt::PlainText));
+        QVERIFY(label->width() <=
+                bar->property("otherRoomLabelWidth").toDouble() + 0.5);
+        QVERIFY(back->isVisible());
+        QVERIFY(hangUp->isVisible());
+        QVERIFY(back->mapToItem(bar, back->width(), 0).x()
+                <= bar->width() + 0.5);
+        QVERIFY(hangUp->mapToItem(bar, hangUp->width(), 0).x()
+                <= bar->width() + 0.5);
+
+        const QString barCode = normalized(
+            code(read(QStringLiteral(QML_DIR "/CallHeaderBar.qml"))));
+        QVERIFY(barCode.contains(
+            QStringLiteral("textFormat: Text.PlainText")));
+        QVERIFY(barCode.contains(QStringLiteral("PlainToolTip {")));
+        auto *tooltip = bar->findChild<QObject *>(
+            QStringLiteral("callBarFormatTooltip"));
+        QVERIFY(tooltip != nullptr);
+        auto *tooltipText = tooltip->property("contentItem").value<QObject *>();
+        QVERIFY(tooltipText != nullptr);
+        QCOMPARE(tooltipText->property("textFormat").toInt(),
+                 int(Qt::PlainText));
+        QCOMPARE(tooltipText->property("text").toString(), roomName);
+
+        clickCentre(&window, back);
+        QCOMPARE(fake.openedRooms.size(), 1);
+        QCOMPARE(fake.openedRooms.first(),
+                 fake.call()->activeRoomId());
+        clickCentre(&window, back);
+        QCOMPARE(fake.openedRooms.size(), 2);
+
+        back->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(back->hasActiveFocus());
+        QTest::keyClick(&window, Qt::Key_Space);
+        settle(3);
+        QCOMPARE(fake.openedRooms.size(), 3);
+        QCOMPARE(fake.openedRooms.last(), fake.call()->activeRoomId());
+
+        clickCentre(&window, hangUp);
+        QCOMPARE(fake.call()->hangups, 1);
+        clickCentre(&window, hangUp);
+        QCOMPARE(fake.call()->hangups, 2);
+
+        hangUp->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(hangUp->hasActiveFocus());
+        QTest::keyClick(&window, Qt::Key_Space);
+        settle(3);
+        QCOMPARE(fake.call()->hangups, 3);
+
+        fake.setCurrentRoomId(QStringLiteral("!devices:mock.local"));
+        settle(6);
+        QCOMPARE(bar->property("visible").toBool(), false);
+        QCOMPARE(bar->property("height").toDouble(), 0.0);
+
+        fake.setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        fake.call()->setState(CallController::State::Idle);
+        fake.call()->setActiveRoomId(QString());
+        settle(6);
+        QCOMPARE(bar->property("visible").toBool(), false);
+        QCOMPARE(bar->property("height").toDouble(), 0.0);
+
+        fake.call()->setState(CallController::State::Connecting);
+        fake.call()->setActiveRoomId(QStringLiteral("!devices:mock.local"));
+        settle(6);
+        QCOMPARE(bar->property("visible").toBool(), true);
+        fake.call()->setActiveRoomId(QStringLiteral("!other:mock.local"));
+        settle(6);
+        clickCentre(&window, back);
+        QCOMPARE(fake.openedRooms.size(), 4);
+        QCOMPARE(fake.openedRooms.last(), QStringLiteral("!other:mock.local"));
+    }
+
+    void otherRoomCallBarStaysReachableOverAFullWidthSidePane()
+    {
+        AppController controller(AppController::MockBackend);
+        QSignalSpy loginSpy(controller.auth(),
+                            &AuthManager::loginSucceeded);
+        controller.auth()->login(QStringLiteral("https://mock.local"),
+                                 QStringLiteral("alice"),
+                                 QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        controller.openRoom(QStringLiteral("!general:mock.local"));
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.loadFromModule(QStringLiteral("MatrixClient"),
+                                 QStringLiteral("TimelinePane"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> holder(component.create());
+        auto *pane = qobject_cast<QQuickItem *>(holder.get());
+        QVERIFY(pane != nullptr);
+
+        QQuickWindow window;
+        window.resize(640, 600);
+        pane->setParentItem(window.contentItem());
+        pane->setWidth(640);
+        pane->setHeight(600);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        settle(10);
+
+        pane->setProperty("infoOpen", true);
+        settle(10);
+        auto *roomColumn = pane->findChild<QQuickItem *>(
+            QStringLiteral("roomColumn"));
+        auto *infoPanel = pane->findChild<QQuickItem *>(
+            QStringLiteral("roomInfoPanel"));
+        auto *bar = pane->findChild<QQuickItem *>(
+            QStringLiteral("otherRoomCallHeaderBar"));
+        QVERIFY(roomColumn != nullptr && infoPanel != nullptr
+                && bar != nullptr);
+        QCOMPARE(roomColumn->property("visible").toBool(), false);
+        QVERIFY(infoPanel->isVisible());
+
+        // The mock backend cannot place a legacy call; previewMode is the
+        // component's existing visibility override.
+        bar->setProperty("previewMode", true);
+        QTest::qWait(250);
+        settle(10);
+        QCOMPARE(bar->property("visible").toBool(), true);
+        QVERIFY(bar->implicitHeight() > 0);
+        for (QQuickItem *parent = bar->parentItem(); parent != nullptr;
+             parent = parent->parentItem()) {
+            QVERIFY(parent != roomColumn);
+        }
+        auto *back = bar->findChild<QQuickItem *>(
+            QStringLiteral("callBarReturnButton"));
+        auto *hangUp = bar->findChild<QQuickItem *>(
+            QStringLiteral("callBarHangUpButton"));
+        QVERIFY(back != nullptr && hangUp != nullptr);
+        QVERIFY(back->isVisible());
+        QVERIFY(hangUp->isVisible());
+        const QPointF barBottom =
+            bar->mapToItem(pane, QPointF(0, bar->height()));
+        const QPointF infoTop = infoPanel->mapToItem(pane, QPointF(0, 0));
+        QVERIFY2(infoTop.y() + 0.5 >= barBottom.y(),
+                 qPrintable(QStringLiteral("bar y=%1 h=%2 bottom=%3 "
+                                           "infoTop=%4")
+                            .arg(bar->y()).arg(bar->height())
+                            .arg(barBottom.y()).arg(infoTop.y())));
+        back->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(back->hasActiveFocus());
+
+        bar->setProperty("previewMode", false);
+        settle(10);
+        QCOMPARE(bar->property("visible").toBool(), false);
+        QCOMPARE(bar->property("height").toDouble(), 0.0);
+        QCOMPARE(pane->property("infoOpen").toBool(), true);
+    }
+
+    void otherRoomCallBarKeepsTheChatSafeAreaAligned()
+    {
+        AppController controller(AppController::MockBackend);
+        QSignalSpy loginSpy(controller.auth(),
+                            &AuthManager::loginSucceeded);
+        controller.auth()->login(QStringLiteral("https://mock.local"),
+                                 QStringLiteral("alice"),
+                                 QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        controller.openRoom(QStringLiteral("!general:mock.local"));
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.loadFromModule(QStringLiteral("MatrixClient"),
+                                 QStringLiteral("TimelinePane"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> holder(component.create());
+        auto *pane = qobject_cast<QQuickItem *>(holder.get());
+        QVERIFY(pane != nullptr);
+
+        QQuickWindow window;
+        window.resize(900, 700);
+        pane->setParentItem(window.contentItem());
+        pane->setWidth(900);
+        pane->setHeight(700);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        settle(10);
+
+        auto *bar = pane->findChild<QQuickItem *>(
+            QStringLiteral("otherRoomCallHeaderBar"));
+        auto *row = pane->findChild<QQuickItem *>(
+            QStringLiteral("timelineRow"));
+        auto *header = pane->findChild<QQuickItem *>(
+            QStringLiteral("roomHeaderBand"));
+        QVERIFY(bar != nullptr && row != nullptr && header != nullptr);
+        QCOMPARE(bar->property("visible").toBool(), false);
+        const auto safeArea = [pane] {
+            return pane->property("chatSafeArea").toRectF();
+        };
+        const auto expectedTop = [pane, header] {
+            return header->mapToItem(
+                pane, QPointF(0, header->height())).y() + 1.0;
+        };
+        const QRectF before = safeArea();
+        QVERIFY(qAbs(row->y()) < 0.5);
+        QVERIFY2(qAbs(before.top() - expectedTop()) < 0.5,
+                 qPrintable(QStringLiteral("before: safe %1 expected %2")
+                            .arg(before.top()).arg(expectedTop())));
+
+        bar->setProperty("previewMode", true);
+        QTest::qWait(250);
+        settle(10);
+        QCOMPARE(bar->property("visible").toBool(), true);
+        QVERIFY(row->y() > 0.5);
+        const QRectF shown = safeArea();
+        QVERIFY(shown.top() > before.top() + 0.5);
+        QVERIFY2(qAbs(shown.top() - expectedTop()) < 0.5,
+                 qPrintable(QStringLiteral("shown: safe %1 expected %2")
+                            .arg(shown.top()).arg(expectedTop())));
+
+        bar->setProperty("previewMode", false);
+        QTest::qWait(250);
+        settle(10);
+        QCOMPARE(bar->property("visible").toBool(), false);
+        QVERIFY(qAbs(row->y()) < 0.5);
+        const QRectF after = safeArea();
+        QVERIFY(qAbs(after.top() - before.top()) < 0.5);
+        QVERIFY2(qAbs(after.top() - expectedTop()) < 0.5,
+                 qPrintable(QStringLiteral("after: safe %1 expected %2")
+                            .arg(after.top()).arg(expectedTop())));
+    }
+
     void promptInstantiatesAndReactsToARealRing()
     {
         AppController controller(AppController::MockBackend);
@@ -2501,7 +3118,7 @@ Item {
         QVERIFY2(pane.contains(QStringLiteral(
                      "readonly property bool callStageOwnsColumn: "
                      "app.groupCall.active && app.groupCall.roomId === "
-                     "app.currentRoomId")),
+                     "pane.roomId")),
                  "TimelinePane has no single call-stage ownership condition");
         QVERIFY2(pane.contains(QStringLiteral("active: root.callStageOwnsColumn")),
                  "the call stage host does not read the ownership condition");
@@ -2515,7 +3132,7 @@ Item {
         QVERIFY2(!pane.contains(QStringLiteral("visible: !root.callStageOwnsColumn")),
                  "the timeline still stands down for the call");
         QVERIFY2(!pane.contains(QStringLiteral(
-                     "visible: app.currentRoomId !== \"\" && "
+                     "visible: pane.roomId !== \"\" && "
                      "!root.callStageOwnsColumn")),
                  "the composer still stands down for the call");
     }
@@ -2573,6 +3190,42 @@ Item {
         QVERIFY2(!stage.contains(QStringLiteral("spotlightKind")),
                  "the spotlight still has a single track kind, which is the "
                  "one-share assumption in another spelling");
+    }
+
+    void theLocalShareNamesItsSourceAndWhetherItCarriesSound()
+    {
+        const QString raw = read(QStringLiteral(QML_DIR "/CallShareTile.qml"));
+        QVERIFY2(!raw.isEmpty(), "CallShareTile.qml is missing");
+        const QString share = normalized(code(raw));
+
+        QVERIFY2(share.contains(QStringLiteral(
+                     "app.groupCall.screenShareSourceLabel")),
+                 "the local share tile never says which source is shared");
+        QVERIFY2(share.contains(QStringLiteral(
+                     "objectName: \"callShareSourceLabel\"")),
+                 "the shared source label has no stable name to test or "
+                 "announce");
+        QVERIFY2(share.contains(QStringLiteral("qsTr(\"Sound on\")"))
+                     && share.contains(QStringLiteral("qsTr(\"Sound off\")")),
+                 "the local share tile does not show whether share sound is "
+                 "on");
+        QVERIFY2(share.contains(QStringLiteral(
+                     "app.groupCall.shareAudioLive")),
+                 "the sound label follows the chosen settings instead of the "
+                 "audio track that is actually live");
+        QVERIFY2(!share.contains(QStringLiteral(
+                     "app.groupCall.shareAudioEnabled"))
+                     && !share.contains(QStringLiteral(
+                         "app.groupCall.shareAudioMuted")),
+                 "the sound label still derives from intent rather than the "
+                 "live track");
+        QVERIFY2(share.contains(QStringLiteral(
+                     "app.groupCall.shareAudioStatus")),
+                 "the sound label cannot explain what is actually sent");
+        QVERIFY2(share.contains(QStringLiteral(
+                     "plateAutoHides: root.width >= 480 && !root.local")),
+                 "your own share's source label still hides after a few "
+                 "seconds");
     }
 
     void multipleSimultaneousSharesEachGetTheirOwnSurface()
@@ -4152,6 +4805,139 @@ ApplicationWindow {
                  "no QML surface may touch QSettings");
     }
 
+    void thePreflightPanelChecksEveryDeviceBeforeJoining()
+    {
+        const QString raw =
+            read(QStringLiteral(QML_DIR "/CallPreflightPanel.qml"));
+        QVERIFY2(!raw.isEmpty(), "the call preflight panel is missing");
+        const QString panel = normalized(raw);
+        QVERIFY(panel.contains(
+            QStringLiteral("objectName: \"callPreflightPanel\"")));
+        QVERIFY(panel.contains(QStringLiteral("CallDeviceSettings {")));
+        QVERIFY(panel.contains(QStringLiteral("settingsOnly: false")));
+        QVERIFY(panel.contains(
+            QStringLiteral("onClosed: app.audioTester.stop()")));
+        QVERIFY(panel.contains(QStringLiteral("Component.onDestruction")));
+        QVERIFY(panel.contains(QStringLiteral("refreshFromServer")));
+        QVERIFY(panel.contains(QStringLiteral("discover")));
+
+        const QString panelCode = code(raw);
+        QVERIFY2(!panelCode.contains(QStringLiteral("startCall("))
+                     && !panelCode.contains(QStringLiteral("placeCall("))
+                     && !panelCode.contains(QStringLiteral("groupCall.join")),
+                 "the preflight panel must never join a call");
+        QVERIFY2(!panelCode.contains(QStringLiteral("setRoomEncrypted"))
+                     && !panelCode.contains(QStringLiteral("setIceServers")),
+                 "the preflight panel must not touch call encryption or "
+                 "transport");
+
+        const QString devices = normalized(
+            read(QStringLiteral(QML_DIR "/CallDeviceSettings.qml")));
+        QVERIFY(devices.contains(
+            QStringLiteral("objectName: \"cameraPreviewSection\"")));
+        QVERIFY(devices.contains(
+            QStringLiteral("objectName: \"cameraPreviewButton\"")));
+        QVERIFY(devices.contains(
+            QStringLiteral("app.audioTester.attachCameraSink(videoSink)")));
+        QVERIFY(devices.contains(
+            QStringLiteral("app.audioTester.detachCameraSink(videoSink)")));
+        QVERIFY(devices.contains(
+            QStringLiteral("app.audioTester.startCameraPreview()")));
+        QVERIFY(devices.contains(
+            QStringLiteral("app.audioTester.stopCameraPreview()")));
+        QVERIFY(devices.contains(
+            QStringLiteral("cameraPreview.running ? qsTr(\"Stop preview\")")));
+        QVERIFY2(!code(read(QStringLiteral(QML_DIR "/CallDeviceSettings.qml")))
+                      .contains(QStringLiteral("QSettings")),
+                 "no QML surface may touch QSettings");
+    }
+
+    void theCallMenuOffersThePreflightCheck()
+    {
+        const QString menu = normalized(
+            read(QStringLiteral(QML_DIR "/CallFormatMenu.qml")));
+        QVERIFY(menu.contains(
+            QStringLiteral("objectName: \"callFormatMenuPreflight\"")));
+        QVERIFY(menu.contains(QStringLiteral("signal preflightRequested")));
+        QVERIFY(menu.contains(
+            QStringLiteral("Check camera and microphone")));
+
+        const QString pane = normalized(
+            read(QStringLiteral(QML_DIR "/TimelinePane.qml")));
+        QVERIFY(pane.contains(QStringLiteral("CallPreflightPanel {")));
+        QVERIFY(pane.contains(QStringLiteral("onPreflightRequested")));
+        QVERIFY(pane.contains(QStringLiteral("callPreflightPanel.open()")));
+    }
+
+    void closingThePreflightPanelStopsTheCameraPreview()
+    {
+        AppController controller(AppController::MockBackend);
+        QSignalSpy loginSpy(controller.auth(), &AuthManager::loginSucceeded);
+        controller.auth()->login(QStringLiteral("https://mock.local"),
+                                 QStringLiteral("alice"),
+                                 QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        QVERIFY(controller.audioTester() != nullptr);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+
+ApplicationWindow {
+    width: 640
+    height: 900
+    visible: true
+    property alias panel: p
+    CallPreflightPanel { id: p; roomId: "!call:mock.local" }
+}
+)"), QUrl(QStringLiteral("qrc:/preflighttest.qml")));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> owner(component.create());
+        QVERIFY2(owner != nullptr, qPrintable(component.errorString()));
+        auto *panel = owner->property("panel").value<QObject *>();
+        QVERIFY(panel != nullptr);
+
+        QVERIFY(QMetaObject::invokeMethod(panel, "open"));
+        settle();
+        QVERIFY(panel->property("opened").toBool());
+
+#ifdef HAVE_LIGHTNING_WEBRTC
+        if (!controller.audioTester()->built())
+            QSKIP("this build has no call media engine");
+        controller.audioTester()->setTestSourceMode(true);
+        controller.audioTester()->setRuntimeAvailable(true);
+        bool started = false;
+        QVERIFY(QMetaObject::invokeMethod(controller.audioTester(),
+                                          "startCameraPreview",
+                                          Q_RETURN_ARG(bool, started)));
+        if (!started) {
+            const QString why =
+                controller.audioTester()->property("cameraError").toString();
+            if (why == QLatin1String("unavailable"))
+                QSKIP("the GStreamer runtime is unavailable");
+            QFAIL(qPrintable(QStringLiteral("the preview did not start: %1")
+                                 .arg(why)));
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(
+            controller.audioTester()
+                ->property("cameraPreviewRunning").toBool(),
+            8000);
+
+        QVERIFY(QMetaObject::invokeMethod(panel, "close"));
+        settle();
+        QVERIFY(!panel->property("opened").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !controller.audioTester()
+                 ->property("cameraPreviewRunning").toBool(),
+            8000);
+#endif
+    }
+
     void noiseSuppressionIsOneChoiceThatReachesTheEngine()
     {
         const QString settings =
@@ -4590,7 +5376,7 @@ Item {
 
         const QString vis =
             QStringLiteral("property bool available: app.callGateRevision >= 0"
-                           " && app.currentRoomId !== \"\""
+                           " && pane.roomId !== \"\""
                            " && app.canStartCall");
         const int from = button.indexOf(vis);
         QVERIFY2(from >= 0,
@@ -4650,12 +5436,15 @@ Item {
                  "canStartCall(), so while that is false it is never bound");
 
         for (const QString &clause : std::as_const(clauses)) {
-            QVERIFY2(gate.contains(clause),
+            QString focusClause = clause;
+            focusClause.replace(QStringLiteral("pane.roomId"),
+                                QStringLiteral("app.currentRoomId"));
+            QVERIFY2(gate.contains(focusClause),
                      qPrintable(QStringLiteral(
                                     "the call.startCall shortcut is missing "
                                     "'%1', which the call button gates on — "
                                     "the key can act where the button refuses")
-                                    .arg(clause)));
+                                    .arg(focusClause)));
         }
     }
 
@@ -4777,12 +5566,12 @@ Item {
                  "the sort control went back to a text button");
 
         const QString list = panel.mid(listAt);
-        QVERIFY2(list.contains(QStringLiteral("AppTheme.scaled(AppTheme.textTitle)")),
+        QVERIFY2(list.contains(QStringLiteral("font.pixelSize: AppTheme.textTitle")),
                  "the member name does not follow the text-size slider");
-        QVERIFY2(list.contains(QStringLiteral("Math.max(34, AppTheme.scaled")),
+        QVERIFY2(list.contains(QStringLiteral("Math.max(34, AppTheme.textTitle")),
                  "the member row height is a literal again, so it clips its "
                  "own text at a larger slider position");
-        QVERIFY2(list.contains(QStringLiteral("Math.max(24, AppTheme.scaled")),
+        QVERIFY2(list.contains(QStringLiteral("Math.max(24, AppTheme.textTitle")),
                  "the member avatar no longer follows the row");
         QVERIFY2(list.contains(QStringLiteral("spacing: 3")),
                  "the member rows touch, so two names read as one block");
@@ -4822,9 +5611,12 @@ Item {
                  "rather than deleting the bound, or the check silently "
                  "covers the whole file");
         const QString row = panel.mid(rowAt, rowEnd - rowAt);
-        QVERIFY2(!row.contains(QStringLiteral("font.pixelSize: AppTheme.text")),
-                 "a member row sets an UNSCALED font size, so it ignores the "
+        QVERIFY2(!row.contains(QRegularExpression(
+                     QStringLiteral("font\\.pixelSize:\\s*\\d"))),
+                 "a member row sets a fixed font size, so it ignores the "
                  "text-size slider every other surface honours");
+        QVERIFY2(!row.contains(QStringLiteral("AppTheme.scaled(AppTheme.text")),
+                 "the member row scales an already-scaled text token twice");
     }
 
     void compactCallControlsStayInsideTheBoxTheLayoutGivesThem()

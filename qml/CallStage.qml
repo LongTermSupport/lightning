@@ -24,12 +24,20 @@ Rectangle {
         visible: app.groupCall.streamInfoVisible && !root.fullScreenActive
         controller: app.groupCall
         stats: app.groupCall.streamInfo
+        health: app.groupCall.callHealth
     }
 
     signal participantsRequested()
 
     property bool collapsed: false
     signal collapseToggled()
+
+    // The meeting-notes panel (local agenda and follow-ups for this room).
+    // Below this width the 320 px panel would cover most of the stage, so the
+    // affordance stays out of the header too (the row is already crowded
+    // there).
+    readonly property bool agendaAvailable: root.width >= 700
+    property bool agendaOpen: false
 
     // ── Data layer ──
     // Models are bound directly, never copied into a JS array: reassigning an
@@ -332,7 +340,7 @@ Rectangle {
                 sourceComponent: Text {
                     text: qsTr("Nobody to show here yet")
                     color: AppTheme.stormTextSecondary
-                    font.pixelSize: 13
+                    font.pixelSize: AppTheme.scaled(13)
                 }
             }
         }
@@ -367,7 +375,7 @@ Rectangle {
                                    : qsTr("%1 people in call").arg(n);
                 }
                 color: AppTheme.stormText
-                font.pixelSize: 14
+                font.pixelSize: AppTheme.scaled(14)
                 font.weight: Font.Medium
                 elide: Text.ElideRight
             }
@@ -388,7 +396,7 @@ Rectangle {
                 sourceComponent: Text {
                     text: qsTr("Reconnecting…")
                     color: AppTheme.warning
-                    font.pixelSize: 12
+                    font.pixelSize: AppTheme.scaled(12)
                 }
             }
             Loader {
@@ -519,6 +527,18 @@ Rectangle {
             }
 
             CallControlButton {
+                objectName: "callAgendaToggle"
+                iconName: "format_list_bulleted"
+                diameter: 30
+                glyphSize: 16
+                visible: root.agendaAvailable
+                role: root.agendaOpen ? "active" : "neutral"
+                tooltip: root.agendaOpen ? qsTr("Hide meeting notes")
+                                         : qsTr("Meeting notes")
+                onClicked: root.agendaOpen = !root.agendaOpen
+            }
+
+            CallControlButton {
                 objectName: "callCollapseButton"
                 iconName: root.collapsed ? "expand_more" : "expand_less"
                 diameter: 30
@@ -561,7 +581,7 @@ Rectangle {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     color: AppTheme.stormText
-                    font.pixelSize: 12
+                    font.pixelSize: AppTheme.scaled(12)
                     // One string literal: lupdate cannot extract qsTr("a" +
                     // "b").
                     text: qsTr("Video can't be shown on this computer — there is no working graphics acceleration, so cameras and shared screens won't appear. Audio is unaffected.")
@@ -574,6 +594,22 @@ Rectangle {
             Layout.fillHeight: true
             visible: !root.collapsed
             clip: true
+
+            // Local-first meeting notes for this room's call. Over the tiles,
+            // docked right; never in the full-screen window, whose surface is
+            // for the focused share only.
+            CallAgendaPanel {
+                objectName: "callAgendaPanel"
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                anchors.margins: AppTheme.spacing8
+                width: 320
+                visible: root.agendaOpen && !root.fullScreenActive
+                         && root.agendaAvailable
+                roomId: app.groupCall.roomId
+                onCloseRequested: root.agendaOpen = false
+            }
 
             // Grid: every surface the same size, shares first. Stood down in
             // full screen so two tiles never compete for one routing key.
@@ -658,6 +694,7 @@ Rectangle {
 
                             CallControlButton {
                                 objectName: "callStreamInfoButton"
+                                toggle: true
                                 iconName: "speed"
                                 diameter: 30
                                 glyphSize: 16
@@ -844,7 +881,7 @@ Rectangle {
                             Layout.alignment: Qt.AlignHCenter
                             text: qsTr("Playing full screen")
                             color: AppTheme.stormTextSecondary
-                            font.pixelSize: 13
+                            font.pixelSize: AppTheme.scaled(13)
                         }
                         AppButton {
                             objectName: "callExitFullScreenFromStageButton"
@@ -955,6 +992,7 @@ Rectangle {
                 visible: app.groupCall.streamInfoVisible && root.fullScreenActive
                 controller: app.groupCall
                 stats: app.groupCall.streamInfo
+                health: app.groupCall.callHealth
             }
 
             RowLayout {
@@ -971,6 +1009,7 @@ Rectangle {
 
                 CallControlButton {
                     objectName: "callFullScreenStreamInfoButton"
+                    toggle: true
                     iconName: "speed"
                     diameter: 36
                     glyphSize: 18

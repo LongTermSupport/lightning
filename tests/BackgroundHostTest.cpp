@@ -11,6 +11,7 @@
 #include "models/AccountActivityModel.h"
 #include "models/UnifiedInboxModel.h"
 #include "notifications/NotificationManager.h"
+#include "storage/AppDataPaths.h"
 #include "storage/InMemorySecretStore.h"
 #include "support/FakeRustBridge.h"
 
@@ -62,6 +63,12 @@ Seen seenFor(const AccountActivityModel &model, const QString &uid)
     return out;
 }
 
+bool invokeMuteApi(QObject *target, const char *method, const QString &userId)
+{
+    return QMetaObject::invokeMethod(target, method, Qt::DirectConnection,
+                                     Q_ARG(QString, userId));
+}
+
 QJsonObject timelineEvent(const QString &roomId, const QString &eventId, const QString &sender,
                           bool highlight = false)
 {
@@ -111,6 +118,7 @@ private Q_SLOTS:
     void aBackgroundEventFeedsTheUnifiedInboxUnderItsOwnAccount();
     void inboxEditsRequireTheOriginalRoomAndSender();
     void caughtUpHistoryReachesTheInboxOnlyWhileItsRoomIsUnread();
+    void aMutedSenderNotifiesNothingButStaysInTheInbox();
 
 private:
     std::unique_ptr<BackgroundSessionHost> makeHost(const QString &uid, const QString &label,
@@ -830,6 +838,75 @@ void BackgroundHostTest::caughtUpHistoryReachesTheInboxOnlyWhileItsRoomIsUnread(
     QCOMPARE(m_inbox->count(), 1);
     QCOMPARE(m_inbox->entryAt(0).value(QStringLiteral("eventId")).toString(),
              QStringLiteral("$missed"));
+}
+
+void BackgroundHostTest::aMutedSenderNotifiesNothingButStaysInTheInbox()
+{
+    NotificationManager notifications;
+    notifications.setBalloonWithdrawableForTest(false);
+    notifications.setTrayShowsForTest(true);
+    notifications.setAccountUserId(kBob);
+    notifications.setLiveAccountsMode(true);
+    notifications.setBalloonHoldMsForTest(0);
+    // Background-account cards are spaced out; the rule is what is under test.
+    notifications.setHostCardIntervalMsForTest(0);
+    m_settings->setActiveAccountUserId(kBob);
+    m_activity->setActiveUserId(kBob);
+    auto host = makeHost(kAlice, QStringLiteral("Alice"), &notifications);
+    m_activity->setLiveState(kAlice, AccountActivityModel::Running);
+    m_fake->setSticky(handleOf(*host), QStringLiteral("initial_sync_done"),
+                      QJsonObject{{QStringLiteral("type"), QStringLiteral("initial_sync_done")}});
+    const QString room = QStringLiteral("!sender-mute:example.org");
+    const QString after = QStringLiteral("!sender-mute-after:example.org");
+    const QString carol = QStringLiteral("@carol:example.org");
+    const QString eve = QStringLiteral("@eve:example.org");
+    const QString muteKey = QStringLiteral("accounts/")
+        + matrix::app_data::safeUserSlug(kAlice)
+        + QStringLiteral("/notifications/muted-senders");
+    // Seeded exactly as SettingsManager::muteSender persists it: the mute is
+    // this account's own list, read while another account is active.
+    {
+        QSettings raw;
+        raw.setValue(muteKey,
+                     QVariantList{ QVariantMap{{QStringLiteral("userId"), carol}} });
+        raw.sync();
+    }
+
+    // A balloon still on screen defers the next one; let each expire so the
+    // tray count measures the notification rule, not the hold.
+    auto deliver = [&](const QString &where, const QString &eventId,
+                       const QString &sender) {
+        m_fake->pushEvent(handleOf(*host),
+                          timelineEvent(where, eventId, sender));
+        host->drainOnce();
+        QTRY_VERIFY_WITH_TIMEOUT(!notifications.balloonOnScreenForTest(), 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(notifications.deferredHostCardCountForTest(),
+                                  0, 2000);
+    };
+
+    deliver(room, QStringLiteral("$c1"), carol);
+    QCOMPARE(m_inbox->count(), 1);
+    QTest::qWait(200);
+    QCOMPARE(notifications.trayAttemptsForTest(), 0);
+
+    deliver(room, QStringLiteral("$e1"), eve);
+    QCOMPARE(m_inbox->count(), 2);
+    QTRY_COMPARE_WITH_TIMEOUT(notifications.trayAttemptsForTest(), 1, 3000);
+
+    {
+        QSettings raw;
+        raw.remove(muteKey);
+        raw.sync();
+    }
+    // Unmute through the production path, on the store the host reads.
+    m_settings->setActiveAccountUserId(kAlice);
+    QVERIFY(invokeMuteApi(m_settings.get(), "unmuteSender", carol));
+    m_settings->setActiveAccountUserId(kBob);
+    deliver(after, QStringLiteral("$c2"), carol);
+    QCOMPARE(m_inbox->count(), 3);
+    QTRY_COMPARE_WITH_TIMEOUT(notifications.trayAttemptsForTest(), 2, 3000);
+    QCOMPARE(m_inbox->entryAt(2).value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$c2"));
 }
 
 QTEST_MAIN(BackgroundHostTest)

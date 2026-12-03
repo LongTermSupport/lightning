@@ -352,7 +352,7 @@ Rectangle {
                                 event.accepted = true
                             }
                             onTextChanged: app.roomList.searchQuery = text
-                            font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                            font.pixelSize: AppTheme.textBody
                             color: AppTheme.textPrimary
                             placeholderTextColor: AppTheme.placeholderInk
                             selectionColor: AppTheme.accentSoft
@@ -568,7 +568,7 @@ Rectangle {
                                          ? "99+" : String(app.activity.unseenCount))
                                       : ""
                                 color: AppTheme.stormDeep
-                                font.pixelSize: 9
+                                font.pixelSize: AppTheme.scaled(9)
                                 font.weight: AppTheme.weightBold
                             }
                         }
@@ -868,6 +868,7 @@ Rectangle {
             contentItem: ColumnLayout {
                 spacing: AppTheme.spacing12
                 Label {
+                    font.pixelSize: AppTheme.textBody
                     Layout.fillWidth: true
                     text: leaveRoomFailedDialog.messageText
                     wrapMode: Text.WordWrap
@@ -918,12 +919,14 @@ Rectangle {
             contentItem: ColumnLayout {
                 spacing: AppTheme.spacing12
                 Label {
+                    font.pixelSize: AppTheme.textBody
                     Layout.fillWidth: true
                     color: AppTheme.stormText
                     wrapMode: Text.WordWrap
                     text: qsTr("You will leave all selected rooms. You may need an invitation to rejoin private rooms.")
                 }
                 Label {
+                    font.pixelSize: AppTheme.textBody
                     Layout.fillWidth: true
                     visible: root.knownLastAdminCount() > 0
                     color: AppTheme.stormText
@@ -998,6 +1001,7 @@ Rectangle {
                                 onTriggered: batchActions.summaryDismissed = true
                             }
                             Label {
+                                font.pixelSize: AppTheme.textBody
                                 objectName: "roomBatchSummary"
                                 visible: app.roomBatch.outcomes.length > 0
                                          && !batchActions.summaryDismissed
@@ -1019,6 +1023,7 @@ Rectangle {
                         model: app.roomBatch.outcomes.filter(
                                    (o) => o.status === "failed")
                         delegate: Label {
+                            font.pixelSize: AppTheme.textBody
                             required property var modelData
                             width: ListView.view.width
                             leftPadding: AppTheme.spacing8

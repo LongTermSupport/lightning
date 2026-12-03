@@ -159,6 +159,28 @@ Rectangle {
         root.voice.play(root.eventId, root.roomId, root.mediaKey,
                         root.meta(ms))
     }
+    readonly property var bookmarks: {
+        // Re-evaluated when the controller's bookmark store changes.
+        var revision = app.playback.mediaBookmarksRevision
+        return root.roomId.length > 0 && root.eventId.length > 0
+            ? app.playback.mediaBookmarks(root.roomId, root.eventId) : []
+    }
+    function addBookmark() {
+        if (!root.isCurrent || root.liveDuration <= 0)
+            return
+        app.playback.addMediaBookmark(root.roomId, root.eventId,
+                                      root.voice.position,
+                                      root.voice.duration, "")
+    }
+    function jumpToBookmark(index) {
+        var ms = app.playback.mediaBookmarkPosition(
+                    root.roomId, root.eventId, index, root.liveDuration)
+        if (ms >= 0)
+            root.seekTo(ms)
+    }
+    function removeBookmark(index) {
+        app.playback.removeMediaBookmark(root.roomId, root.eventId, index)
+    }
     function setRate(rate) {
         if (root.isVoice)
             app.settings.voicePlaybackRate = rate
@@ -404,7 +426,7 @@ Rectangle {
                                         || qsTr("Audio"))
                 color: root.fetchState === "failed"
                        ? AppTheme.danger : AppTheme.text
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
                 font.weight: AppTheme.weightStrong
                 elide: Label.ElideMiddle
                 Layout.fillWidth: true
@@ -436,27 +458,103 @@ Rectangle {
                 }
             }
 
-            Label {
-                objectName: "audioClock"
-                text: {
-                    var pos = root.formatPosition(root.livePosition)
-                    var total = root.formatDuration(root.liveDuration)
-                    var line = root.isCurrent ? pos + " / " + total : total
-                    if (!root.isVoice && root.trackArtist.length > 0)
-                        line += " • " + root.trackArtist
-                    if (!root.isVoice && root.fileSize > 0) {
-                        var kb = root.fileSize / 1024
-                        line += " • " + (kb < 1024 ? kb.toLocaleString(Qt.locale(AppLocale.name), "f", 0) + " KB"
-                                        : Number(kb / 1024).toLocaleString(Qt.locale(AppLocale.name), "f", 1) + " MB")
-                    }
-                    return line
-                }
+            RowLayout {
                 Layout.fillWidth: true
-                Accessible.ignored: root.isCurrent
-                elide: Label.ElideRight
-                textFormat: Text.PlainText
-                color: root.readableInk(AppTheme.textMuted)
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                spacing: 4
+                Label {
+                    objectName: "audioClock"
+                    Layout.fillWidth: true
+                    text: {
+                        var pos = root.formatPosition(root.livePosition)
+                        var total = root.formatDuration(root.liveDuration)
+                        var line = root.isCurrent ? pos + " / " + total : total
+                        if (!root.isVoice && root.trackArtist.length > 0)
+                            line += " • " + root.trackArtist
+                        if (!root.isVoice && root.fileSize > 0) {
+                            var kb = root.fileSize / 1024
+                            line += " • " + (kb < 1024 ? kb.toLocaleString(Qt.locale(AppLocale.name), "f", 0) + " KB"
+                                            : Number(kb / 1024).toLocaleString(Qt.locale(AppLocale.name), "f", 1) + " MB")
+                        }
+                        return line
+                    }
+                    Accessible.ignored: root.isCurrent
+                    elide: Label.ElideRight
+                    textFormat: Text.PlainText
+                    color: root.readableInk(AppTheme.textMuted)
+                    font.pixelSize: AppTheme.textMeta
+                }
+                // Kept in the text column so the rightmost download button
+                // keeps its place in narrow rows.
+                IconButton {
+                    id: audioBookmarkButton
+                    objectName: "audioBookmarkButton"
+                    Layout.alignment: Qt.AlignVCenter
+                    iconName: "bookmark"
+                    size: "sm"
+                    iconSize: 15
+                    implicitWidth: 24; implicitHeight: 24
+                    visible: root.roomId.length > 0 && root.eventId.length > 0
+                    enabled: root.isCurrent && root.liveDuration > 0
+                    focusPolicy: Qt.TabFocus
+                    Accessible.role: Accessible.Button
+                    readonly property string actionLabel:
+                        qsTr("Bookmarks, %1 saved").arg(root.bookmarks.length)
+                    Accessible.name: actionLabel
+                    ToolTip.text: qsTr("Bookmarks")
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    property AppMenu bookmarkMenu: null
+                    onClicked: {
+                        if (!bookmarkMenu)
+                            bookmarkMenu = bookmarkMenuComponent.createObject(
+                                        audioBookmarkButton)
+                        bookmarkMenu.popup()
+                    }
+                    Component {
+                        id: bookmarkMenuComponent
+                        AppMenu {
+                            objectName: "audioBookmarkMenu"
+                            menuWidth: 220
+                            AppMenuItem {
+                                objectName: "audioAddBookmark"
+                                enabled: root.isCurrent && root.liveDuration > 0
+                                text: qsTr("Bookmark this position (%1)").arg(
+                                          root.formatPosition(root.livePosition))
+                                iconName: "bookmark"
+                                onTriggered: root.addBookmark()
+                            }
+                            AppMenuSeparator {
+                                visible: root.bookmarks.length > 0
+                            }
+                            Repeater {
+                                model: root.bookmarks
+                                AppMenuItem {
+                                    required property int index
+                                    required property var modelData
+                                    text: qsTr("Jump to %1").arg(
+                                              root.formatPosition(
+                                                  modelData.positionMs))
+                                    onTriggered: root.jumpToBookmark(index)
+                                }
+                            }
+                            AppMenuSeparator {
+                                visible: root.bookmarks.length > 0
+                            }
+                            Repeater {
+                                model: root.bookmarks
+                                AppMenuItem {
+                                    required property int index
+                                    required property var modelData
+                                    text: qsTr("Remove bookmark at %1").arg(
+                                              root.formatPosition(
+                                                  modelData.positionMs))
+                                    iconName: "delete"
+                                    onTriggered: root.removeBookmark(index)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -520,7 +618,7 @@ Rectangle {
                     Math.abs(audioSpeedButton.rate - 1.0) < 0.001
                     ? AppTheme.textMuted : AppTheme.accent)
                 opacity: audioSpeedButton.enabled ? 1 : 0.5
-                font.pixelSize: AppTheme.scaled(AppTheme.textMicro)
+                font.pixelSize: AppTheme.textMicro
                 font.weight: AppTheme.weightBold
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter

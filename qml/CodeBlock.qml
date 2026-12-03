@@ -292,7 +292,7 @@ Rectangle {
                     selectionColor: AppTheme.accent
                     selectedTextColor: AppTheme.accentText
                     font.family: AppTheme.monoFont
-                    font.pixelSize: AppTheme.scaled(AppTheme.fontMono)
+                    font.pixelSize: AppTheme.fontMono
                     Accessible.role: Accessible.EditableText
                     Accessible.name: qsTr("Code")
 

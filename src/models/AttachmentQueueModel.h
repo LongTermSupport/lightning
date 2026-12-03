@@ -47,6 +47,7 @@ public:
         RetryableRole,
         SpoilerRole,
         SpoilerAllowedRole,
+        AltDescriptionRole,
     };
 
     struct Entry {
@@ -81,6 +82,9 @@ public:
         int posterHeight = 0;
         qint64 durationMs = 0;
         QString caption;
+        // The screen-reader description the author wrote for this image; sent
+        // as the caption when the composer has no text of its own.
+        QString altDescription;
         QString replyToEventId;
         QString threadRootId;
         bool spoiler = false;
@@ -113,6 +117,11 @@ public:
     Q_INVOKABLE void reviewFolder(const QUrl &folder);
     Q_INVOKABLE void cancelFolderReview();
     Q_INVOKABLE void createFolderArchive(const QStringList &selected);
+    // Edits the name the room sees, keeping the entry's extension and the
+    // source file untouched; "" on success, else the refusal.
+    Q_INVOKABLE QString renameAt(int row, const QString &baseName);
+    // The base name the entry was attached under, for the rename's reset.
+    Q_INVOKABLE QString originalBaseNameAt(int row) const;
     static QString detectMime(const QString &path);
 
     // --- Dropped and pasted files -------------------------------------------
@@ -143,6 +152,8 @@ public:
     Q_INVOKABLE void clearAll();
     Q_INVOKABLE void retryAt(int row);
     Q_INVOKABLE void setSpoilerAt(int row, bool spoiler);
+    Q_INVOKABLE QString altDescriptionAt(int row) const;
+    Q_INVOKABLE void setAltDescriptionAt(int row, const QString &text);
     bool spoilerAllowed(const Entry &entry) const;
     // A large image renders on a worker: the result is {pending, request} and
     // imageEditRendered delivers the real one.
@@ -162,6 +173,9 @@ public:
     void discardEntries(const QList<Entry> &entries);
 
     static QString humanSize(qint64 bytes);
+    // The name a path send goes out under: the edited entry name, else the
+    // sent file's own (the SDK derives it from the path when none is given).
+    static QString outgoingName(const Entry &entry, const QString &sendPath);
 
     enum class SendImage { Ready, Deferred, Refused };
     // What to send for an image under `mode`. A large one is stripped on a

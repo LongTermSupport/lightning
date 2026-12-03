@@ -109,6 +109,10 @@ public:
                      const QStringList &mentionUserIds) override;
     quint64 requestRoomMembers(const QString &roomId) override;
     quint64 requestRoomOwnPermissions(const QString &roomId) override;
+    quint64 requestPinnedMessages(const QString &roomId,
+                                  bool allowRemote) override;
+    quint64 setEventPinned(const QString &roomId, const QString &eventId,
+                           bool pin) override;
     void setOwnPermissionsForTest(const QString &roomId,
                                   const QVariantMap &facts);
     int ownPermissionRequestsForTest() const { return m_ownPermissionRequests; }
@@ -154,6 +158,10 @@ public:
     QString openEventContextTimelineId() const { return m_openContextTimelineId; }
     void setHoldEventContext(bool hold) { m_holdEventContext = hold; }
     void deliverHeldEventContext();
+
+    // Ordered log of the room-scoped requests a test made the app issue.
+    void clearClientRequestLogForTest() { m_clientRequestLog.clear(); }
+    QStringList clientRequestLogForTest() const { return m_clientRequestLog; }
     static constexpr int kContextRadius = 2;
     void setEventContextRadius(int radius) { m_contextRadius = radius; }
     void sendThreadReplyTo(const QString &roomId,
@@ -179,7 +187,8 @@ public:
     bool supportsAttachmentSend() const override { return true; }
     quint64 sendThreadAttachment(const QString &roomId,
                                  const QString &rootEventId,
-                                 const QString &localPath, const QString &mime,
+                                 const QString &localPath,
+                                 const QString &filename, const QString &mime,
                                  const QString &caption, int width, int height,
                                  bool animated, qint64 durationMs,
                                  const QString &replyToEventId) override;
@@ -200,9 +209,9 @@ public:
                                       int height,
                                       const QString &replyToEventId) override;
     quint64 sendAttachment(const QString &roomId, const QString &localPath,
-                           const QString &mime, const QString &caption,
-                           int width, int height, bool animated,
-                           qint64 durationMs,
+                           const QString &filename, const QString &mime,
+                           const QString &caption, int width, int height,
+                           bool animated, qint64 durationMs,
                            const QString &replyToEventId) override;
     quint64 sendAttachmentBytes(const QString &roomId, const QByteArray &bytes,
                                 const QString &filename, const QString &mime,
@@ -428,6 +437,7 @@ private:
     QString nextTxnId();
     TimelineEvent *findEvent(const QString &roomId, const QString &eventId);
     void ackAfter(int ms, const QString &roomId, const QString &eventId);
+    QVariantMap pinnedSnapshotFor(const QString &roomId) const;
 
     SettingsManager *m_settings = nullptr;
     QString m_lastSentBody;
@@ -495,6 +505,7 @@ private:
     quint64 m_opCounter = 0;
     QHash<QString, QVariantMap> m_ownPermissionsForTest;
     int m_ownPermissionRequests = 0;
+    QHash<QString, QStringList> m_pinnedEventsForRoom;
     int m_threadAttachmentCalls = 0;
     QByteArray m_lastThreadAttachmentBytes;
     bool m_failNextThreadAttachment = false;
@@ -655,6 +666,10 @@ public:
     quint64 lastDeleteOp = 0;
     QStringList lastDeletedDevices;
     QStringList joinedTargets;
+
+    void recordClientRequest(const char *name)
+    { m_clientRequestLog.append(QString::fromLatin1(name)); }
+    QStringList m_clientRequestLog;
 
     QHash<QString, QString> mockDisplayNames;
     QHash<QString, QString> mockAvatarUrls;

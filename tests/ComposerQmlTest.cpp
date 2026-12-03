@@ -28,6 +28,7 @@
 #include <QQuickItem>
 #include <QQuickTextDocument>
 #include <QQuickWindow>
+#include <QTextBlock>
 #include <QTextDocument>
 
 #include "app/AppController.h"
@@ -394,6 +395,13 @@ private:
     {
         for (const QChar c : text)
             QTest::keyClick(m_window, c.toLatin1());
+    }
+
+    void typeUnicode(const QString &text)
+    {
+        for (const QChar c : text)
+            QTest::sendKeyEvent(QTest::Click, m_window, Qt::Key_unknown,
+                                QString(c), Qt::NoModifier);
     }
 
     static QRectF paintedSceneRect(QQuickItem *it)
@@ -1181,6 +1189,48 @@ private slots:
         QVERIFY(mock->lastSentBodyForTest().contains(
             QStringLiteral("https://matrix.to/#/")));
         input->setProperty("text", QString());
+    }
+
+    void aReplyStartedFromAnEditKeepsThePreEditDraft()
+    {
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        if (!mock->isLoggedIn()) {
+            QSignalSpy spy(mock, &MatrixClient::loginSucceeded);
+            mock->login(QStringLiteral("https://mock.local"),
+                        QStringLiteral("alice"), QStringLiteral("x"));
+            QVERIFY(spy.wait(4000));
+            QTest::qWait(50);
+        }
+        if (auto *settings = m_controller->settings()) {
+            settings->saveSession(QStringLiteral("https://mock.local"),
+                                  QStringLiteral("@alice:mock.local"),
+                                  QStringLiteral("DEVICE"),
+                                  QStringLiteral("token-fixture"));
+        }
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *composer = m_controller->composer();
+        auto *input = item("composerInput");
+        QVERIFY(input);
+        input->setProperty("text", QStringLiteral("compose draft"));
+        QTest::qWait(30);
+        composer->beginEdit(QStringLiteral("$edited"),
+                            QStringLiteral("old message body"));
+        QTest::qWait(30);
+        QCOMPARE(input->property("text").toString(),
+                 QStringLiteral("old message body"));
+
+        composer->beginReply(QStringLiteral("$child"), QStringLiteral("Bob"),
+                             QStringLiteral("hi"));
+        QTest::qWait(30);
+        QCOMPARE(input->property("text").toString(),
+                 QStringLiteral("compose draft"));
+        QVERIFY(composer->isReplying());
+        QVERIFY(!composer->isEditing());
+
+        composer->cancelReplyOrEdit();
+        input->setProperty("text", QString());
+        QTest::qWait(1200);
     }
 
     void startingAReplyGivesTheComposerTheKeyboard()
@@ -1998,6 +2048,95 @@ private slots:
         QMetaObject::invokeMethod(queue, "clearAll");
         QTest::qWait(80);
         m_controller->setCurrentRoomId(previousRoom);
+    }
+
+    void backspaceOnAnEmptyComposerRemovesTheLastAttachment_data()
+    {
+        modeColumn();
+    }
+    void backspaceOnAnEmptyComposerRemovesTheLastAttachment()
+    {
+        QFETCH(QString, mode);
+        const QString previousRoom = m_controller->currentRoomId();
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *settings = m_controller->findChild<SettingsManager *>();
+        auto *composer = m_controller->composer();
+        ModeScope scope{ settings, settings->composerMode(), composer };
+        auto *editor = editorFor(mode);
+        QVERIFY(editor);
+        auto *queue = composer->attachments();
+        QVERIFY(queue);
+        const auto cleanup = qScopeGuard([&] {
+            queue->clearAll();
+            composer->cancelReplyOrEdit();
+            // Cancelling an edit restores the saved reply target; cancel again.
+            composer->cancelReplyOrEdit();
+            composer->clear();
+            QTest::qWait(60);
+            m_controller->setCurrentRoomId(previousRoom);
+        });
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString first = writeFile(dir, QStringLiteral("first.txt"),
+                                        QByteArrayLiteral("first"));
+        const QString last = writeFile(dir, QStringLiteral("last.txt"),
+                                       QByteArrayLiteral("last"));
+        QVERIFY(!first.isEmpty() && !last.isEmpty());
+        composer->addAttachment(QUrl::fromLocalFile(first));
+        composer->addAttachment(QUrl::fromLocalFile(last));
+        QTRY_COMPARE(queue->rowCount(), 2);
+        composer->beginReply(QStringLiteral("$evt"), QStringLiteral("Bob"),
+                             QStringLiteral("hello"));
+        QVERIFY(composer->isReplying());
+
+        QTest::keyClick(m_window, Qt::Key_Backspace);
+        QTRY_COMPARE(queue->rowCount(), 1);
+        QCOMPARE(queue->index(0).data(
+                     AttachmentQueueModel::FileNameRole).toString(),
+                 QStringLiteral("first.txt"));
+        QVERIFY2(composer->isReplying(),
+                 "removing the attachment cancelled the reply");
+        QCOMPARE(composer->text(), QString());
+
+        composer->beginEdit(QStringLiteral("$e"), QString());
+        QTRY_VERIFY(composer->isEditing());
+        QTest::keyClick(m_window, Qt::Key_Backspace);
+        QTRY_COMPARE(queue->rowCount(), 0);
+        QVERIFY2(composer->isEditing(),
+                 "removing the attachment cancelled the edit");
+    }
+
+    void backspaceWithTextInTheFieldKeepsTheAttachment()
+    {
+        const QString previousRoom = m_controller->currentRoomId();
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *settings = m_controller->findChild<SettingsManager *>();
+        auto *composer = m_controller->composer();
+        ModeScope scope{ settings, settings->composerMode(), composer };
+        auto *editor = editorFor(QStringLiteral("markdown"));
+        QVERIFY(editor);
+        auto *queue = composer->attachments();
+        QVERIFY(queue);
+        const auto cleanup = qScopeGuard([&] {
+            queue->clearAll();
+            QTest::qWait(60);
+            m_controller->setCurrentRoomId(previousRoom);
+        });
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString txt = writeFile(dir, QStringLiteral("notes.txt"),
+                                      QByteArrayLiteral("notes"));
+        QVERIFY(!txt.isEmpty());
+        composer->addAttachment(QUrl::fromLocalFile(txt));
+        QTRY_COMPARE(queue->rowCount(), 1);
+
+        composer->setText(QStringLiteral("ab"));
+        editor->setProperty("cursorPosition", 2);
+        QTest::keyClick(m_window, Qt::Key_Backspace);
+        QTRY_COMPARE(composer->text(), QStringLiteral("a"));
+        QCOMPARE(queue->rowCount(), 1);
     }
 
     void aRotatedPhotoChipThumbnailIsUpright()
@@ -3117,6 +3256,99 @@ private slots:
         m_controller->setCurrentRoomId(previousRoom);
         QVERIFY2(checked > 50, "too few toolbar buttons were measured");
         QVERIFY2(clipped.isEmpty(), qPrintable(clipped.join(QLatin1Char('\n'))));
+    }
+
+    void mixedDirectionParagraphsKeepTheirOwnDirection_data()
+    {
+        modeColumn();
+    }
+
+    void mixedDirectionParagraphsKeepTheirOwnDirection()
+    {
+        QFETCH(QString, mode);
+        auto *settings = m_controller->findChild<SettingsManager *>();
+        QVERIFY(settings);
+        ModeScope scope{ settings, settings->composerMode(),
+                         m_controller->composer() };
+        auto *editor = editorFor(mode);
+        QVERIFY(editor);
+        auto *quickDoc =
+            editor->property("textDocument").value<QQuickTextDocument *>();
+        QVERIFY(quickDoc);
+        QTextDocument *doc = quickDoc->textDocument();
+        QVERIFY(doc);
+
+        const QString arabic =
+            QString::fromUtf8("\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7");
+        m_controller->composer()->setText(
+            QStringLiteral("Hello world\n\n") + arabic
+            + QStringLiteral(" !room:example.org"));
+        QTRY_VERIFY2(doc->blockCount() >= 2,
+                     "the composer never took the text");
+        QCOMPARE(doc->firstBlock().textDirection(), Qt::LeftToRight);
+        QVERIFY2(doc->lastBlock().textDirection() == Qt::RightToLeft,
+                 qPrintable(QStringLiteral(
+                     "the Arabic paragraph was laid out %1")
+                     .arg(doc->lastBlock().textDirection() == Qt::LeftToRight
+                              ? QStringLiteral("left to right")
+                              : QStringLiteral("in no direction"))));
+        QVERIFY2(doc->lastBlock().text().contains(arabic)
+                     && doc->lastBlock().text().contains(
+                         QStringLiteral("!room:example.org")),
+                 qPrintable(QStringLiteral("the last paragraph became '%1'")
+                                .arg(doc->lastBlock().text())));
+    }
+
+    void undoRemovesTypedMixedDirectionText_data()
+    {
+        modeColumn();
+    }
+
+    void undoRemovesTypedMixedDirectionText()
+    {
+        QFETCH(QString, mode);
+        const QString originalRoom = m_controller->currentRoomId();
+        const auto restoreRoom = qScopeGuard([&] {
+            m_controller->setCurrentRoomId(originalRoom);
+        });
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *settings = m_controller->findChild<SettingsManager *>();
+        QVERIFY(settings);
+        ModeScope scope{ settings, settings->composerMode(),
+                         m_controller->composer() };
+        const bool enterNewline = settings->enterInsertsNewline();
+        const auto restoreEnter =
+            qScopeGuard([&] { settings->setEnterInsertsNewline(enterNewline); });
+        settings->setEnterInsertsNewline(true);
+        auto *editor = editorFor(mode);
+        QVERIFY(editor);
+        auto *quickDoc =
+            editor->property("textDocument").value<QQuickTextDocument *>();
+        QVERIFY(quickDoc);
+        QTextDocument *doc = quickDoc->textDocument();
+        QVERIFY(doc);
+        QTRY_VERIFY(editor->hasActiveFocus());
+
+        typeInto(QStringLiteral("Hello"));
+        QTest::keyClick(m_window, Qt::Key_Return);
+        const QString arabic =
+            QString::fromUtf8("\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7");
+        typeUnicode(arabic);
+        QTRY_VERIFY2(doc->toPlainText().contains(arabic),
+                     "the input never took the Arabic word");
+        QTRY_COMPARE(doc->lastBlock().textDirection(), Qt::RightToLeft);
+
+        bool gone = false;
+        for (int step = 0; step < 20 && !gone; ++step) {
+            QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+            QTest::qWait(40);
+            gone = !doc->toPlainText().contains(arabic);
+        }
+        QVERIFY2(gone, qPrintable(QStringLiteral(
+                     "20 undos left '%1': the direction write is its own undo step")
+                     .arg(doc->toPlainText())));
+        QVERIFY2(doc->isRedoAvailable(),
+                 "an undo left no redo: the direction write cleared the redo stack");
     }
 
 private:

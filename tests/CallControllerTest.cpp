@@ -6,7 +6,9 @@
 #include <QJsonObject>
 #include <QCryptographicHash>
 #include <QMetaProperty>
+#include <QSet>
 #include <QSignalSpy>
+#include <QVariantMap>
 
 #include <QAbstractItemModel>
 #include <QAbstractItemModelTester>
@@ -934,6 +936,288 @@ private Q_SLOTS:
         const QMetaProperty rows = meta.property(meta.indexOfProperty("streamInfo"));
         QVERIFY(visible.hasNotifySignal() && rows.hasNotifySignal());
         QVERIFY(visible.notifySignalIndex() != rows.notifySignalIndex());
+    }
+
+    void callHealthNamesInjectedFailureStatesDistinctly()
+    {
+        SfuCallController controller;
+        QVariantMap healthInput;
+        healthInput.insert(QStringLiteral("active"), true);
+        healthInput.insert(QStringLiteral("microphoneMuted"), true);
+        healthInput.insert(QStringLiteral("peers"), QVariantList{
+            QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Peer One")},
+                        {QStringLiteral("connectionQuality"), QStringLiteral("poor")}},
+            QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Peer Two")},
+                        {QStringLiteral("mediaBlocked"), true}},
+            QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Peer Three")},
+                        {QStringLiteral("unsupportedVideoCodec"), QStringLiteral("VP9")}},
+        });
+        QVariantList rows;
+        QVERIFY2(QMetaObject::invokeMethod(
+                     &controller, "explainCallHealthForTest",
+                     Q_RETURN_ARG(QVariantList, rows),
+                     Q_ARG(QVariantMap, healthInput)),
+                 "call health explanation is missing");
+        const auto rowFor = [&rows](const QString &state) {
+            for (const QVariant &value : rows) {
+                const QVariantMap row = value.toMap();
+                if (row.value(QStringLiteral("state")).toString() == state)
+                    return row;
+            }
+            return QVariantMap{};
+        };
+        const QVariantMap mute = rowFor(QStringLiteral("muted"));
+        const QVariantMap network = rowFor(QStringLiteral("network"));
+        const QVariantMap noKey = rowFor(QStringLiteral("no_key"));
+        const QVariantMap decoder = rowFor(QStringLiteral("decoder"));
+        QVERIFY(!mute.isEmpty());
+        QVERIFY(!network.isEmpty());
+        QVERIFY(!noKey.isEmpty());
+        QVERIFY(!decoder.isEmpty());
+        QCOMPARE(mute.value(QStringLiteral("direction")).toString(),
+                 QStringLiteral("outgoing"));
+        for (const auto *row : {&network, &noKey, &decoder}) {
+            QCOMPARE(row->value(QStringLiteral("direction")).toString(),
+                     QStringLiteral("incoming"));
+        }
+        QCOMPARE(mute.value(QStringLiteral("action")).toString(),
+                 QStringLiteral("unmute"));
+        for (const auto *row : {&network, &noKey, &decoder}) {
+            QCOMPARE(row->value(QStringLiteral("action")).toString(),
+                     QStringLiteral("copy_diagnostics"));
+            QVERIFY(row->value(QStringLiteral("action")).toString()
+                    != QStringLiteral("unmute"));
+        }
+        QSet<QString> labels;
+        for (const auto *row : {&mute, &network, &noKey, &decoder})
+            labels.insert(row->value(QStringLiteral("label")).toString());
+        QCOMPARE(labels.size(), 4);
+        for (const QString &label : labels)
+            QVERIFY(!label.isEmpty());
+    }
+
+    void callHealthDistinguishesMissingKeyFromUndecryptable()
+    {
+        SfuCallController controller;
+        QVariantMap healthInput;
+        healthInput.insert(QStringLiteral("active"), true);
+        healthInput.insert(QStringLiteral("peers"), QVariantList{
+            QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Alpha")},
+                        {QStringLiteral("mediaBlocked"), true},
+                        {QStringLiteral("blockReason"), QStringLiteral("no_key")}},
+            QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Beta")},
+                        {QStringLiteral("mediaBlocked"), true},
+                        {QStringLiteral("blockReason"), QStringLiteral("undecryptable")}},
+        });
+        QVariantList rows;
+        QVERIFY2(QMetaObject::invokeMethod(
+                     &controller, "explainCallHealthForTest",
+                     Q_RETURN_ARG(QVariantList, rows),
+                     Q_ARG(QVariantMap, healthInput)),
+                 "call health explanation is missing");
+        const auto rowFor = [&rows](const QString &state) {
+            for (const QVariant &value : rows) {
+                const QVariantMap row = value.toMap();
+                if (row.value(QStringLiteral("state")).toString() == state)
+                    return row;
+            }
+            return QVariantMap{};
+        };
+        const QVariantMap noKey = rowFor(QStringLiteral("no_key"));
+        const QVariantMap undecryptable =
+            rowFor(QStringLiteral("undecryptable"));
+        QVERIFY(!noKey.isEmpty());
+        QVERIFY(!undecryptable.isEmpty());
+        const QString noKeyLabel =
+            noKey.value(QStringLiteral("label")).toString();
+        const QString undecryptableLabel =
+            undecryptable.value(QStringLiteral("label")).toString();
+        QVERIFY(!noKeyLabel.isEmpty());
+        QVERIFY(!undecryptableLabel.isEmpty());
+        QVERIFY(noKeyLabel != undecryptableLabel);
+        QVERIFY(noKeyLabel.contains(QStringLiteral("call key")));
+        QVERIFY(undecryptableLabel.contains(
+            QStringLiteral("key this device has")));
+        QVERIFY(noKey.value(QStringLiteral("detail")).toString()
+                    .contains(QStringLiteral("not a device")));
+        QVERIFY(!undecryptable.value(QStringLiteral("detail")).toString()
+                     .contains(QStringLiteral("not a device")));
+        QVERIFY(!undecryptableLabel.contains(QStringLiteral("not a device")));
+
+        QString report;
+        QVERIFY2(QMetaObject::invokeMethod(
+                     &controller, "formatCallHealthReportForTest",
+                     Q_RETURN_ARG(QString, report),
+                     Q_ARG(QVariantMap, healthInput)),
+                 "call health report is missing");
+        QVERIFY(report.contains(QStringLiteral("state=no_key")));
+        QVERIFY(report.contains(QStringLiteral("state=undecryptable")));
+    }
+
+    void callHealthOutgoingStatesCoverPublishAndEncryption()
+    {
+        SfuCallController controller;
+        const auto explain = [&controller](const QVariantMap &fields) {
+            QVariantMap healthInput = fields;
+            healthInput.insert(QStringLiteral("active"), true);
+            QVariantList rows;
+            const bool ok = QMetaObject::invokeMethod(
+                &controller, "explainCallHealthForTest",
+                Q_RETURN_ARG(QVariantList, rows),
+                Q_ARG(QVariantMap, healthInput));
+            return ok ? rows : QVariantList{};
+        };
+        const auto outgoing = [](const QVariantList &rows) {
+            for (const QVariant &value : rows) {
+                const QVariantMap row = value.toMap();
+                if (row.value(QStringLiteral("direction")).toString()
+                    == QStringLiteral("outgoing"))
+                    return row;
+            }
+            return QVariantMap{};
+        };
+        QSet<QString> seen;
+        const auto check = [&](const QVariantMap &fields,
+                               const QString &state,
+                               const QString &wording) {
+            const QVariantList rows = explain(fields);
+            const QVariantMap row = outgoing(rows);
+            QCOMPARE(row.value(QStringLiteral("state")).toString(), state);
+            QVERIFY2(row.value(QStringLiteral("label")).toString()
+                         .contains(wording),
+                     qPrintable(row.value(QStringLiteral("label")).toString()));
+            seen.insert(state);
+            QVariantMap reportInput = fields;
+            reportInput.insert(QStringLiteral("active"), true);
+            QString report;
+            QVERIFY(QMetaObject::invokeMethod(
+                &controller, "formatCallHealthReportForTest",
+                Q_RETURN_ARG(QString, report),
+                Q_ARG(QVariantMap, reportInput)));
+            QVERIFY2(report.contains(QStringLiteral("outgoing: ") + state),
+                     qPrintable(report));
+            QVERIFY(report.contains(QStringLiteral("room_encrypted:")));
+            QVERIFY(report.contains(QStringLiteral("microphone_published:")));
+        };
+        check(QVariantMap{{QStringLiteral("microphoneMuted"), true}},
+              QStringLiteral("muted"), QStringLiteral("muted"));
+        check(QVariantMap{{QStringLiteral("microphoneSilent"), true}},
+              QStringLiteral("microphone_silent"),
+              QStringLiteral("picking up"));
+        check(QVariantMap{{QStringLiteral("roomEncrypted"), false},
+                          {QStringLiteral("mediaEncrypted"), false}},
+              QStringLiteral("not_encrypted"),
+              QStringLiteral("not end-to-end encrypted"));
+        check(QVariantMap{{QStringLiteral("roomEncrypted"), true},
+                          {QStringLiteral("mediaEncrypted"), false}},
+              QStringLiteral("encryption_pending"),
+              QStringLiteral("media key isn't ready"));
+        check(QVariantMap{{QStringLiteral("roomEncrypted"), true},
+                          {QStringLiteral("mediaEncrypted"), true},
+                          {QStringLiteral("microphonePublished"), false}},
+              QStringLiteral("not_published"),
+              QStringLiteral("hasn't accepted"));
+        check(QVariantMap{{QStringLiteral("roomEncrypted"), true},
+                          {QStringLiteral("mediaEncrypted"), true},
+                          {QStringLiteral("microphonePublished"), true}},
+              QStringLiteral("ok"),
+              QStringLiteral("microphone is connected"));
+        QCOMPARE(seen.size(), 6);
+    }
+
+    void callHealthIncomingHealthyIsNeutral()
+    {
+        SfuCallController controller;
+        QVariantMap healthInput;
+        healthInput.insert(QStringLiteral("active"), true);
+        healthInput.insert(QStringLiteral("peers"), QVariantList{
+            QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Robin")}},
+        });
+        QVariantList rows;
+        QVERIFY2(QMetaObject::invokeMethod(
+                     &controller, "explainCallHealthForTest",
+                     Q_RETURN_ARG(QVariantList, rows),
+                     Q_ARG(QVariantMap, healthInput)),
+                 "call health explanation is missing");
+        bool found = false;
+        for (const QVariant &value : rows) {
+            const QVariantMap row = value.toMap();
+            if (row.value(QStringLiteral("direction")).toString()
+                != QStringLiteral("incoming"))
+                continue;
+            found = true;
+            const QString label = row.value(QStringLiteral("label")).toString();
+            QVERIFY2(label.contains(QStringLiteral("No problems detected for Robin.")),
+                     qPrintable(label));
+            QVERIFY(!label.contains(QStringLiteral("audio is connected")));
+        }
+        QVERIFY(found);
+    }
+
+    void callHealthDoesNotOfferUnmuteForSomeoneElsesMute()
+    {
+        SfuCallController controller;
+        QVariantMap healthInput;
+        healthInput.insert(QStringLiteral("active"), true);
+        healthInput.insert(QStringLiteral("peers"), QVariantList{
+            QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Bob")},
+                        {QStringLiteral("micKnown"), true},
+                        {QStringLiteral("micMuted"), true}},
+        });
+        QVariantList rows;
+        QVERIFY2(QMetaObject::invokeMethod(
+                     &controller, "explainCallHealthForTest",
+                     Q_RETURN_ARG(QVariantList, rows),
+                     Q_ARG(QVariantMap, healthInput)),
+                 "call health explanation is missing");
+        bool found = false;
+        for (const QVariant &value : rows) {
+            const QVariantMap row = value.toMap();
+            if (row.value(QStringLiteral("state")).toString()
+                != QStringLiteral("muted_remote"))
+                continue;
+            found = true;
+            QVERIFY(row.value(QStringLiteral("action")).toString().isEmpty());
+        }
+        QVERIFY(found);
+    }
+
+    void callHealthReportOmitsNamesAndIdentifiers()
+    {
+        SfuCallController controller;
+        QVariantMap healthInput;
+        healthInput.insert(QStringLiteral("active"), true);
+        healthInput.insert(QStringLiteral("peers"), QVariantList{
+            QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Alice Secret")},
+                        {QStringLiteral("mediaBlocked"), true},
+                        {QStringLiteral("connectionQuality"), QStringLiteral("poor")}},
+        });
+        QString report;
+        QVERIFY2(QMetaObject::invokeMethod(
+                     &controller, "formatCallHealthReportForTest",
+                     Q_RETURN_ARG(QString, report),
+                     Q_ARG(QVariantMap, healthInput)),
+                 "call health report is missing");
+        QVERIFY(!report.contains(QStringLiteral("Alice")));
+        QVERIFY(!report.contains(QStringLiteral("Secret")));
+        QVERIFY(!report.contains(QStringLiteral("@")));
+        QVERIFY(!report.contains(QStringLiteral("mxc://")));
+        QVERIFY(!report.contains(QStringLiteral("sdp")));
+        QVERIFY(report.contains(QStringLiteral("peer_0")));
+        QVERIFY(report.contains(QStringLiteral("state=no_key")));
+    }
+
+    void callHealthClearsWithTheStreamInfoPanel()
+    {
+        SfuCallController controller;
+        QVERIFY2(controller.metaObject()->indexOfProperty("callHealth") >= 0,
+                 "the controller has no callHealth property");
+        controller.setCallStateForTest(SfuCallController::State::Connected);
+        controller.setStreamInfoVisible(true);
+        QVERIFY(QMetaObject::invokeMethod(&controller, "refreshCallHealth"));
+        QVERIFY(!controller.property("callHealth").toList().isEmpty());
+        controller.setStreamInfoVisible(false);
+        QVERIFY(controller.property("callHealth").toList().isEmpty());
     }
 
     void duplicateAcrossFocusesSurvivesOneDisconnectWithoutKeyRotation()

@@ -264,7 +264,7 @@ Item {
         { kind: "folder", name: qsTr("Creative Studio"), state: "normal" },
         { kind: "room",   name: qsTr("Design"),         state: "normal" },
         { kind: "room",   name: qsTr("Lightning"),      state: "hovered" },
-        { kind: "room",   name: qsTr("Releases"),       state: "normal" }
+        { kind: "room",   name: qsTr("Releases"),       state: "normal", unread: true }
     ]
 
     readonly property var fakeMembers: [
@@ -563,6 +563,7 @@ Item {
                         readonly property bool isFolder: modelData.kind === "folder"
                         readonly property bool isSelected: modelData.state === "selected"
                         readonly property bool isHovered: modelData.state === "hovered"
+                        readonly property bool isUnread: modelData.unread === true
                         Layout.fillWidth: true
                         Layout.leftMargin: isRoom ? AppTheme.spacing8 : 0
                         implicitHeight: 26
@@ -612,15 +613,20 @@ Item {
                                        ? root.c("channelSelectedText", "selectedText")
                                        : fakeChannelRow.isFolder
                                          ? root.c("channelCategoryText", "textMuted")
-                                         : root.c("channelText", "textSecondary")
+                                         : fakeChannelRow.isUnread
+                                           ? root.c("roomNameUnread", "textPrimary")
+                                           : root.c("channelText", "textSecondary")
                                 font.family: AppTheme.uiFont
                                 font.pixelSize: AppTheme.textMeta
-                                font.weight: fakeChannelRow.isFolder ? AppTheme.weightStrong : AppTheme.weightBody
+                                font.weight: fakeChannelRow.isFolder ? AppTheme.weightStrong
+                                             : fakeChannelRow.isUnread ? AppTheme.weightBold
+                                             : AppTheme.weightBody
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                                 Region {
                                     role: fakeChannelRow.isSelected ? "channelSelectedText"
                                           : fakeChannelRow.isFolder ? "channelCategoryText"
+                                          : fakeChannelRow.isUnread ? "roomNameUnread"
                                           : "channelText"
                                     repeated: true
                                 }
@@ -684,7 +690,8 @@ Item {
                                              : root.c("roomName", "textSecondary")
                                     font.family: AppTheme.uiFont
                                     font.pixelSize: AppTheme.textMeta
-                                    font.weight: AppTheme.weightStrong
+                                    font.weight: fakeRoomRow.isUnread && !fakeRoomRow.isSelected
+                                                 ? AppTheme.weightBold : AppTheme.weightMedium
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
                                     Region {

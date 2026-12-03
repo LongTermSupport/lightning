@@ -28,6 +28,7 @@
 #include "app/ApplicationBadge.h"
 #include "app/SessionDiagnostics.h"
 #include "app/SettingsManager.h"
+#include "app/ScratchpadController.h"
 #include "auth/AccountManager.h"
 #include "auth/AuthManager.h"
 #include "crypto/CryptoManager.h"
@@ -292,6 +293,10 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_directAvatars = std::make_unique<DirectAvatarResolver>(this);
     m_roomList     = std::make_unique<RoomListModel>(this);
     m_allRooms     = std::make_unique<RoomListModel>(this);
+    m_organizationUndo = std::make_unique<OrganizationUndoController>(this);
+    m_organizationUndo->setSources(m_railLayout.get(), m_roomList.get());
+    connect(m_settings.get(), &SettingsManager::sessionChanged,
+            m_organizationUndo.get(), &OrganizationUndoController::clear);
     m_roomList->setDirectAvatarResolver(m_directAvatars.get());
     m_roomList->setInviterNameSource([this](const QString &userId) {
         m_userProfiles->request(userId);
@@ -303,19 +308,17 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             });
     m_allRooms->setDirectAvatarResolver(m_directAvatars.get());
     m_quickSwitcher = std::make_unique<QuickSwitcherModel>(this);
-    m_timeline     = std::make_unique<TimelineModel>(this);
+    m_primaryAnchorStore = std::make_unique<ScrollAnchorStore>(this);
+    m_primaryPane = std::make_unique<ConversationPane>(this);
     connect(AppLocale::instance(), &AppLocale::changed,
-            m_timeline.get(), &TimelineModel::retranslate);
-    m_timelineView = std::make_unique<ReverseListProxyModel>(this);
-    m_timelineView->setSourceModel(m_timeline.get());
+            primaryPane()->timeline(), &TimelineModel::retranslate);
     m_idleLiveTrimTimer.setSingleShot(true);
     connect(&m_idleLiveTrimTimer, &QTimer::timeout, this,
             &AppController::onIdleLiveTrimTimeout);
     connect(this, &AppController::currentRoomIdChanged, &m_idleLiveTrimTimer,
             &QTimer::stop);
-    connect(m_timeline.get(), &QAbstractItemModel::rowsInserted, this,
+    connect(primaryPane()->timeline(), &QAbstractItemModel::rowsInserted, this,
             &AppController::armIdleLiveTrim);
-    m_composer     = std::make_unique<MessageComposer>(this);
     m_policy       = std::make_unique<PolicyListController>(this);
     m_roomCards    = std::make_unique<RoomCardsController>(this);
     m_moderationQueue = std::make_unique<ModerationQueueController>(this);
@@ -324,9 +327,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             m_about.get(), &AboutController::versionSummaryChanged);
     m_qrLogin      = std::make_unique<QrLoginController>(this);
     m_qrLogin->setQrStore(&m_qrCodeStore);
-    m_richComposer = std::make_unique<RichComposerBridge>(this);
-    m_richComposer->setComposer(m_composer.get());
-    m_composer->attachments()->setStagedImages(&m_stagedImages);
+    primaryPane()->composer()->attachments()->setStagedImages(&m_stagedImages);
 
     const QString spellRoot = matrix::app_data::primaryRoot();
     m_spell.setPersonalDictionaryPath(
@@ -363,18 +364,18 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     applyShowHiddenEvents(false);
     connect(m_settings.get(), &SettingsManager::showHiddenEventsChanged, this,
             [this] { applyShowHiddenEvents(true); });
-    connect(m_timeline.get(), &TimelineModel::threadPresentationChanged, this,
+    connect(primaryPane()->timeline(), &TimelineModel::threadPresentationChanged, this,
             [this] {
-                m_composer->setThreadTargetRootId(
-                    m_timeline->threadFilterRootId());
+                primaryPane()->composer()->setThreadTargetRootId(
+                    primaryPane()->timeline()->threadFilterRootId());
                 m_settings->setHideThreadReplies(
-                    m_timeline->hideThreadReplies());
+                    primaryPane()->timeline()->hideThreadReplies());
                 applyReceiptThreading();
             });
-    m_timeline->setHideThreadReplies(m_settings->hideThreadReplies());
+    primaryPane()->timeline()->setHideThreadReplies(m_settings->hideThreadReplies());
     connect(m_settings.get(), &SettingsManager::hideThreadRepliesChanged, this,
             [this] {
-                m_timeline->setHideThreadReplies(
+                primaryPane()->timeline()->setHideThreadReplies(
                     m_settings->hideThreadReplies());
             });
     // MSC4153 is applied at client build time, so a change affects the next
@@ -428,8 +429,11 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     }
     m_draftStore   = std::make_unique<DraftStore>(this);
     m_draftStore->setSettings(m_settings.get());
-    m_composer->setDraftStore(m_draftStore.get());
-    m_mentionSuggestions = std::make_unique<MentionSuggestionModel>(this);
+    primaryPane()->composer()->setDraftStore(m_draftStore.get());
+    m_scratchpad = std::make_unique<ScratchpadController>(this);
+    m_scratchpad->setSettings(m_settings.get());
+    m_scratchpad->setDrafts(m_draftStore.get());
+    m_scratchpad->setComposer(primaryPane()->composer());
     m_emojiCatalog = std::make_unique<EmojiCatalog>(m_settings.get(), this);
     m_notifications= std::make_unique<NotificationManager>(this);
     m_media        = std::make_unique<MediaManager>(this);
@@ -437,6 +441,15 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_cryptoHealth = std::make_unique<CryptoHealthModel>(this);
     m_backup       = std::make_unique<BackupController>(this);
     m_accountPrefs = std::make_unique<AccountPrefsController>(this);
+    m_privacyOverview = std::make_unique<PrivacyOverview>(this);
+    m_privacyOverview->setSettings(m_settings.get());
+    m_workspaces = std::make_unique<WorkspacePresets>(this);
+    m_trustOnboarding = std::make_unique<TrustOnboarding>(this);
+    m_trustOnboarding->setHealth(m_cryptoHealth.get());
+    m_trustOnboarding->setUserId(m_settings->userId());
+    connect(m_settings.get(), &SettingsManager::sessionChanged, this, [this] {
+        m_trustOnboarding->setUserId(m_settings->userId());
+    });
     m_scheduledSends = std::make_unique<ScheduledSendController>(this);
     m_widgets = std::make_unique<WidgetController>(this);
     m_activity = std::make_unique<ActivityModel>(this);
@@ -454,6 +467,9 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_musicActivity = std::make_unique<MusicActivity>(this);
     m_musicActivity->setPresence(m_presence.get());
     m_musicActivity->setSettings(m_settings.get());
+    m_activityPause = std::make_unique<ActivityPause>(this);
+    m_activityPause->setSettings(m_settings.get());
+    m_activityPause->setPresence(m_presence.get());
     m_scheduledSends->setSettings(m_settings.get());
     m_activity->setNotificationModeSource([this](const QString &id) {
         return m_settings ? m_settings->roomNotificationMode(id) : 0;
@@ -506,18 +522,15 @@ AppController::AppController(Backend backend, bool screenshotDemo,
 #ifdef HAVE_LIGHTNING_WEBRTC
     m_about->setGstreamerVersion(lightning::gst::versionString());
 #endif
-    m_pinned       = std::make_unique<PinnedMessagesController>(this);
     m_savedMessages = std::make_unique<SavedMessagesController>(this);
     m_roomUpgrade  = std::make_unique<RoomUpgradeController>(this);
-    m_openRoomPermissions = std::make_unique<OpenRoomPermissions>(this);
-    m_thread       = std::make_unique<ThreadController>(this);
-    connect(m_thread.get(), &ThreadController::stateChanged, this, [this] {
+    connect(primaryPane()->thread(), &ThreadController::stateChanged, this, [this] {
         if (m_roomHistoryNavigating || m_currentRoomId.isEmpty())
             return;
-        if (m_thread->active()) {
-            if (m_thread->roomId() == m_currentRoomId)
+        if (primaryPane()->thread()->active()) {
+            if (primaryPane()->thread()->roomId() == m_currentRoomId)
                 m_roomHistory.visitThread(m_currentRoomId,
-                                          m_thread->rootEventId());
+                                          primaryPane()->thread()->rootEventId());
             return;
         }
         const auto places = m_roomHistory.places();
@@ -529,22 +542,22 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     });
     m_eventContext = std::make_unique<ContextController>(this);
     connect(AppLocale::instance(), &AppLocale::changed,
-            m_thread->model(), &TimelineModel::retranslate);
+            primaryPane()->thread()->model(), &TimelineModel::retranslate);
     connect(AppLocale::instance(), &AppLocale::changed,
             m_eventContext->model(), &TimelineModel::retranslate);
-    m_thread->attachments()->setStagedImages(&m_stagedImages);
+    primaryPane()->thread()->attachments()->setStagedImages(&m_stagedImages);
     const auto applySenderGrouping = [this] {
         const int window =
             m_settings->layoutPreset() == SettingsManager::kLayoutPresetNhekoCompact
             ? 60 * 60 : TimelineModel::kDefaultSenderGroupWindowSeconds;
-        m_timeline->setSenderGroupWindowSeconds(window);
-        if (m_thread && m_thread->model())
-            m_thread->model()->setSenderGroupWindowSeconds(window);
+        primaryPane()->timeline()->setSenderGroupWindowSeconds(window);
+        if (primaryPane()->thread() && primaryPane()->thread()->model())
+            primaryPane()->thread()->model()->setSenderGroupWindowSeconds(window);
     };
     applySenderGrouping();
     connect(m_settings.get(), &SettingsManager::layoutPresetChanged, this,
             applySenderGrouping);
-    m_richComposer->setThread(m_thread.get());
+    primaryPane()->richComposerBridge()->setThread(primaryPane()->thread());
     m_conversations= std::make_unique<ConversationController>(this);
     m_discovery = std::make_unique<RoomDiscoveryController>(this);
     m_messageSearch = std::make_unique<MessageSearchController>(this);
@@ -555,6 +568,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
         [this] { return activeAccountIsOAuth(); });
     m_roomKeyExport = std::make_unique<RoomKeyExportController>(this);
     m_roomExport = std::make_unique<RoomExportController>(this);
+    m_offlinePacks = std::make_unique<OfflinePackController>(this);
     m_moderation = std::make_unique<ModerationController>(this);
     m_pushRules = std::make_unique<PushRulesController>(this);
     connect(m_pushRules.get(), &PushRulesController::stateChanged,
@@ -640,8 +654,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_autoMarkRead = std::make_unique<AutoMarkReadController>(this);
     m_autoMarkRead->setExcludedRooms([this] {
         QStringList open{ m_currentRoomId };
-        if (m_thread && m_thread->active())
-            open.append(m_thread->roomId());
+        if (primaryPane()->thread() && primaryPane()->thread()->active())
+            open.append(primaryPane()->thread()->roomId());
         return open;
     });
     m_autoMarkRead->setIntervalMinutes(m_settings->autoMarkReadMinutes());
@@ -731,9 +745,23 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_reminders = std::make_unique<RemindersController>(this);
     m_roomCards->setReminders(m_reminders.get());
     m_followUps = std::make_unique<FollowUpController>(this);
+    m_roomKnowledge = std::make_unique<RoomKnowledgeController>(this);
     m_followUps->setRoomNameSource([this](const QString &roomId) {
         return m_client ? m_client->roomInfo(roomId).name : QString();
     });
+    m_meetingNotes = std::make_unique<MeetingNotesController>(this);
+    m_meetingNotes->setRoomNameSource([this](const QString &roomId) {
+        return m_client ? m_client->roomInfo(roomId).name : QString();
+    });
+    m_meetingNotes->setAuthorSource([this] {
+        const QString uid = m_client ? m_client->currentUserId() : QString();
+        if (uid.isEmpty())
+            return uid;
+        const QString name = m_userProfiles->profile(uid).displayName;
+        return name.isEmpty() ? uid : name;
+    });
+    m_automation = std::make_unique<AutomationRulesController>(this);
+    m_automation->setFollowUps(m_followUps.get());
     m_activity->setPersonalThreadSource([this] {
         QHash<QString, ActivityModel::PersonalThread> byRoot;
         const auto at = [&byRoot](const QString &room, const QString &root,
@@ -790,11 +818,38 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                const QString &accountUserId) -> QString {
         if (accountUserId.isEmpty() && m_reminders->isSnoozed(roomId))
             return QStringLiteral("snooze:") + roomId;
+        // Focus mode pauses message cards only; calls and generic notices
+        // (security prompts) never consult this check.
+        if (m_settings->focusMode())
+            return QStringLiteral("focus:") + accountUserId;
         if (m_quietHoursActive
             && !quiethours::lets(quietScheduleOf(*m_settings), roomId, direct,
                                  mention))
             return QStringLiteral("quiet:") + accountUserId;
         return {};
+    });
+    connect(m_settings.get(), &SettingsManager::focusModeChanged, this,
+            [this] {
+        if (!m_settings->focusMode()) {
+            m_notifications->releaseHeld(QStringLiteral("focus"));
+            if (m_focusPanelsPrior.valid) {
+                m_settings->setRoomListVisible(
+                    m_focusPanelsPrior.roomListVisible);
+                m_settings->setSpacesRailVisible(
+                    m_focusPanelsPrior.railVisible);
+                m_focusPanelsPrior.valid = false;
+            }
+            return;
+        }
+        // Snapshot only the first entry, so a switch between two focusing
+        // accounts never records the already-hidden panels as the priors.
+        if (!m_focusPanelsPrior.valid) {
+            m_focusPanelsPrior.valid = true;
+            m_focusPanelsPrior.roomListVisible = m_settings->roomListVisible();
+            m_focusPanelsPrior.railVisible = m_settings->spacesRailVisible();
+        }
+        m_settings->setRoomListVisible(false);
+        m_settings->setSpacesRailVisible(false);
     });
     m_quietHoursTimer.setInterval(30 * 1000);
     connect(&m_quietHoursTimer, &QTimer::timeout, this,
@@ -820,52 +875,52 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                     m_notifications->avatarCacheChanged();
             });
 
-    m_composer->setEmoticonSearch(
+    primaryPane()->composer()->setEmoticonSearch(
         [this](const QString &prefix, int limit) {
             m_stickers->refreshIfStale();
             return m_stickers->findEmoticons(prefix, limit);
         });
-    m_composer->setEmoticonResolver([this](const QString &shortcode) {
+    primaryPane()->composer()->setEmoticonResolver([this](const QString &shortcode) {
         return m_stickers->uniqueEmoticonUrl(shortcode);
     });
-    m_composer->setUnicodeEmojiSearch(
+    primaryPane()->composer()->setUnicodeEmojiSearch(
         [this](const QString &prefix, int limit) {
             return m_emojiCatalog->completionsForPrefix(prefix, limit);
         });
-    m_composer->setUnicodeShortcodeResolver([this](const QString &code) {
+    primaryPane()->composer()->setUnicodeShortcodeResolver([this](const QString &code) {
         return m_emojiCatalog->emojiForShortcode(code);
     });
-    m_composer->setUnicodeEmojiUseRecorder([this](const QString &emoji) {
+    primaryPane()->composer()->setUnicodeEmojiUseRecorder([this](const QString &emoji) {
         m_emojiCatalog->recordUse(emoji);
     });
     connect(m_settings.get(), &SettingsManager::emojiShortcodeAutoConvertChanged,
             this, [this] {
-                m_composer->setEmojiAutoConvertEnabled(
+                primaryPane()->composer()->setEmojiAutoConvertEnabled(
                     m_settings->emojiShortcodeAutoConvert());
             });
-    m_composer->setEmojiAutoConvertEnabled(
+    primaryPane()->composer()->setEmojiAutoConvertEnabled(
         m_settings->emojiShortcodeAutoConvert());
-    m_composer->setThreadDraftKey([this] {
-        return MatrixClient::threadTimelineId(m_thread->roomId(),
-                                              m_thread->rootEventId());
+    primaryPane()->composer()->setThreadDraftKey([this] {
+        return MatrixClient::threadTimelineId(primaryPane()->thread()->roomId(),
+                                              primaryPane()->thread()->rootEventId());
     });
-    m_thread->setOutgoingEmoji([this](QString &body, QVariantMap &spec) {
-        m_composer->applyOutgoingEmoji(body, spec);
+    primaryPane()->thread()->setOutgoingEmoji([this](QString &body, QVariantMap &spec) {
+        primaryPane()->composer()->applyOutgoingEmoji(body, spec);
     });
     const auto inlineAspect = MessageHtml::rememberingAspect(
         [this](const QString &source) { return m_mediaBridge->cachedImageSize(source); });
     const auto inlineResolver = [this](const QString &mxc) {
         return m_mediaBridge->mxcImageSource(mxc, 64);
     };
-    for (TimelineModel *model : { m_timeline.get(), m_thread->model() }) {
+    for (TimelineModel *model : { primaryPane()->timeline(), primaryPane()->thread()->model() }) {
         model->setInlineImageAspect(inlineAspect);
         model->setInlineImageResolver(inlineResolver);
     }
     connect(m_mediaBridge.get(), &MediaBridge::mediaCached,
-            m_timeline.get(),
+            primaryPane()->timeline(),
             [this](const QString &) {
-                m_timeline->notifyInlineImagesChanged();
-                m_thread->model()->notifyInlineImagesChanged();
+                primaryPane()->timeline()->notifyInlineImagesChanged();
+                primaryPane()->thread()->model()->notifyInlineImagesChanged();
             });
     connect(m_mediaBridge.get(), &MediaBridge::mediaFetchFailed,
             m_notifications.get(),
@@ -895,10 +950,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     connect(m_settings.get(),
             &SettingsManager::notificationPreviewEncryptedChanged,
             m_mpris.get(), &MprisServer::refreshMetadata);
-    m_pagination   = std::make_unique<PaginationController>(this);
-    m_readReceipts = std::make_unique<ReadReceiptCoordinator>(this);
     // A reader back at the live edge, or a window losing focus, adds no rows.
-    connect(m_readReceipts.get(), &ReadReceiptCoordinator::inputsChanged, this,
+    connect(primaryPane()->readReceipts(), &ReadReceiptCoordinator::inputsChanged, this,
             &AppController::armIdleLiveTrim);
     m_linkPreviews = std::make_unique<LinkPreviewController>(this);
     m_mediaBridge->setLinkMediaResolver([this](const QString &mediaKey) {
@@ -926,7 +979,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                    const QString &) {
                 m_stickers->onPrivateMediaBytes(mediaKey, ok, bytes);
             });
-    m_composer->setCustomEmojiUseRecorder([this](const QVariantMap &row) {
+    primaryPane()->composer()->setCustomEmojiUseRecorder([this](const QVariantMap &row) {
         m_stickers->recordCustomUse(row);
     });
     m_gifSend->setRecentModel(m_gif->recent());
@@ -942,10 +995,12 @@ AppController::AppController(Backend backend, bool screenshotDemo,
         // chose to keep. The bridge dedups in-flight fetches by key, so one
         // signal may have to service both a copy and a star claim: no early
         // return between the two branches.
-        const bool wasCopy = m_pendingCopyKeys.remove(mediaKey);
+        const QList<quint64> copyRequests =
+            m_pendingCopyRequests.values(mediaKey);
+        m_pendingCopyRequests.remove(mediaKey);
         const bool wasStar = m_pendingStarKeys.remove(mediaKey);
-        if (wasCopy)
-            copyImageBytesToClipboard(mediaKey, ok, bytes, category);
+        if (!copyRequests.isEmpty())
+            copyImageBytesToClipboard(copyRequests, ok, bytes, category);
         if (!wasStar)
             return;
         if (ok)
@@ -980,8 +1035,6 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             [this] { Q_EMIT sessionVerificationWarningChanged(); });
     connect(this, &AppController::securityStateChanged, this,
             [this] { Q_EMIT sessionVerificationWarningChanged(); });
-    m_timelineScroll = std::make_unique<TimelineScrollController>(this);
-    m_threadScroll   = std::make_unique<TimelineScrollController>(this);
 
     m_crypto->setBackendName(backendName());
 
@@ -1239,6 +1292,13 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 m_gif->closeStarredStore();
                 m_reminders->close();
                 m_followUps->close();
+                m_messageSearch->closeSavedSearches();
+                m_savedMessages->closeMetaStore();
+                m_meetingNotes->close();
+                m_roomKnowledge->close();
+                m_playback->closeMediaBookmarks();
+                m_automation->close();
+                m_savedMessages->setReadStatePath({});
                 m_notifications->clearPendingFor(QString());
                 m_inviteNotices.clear();
                 m_inviteNoticeTimer.stop();
@@ -1345,6 +1405,10 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 if (wanted != rooms.cend()) {
                     const QString target = std::exchange(m_restoreRoomId, {});
                     qCInfo(lcApp) << "reopening the last room for this account";
+                    // A restore must not claim the room for whatever Space
+                    // scope happens to be active.
+                    const QScopedValueRollback restoring(
+                        m_reopeningRestoredRoom, true);
                     openRoom(target);
                 }
             }
@@ -1768,8 +1832,8 @@ true, ringSeconds, acceptOffered,
     auto beforeLogout = std::make_shared<std::function<void(std::function<void()>)>>();
     *beforeLogout = [this, again = std::weak_ptr(beforeLogout)](
                         std::function<void()> proceed) {
-        if (m_readReceipts)
-            m_readReceipts->flushFullyReadMarker();
+        if (primaryPane()->readReceipts())
+            primaryPane()->readReceipts()->flushFullyReadMarker();
         SfuCallController *call = m_groupCall.get();
         if (call && call->active()) {
             qCInfo(lcApp) << "sign-out: leaving the call first";
@@ -1898,12 +1962,12 @@ true, ringSeconds, acceptOffered,
                                              : m_calls->lastRefusal());
                 }
             });
-    m_pinned->setClient(m_client.get());
+    primaryPane()->pinned()->setClient(m_client.get());
     m_savedMessages->setClient(m_client.get());
     m_reminders->setClient(m_client.get());
     m_notificationTroubleshooter->setClient(m_client.get());
     m_roomUpgrade->setClient(m_client.get());
-    m_openRoomPermissions->setClient(m_client.get());
+    primaryPane()->openRoomPermissions()->setClient(m_client.get());
     m_backup->setClient(m_client.get());
     m_accountPrefs->setEmojiCatalog(m_emojiCatalog.get());
     m_accountPrefs->setClient(m_client.get());
@@ -1966,7 +2030,7 @@ true, ringSeconds, acceptOffered,
             return;
         m_notifications->closeThreadNotifications(realRoom, rootEventId);
     };
-    connect(m_thread.get(), &ThreadController::threadReadSent, this,
+    connect(primaryPane()->thread(), &ThreadController::threadReadSent, this,
             [closeThreadCards](const QString &roomId, const QString &rootEventId,
                                qint64) { closeThreadCards(roomId, rootEventId); });
     connect(m_client.get(), &MatrixClient::threadReadMarkerAdvanced, this,
@@ -1988,9 +2052,9 @@ true, ringSeconds, acceptOffered,
         if (m_backend != RustBackend)
             return;
         const QString room = m_currentRoomId;
-        const QString threadRoom = m_thread ? m_thread->roomId() : QString();
+        const QString threadRoom = primaryPane()->thread() ? primaryPane()->thread()->roomId() : QString();
         const QString threadRoot =
-            m_thread ? m_thread->rootEventId() : QString();
+            primaryPane()->thread() ? primaryPane()->thread()->rootEventId() : QString();
         // The 250 ms is a bet that the SDK's clear_all_rooms() has landed;
         // it is not ordered with this. The line below says how long it was
         // and whether the open timeline had been emptied by then (items=0),
@@ -2008,11 +2072,11 @@ true, ringSeconds, acceptOffered,
                               << "items=" << m_client->timeline(room).size();
                 reloadCurrentRoomTimeline();
             }
-            const bool reopenThread = m_thread && !threadRoot.isEmpty()
-                && m_thread->roomId() == threadRoom
-                && m_thread->rootEventId() == threadRoot;
+            const bool reopenThread = primaryPane()->thread() && !threadRoot.isEmpty()
+                && primaryPane()->thread()->roomId() == threadRoom
+                && primaryPane()->thread()->rootEventId() == threadRoot;
             if (reopenThread)
-                m_thread->reopen();
+                primaryPane()->thread()->reopen();
             Q_EMIT timelinesReloadedAfterIgnoreChange(reloadRoom,
                                                       reopenThread);
         });
@@ -2022,8 +2086,8 @@ true, ringSeconds, acceptOffered,
             return;
         if (!m_currentRoomId.isEmpty())
             reloadCurrentRoomTimeline();
-        if (m_thread && m_thread->active())
-            m_thread->reopen();
+        if (primaryPane()->thread() && primaryPane()->thread()->active())
+            primaryPane()->thread()->reopen();
     });
     if (m_moderation) {
         connect(m_moderation.get(), &ModerationController::ignoreActionFinished,
@@ -2049,8 +2113,8 @@ true, ringSeconds, acceptOffered,
             Q_EMIT jumpToDateFinished(opId, false, category);
             return;
         }
-        if (m_pagination)
-            m_pagination->jumpToEvent(eventId);
+        if (primaryPane()->pagination())
+            primaryPane()->pagination()->jumpToEvent(eventId);
         Q_EMIT jumpToDateFinished(opId, true, QString());
     });
     m_activitySeedRetryTimer.setSingleShot(true);
@@ -2134,10 +2198,10 @@ true, ringSeconds, acceptOffered,
             refreshIndexAllCallHold);
     connect(m_groupCall.get(), &SfuCallController::stateChanged, this,
             refreshIndexAllCallHold);
-    connect(m_timelineScroll.get(),
+    connect(primaryPane()->timelineScroll(),
             &TimelineScrollController::motionActiveChanged, this, [this] {
         m_messageSearch->setIndexAllHold(MatrixClient::IndexAllHoldScroll,
-                                         m_timelineScroll->motionActive());
+                                         primaryPane()->timelineScroll()->motionActive());
     });
     m_ownDeviceKeyTimer.setInterval(
         static_cast<int>(matrix::crypto::OwnDeviceKeyWatch::kRecheckIntervalMs));
@@ -2151,10 +2215,10 @@ true, ringSeconds, acceptOffered,
         if (m_client && !eventId.isEmpty())
             m_client->forgetIndexedEvent(eventId);
     });
-    // Nor may a redacted voice message keep playing. Backends that signal the
-    // redaction (HTTP, mock) say so here. The Rust SDK never does: it rewrites
-    // the event in a timeline instead, so the clip is also re-checked against
-    // the open room timeline and the thread timeline whenever either changes
+    // Nor may a redacted voice message keep playing. The backend signals the
+    // redaction directly, and the Rust SDK also rewrites the open timeline's
+    // row, so the clip is re-checked against the open room timeline and the
+    // thread timeline whenever either changes
     // (a row rewritten, rows inserted, a reload) and on every room switch.
     // That covers a redaction seen live, one that landed while another room
     // was open, and a clip whose event was already redacted when its room is
@@ -2163,6 +2227,7 @@ true, ringSeconds, acceptOffered,
     connect(m_client.get(), &MatrixClient::eventRedacted, this,
             [this](const QString &roomId, const QString &eventId) {
         m_voicePlayback->handleRedaction(roomId, eventId);
+        m_playback->forgetMediaBookmarks(roomId, eventId);
         if (m_voicePlayback->active() && m_voicePlayback->roomId() == roomId) {
             QVariantList queue = m_voicePlayback->upNext();
             const auto before = queue.size();
@@ -2219,13 +2284,13 @@ true, ringSeconds, acceptOffered,
     });
     connect(m_voicePlayback.get(), &VoicePlaybackController::currentChanged,
             this, [this] { scheduleVoicePrefetchUpdate(); });
-    connect(m_timeline.get(), &QAbstractItemModel::rowsInserted, this,
+    connect(primaryPane()->timeline(), &QAbstractItemModel::rowsInserted, this,
             [this] { scheduleVoicePrefetchUpdate(); });
-    connect(m_timeline.get(), &QAbstractItemModel::modelReset, this,
+    connect(primaryPane()->timeline(), &QAbstractItemModel::modelReset, this,
             [this] { scheduleVoicePrefetchUpdate(); });
-    connect(m_thread->model(), &QAbstractItemModel::rowsInserted, this,
+    connect(primaryPane()->thread()->model(), &QAbstractItemModel::rowsInserted, this,
             [this] { scheduleVoicePrefetchUpdate(); });
-    connect(m_thread->model(), &QAbstractItemModel::modelReset, this,
+    connect(primaryPane()->thread()->model(), &QAbstractItemModel::modelReset, this,
             [this] { scheduleVoicePrefetchUpdate(); });
     connect(m_voicePlayback.get(), &VoicePlaybackController::upNextChanged,
             this, [this] { scheduleVoicePrefetchUpdate(); });
@@ -2234,11 +2299,13 @@ true, ringSeconds, acceptOffered,
             return;
         const QString eventId = m_voicePlayback->eventId();
         const QString roomId = m_voicePlayback->roomId();
-        if (m_timeline->isEventRedacted(roomId, eventId)
-            || m_thread->model()->isEventRedacted(roomId, eventId))
+        if (primaryPane()->timeline()->isEventRedacted(roomId, eventId)
+            || primaryPane()->thread()->model()->isEventRedacted(roomId, eventId)) {
             m_voicePlayback->handleRedaction(roomId, eventId);
+            m_playback->forgetMediaBookmarks(roomId, eventId);
+        }
     };
-    for (TimelineModel *model : { m_timeline.get(), m_thread->model() }) {
+    for (TimelineModel *model : { primaryPane()->timeline(), primaryPane()->thread()->model() }) {
         connect(model, &QAbstractItemModel::dataChanged, this,
                 [checkVoiceRedaction](const QModelIndex &, const QModelIndex &,
                                       const QList<int> &roles) {
@@ -2270,10 +2337,11 @@ true, ringSeconds, acceptOffered,
             pauseVoiceForCall);
     connect(m_groupCall.get(), &SfuCallController::stateChanged, this,
             pauseVoiceForCall);
-    m_thread->setClient(m_client.get());
+    primaryPane()->thread()->setClient(m_client.get());
     m_eventContext->setClient(m_client.get());
-    m_thread->setDraftStore(m_draftStore.get());
+    primaryPane()->thread()->setDraftStore(m_draftStore.get());
     m_draftStore->setClient(m_client.get());
+    m_scratchpad->setClient(m_client.get());
     m_roomList->setClient(m_client.get());
     m_roomList->setSpaceManager(m_spaces.get());
     m_roomList->setNotificationModeSource([this](const QString &id) {
@@ -2339,10 +2407,10 @@ true, ringSeconds, acceptOffered,
     applyRoomListSort();
     m_quickSwitcher->setClient(m_client.get());
     m_quickSwitcher->setSpaceManager(m_spaces.get());
-    m_timeline->setClient(m_client.get());
-    m_timeline->setProfileResolver(m_userProfiles.get());
-    m_composer->setClient(m_client.get());
-    m_mentionSuggestions->setClient(m_client.get());
+    primaryPane()->timeline()->setClient(m_client.get());
+    primaryPane()->timeline()->setProfileResolver(m_userProfiles.get());
+    primaryPane()->composer()->setClient(m_client.get());
+    primaryPane()->mentionSuggestions()->setClient(m_client.get());
     m_banners->setClient(m_client.get());
     m_backdrops->setClient(m_client.get());
     m_settingsSync->setClient(m_client.get());
@@ -2367,6 +2435,7 @@ true, ringSeconds, acceptOffered,
     m_passwordChange->setClient(m_client.get());
     m_roomKeyExport->setClient(m_client.get());
     m_roomExport->setClient(m_client.get());
+    m_offlinePacks->setClient(m_client.get());
     m_moderation->setClient(m_client.get());
     m_pushRules->setClient(m_client.get());
     m_forward->setClient(m_client.get());
@@ -2393,40 +2462,41 @@ true, ringSeconds, acceptOffered,
     m_spaceModeration->setClient(m_client.get());
     m_roomClosure->setClient(m_client.get());
     m_mediaBridge->setClient(m_client.get());
-    m_pagination->setClient(m_client.get());
-    m_pagination->setTimelineModel(m_timeline.get());
-    m_pagination->setAnchorFileResolver([this](const QString &userId) {
+    primaryPane()->pagination()->setAnchorStore(m_primaryAnchorStore.get());
+    primaryPane()->pagination()->setClient(m_client.get());
+    primaryPane()->pagination()->setTimelineModel(primaryPane()->timeline());
+    primaryPane()->pagination()->setAnchorFileResolver([this](const QString &userId) {
         return matrix::app_data::scrollPositionsFile(accountRootFor(userId));
     });
-    m_pagination->setAnchorPersistence(m_backend == RustBackend);
-    m_pagination->setContextOpener([this](const QString &eventId,
+    primaryPane()->pagination()->setAnchorPersistence(m_backend == RustBackend);
+    primaryPane()->pagination()->setContextOpener([this](const QString &eventId,
                                           qreal restoreOffset) {
         return m_eventContext->open(m_currentRoomId, eventId, restoreOffset);
     });
-    m_pagination->setContextCloser([this] { m_eventContext->close(); });
+    primaryPane()->pagination()->setContextCloser([this] { m_eventContext->close(); });
     connect(m_eventContext.get(), &ContextController::openFailed, this,
             [this](const QString &roomId, const QString &eventId,
                    const QString &) {
-        if (roomId == m_currentRoomId && m_pagination)
-            m_pagination->walkToEvent(eventId);
+        if (roomId == m_currentRoomId && primaryPane()->pagination())
+            primaryPane()->pagination()->walkToEvent(eventId);
     });
     connect(m_eventContext.get(), &ContextController::restoreFailed,
-            m_pagination.get(), &PaginationController::failContextRestore);
+            primaryPane()->pagination(), &PaginationController::failContextRestore);
     connect(m_eventContext.get(), &ContextController::threadReplyHit, this,
             [this](const QString &roomId, const QString &rootId,
                    const QString &eventId) {
-        if (roomId != m_currentRoomId || !m_thread)
+        if (roomId != m_currentRoomId || !primaryPane()->thread())
             return;
-        m_thread->openThreadAt(roomId, rootId, eventId);
+        primaryPane()->thread()->openThreadAt(roomId, rootId, eventId);
     });
-    m_readReceipts->setClient(m_client.get());
-    m_readReceipts->setTimelineModel(m_timeline.get());
-    connect(m_readReceipts.get(), &ReadReceiptCoordinator::receiptSent, this,
+    primaryPane()->readReceipts()->setClient(m_client.get());
+    primaryPane()->readReceipts()->setTimelineModel(primaryPane()->timeline());
+    connect(primaryPane()->readReceipts(), &ReadReceiptCoordinator::receiptSent, this,
             [this](const QString &roomId, const QString &, qint64 timestampMs) {
         if (m_activity)
             m_activity->markRoomReadUpTo(roomId, timestampMs);
     });
-    connect(m_thread.get(), &ThreadController::threadReadSent, this,
+    connect(primaryPane()->thread(), &ThreadController::threadReadSent, this,
             [this](const QString &roomId, const QString &rootId, qint64 ms) {
         if (m_activity)
             m_activity->markRoomReadUpTo(roomId, ms, rootId);
@@ -2439,25 +2509,25 @@ true, ringSeconds, acceptOffered,
 
     const auto applyRoomActivityVisibility = [this]() {
         const bool shown = m_settings->showRoomActivity();
-        m_timeline->setShowRoomActivity(shown);
+        primaryPane()->timeline()->setShowRoomActivity(shown);
         const bool members = m_settings->showMembershipEvents();
         const bool profiles = m_settings->showProfileChangeEvents();
         const bool redactions =
             m_settings->showRedactions() || m_settings->showHiddenEvents();
-        m_timeline->setShowMembershipEvents(members);
-        m_timeline->setShowProfileChangeEvents(profiles);
-        m_timeline->setShowRedactions(redactions);
+        primaryPane()->timeline()->setShowMembershipEvents(members);
+        primaryPane()->timeline()->setShowProfileChangeEvents(profiles);
+        primaryPane()->timeline()->setShowRedactions(redactions);
         if (m_eventContext) {
             m_eventContext->model()->setShowRoomActivity(shown);
             m_eventContext->model()->setShowMembershipEvents(members);
             m_eventContext->model()->setShowProfileChangeEvents(profiles);
             m_eventContext->model()->setShowRedactions(redactions);
         }
-        if (m_thread) {
-            m_thread->model()->setShowRoomActivity(shown);
-            m_thread->model()->setShowMembershipEvents(members);
-            m_thread->model()->setShowProfileChangeEvents(profiles);
-            m_thread->model()->setShowRedactions(redactions);
+        if (primaryPane()->thread()) {
+            primaryPane()->thread()->model()->setShowRoomActivity(shown);
+            primaryPane()->thread()->model()->setShowMembershipEvents(members);
+            primaryPane()->thread()->model()->setShowProfileChangeEvents(profiles);
+            primaryPane()->thread()->model()->setShowRedactions(redactions);
         }
     };
     applyRoomActivityVisibility();
@@ -2473,8 +2543,8 @@ true, ringSeconds, acceptOffered,
             [this, applyRoomActivityVisibility] {
                 applyRoomActivityVisibility();
                 reopenCurrentRoomTimeline();
-                if (m_thread)
-                    m_thread->reopen();
+                if (primaryPane()->thread())
+                    primaryPane()->thread()->reopen();
             });
     m_linkPreviews->setClient(m_client.get());
     m_gifTransport->setClient(m_client.get());
@@ -2498,12 +2568,12 @@ true, ringSeconds, acceptOffered,
         m_linkPreviews->setInlineMedia(m_settings->showLinkMediaInline());
     });
 
-    m_timelineScroll->setWheelSpeedValue(m_settings->timelineWheelSpeed());
-    m_threadScroll->setWheelSpeedValue(m_settings->timelineWheelSpeed());
+    primaryPane()->timelineScroll()->setWheelSpeedValue(m_settings->timelineWheelSpeed());
+    primaryPane()->threadScroll()->setWheelSpeedValue(m_settings->timelineWheelSpeed());
     connect(m_settings.get(), &SettingsManager::timelineWheelSpeedChanged,
             this, [this]() {
-        m_timelineScroll->setWheelSpeedValue(m_settings->timelineWheelSpeed());
-        m_threadScroll->setWheelSpeedValue(m_settings->timelineWheelSpeed());
+        primaryPane()->timelineScroll()->setWheelSpeedValue(m_settings->timelineWheelSpeed());
+        primaryPane()->threadScroll()->setWheelSpeedValue(m_settings->timelineWheelSpeed());
     });
 
     if (auto *guiApp =
@@ -2843,6 +2913,7 @@ true, ringSeconds, acceptOffered,
                 m_ownDeviceKeyTimer.start();
             // Start a fresh crypto epoch for the new session, then capture it
             // at dispatch so a logout before the answer arrives rejects it.
+            m_crypto->retireOwnDeviceTrust();
             m_cryptoHealth->resetForNewGeneration();
             m_cryptoQueryGeneration = m_cryptoHealth->generation();
             rust->queryCryptoHealth();
@@ -2888,7 +2959,9 @@ true, ringSeconds, acceptOffered,
             Q_EMIT sessionDevicesChanged();
         });
         connect(rust, &RustSdkMatrixClient::deviceListUpdated,
-                this, [this](bool ok, const QVariantList &devices) {
+                this, [this, rust](bool ok, const QVariantList &devices) {
+            const bool issueQueued =
+                m_crypto->applyOwnDeviceTrustList(ok, devices);
             QVariantList sorted = devices;
             std::sort(sorted.begin(), sorted.end(),
                       [](const QVariant &a, const QVariant &b) {
@@ -2905,6 +2978,12 @@ true, ringSeconds, acceptOffered,
             m_sessionDevicesLoading = false;
             m_sessionDevicesFailed = !ok;
             Q_EMIT sessionDevicesChanged();
+            if (issueQueued) {
+                m_sessionDevicesLoading = true;
+                m_sessionDevicesFailed = false;
+                Q_EMIT sessionDevicesChanged();
+                rust->requestDeviceList();
+            }
         });
         connect(rust, &MatrixClient::deviceRenamed, this,
                 [this](quint64 opId, bool ok, const QString &category) {
@@ -2975,6 +3054,7 @@ true, ringSeconds, acceptOffered,
             m_sessionDeviceId.clear();
             m_ownIdentityAvailable = false;
             m_crossSigningAvailable = false;
+            m_crypto->retireOwnDeviceTrust();
             m_ownDeviceKeyTimer.stop();
             const bool wasBroken = m_ownDeviceKeyWatch.broken();
             m_ownDeviceKeyWatch.reset();
@@ -3138,6 +3218,8 @@ true, ringSeconds, acceptOffered,
                              bool hasMaster,
                              bool hasSelf,
                              bool hasUser) {
+            // Any own identity or device update makes an earlier list stale.
+            m_crypto->clearOwnDeviceTrust();
             m_sessionDeviceId = deviceId;
             m_ownIdentityAvailable = ownIdentityAvailable;
             m_crossSigningAvailable = hasMaster || hasSelf || hasUser
@@ -3159,6 +3241,8 @@ true, ringSeconds, acceptOffered,
                     matrix::crypto::KeyAgreement::Unknown);
                 return;
             }
+            if (!matchesServer)
+                m_crypto->clearOwnDeviceTrust();
             applyOwnDeviceKeyAgreement(
                 matchesServer ? matrix::crypto::KeyAgreement::Matches
                               : matrix::crypto::KeyAgreement::Mismatch);
@@ -3420,8 +3504,8 @@ AppController::~AppController()
         m_groupCall->disconnect(this);
     if (m_calls)
         m_calls->disconnect(this);
-    if (m_timelineScroll)
-        m_timelineScroll->disconnect(this);
+    if (primaryPane()->timelineScroll())
+        primaryPane()->timelineScroll()->disconnect(this);
     if (m_rtc)
         m_rtc->disconnect(this);
 }
@@ -3470,8 +3554,8 @@ void AppController::applyPrivacyPreferences()
 {
     if (m_client)
         m_client->setReadReceiptPrivacy(m_settings->readReceiptMode());
-    if (m_composer)
-        m_composer->setTypingNotificationsEnabled(
+    if (primaryPane()->composer())
+        primaryPane()->composer()->setTypingNotificationsEnabled(
             m_settings->sendTypingNotifications());
 }
 
@@ -3480,17 +3564,17 @@ void AppController::showThread(const QString &roomId,
 {
     if (roomId.isEmpty() || rootEventId.isEmpty())
         return;
-    m_thread->openThread(roomId, rootEventId);
+    primaryPane()->thread()->openThread(roomId, rootEventId);
 }
 
 void AppController::applyReceiptThreading()
 {
-    if (!m_client || !m_timeline)
+    if (!m_client || !primaryPane()->timeline())
         return;
     m_client->setUnthreadedReadReceipts(
-        m_timeline->threadRepliesInline()
-        && m_timeline->threadFilterRootId().isEmpty()
-        && !m_timeline->hideThreadReplies());
+        primaryPane()->timeline()->threadRepliesInline()
+        && primaryPane()->timeline()->threadFilterRootId().isEmpty()
+        && !primaryPane()->timeline()->hideThreadReplies());
 }
 
 void AppController::applyThreadStyle(bool reopen)
@@ -3499,11 +3583,11 @@ void AppController::applyThreadStyle(bool reopen)
         m_settings
         && m_settings->threadStyle() == SettingsManager::kThreadStyleInline;
     const bool changed =
-        m_timeline && m_timeline->threadRepliesInline() != inlineThreads;
+        primaryPane()->timeline() && primaryPane()->timeline()->threadRepliesInline() != inlineThreads;
     if (m_client)
         m_client->setThreadRepliesInLiveTimeline(inlineThreads);
-    if (m_timeline)
-        m_timeline->setThreadRepliesInline(inlineThreads);
+    if (primaryPane()->timeline())
+        primaryPane()->timeline()->setThreadRepliesInline(inlineThreads);
     applyReceiptThreading();
     if (reopen && changed)
         reopenCurrentRoomTimeline();
@@ -3517,8 +3601,8 @@ void AppController::applyShowHiddenEvents(bool reopen)
     if (!reopen)
         return;
     reopenCurrentRoomTimeline();
-    if (m_thread)
-        m_thread->reopen();
+    if (primaryPane()->thread())
+        primaryPane()->thread()->reopen();
 }
 
 void AppController::reopenCurrentRoomTimeline()
@@ -3532,7 +3616,7 @@ void AppController::reopenCurrentRoomTimeline()
         return;
     }
 #endif
-    m_timeline->reloadFromBackend();
+    primaryPane()->timeline()->reloadFromBackend();
 }
 
 void AppController::prepareForShutdown()
@@ -3799,8 +3883,8 @@ QVariantList AppController::liveVoiceRun(const QString &roomId,
 {
     const QString thread =
         threadRootId == afterEventId ? QString() : threadRootId;
-    TimelineModel *model = thread.isEmpty() ? m_timeline.get()
-                                            : m_thread->model();
+    TimelineModel *model = thread.isEmpty() ? primaryPane()->timeline()
+                                            : primaryPane()->thread()->model();
     const bool holds = model && !afterEventId.isEmpty()
         && model->realRoomIdForEvent(afterEventId) == roomId
         && (thread.isEmpty()
@@ -4025,11 +4109,7 @@ SpaceChannelModel *AppController::spaceChannels() const
 { return m_spaceChannels.get(); }
 QuickSwitcherModel *AppController::quickSwitcher() const
 { return m_quickSwitcher.get(); }
-TimelineModel *AppController::timeline() const { return m_timeline.get(); }
-QAbstractItemModel *AppController::timelineView() const
-{ return m_timelineView.get(); }
-MessageComposer *AppController::composer() const { return m_composer.get(); }
-QObject *AppController::richComposer() const { return m_richComposer.get(); }
+QObject *AppController::scratchpad() const { return m_scratchpad.get(); }
 QObject *AppController::backup() const { return m_backup.get(); }
 QObject *AppController::accountPrefs() const { return m_accountPrefs.get(); }
 QObject *AppController::scheduledSends() const { return m_scheduledSends.get(); }
@@ -4046,6 +4126,10 @@ ThreadManager *AppController::threads() const { return m_threads.get(); }
 PresenceManager *AppController::presence() const { return m_presence.get(); }
 GameActivity *AppController::gameActivity() const { return m_gameActivity.get(); }
 MusicActivity *AppController::musicActivity() const { return m_musicActivity.get(); }
+ActivityPause *AppController::activityPause() const { return m_activityPause.get(); }
+PrivacyOverview *AppController::privacyOverview() const { return m_privacyOverview.get(); }
+TrustOnboarding *AppController::trustOnboarding() const { return m_trustOnboarding.get(); }
+WorkspacePresets *AppController::workspaces() const { return m_workspaces.get(); }
 CallController *AppController::calls() const { return m_calls.get(); }
 
 QString AppController::preferredCallLane(const QString &roomId) const
@@ -4389,6 +4473,9 @@ void AppController::enableCallMediaEngine()
                 });
         groupCamera->refreshCapability();
         m_groupCall->setCameraPortal(groupCamera);
+        auto *preflightCamera = new CameraPortal(this);
+        preflightCamera->refreshCapability();
+        m_audioTester->setCameraPortal(preflightCamera);
         qCInfo(lcApp) << "group-call media engine active (webrtcbin/SFU)";
     } else {
         qCInfo(lcApp) << "group-call media engine unavailable:" << sfuWhyNot;
@@ -4612,8 +4699,16 @@ void AppController::setCurrentRoomId(const QString &roomId)
         m_restoreRoomId.clear();
         if (!m_accountSwitching)
             m_quickSwitcher->noteVisited(roomId);
-        if (m_settings && m_client && !m_accountSwitching && !m_screenshotDemo)
-            m_settings->setLastOpenedRoom(m_client->currentUserId(), roomId);
+        if (m_settings && m_client && !m_accountSwitching && !m_screenshotDemo) {
+            const QString uid = m_client->currentUserId();
+            m_settings->setLastOpenedRoom(uid, roomId);
+            const QString scope =
+                m_spaces ? m_spaces->activeSpaceId() : QString();
+            // Only a room the Space actually lists can be its remembered one.
+            if (!m_reopeningRestoredRoom
+                && (scope.isEmpty() || m_spaces->includesRoom(scope, roomId)))
+                m_settings->setLastOpenedRoomInScope(uid, scope, roomId);
+        }
     }
     if (!m_roomHistoryNavigating)
         m_roomHistory.visit(roomId);
@@ -4627,18 +4722,19 @@ void AppController::setCurrentRoomId(const QString &roomId)
     lightning::switchtrace::abandonRoomInteractive();
     if (!roomId.isEmpty())
         lightning::switchtrace::stepBegin(lightning::switchtrace::Step::S11);
-    m_thread->handleCurrentRoomChanged(roomId);
+    primaryPane()->setTarget(roomId, {}, false);
+    primaryPane()->thread()->handleCurrentRoomChanged(roomId);
     m_eventContext->handleCurrentRoomChanged(roomId);
     m_playback->stopAll();
     m_voicePlayback->reclaimAudibility();
     m_mediaBridge->dropQueuedSpeculative();
-    m_timeline->setRoomId(roomId);
-    m_composer->setRoomId(roomId);
-    m_pagination->setRoomId(roomId);
-    m_pinned->setRoomId(roomId);
+    primaryPane()->timeline()->setRoomId(roomId);
+    primaryPane()->composer()->setRoomId(roomId);
+    primaryPane()->pagination()->setRoomId(roomId);
+    primaryPane()->pinned()->setRoomId(roomId);
     m_stickers->setActiveRoomId(roomId);
     m_roomUpgrade->setRoomId(roomId);
-    m_openRoomPermissions->setRoomId(roomId);
+    primaryPane()->openRoomPermissions()->setRoomId(roomId);
     if (!roomId.isEmpty()) {
         m_rtc->refresh(roomId);
         const QVariantMap room = m_roomList->findRoom(roomId);
@@ -4653,7 +4749,7 @@ void AppController::setCurrentRoomId(const QString &roomId)
     m_roomList->setPinnedRoomId(roomId);
     if (m_spaceChannels)
         m_spaceChannels->setOpenRoomId(roomId);
-    m_mentionSuggestions->setRoomId(QString());
+    primaryPane()->mentionSuggestions()->setRoomId(QString());
     bool membersRequested = false;
     if (!roomId.isEmpty() && m_client
         && !m_memberHydratedRooms.contains(roomId)) {
@@ -4682,6 +4778,34 @@ void AppController::setCurrentRoomId(const QString &roomId)
     Q_EMIT currentRoomIdChanged();
 }
 
+ConversationPane *AppController::createDetachedPaneForTest()
+{
+    auto pane = std::make_unique<ConversationPane>(this);
+    TimelineModel *timeline = pane->timeline();
+    timeline->setClient(m_client.get());
+    timeline->setProfileResolver(m_userProfiles.get());
+    pane->composer()->setClient(m_client.get());
+    pane->composer()->setDraftStore(m_draftStore.get());
+    pane->composer()->attachments()->setStagedImages(&m_stagedImages);
+    pane->mentionSuggestions()->setClient(m_client.get());
+    pane->thread()->setClient(m_client.get());
+    pane->thread()->setDraftStore(m_draftStore.get());
+    pane->thread()->attachments()->setStagedImages(&m_stagedImages);
+    pane->richComposerBridge()->setThread(pane->thread());
+    pane->pagination()->setAnchorStore(m_primaryAnchorStore.get());
+    pane->pagination()->setClient(m_client.get());
+    pane->pagination()->setTimelineModel(timeline);
+    pane->pagination()->setAnchorPersistence(m_backend == RustBackend);
+    pane->readReceipts()->setClient(m_client.get());
+    pane->readReceipts()->setTimelineModel(timeline);
+    pane->pinned()->setClient(m_client.get());
+    pane->openRoomPermissions()->setClient(m_client.get());
+    pane->timelineScroll()->setWheelSpeedValue(m_settings->timelineWheelSpeed());
+    pane->threadScroll()->setWheelSpeedValue(m_settings->timelineWheelSpeed());
+    m_testPanes.push_back(std::move(pane));
+    return m_testPanes.back().get();
+}
+
 void AppController::showLogin()
 {
     if (m_auth->logoutPending() && m_client->isLoggedIn()) {
@@ -4693,7 +4817,7 @@ void AppController::showLogin()
     clearQueuedAccountSwitch("add-account");
     if (m_groupCall && m_client->isLoggedIn())
         m_groupCall->leave();
-    m_composer->setRoomId({});
+    primaryPane()->composer()->setRoomId({});
     setCurrentScreen(LoginScreen);
 }
 bool AppController::showMain()
@@ -4728,16 +4852,16 @@ bool AppController::showMain()
     m_addAccountReturnTo.clear();
     m_backgroundRestore = false;
     Q_EMIT errorReported(QString{});
-    m_composer->setRoomId(m_currentRoomId);
+    primaryPane()->composer()->setRoomId(m_currentRoomId);
     setCurrentScreen(MainScreen);
     return true;
 }
 void AppController::showSettings()
 {
-    m_composer->setRoomId({});
-    if (m_thread) {
-        m_thread->close();
-        m_thread->closeList();
+    primaryPane()->composer()->setRoomId({});
+    if (primaryPane()->thread()) {
+        primaryPane()->thread()->close();
+        primaryPane()->thread()->closeList();
     }
     if (m_eventContext)
         m_eventContext->close();
@@ -5060,6 +5184,17 @@ void AppController::handleLiveEvent(const QString &composedRoomId,
     if (m_sessionPool)
         context.accountLabel =
             liveAccountLabel(m_settings->activeAccountUserId());
+    if (m_automation && event.sender != m_client->currentUserId()
+        && !context.senderIsIgnored && !event.undecryptable
+        && !event.redacted
+        && (event.type == TimelineEvent::TextMessage
+            || event.type == TimelineEvent::Emote
+            || event.type == TimelineEvent::Notice)) {
+        const QString rootId = event.threadRootId.isEmpty() && fromThread
+            ? MatrixClient::threadTimelineRootId(composedRoomId)
+            : event.threadRootId;
+        m_automation->observe(roomId, event.eventId, rootId, event.body);
+    }
     const auto bare = [&event](const QString &name) {
         return name.isEmpty() || name == event.sender;
     };
@@ -5100,12 +5235,13 @@ NotificationManager::Context AppController::notificationContextFor(
     in.currentRoomId = m_currentRoomId;
     in.activeRoomAtLatest = m_activeRoomAtLatest;
     in.activeRoomHydrating = m_activeRoomHydrating;
-    in.threadPanelPresent = m_thread != nullptr;
-    in.threadPanelRootId = m_thread ? m_thread->rootEventId() : QString();
-    in.threadPanelAtLatest = m_thread && m_thread->viewerAtLatest();
+    in.threadPanelPresent = primaryPane()->thread() != nullptr;
+    in.threadPanelRootId = primaryPane()->thread() ? primaryPane()->thread()->rootEventId() : QString();
+    in.threadPanelAtLatest = primaryPane()->thread() && primaryPane()->thread()->viewerAtLatest();
     in.initialSyncComplete = m_client->initialSyncDone();
     in.soundMode = m_settings->notificationSound();
     in.senderIsIgnored = m_moderation && m_moderation->isIgnored(event.sender);
+    in.senderMuted = m_settings->isSenderMutedFor(uid, event.sender);
     in.senderMemberName = m_client->displayNameFor(roomId, event.sender);
     in.senderProfileName =
         m_userProfiles ? m_userProfiles->profile(event.sender).displayName
@@ -5187,7 +5323,7 @@ bool AppController::focusBelongsToMainWindow(const QWindow *main,
 
 void AppController::refreshMainWindowState()
 {
-    if (!m_readReceipts)
+    if (!primaryPane()->readReceipts())
         return;
     QQuickWindow *window = mainWindow();
     bool active = false;
@@ -5201,7 +5337,7 @@ void AppController::refreshMainWindowState()
                    qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
         active = guiApp->applicationState() == Qt::ApplicationActive;
     }
-    m_readReceipts->setWindowActive(active);
+    primaryPane()->readReceipts()->setWindowActive(active);
 }
 
 void AppController::alertMainWindow()
@@ -5323,6 +5459,35 @@ void AppController::openSpaceHome(const QString &spaceId)
         m_spaces->setActiveSpaceId(spaceId);
     if (!m_currentRoomId.isEmpty())
         setCurrentRoomId(QString());
+}
+
+void AppController::openSpace(const QString &spaceId)
+{
+    if (!m_spaces)
+        return;
+    if (m_spaces->activeSpaceId() == spaceId) {
+        // The active tile pressed again keeps today's behaviour: an overview
+        // for Home and real Spaces, nothing for the pseudo selections.
+        if (spaceId.isEmpty() || SpaceManager::isRealSpaceId(spaceId))
+            openSpaceHome(spaceId);
+        return;
+    }
+    m_spaces->setActiveSpaceId(spaceId);
+    const QString remembered =
+        m_settings && m_client && !m_accountSwitching && !m_screenshotDemo
+            ? m_settings->lastOpenedRoomInScope(m_client->currentUserId(),
+                                                spaceId)
+            : QString();
+    if (!remembered.isEmpty()
+        && (spaceId.isEmpty() || m_spaces->includesRoom(spaceId, remembered))) {
+        const RoomInfo info = m_client->roomInfo(remembered);
+        if (!info.id.isEmpty() && info.membership == RoomInfo::Joined) {
+            openRoom(remembered);
+            return;
+        }
+    }
+    if (SpaceManager::isRealSpaceId(spaceId))
+        openSpaceHome(spaceId);
 }
 
 void AppController::setSpaceMuted(const QString &spaceId, bool mute)
@@ -5452,9 +5617,9 @@ quint64 AppController::jumpToDate(qint64 timestampMs)
 
 int AppController::exportableMessageCount() const
 {
-    if (!m_timeline)
+    if (!primaryPane()->timeline())
         return 0;
-    return roomexport::exportableCount(m_timeline->events());
+    return roomexport::exportableCount(primaryPane()->timeline()->events());
 }
 
 namespace {
@@ -5547,10 +5712,10 @@ QString AppController::startRoomExport(const QUrl &fileUrl,
         job.fromText = from;
         job.toText = to;
     } else {
-        if (!m_timeline)
+        if (!primaryPane()->timeline())
             return tr("No room is open.");
         job.range = RoomExportController::Range::Loaded;
-        job.loadedEvents = m_timeline->events();
+        job.loadedEvents = primaryPane()->timeline()->events();
     }
     return m_roomExport->start(job);
 }
@@ -5596,13 +5761,13 @@ bool AppController::stepRoomHistory(bool forward)
         && !m_spaces->includesRoom(m_spaces->activeSpaceId(), place.roomId))
         m_spaces->setActiveSpaceId(QString());
     const QScopedValueRollback moving(m_roomHistoryNavigating, true);
-    if (m_thread->active())
-        m_thread->close();
+    if (primaryPane()->thread()->active())
+        primaryPane()->thread()->close();
     openRoom(place.roomId);
     if (place.kind == lightning::RoomHistory::Place::Thread)
         showThread(place.roomId, place.rootEventId);
     else if (place.kind == lightning::RoomHistory::Place::SearchResult)
-        m_pagination->jumpToEvent(place.eventId);
+        primaryPane()->pagination()->jumpToEvent(place.eventId);
     return true;
 }
 
@@ -5800,9 +5965,9 @@ bool AppController::trimHistoryAndJumpToLive()
 #ifdef ENABLE_RUST_SDK_BACKEND
     if (!historyTrimAllowed(
             m_backend == RustBackend, m_client && !m_currentRoomId.isEmpty(),
-            m_pagination && m_pagination->busy(),
-            m_thread && (m_thread->active() || m_thread->listOpen()),
-            m_timeline ? m_timeline->rowCount() : 0,
+            primaryPane()->pagination() && primaryPane()->pagination()->busy(),
+            primaryPane()->thread() && (primaryPane()->thread()->active() || primaryPane()->thread()->listOpen()),
+            primaryPane()->timeline() ? primaryPane()->timeline()->rowCount() : 0,
             historyTrimRowThreshold())) {
         return false;
     }
@@ -5810,7 +5975,7 @@ bool AppController::trimHistoryAndJumpToLive()
     if (!rust)
         return false;
     qCInfo(lcApp) << "jump-to-live history trim rows="
-                  << m_timeline->rowCount();
+                  << primaryPane()->timeline()->rowCount();
     return rust->reloadRoomTimelineAtLive(m_currentRoomId);
 #else
     return false;
@@ -5844,20 +6009,20 @@ static bool anyPopupOpen()
 
 void AppController::armIdleLiveTrim()
 {
-    if (!m_idleLiveTrimTimer.isActive() && m_timeline
-        && m_timeline->rowCount() > historyTrimRowThreshold()) {
+    if (!m_idleLiveTrimTimer.isActive() && primaryPane()->timeline()
+        && primaryPane()->timeline()->rowCount() > historyTrimRowThreshold()) {
         m_idleLiveTrimTimer.start(int(kIdleLiveTrimQuietMs));
         if (qEnvironmentVariableIsSet("LIGHTNING_SCROLL_TRACE"))
-            qCInfo(lcApp) << "idle live-edge trim armed rows=" << m_timeline->rowCount();
+            qCInfo(lcApp) << "idle live-edge trim armed rows=" << primaryPane()->timeline()->rowCount();
     }
 }
 
 void AppController::onIdleLiveTrimTimeout()
 {
-    if (!m_inputIdleMs || !m_readReceipts)
+    if (!m_inputIdleMs || !primaryPane()->readReceipts())
         return;
     const qint64 idle = m_inputIdleMs();
-    const bool following = m_readReceipts->nearBottom();
+    const bool following = primaryPane()->readReceipts()->nearBottom();
     const bool blocked = m_idleTrimBlocked || anyPopupOpen();
     static const bool trace = qEnvironmentVariableIsSet("LIGHTNING_SCROLL_TRACE");
     if (trace) {
@@ -5868,9 +6033,9 @@ void AppController::onIdleLiveTrimTimeout()
                       << (popup ? popup->metaObject()->className() : "-")
                       << (popup ? popup->objectName() : QString())
                       << "switching=" << m_accountSwitching
-                      << "rows=" << (m_timeline ? m_timeline->rowCount() : -1)
-                      << "paginationBusy=" << (m_pagination && m_pagination->busy())
-                      << "threadOpen=" << (m_thread && (m_thread->active() || m_thread->listOpen()));
+                      << "rows=" << (primaryPane()->timeline() ? primaryPane()->timeline()->rowCount() : -1)
+                      << "paginationBusy=" << (primaryPane()->pagination() && primaryPane()->pagination()->busy())
+                      << "threadOpen=" << (primaryPane()->thread() && (primaryPane()->thread()->active() || primaryPane()->thread()->listOpen()));
     }
     if (!idleLiveTrimDue(following, idle, m_timelineWindowActive, blocked,
                          m_accountSwitching)) {
@@ -5884,8 +6049,8 @@ void AppController::onIdleLiveTrimTimeout()
     }
     if (trimHistoryAndJumpToLive()) {
         qCInfo(lcApp) << "idle live-edge trim idleMs=" << idle;
-        if (m_pagination)
-            m_pagination->saveFollowingLatest(m_currentRoomId);
+        if (primaryPane()->pagination())
+            primaryPane()->pagination()->saveFollowingLatest(m_currentRoomId);
         Q_EMIT idleLiveHistoryTrimmed();
     } else if (trace) {
         qCInfo(lcApp) << "idle live-edge trim refused by historyTrimAllowed";
@@ -5915,23 +6080,28 @@ void AppController::reloadCurrentRoomTimeline(int limit)
 #endif
 }
 
-void AppController::copyImageToClipboard(const QString &mediaKey)
+quint64 AppController::copyImageToClipboard(const QString &mediaKey)
 {
     if (mediaKey.isEmpty() || !m_mediaBridge)
-        return;
-    m_pendingCopyKeys.insert(mediaKey);
+        return 0;
+    const quint64 requestId = ++m_nextCopyRequestId;
+    m_pendingCopyRequests.insert(mediaKey, requestId);
     m_mediaBridge->fetchFullForStar(mediaKey);
+    return requestId;
 }
 
-void AppController::copyImageBytesToClipboard(const QString &mediaKey,
+void AppController::copyImageBytesToClipboard(const QList<quint64> &requestIds,
                                               bool ok,
                                               const QByteArray &bytes,
                                               const QString &category)
 {
-    Q_UNUSED(mediaKey);
+    const auto report = [this, &requestIds](bool succeeded,
+                                            const QString &message) {
+        for (quint64 requestId : requestIds)
+            Q_EMIT copyImageFinished(succeeded, message, requestId);
+    };
     if (!ok || bytes.isEmpty()) {
-        Q_EMIT copyImageFinished(false, tr("Couldn't load the image (%1).")
-                                            .arg(category));
+        report(false, tr("Couldn't load the image (%1).").arg(category));
         return;
     }
     // Identify by magic bytes, never a claimed MIME, using the signatures
@@ -5957,7 +6127,7 @@ void AppController::copyImageBytesToClipboard(const QString &mediaKey,
              || starts("\xff\x0a", 2))
         identified = QStringLiteral("image/jxl");
     if (identified.isEmpty()) {
-        Q_EMIT copyImageFinished(false, tr("This isn't a copyable image."));
+        report(false, tr("This isn't a copyable image."));
         return;
     }
     QByteArray decodeBytes = bytes;
@@ -5972,13 +6142,13 @@ void AppController::copyImageBytesToClipboard(const QString &mediaKey,
         == reader.size();
     const QImage image = decodeInFull ? reader.read() : QImage();
     if (decodeInFull && image.isNull()) {
-        Q_EMIT copyImageFinished(false, tr("Couldn't decode the image."));
+        report(false, tr("Couldn't decode the image."));
         return;
     }
     auto *guiApp =
         qobject_cast<QGuiApplication *>(QCoreApplication::instance());
     if (!guiApp) {
-        Q_EMIT copyImageFinished(false, tr("Clipboard unavailable."));
+        report(false, tr("Clipboard unavailable."));
         return;
     }
     auto *mime = new QMimeData;
@@ -5986,7 +6156,7 @@ void AppController::copyImageBytesToClipboard(const QString &mediaKey,
         mime->setImageData(image);
     mime->setData(identified, bytes);
     guiApp->clipboard()->setMimeData(mime);
-    Q_EMIT copyImageFinished(true, QString());
+    report(true, QString());
 }
 
 void AppController::starChatGif(const QString &mediaKey)
@@ -6306,6 +6476,8 @@ void AppController::refreshSessionDevices()
 #ifdef ENABLE_RUST_SDK_BACKEND
     if (m_backend == RustBackend && m_client) {
         if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get())) {
+            if (!m_crypto->noteOwnDeviceTrustListRequest())
+                return;
             m_sessionDevicesLoading = true;
             m_sessionDevicesFailed = false;
             Q_EMIT sessionDevicesChanged();
@@ -6669,6 +6841,12 @@ QString AppController::sessionDiagnosticsText() const
     r.sessionType = qEnvironmentVariable("XDG_SESSION_TYPE");
 
     if (m_settings) {
+        r.secretStoreState =
+            (m_settings->secretBackendUnavailable() || m_keyringUnavailable)
+            ? QStringLiteral("locked_or_unavailable")
+            : QStringLiteral("available");
+        r.secretStoreMissesInconclusive =
+            m_settings->secretMissesAreInconclusive();
         const QStringList ids = m_settings->savedAccountUserIds();
         r.accountCount = int(ids.size());
         for (const QString &uid : ids)
@@ -6680,6 +6858,18 @@ QString AppController::sessionDiagnosticsText() const
         }
     }
     r.storeLayoutVersion = QStringLiteral("per-account-root/v1");
+    if (m_client)
+        r.mediaCacheMode = m_client->mediaKeepState();
+    for (const auto &record
+         : lightning::accounts::StoreOwnershipRegistry::process().records()) {
+        if (record.state
+            == lightning::accounts::StoreOwnershipRegistry::State::Retiring)
+            ++r.storeHandlesRetiring;
+        else
+            ++r.storeHandlesLive;
+        if (record.closeUnconfirmed)
+            ++r.storeCloseUnconfirmed;
+    }
 
     r.connectionStatus = m_connectionStatus;
     r.syncMode = syncModeLabel();
@@ -6697,6 +6887,63 @@ QString AppController::sessionDiagnosticsText() const
         r.cryptoStatusSummary = m_cryptoHealth->statusSummary();
     }
 
+    const QVariantMap homeserver =
+        m_about && m_about->homeserverState() == QLatin1String("ready")
+            ? m_about->homeserver() : QVariantMap();
+    const bool homeserverAnswered = !homeserver.isEmpty();
+    QStringList versions;
+    for (const QVariant &v : homeserver.value(QStringLiteral("versions")).toList())
+        versions.append(v.toString());
+    const auto addCapability =
+        [&r, &versions, homeserverAnswered](
+            const QString &id, const QString &label, bool implemented,
+            bool enabled, bool experimental, bool platformSupported,
+            const QString &verification = QStringLiteral("automated-only")) {
+            const matrix::app_diagnostics::CapabilityServerEvidence server =
+                matrix::app_diagnostics::capabilityServerEvidence(
+                    id, versions, homeserverAnswered);
+            matrix::app_diagnostics::CapabilityEvidence e;
+            e.id = id;
+            e.label = label;
+            e.implemented = implemented;
+            e.enabled = enabled;
+            e.experimental = experimental;
+            e.platformSupported = platformSupported;
+            e.serverRequired = server.required;
+            e.serverChecked = server.checked;
+            e.serverSupported = server.supported;
+            e.verification = verification;
+            r.capabilities.append(e);
+        };
+#ifdef HAVE_LIGHTNING_WEBRTC
+    const bool webRtcBuilt = true;
+#else
+    const bool webRtcBuilt = false;
+#endif
+    const bool threads = m_client && m_client->supportsThreadTimelines()
+        && m_client->supportsThreadList();
+    addCapability(QStringLiteral("threads"), tr("Threads"), threads, threads,
+                  false, true);
+    const bool polls = m_client && m_client->supportsPolls();
+    addCapability(QStringLiteral("polls"), tr("Polls"), polls, polls, false,
+                  true);
+    const bool settingsSync = m_client && m_client->supportsSettingsSync();
+    addCapability(QStringLiteral("settings-sync"), tr("Settings sync"),
+                  settingsSync, settingsSync, false, true);
+    const bool calls = m_client && webRtcBuilt && m_client->supportsMatrixRtc()
+        && m_client->supportsSfu();
+    addCapability(QStringLiteral("calls"), tr("Voice and video calls"), calls,
+                  calls, false, webRtcBuilt);
+    const bool localSearch = m_client && m_client->supportsLocalSearch();
+    addCapability(QStringLiteral("search"), tr("Local message search"),
+                  localSearch, localSearch, false, true);
+    const bool gifs = m_client && m_client->supportsGifProvider();
+    addCapability(QStringLiteral("gifs"), tr("GIF search and sending"), gifs,
+                  gifs, false, true, QStringLiteral("not-tested"));
+    const bool profileBios = m_client && m_client->supportsProfileBios();
+    addCapability(QStringLiteral("profile-bios"), tr("Profile bios"),
+                  profileBios, profileBios, false, true,
+                  QStringLiteral("not-tested"));
     return matrix::app_diagnostics::renderReport(r);
 }
 
@@ -6869,6 +7116,21 @@ void AppController::onLoginSucceeded()
         matrix::app_data::bridgeLabelsFile(m_sessionAccountRoot));
     m_reminders->openFor(matrix::app_data::remindersFile(m_sessionAccountRoot));
     m_followUps->openFor(matrix::app_data::followUpsFile(m_sessionAccountRoot));
+    m_messageSearch->openSavedSearches(
+        matrix::app_data::savedSearchesFile(m_sessionAccountRoot));
+    m_savedMessages->openMetaStore(
+        matrix::app_data::savedMessageMetaFile(m_sessionAccountRoot));
+    m_meetingNotes->openFor(
+        matrix::app_data::meetingNotesFile(m_sessionAccountRoot));
+    m_roomKnowledge->setClient(m_client.get());
+    m_roomKnowledge->openFor(
+        matrix::app_data::roomKnowledgeFile(m_sessionAccountRoot));
+    m_playback->openMediaBookmarksFor(
+        matrix::app_data::mediaBookmarksFile(m_sessionAccountRoot));
+    m_automation->openFor(
+        matrix::app_data::automationRulesFile(m_sessionAccountRoot));
+    m_savedMessages->setReadStatePath(
+        matrix::app_data::readingShelfFile(m_sessionAccountRoot));
     if (m_roomList) {
         const auto remembered = m_bridgeLabels.positiveLabels();
         for (auto it = remembered.constBegin(); it != remembered.constEnd();
@@ -7059,6 +7321,7 @@ void AppController::onLoggedOut()
     m_playback->forgetResumePositions();
     m_stagedImages.clear();
     m_imageCrop.clearSession();
+    primaryPane()->setTarget(QString(), {}, false);
     Q_EMIT currentRoomIdChanged();
     if (m_accountSwitching) {
         m_pendingRemovalUserId.clear();
@@ -7070,8 +7333,8 @@ void AppController::onLoggedOut()
         return;
     }
     clearQueuedAccountSwitch("sign-out");
-    if (m_pagination && !m_lastSessionUserId.isEmpty())
-        m_pagination->forgetAccount(m_lastSessionUserId);
+    if (primaryPane()->pagination() && !m_lastSessionUserId.isEmpty())
+        primaryPane()->pagination()->forgetAccount(m_lastSessionUserId);
     if (m_stickers && !m_lastSessionUserId.isEmpty())
         m_stickers->forgetAccount(m_lastSessionUserId);
     if (!m_lastSessionUserId.isEmpty()) {
@@ -7228,7 +7491,7 @@ void AppController::clearCrossAccountCaches()
     // MediaBridge::clear() drops in-flight requests without a terminal
     // emission, so the claim sets would otherwise strand their keys.
     m_pendingStarKeys.clear();
-    m_pendingCopyKeys.clear();
+    m_pendingCopyRequests.clear();
     m_notifications->clearPendingFor(QString());
     m_notifications->setAccountUserId(QString());
     m_inviteNotices.clear();
@@ -7240,13 +7503,14 @@ void AppController::clearCrossAccountCaches()
     m_roomHistory.clear();
     if (m_draftStore)
         m_draftStore->clearMemoryDrafts();
-    m_composer->discardAllAttachments();
-    if (m_thread)
-        m_thread->discardAllAttachments();
+    primaryPane()->composer()->discardAllAttachments();
+    if (primaryPane()->thread())
+        primaryPane()->thread()->discardAllAttachments();
     m_sessionDevices.clear();
     m_sessionDevicesLoading = false;
     m_sessionDevicesFailed = false;
     Q_EMIT sessionDevicesChanged();
+    m_crypto->retireOwnDeviceTrust();
     retireOwnDisplayNameWrite();
     retireOwnAvatarWrite();
     m_verificationFlowId.clear();
@@ -7469,7 +7733,7 @@ void AppController::endRevokedSession(const QString &userId)
     setCurrentRoomId(QString{});
     m_roomHistory.clear();
     m_roomInfo->setRoomId(QString{});
-    m_composer->setRoomId({});
+    primaryPane()->composer()->setRoomId({});
     // A local end only: no server logout (the server already ended it), and
     // the record, token, crypto store and every per-account file stay.
     m_revokedDetach = true;
@@ -7800,6 +8064,13 @@ constexpr AccountFileFn kAccountFiles[] = {
     &matrix::app_data::personalBackgroundsDir,
     &matrix::app_data::remindersFile,
     &matrix::app_data::followUpsFile,
+    &matrix::app_data::savedSearchesFile,
+    &matrix::app_data::savedMessageMetaFile,
+    &matrix::app_data::meetingNotesFile,
+    &matrix::app_data::mediaBookmarksFile,
+    &matrix::app_data::roomKnowledgeFile,
+    &matrix::app_data::readingShelfFile,
+    &matrix::app_data::automationRulesFile,
 };
 }
 
@@ -7825,6 +8096,13 @@ void AppController::removeSignedOutAccountFiles(const QString &userId)
     m_gif->closeStarredStore(); // never delete a directory still "open"
     m_reminders->close();
     m_followUps->close();
+    m_messageSearch->closeSavedSearches();
+    m_savedMessages->closeMetaStore();
+    m_meetingNotes->close();
+    m_roomKnowledge->close();
+    m_playback->closeMediaBookmarks();
+    m_automation->close();
+    m_savedMessages->setReadStatePath({});
     const QString recorded = accountRootFor(userId);
     int deleted = 0;
     int failed = 0;
@@ -7933,6 +8211,21 @@ bool AppController::removeAccountLocalStateFiles(
     if (m_followUps->filePath()
         == matrix::app_data::followUpsFile(identity.accountRoot))
         m_followUps->close();
+    if (m_messageSearch->savedSearchesPath()
+        == matrix::app_data::savedSearchesFile(identity.accountRoot))
+        m_messageSearch->closeSavedSearches();
+    if (m_savedMessages->metaStorePath()
+        == matrix::app_data::savedMessageMetaFile(identity.accountRoot))
+        m_savedMessages->closeMetaStore();
+    if (m_meetingNotes->filePath()
+        == matrix::app_data::meetingNotesFile(identity.accountRoot))
+        m_meetingNotes->close();
+    if (m_playback->mediaBookmarksPath()
+        == matrix::app_data::mediaBookmarksFile(identity.accountRoot))
+        m_playback->closeMediaBookmarks();
+    if (m_roomKnowledge->filePath()
+        == matrix::app_data::roomKnowledgeFile(identity.accountRoot))
+        m_roomKnowledge->close();
     if (!BridgeLabelStore::removeStore(bridgeFile)) {
         qCWarning(lcApp) << "removing account bridge badge store FAILED"
                          << "slug=" << identity.slug;
@@ -8001,8 +8294,8 @@ void AppController::removeAccount(const QString &userId)
     }
     if (!m_settings->hasSavedAccount(target))
         return;
-    if (m_pagination)
-        m_pagination->forgetAccount(target);
+    if (primaryPane()->pagination())
+        primaryPane()->pagination()->forgetAccount(target);
     if (m_stickers)
         m_stickers->forgetAccount(target);
     if (m_sessionPool && target != m_settings->activeAccountUserId()
@@ -8327,6 +8620,7 @@ void AppController::startLiveAccounts()
 {
     namespace la = lightning::accounts;
     noteLiveAccountsStep(QStringLiteral("labs:on"), QString());
+    m_liveAccountsMemoryPressure = false;
     SecretStore *const guiSecretStore = m_settings->secretStore();
     m_accountActivity = std::make_unique<AccountActivityModel>(this);
     m_unifiedInbox = new UnifiedInboxModel(m_accountActivity.get());
@@ -8377,6 +8671,13 @@ void AppController::startLiveAccounts()
 
     connect(pool, &la::SessionPool::liveHostCountChanged, this,
             [this](int) { refreshLiveAccountCount(); });
+    connect(pool, &la::SessionPool::admissionPressureChanged, this,
+            [this](bool pressure) {
+        if (m_liveAccountsMemoryPressure == pressure)
+            return;
+        m_liveAccountsMemoryPressure = pressure;
+        Q_EMIT liveAccountsMemoryPressureChanged();
+    });
     connect(pool, &la::SessionPool::hostSignInExpired, this,
             &AppController::onHostSignInExpired);
     connect(pool, &la::SessionPool::hostNeedsAttention, this,
@@ -8468,6 +8769,10 @@ void AppController::stopLiveAccounts()
         app->m_liveAccountsForeground.clear();
         app->m_liveAccountsStopping = false;
         app->m_liveAccountCount = 0;
+        if (app->m_liveAccountsMemoryPressure) {
+            app->m_liveAccountsMemoryPressure = false;
+            Q_EMIT app->liveAccountsMemoryPressureChanged();
+        }
         app->noteLiveAccountsStep(QStringLiteral("labs:off-done"), QString());
         Q_EMIT app->liveAccountsActiveChanged();
         Q_EMIT app->liveAccountCountChanged();

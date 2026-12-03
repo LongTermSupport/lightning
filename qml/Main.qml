@@ -347,7 +347,8 @@ ApplicationWindow {
     Binding {
         target: AppTheme
         property: "reducedMotion"
-        value: app.settings ? app.settings.reducedMotion : false
+        value: app.settings ? (app.settings.reducedMotion
+                              || app.settings.focusMode) : false
     }
     Binding {
         target: app.composer
@@ -532,7 +533,7 @@ ApplicationWindow {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: qsTr("Restoring your session…")
                     color: AppTheme.textMuted
-                    font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                    font.pixelSize: AppTheme.textBody
                 }
             }
         }
@@ -553,8 +554,16 @@ ApplicationWindow {
         sourceComponent: SettingsScreen {}
         onLoaded: {
             warm = true
-            if (visible)
+            if (visible) {
+                // The first, asynchronous open makes `visible` true while
+                // item is still null, so onVisibleChanged recorded neither the
+                // return focus nor that the view was shown; record both now,
+                // before this view takes the focus.
+                if (!returnFocusTo)
+                    returnFocusTo = window.lastMainFocus
+                settingsWasShown = true
                 item.forceActiveFocus()
+            }
         }
         property Item returnFocusTo: null
         property bool settingsWasShown: false
@@ -778,6 +787,23 @@ ApplicationWindow {
             interval: 3000
             onTriggered: infoToast.visible = false
         }
+    }
+    ThemeToast {
+        id: organizationUndoToast
+        objectName: "organizationUndoToast"
+        parent: Overlay.overlay
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: AppTheme.spacing16
+        z: 1000
+        onActionTriggered: if (app.organizationUndo) app.organizationUndo.undo()
+    }
+    Connections {
+        target: app.organizationUndo
+        function onUndoOffered(label) {
+            organizationUndoToast.show(label, qsTr("Undo"))
+        }
+        function onCleared() { organizationUndoToast.dismiss() }
     }
     Connections {
         target: app
@@ -1264,7 +1290,7 @@ ApplicationWindow {
                 text: statusBar.shown
                 textFormat: Text.PlainText
                 color: AppTheme.error
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
             }
             IconButton {
                 objectName: "statusErrorDismiss"

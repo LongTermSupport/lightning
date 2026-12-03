@@ -20,6 +20,7 @@ pub(crate) struct Hit {
     pub msgtype: String,
     pub ts: i64,
     pub filename: String,
+    pub edit_id: String,
 }
 
 const MAX_FILENAME_BYTES: usize = 255;
@@ -431,10 +432,13 @@ impl SearchIndex {
             .execute("INSERT OR IGNORE INTO redacted(event_id) VALUES (?1)", params![event_id])
             .map_err(|e| format!("cannot record a redaction: {e}"))?;
         if added > 0 {
+            // A WITHOUT ROWID LIMIT scans in event_id order, so the new row
+            // must be excluded or a low-sorting id deletes its own tombstone.
             let _ = self.conn.execute(
                 "DELETE FROM redacted WHERE event_id IN (
-                     SELECT event_id FROM redacted LIMIT max(0, (SELECT count(*) FROM redacted) - ?1))",
-                params![MAX_REDACTED],
+                     SELECT event_id FROM redacted WHERE event_id <> ?1
+                     ORDER BY event_id LIMIT max(0, (SELECT count(*) FROM redacted) - ?2))",
+                params![event_id, MAX_REDACTED],
             );
         }
         Ok(())
@@ -594,7 +598,8 @@ impl SearchIndex {
 
         let sql = if room_id.is_empty() {
             "SELECT m.event_id, m.room_id, m.sender, m.sender_name, m.body,
-                    m.msgtype, m.ts, ifnull(m.filename, '')
+                    m.msgtype, m.ts, ifnull(m.filename, ''),
+                    ifnull(m.edit_id, '')
              FROM messages m
              WHERE (m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?1)
                  OR m.id IN (SELECT rowid FROM messages_fn_fts WHERE messages_fn_fts MATCH ?1))
@@ -602,7 +607,8 @@ impl SearchIndex {
              LIMIT ?2 OFFSET ?3"
         } else {
             "SELECT m.event_id, m.room_id, m.sender, m.sender_name, m.body,
-                    m.msgtype, m.ts, ifnull(m.filename, '')
+                    m.msgtype, m.ts, ifnull(m.filename, ''),
+                    ifnull(m.edit_id, '')
              FROM messages m
              WHERE (m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?1)
                  OR m.id IN (SELECT rowid FROM messages_fn_fts WHERE messages_fn_fts MATCH ?1))
@@ -622,6 +628,7 @@ impl SearchIndex {
                 msgtype: row.get(5)?,
                 ts: row.get(6)?,
                 filename: row.get(7)?,
+                edit_id: row.get(8)?,
             })
         };
         let rows = if room_id.is_empty() {
@@ -2208,6 +2215,35 @@ mod tests {
     }
 
     #[test]
+    fn a_redaction_added_at_the_cap_is_not_evicted_by_its_own_pruning() {
+        let ix = index();
+        ix.conn.execute_batch("BEGIN").unwrap();
+        {
+            let mut insert = ix
+                .conn
+                .prepare("INSERT INTO redacted(event_id) VALUES (?1)")
+                .unwrap();
+            for n in 0..MAX_REDACTED {
+                insert.execute(params![format!("$z{n:06}")]).unwrap();
+            }
+        }
+        ix.conn.execute_batch("COMMIT").unwrap();
+
+        // Sorts before every filled id, so an unordered LIMIT deletes it first.
+        let fresh = "$0fresh";
+        ix.remove_event(fresh).unwrap();
+        assert!(
+            ix.redacted_among(&[fresh.to_owned()]).unwrap().contains(fresh),
+            "a fresh redaction was evicted by its own pruning"
+        );
+        let rows: i64 = ix
+            .conn
+            .query_row("SELECT count(*) FROM redacted", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, MAX_REDACTED, "the redaction list left its bound");
+    }
+
+    #[test]
     fn migration_replaces_the_old_trigger_and_clear_removes_file_names() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(LEGACY_SCHEMA).unwrap();
@@ -2906,6 +2942,8 @@ mod tests {
         );
         write_batch_ok(&ix, "!r:x", &batch);
         assert_eq!(body_of(&ix, "$o"), "final wording");
+        let hit = ix.search("final wording", "", 10, 0).unwrap().remove(0);
+        assert_eq!(hit.edit_id, "$e2", "the shown revision id must reach the result");
         let before = ix.conn.total_changes();
         write_batch_ok(&ix, "!r:x", &batch);
         assert_eq!(ix.conn.total_changes(), before, "a repeat sweep wrote again");

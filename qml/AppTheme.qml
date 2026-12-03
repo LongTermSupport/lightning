@@ -193,6 +193,7 @@ QtObject {
     readonly property color _textPrimaryDark:    "#F8FAFC"
     readonly property color _textSecondaryLight: "#4C5661"
     readonly property color _textSecondaryDark:  "#CBD5E1"
+    readonly property color _midRoomName:        "#BBC8D8"
     readonly property color _textMutedLight:     "#525C68"
     readonly property color _textMutedDark:      "#94A3B8"
     readonly property color _textDisabledLight:  "#A8B3C4"
@@ -218,6 +219,7 @@ QtObject {
     readonly property color _dkSelectedText:  "#F0F4FA"
     readonly property color _dkTextPrimary:   "#E9EEF6"
     readonly property color _dkTextSecondary: "#B7C2D4"
+    readonly property color _dkRoomName:      "#AFBBCF"
     readonly property color _dkTextMuted:     "#98A5BB"
     readonly property color _dkTextDisabled:  "#7A889F"
     readonly property color _dkBorder:        "#4C596D"
@@ -236,6 +238,7 @@ QtObject {
     readonly property color _graSelectedText:  "#F5F5F7"
     readonly property color _graTextPrimary:   "#F5F5F7"
     readonly property color _graTextSecondary: "#C7C7CC"
+    readonly property color _graRoomName:      "#C2C2C7"
     readonly property color _graTextMuted:     "#9A9AA2"
     readonly property color _graTextDisabled:  "#79787F"
     readonly property color _graBorder:        "#43444A"
@@ -260,6 +263,7 @@ QtObject {
     readonly property color _norSelectedText:  "#ECEFF4"
     readonly property color _norTextPrimary:   "#ECEFF4"
     readonly property color _norTextSecondary: "#D8DEE9"
+    readonly property color _norRoomName:      "#B1BDD3"
     readonly property color _norTextMuted:     "#ABB2C0"
     readonly property color _norTextDisabled:  "#949CAC"
     readonly property color _norBorder:        "#464F62"
@@ -283,6 +287,7 @@ QtObject {
     readonly property color _purSelectedText:  "#F3EEFF"
     readonly property color _purTextPrimary:   "#F3EEFF"
     readonly property color _purTextSecondary: "#D6CCF0"
+    readonly property color _purRoomName:      "#C5B6EA"
     readonly property color _purTextMuted:     "#B5ABD6"
     readonly property color _purTextDisabled:  "#988DC1"
     readonly property color _purBorder:        "#5D537E"
@@ -307,6 +312,7 @@ QtObject {
     readonly property color _warSelectedText:  "#3B3428"
     readonly property color _warTextPrimary:   "#3B3428"
     readonly property color _warTextSecondary: "#675944"
+    readonly property color _warRoomName:      "#6C5D47"
     readonly property color _warTextMuted:     "#6A604D"
     readonly property color _warTextDisabled:  "#B3A78F"
     readonly property color _warBorder:        "#DCD0B8"
@@ -386,6 +392,7 @@ QtObject {
     readonly property color _teaSelectedText:  "#DEF5F0"
     readonly property color _teaTextPrimary:   "#E6ECEC"
     readonly property color _teaTextSecondary: "#B9C8C8"
+    readonly property color _teaRoomName:      "#A9BCBC"
     readonly property color _teaTextMuted:     "#8FA5A8"
     readonly property color _teaTextDisabled:  "#5F7A7E"
     readonly property color _teaBorder:        "#284E4E"
@@ -417,6 +424,7 @@ QtObject {
     readonly property color _stoBoltInk:       "#0A0F24"
     readonly property color _stoText:          "#F2F4FF"
     readonly property color _stoTextSecondary: "#C9D2F2"
+    readonly property color _stoRoomName:      "#B2BFED"
     readonly property color _stoTextMuted:     "#9CA3D2"
     readonly property color _stoTextFaint:     "#7881B5"
     readonly property color _stoDanger:        "#FFA7AF"
@@ -478,6 +486,7 @@ QtObject {
         selectedText: _dkSelectedText, inputBg: _dkInputBg,
         codeBlock: _dkCodeBlock, textPrimary: _dkTextPrimary,
         textSecondary: _dkTextSecondary, textMuted: _dkTextMuted,
+        roomName: _dkRoomName, channelText: _dkRoomName,
         textDisabled: _dkTextDisabled, border: _dkBorder,
         borderStrong: _dkBorderStrong, accent: _accentBlue,
         accentHover: _accentBlueHover, accentPressed: _accentBluePressed,
@@ -491,6 +500,7 @@ QtObject {
         selectedText: _selectedTextDark, inputBg: _inputBgDark,
         codeBlock: _codeBlockDark, textPrimary: _textPrimaryDark,
         textSecondary: _textSecondaryDark, textMuted: _textMutedDark,
+        roomName: _midRoomName, channelText: _midRoomName,
         textDisabled: _textDisabledDark, border: _borderDark,
         borderStrong: _borderStrongDark, accent: _accentBlue,
         accentHover: _accentBlueHover, accentPressed: _accentBluePressed,
@@ -505,6 +515,7 @@ QtObject {
         selectedText: _graSelectedText, inputBg: _graInputBg,
         codeBlock: _graCodeBlock, textPrimary: _graTextPrimary,
         textSecondary: _graTextSecondary, textMuted: _graTextMuted,
+        roomName: _graRoomName, channelText: _graRoomName,
         textDisabled: _graTextDisabled, border: _graBorder,
         borderStrong: _graBorderStrong, accent: _graAccent,
         accentHover: _graAccentHover, accentPressed: _graAccentPressed,
@@ -519,6 +530,7 @@ QtObject {
         selectedText: _norSelectedText, inputBg: _norInputBg,
         codeBlock: _norCodeBlock, textPrimary: _norTextPrimary,
         textSecondary: _norTextSecondary, textMuted: _norTextMuted,
+        roomName: _norRoomName, channelText: _norRoomName,
         textDisabled: _norTextDisabled, border: _norBorder,
         borderStrong: _norBorderStrong, accent: _norAccent,
         accentHover: _norAccentHover, accentPressed: _norAccentPressed,
@@ -533,6 +545,7 @@ QtObject {
         selectedText: _purSelectedText, inputBg: _purInputBg,
         codeBlock: _purCodeBlock, textPrimary: _purTextPrimary,
         textSecondary: _purTextSecondary, textMuted: _purTextMuted,
+        roomName: _purRoomName, channelText: _purRoomName,
         textDisabled: _purTextDisabled, border: _purBorder,
         borderStrong: _purBorderStrong, accent: _purAccent,
         accentHover: _purAccentHover, accentPressed: _purAccentPressed,
@@ -547,6 +560,7 @@ QtObject {
         selectedText: _warSelectedText, inputBg: _warInputBg,
         codeBlock: _warCodeBlock, textPrimary: _warTextPrimary,
         textSecondary: _warTextSecondary, textMuted: _warTextMuted,
+        roomName: _warRoomName, channelText: _warRoomName,
         textDisabled: _warTextDisabled, border: _warBorder,
         borderStrong: _warBorderStrong, accent: _warAccent,
         accentHover: _warAccentHover, accentPressed: _warAccentPressed,
@@ -591,6 +605,7 @@ QtObject {
         selectedText: _teaSelectedText, inputBg: _teaInputBg,
         codeBlock: _teaCodeBlock, textPrimary: _teaTextPrimary,
         textSecondary: _teaTextSecondary, textMuted: _teaTextMuted,
+        roomName: _teaRoomName, channelText: _teaRoomName,
         textDisabled: _teaTextDisabled, border: _teaBorder,
         borderStrong: _teaBorderStrong, accent: _teaAccent,
         accentHover: _teaAccentHover, accentPressed: _teaAccentPressed,
@@ -608,6 +623,7 @@ QtObject {
         selectedText: _stoText, inputBg: _stoInset,
         codeBlock: _stoDeep, textPrimary: _stoText,
         textSecondary: _stoTextSecondary, textMuted: _stoTextMuted,
+        roomName: _stoRoomName, channelText: _stoRoomName,
         textDisabled: _stoTextFaint, border: _stoBorder,
         borderStrong: _stoBorderStrong, accent: _stoBolt,
         accentHover: _stoAccentHover, accentPressed: _stoAccentPressed,
@@ -843,7 +859,7 @@ QtObject {
     readonly property color channelText:
         _p.channelText !== undefined ? _p.channelText : textSecondary
     readonly property color channelTextUnread:
-        _p.channelTextUnread !== undefined ? _p.channelTextUnread : text
+        _p.channelTextUnread !== undefined ? _p.channelTextUnread : roomNameUnread
     readonly property color channelSelected:
         _p.channelSelected !== undefined ? _p.channelSelected : selected
     readonly property color channelSelectedText:
@@ -892,6 +908,42 @@ QtObject {
             _railNestAlphas[4]))
     ]
     readonly property color railNestSurface: railNestSurfaces[1]
+
+    // Warm and Moss hover sits under 1.10:1 from ground, so raise their alpha.
+    readonly property real spaceHeaderPlateAlpha: 0.07
+    readonly property var spaceHeaderPlateAlphas: ({
+        7: 0.09, 8: 0.09
+    })
+    readonly property color spaceHeaderPlate:
+        Qt.tint(roomList, Qt.rgba(text.r, text.g, text.b,
+            spaceHeaderPlateAlphas[effectiveTheme] !== undefined
+            ? spaceHeaderPlateAlphas[effectiveTheme] : spaceHeaderPlateAlpha))
+    // Stable keys keep a saved choice readable after a theme switch.
+    readonly property var spaceColourKeys: [
+        "accent", "success", "warning", "danger", "link", "neutral"
+    ]
+    readonly property var spaceColourAlphas: ({
+        accent: 0.35, success: 0.32, warning: 0.40,
+        danger: 0.32, link: 0.32, neutral: 0.32
+    })
+    function spaceColourInk(key) {
+        switch (key) {
+        case "accent": return accent
+        case "success": return success
+        case "warning": return warning
+        case "danger": return danger
+        case "link": return link
+        case "neutral": return textPrimary
+        }
+        return "transparent"
+    }
+    function spaceColourFor(key) {
+        var alpha = spaceColourAlphas[key]
+        if (alpha === undefined)
+            return "transparent"
+        var ink = spaceColourInk(key)
+        return Qt.tint(roomList, Qt.rgba(ink.r, ink.g, ink.b, alpha))
+    }
 
     readonly property color surface:             _p.surface
     readonly property color card:                surface
@@ -955,6 +1007,8 @@ QtObject {
     readonly property color inputBorder:         border
     readonly property color focusRing:           _p.focusRing !== undefined
                                                  ? _p.focusRing : _p.accent
+    // A low-vision user's keyboard cue: stronger under Increase contrast.
+    readonly property int focusRingWidth: highContrast ? 3 : 2
     readonly property color icon:                textMuted
     readonly property color shadow:              dark ? "#59000000"
                                                       : "#0A000000"
@@ -1657,19 +1711,19 @@ QtObject {
     readonly property real  trackingSection:   0.8
     readonly property real  trackingMono:      1.2
     readonly property real  trackingStorm:     1.6
-    readonly property int   emojiCellSize:  46
-    readonly property int   emojiGlyphSize: 30
+    readonly property int   emojiCellSize:  scaled(46)
+    readonly property int   emojiGlyphSize: scaled(30)
 
     readonly property int timelineContentMaxWidth: 760
 
-    readonly property int textDisplay:   22
-    readonly property int textTitle:     16
-    readonly property int textSubtitle:  14
-    readonly property int textBody:      14
-    readonly property int textMeta:      12
-    readonly property int textMicro:     10
+    readonly property int textDisplay:   scaled(22)
+    readonly property int textTitle:     scaled(16)
+    readonly property int textSubtitle:  scaled(14)
+    readonly property int textBody:      scaled(14)
+    readonly property int textMeta:      scaled(12)
+    readonly property int textMicro:     scaled(10)
     readonly property int settingsHintSize: scaled(13)
-    readonly property int settingsOptionSize: scaled(textBody)
+    readonly property int settingsOptionSize: textBody
     readonly property int settingsNavSubsectionSize: scaled(14)
     readonly property int settingsControlMinHeight: scaled(buttonHeight)
 
@@ -1683,12 +1737,12 @@ QtObject {
     readonly property real lineHeightTight:   1.3
     readonly property real lineHeightDisplay: 1.2
 
-    readonly property int fontSizeXS:        11
-    readonly property int fontSizeS:         13
-    readonly property int fontSizeM:         14
-    readonly property int fontSizeRoom:      16
-    readonly property int fontSizeHeader:    18
-    readonly property int fontSizePageTitle: 24
+    readonly property int fontSizeXS:        scaled(11)
+    readonly property int fontSizeS:         scaled(13)
+    readonly property int fontSizeM:         scaled(14)
+    readonly property int fontSizeRoom:      scaled(16)
+    readonly property int fontSizeHeader:    scaled(18)
+    readonly property int fontSizePageTitle: scaled(24)
     readonly property int fontSizeL:         fontSizeRoom
     readonly property int fontSizeXL:        fontSizeHeader
 
@@ -1697,17 +1751,17 @@ QtObject {
     readonly property int fontRoomTitle:     fontSizeRoom
     readonly property int fontBody:          fontSizeM
     readonly property int fontSecondary:     fontSizeS
-    readonly property int fontMessageSender: 12
+    readonly property int fontMessageSender: scaled(12)
     readonly property int fontCaption:       fontSizeXS
     readonly property int fontMono:          fontSizeS
-    readonly property int fontMicro:     9
-    readonly property int fontChip:      10
-    readonly property int fontMonoXS:    11
-    readonly property int fontMonoSm:    12
-    readonly property int fontResult:    14
-    readonly property int fontQuery:     15
-    readonly property int fontTrustName: 17
-    readonly property int fontNavTitle:  17
+    readonly property int fontMicro:     scaled(9)
+    readonly property int fontChip:      scaled(10)
+    readonly property int fontMonoXS:    scaled(11)
+    readonly property int fontMonoSm:    scaled(12)
+    readonly property int fontResult:    scaled(14)
+    readonly property int fontQuery:     scaled(15)
+    readonly property int fontTrustName: scaled(17)
+    readonly property int fontNavTitle:  scaled(17)
 
     property string uiFont:          "Manrope"
     function opticalScale(family) {

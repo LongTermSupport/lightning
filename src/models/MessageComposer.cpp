@@ -92,6 +92,9 @@ void MessageComposer::saveDraftNow()
         if (!m_replyingToMediaKey.isEmpty())
             draft.insert(QStringLiteral("replyToMediaKey"),
                          m_replyingToMediaKey);
+        if (!m_replyThreadRootId.isEmpty())
+            draft.insert(QStringLiteral("replyThreadRootId"),
+                         m_replyThreadRootId);
     }
     if (!m_mentionRefs.isEmpty()) {
         QVariantList refs;
@@ -164,10 +167,17 @@ void MessageComposer::restoreDraft()
         draft.value(QStringLiteral("replyToPreview")).toString();
     m_replyingToMediaKey =
         draft.value(QStringLiteral("replyToMediaKey")).toString();
+    const QString replyRoot = m_replyingToEventId.isEmpty()
+        ? QString()
+        : draft.value(QStringLiteral("replyThreadRootId")).toString();
+    const bool replyRootChanged = replyRoot != m_replyThreadRootId;
+    m_replyThreadRootId = replyRoot;
     m_restoringDraft = false;
     Q_EMIT textChanged();
     Q_EMIT mentionRangesChanged();
     Q_EMIT replyStateChanged();
+    if (replyRootChanged)
+        Q_EMIT threadStateChanged();
     updateCanSend();
 }
 
@@ -244,8 +254,49 @@ void MessageComposer::setClient(MatrixClient *client)
             Q_EMIT roomIdChanged();
             updateCanSend();
         });
+        connect(m_client, &MatrixClient::eventRedacted, this,
+                &MessageComposer::onEventRedacted);
+        // A redaction may also arrive as an in-place rewrite of the same id.
+        connect(m_client, &MatrixClient::eventChangedAt, this,
+                [this](const QString &, int, const TimelineEvent &event) {
+                    if (event.redacted)
+                        dropRemovedTarget(event.eventId);
+                });
     }
     updateCanSend();
+}
+
+void MessageComposer::onEventRedacted(const QString &roomId,
+                                      const QString &eventId)
+{
+    if (eventId.isEmpty() || roomId != m_roomId)
+        return;
+    dropRemovedTarget(eventId);
+}
+
+void MessageComposer::dropRemovedTarget(const QString &eventId)
+{
+    if (eventId.isEmpty())
+        return;
+    if (m_editingEventId == eventId) {
+        // Cancelling restores the pre-edit draft, so the redacted text is not
+        // left in the editor either. That draft may itself reply to the
+        // removed event; the checks below run on the restored state.
+        cancelReplyOrEdit();
+    }
+    if (m_replyingToEventId == eventId) {
+        m_replyingToEventId.clear();
+        m_replyingToSender.clear();
+        m_replyingToPreview.clear();
+        m_replyingToMediaKey.clear();
+        Q_EMIT replyStateChanged();
+        // The durable draft must not keep the removed excerpt.
+        saveDraftNow();
+    }
+    if (m_threadRootId == eventId && !m_threadPreview.isEmpty()) {
+        m_threadPreview.clear();
+        Q_EMIT threadStateChanged();
+    }
 }
 
 bool MessageComposer::attachmentsSupported() const
@@ -464,7 +515,9 @@ QVariantMap MessageComposer::prepareAttachmentsForSchedule(
                       ? QFileInfo(entry.localPath).fileName() : entry.fileName },
                 { QStringLiteral("threadRootId"), entry.threadRootId },
                 { QStringLiteral("replyToEventId"), entry.replyToEventId },
-                { QStringLiteral("caption"), entry.caption },
+                { QStringLiteral("caption"),
+                  entry.caption.isEmpty() && !entry.altDescription.isEmpty()
+                      ? entry.altDescription : entry.caption },
             });
         }
         m_preparingForSchedule = false;
@@ -522,7 +575,11 @@ void MessageComposer::dispatchEntry(AttachmentQueueModel::Entry &entry,
     if (entry.state != QLatin1String("queued") || !entry.sendRequested
         || entry.posterPending)
         return;
-    const QString caption = entry.caption;
+    // An authored accessible description travels as the caption when the
+    // composer carries no text of its own; the filename is never replaced.
+    const QString caption =
+        entry.caption.isEmpty() && !entry.altDescription.isEmpty()
+            ? entry.altDescription : entry.caption;
     quint64 opId = 0;
     QString sendPath;
     QByteArray sendData;
@@ -572,14 +629,15 @@ void MessageComposer::dispatchEntry(AttachmentQueueModel::Entry &entry,
                 entry.width, entry.height, entry.replyToEventId);
         else if (entry.isVideo)
             opId = m_client->sendThreadVideo(
-                roomId, root, entry.localPath, entry.mime, caption,
-                entry.width, entry.height, entry.durationMs, entry.poster,
-                entry.posterWidth, entry.posterHeight, entry.replyToEventId);
+                roomId, root, entry.localPath, AttachmentQueueModel::outgoingName(entry, sendPath),
+                entry.mime, caption, entry.width, entry.height,
+                entry.durationMs, entry.poster, entry.posterWidth,
+                entry.posterHeight, entry.replyToEventId);
         else
             opId = m_client->sendThreadAttachment(
-                roomId, root, sendPath, entry.mime, caption, entry.width,
-                entry.height, entry.animated, entry.durationMs,
-                entry.replyToEventId);
+                roomId, root, sendPath, AttachmentQueueModel::outgoingName(entry, sendPath),
+                entry.mime, caption, entry.width, entry.height,
+                entry.animated, entry.durationMs, entry.replyToEventId);
     } else if (entry.localPath.isEmpty() && !caption.isEmpty()
                && !entry.replyToEventId.isEmpty()) {
         opId = m_client->sendCaptionedAttachmentBytes(
@@ -595,7 +653,8 @@ void MessageComposer::dispatchEntry(AttachmentQueueModel::Entry &entry,
                                              entry.width, entry.height,
                                              entry.replyToEventId);
     } else if (entry.isVideo) {
-        opId = m_client->sendVideo(roomId, entry.localPath, entry.mime,
+        opId = m_client->sendVideo(roomId, entry.localPath,
+                                   AttachmentQueueModel::outgoingName(entry, sendPath), entry.mime,
                                    caption, entry.width, entry.height,
                                    entry.durationMs, entry.poster,
                                    entry.posterWidth, entry.posterHeight,
@@ -604,6 +663,7 @@ void MessageComposer::dispatchEntry(AttachmentQueueModel::Entry &entry,
         opId = 0;
     } else {
         opId = m_client->sendAttachment(roomId, sendPath,
+                                        AttachmentQueueModel::outgoingName(entry, sendPath),
                                         entry.mime, caption, entry.width,
                                         entry.height, entry.animated,
                                         entry.durationMs,
@@ -1984,6 +2044,8 @@ int MessageComposer::insertMention(const QString &userId,
     Q_EMIT mentionRangesChanged();
     updateCanSend();
     refreshTypingState();
+    if (m_drafts && !m_restoringDraft && !m_roomId.isEmpty())
+        m_draftDebounce.start();
     return res.cursorPos;
 }
 
@@ -1993,6 +2055,9 @@ void MessageComposer::beginReply(const QString &eventId,
                                   const QString &mediaKey,
                                   const QString &threadRootId)
 {
+    // A reply must never adopt the edited body as its draft text.
+    if (!m_editingEventId.isEmpty())
+        cancelReplyOrEdit();
     m_editingEventId.clear();
     m_editSeedText.clear();
     m_editSeedHtml.clear();
@@ -2124,6 +2189,8 @@ void MessageComposer::beginEdit(const QString &eventId,
 void MessageComposer::beginThreadReply(const QString &rootEventId,
                                         const QString &preview)
 {
+    if (!m_editingEventId.isEmpty())
+        cancelReplyOrEdit();
     m_editingEventId.clear();
     m_editSeedText.clear();
     m_editSeedHtml.clear();

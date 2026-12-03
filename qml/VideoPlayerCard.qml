@@ -82,10 +82,16 @@ FocusScope {
     }
     readonly property bool failureRetryable:
         failureReason !== "unavailable" && failureReason !== "format"
-        && failureReason !== "too_large"
+        && failureReason !== "too_large" && failureReason !== "noPicture"
     readonly property bool failureOffersDownload:
-        canSave && (failureReason === "format" || failureReason === "too_large")
+        canSave && (failureReason === "format" || failureReason === "too_large"
+                    || failureReason === "noPicture")
     property bool ended: false
+    // A file can play its sound while its picture never arrives (a video
+    // stream the decoder produces no frames for); name that after a grace
+    // period instead of showing a black card.
+    property bool pictureSeen: false
+    property int noPictureGraceMs: 8000
     // Pulse-backend SIGABRT protection (pwcrash): with the `qtAudio` context
     // property, play only once Qt's PulseAudio connection is ready. A card or
     // bar loaded alone (tests) has no qtAudio and plays directly.
@@ -103,6 +109,7 @@ FocusScope {
             fetchState = "idle"
             failureReason = ""
             fetchingKey = ""
+            pictureSeen = false
             sourceKey = root.mediaKey
             var picked = app.playback.videoTracks
                     ? app.playback.videoTracks(root.mediaKey) : null
@@ -201,6 +208,7 @@ FocusScope {
         cancelFetch()
         fetchState = "idle"
         failureReason = ""
+        pictureSeen = false
         app.playback.release(root.ownerKey)
     }
     // Reached at end of playback. Some backends clear the video sink once the
@@ -349,6 +357,36 @@ FocusScope {
         }
     }
 
+    // Sound going on for this long with no frame ever delivered is not a slow
+    // start; say so rather than leave a black card playing.
+    Timer {
+        id: noPictureTimer
+        interval: root.noPictureGraceMs
+        running: root.ready && !!output.videoSink && !root.pictureSeen
+                 && !root.ended && root.fetchState !== "failed"
+                 && !videoOverlay.opened
+                 && player.playbackState === MediaPlayer.PlayingState
+        onTriggered: {
+            if (root.pictureSeen || root.ended || root.fetchState === "failed"
+                    || videoOverlay.opened)
+                return
+            root.failureReason = "noPicture"
+            root.fetchState = "failed"
+        }
+    }
+    Connections {
+        target: output.videoSink ? output.videoSink : null
+        function onVideoFrameChanged(frame) {
+            root.pictureSeen = true
+            // A frame that arrives late is still a picture; take the notice
+            // back rather than leave it over a working video.
+            if (root.failureReason === "noPicture") {
+                root.failureReason = ""
+                root.fetchState = "idle"
+            }
+        }
+    }
+
     Rectangle {
         anchors.fill: parent
         color: "#000000"
@@ -473,6 +511,8 @@ FocusScope {
                         return qsTr("This video is too large to play here")
                     case "format":
                         return qsTr("This video's format cannot be played on this device")
+                    case "noPicture":
+                        return qsTr("This video's picture cannot be shown. The sound still plays.")
                     }
                     return qsTr("This video cannot be played")
                 }

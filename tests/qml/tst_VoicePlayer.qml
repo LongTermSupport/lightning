@@ -114,11 +114,31 @@ TestCase {
         property var opened: []
         function openRoom(id) { opened.push(id) }
         function showMain() { currentScreen = 1 }
+        property var playback: QtObject {
+            property int mediaBookmarksRevision: 0
+            property var saved: []
+            function mediaBookmarks(room, event) { return saved }
+            function addMediaBookmark(room, event, position, duration, label) {
+                return true
+            }
+            function removeMediaBookmark(room, event, index) { return true }
+            function mediaBookmarkPosition(room, event, index, duration) {
+                return 0
+            }
+        }
         property var pagination: QtObject {
             function jumpToEvent(id) {}
         }
         property var thread: QtObject {
             function openThread(r, t) {}
+        }
+        property var focusedPane: QtObject {
+            property var timeline: QtObject {
+                property bool threadRepliesInline: false
+            }
+            property var pagination: QtObject {
+                function jumpToEvent(id) {}
+            }
         }
     }
     property var app: appStub

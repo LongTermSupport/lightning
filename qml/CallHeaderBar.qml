@@ -13,6 +13,7 @@ Rectangle {
 
     property string placement: "header"
     readonly property bool dock: root.placement === "dock"
+    readonly property bool otherRoomBar: root.placement === "otherRoom"
     property bool compact: false
     readonly property bool stageOwnsControls:
         app.groupCall.active && app.groupCall.roomId === app.currentRoomId
@@ -47,9 +48,21 @@ Rectangle {
         || app.calls.state === CallController.Active
     readonly property bool groupLive: app.groupCall.active
     readonly property bool live: previewMode || legacyLive || groupLive
+    readonly property bool otherRoomLive:
+        root.legacyLive && !root.groupLive
+        && app.calls.activeRoomId !== ""
+        && app.calls.activeRoomId !== app.currentRoomId
 
     readonly property string callRoomId: groupLive ? app.groupCall.roomId
                                                    : app.calls.activeRoomId
+    readonly property string otherRoomLabel: {
+        if (!root.otherRoomBar || !app.roomList)
+            return "";
+        var room = app.roomList.findRoom(app.calls.activeRoomId);
+        return room && room.name ? room.name : "";
+    }
+    readonly property real otherRoomLabelWidth:
+        Math.max(80, Math.min(280, root.width - 180))
 
     readonly property bool micMuted: groupLive ? app.groupCall.microphoneMuted
                                                : app.calls.microphoneMuted
@@ -57,11 +70,15 @@ Rectangle {
                                                : app.calls.deafened
     readonly property bool audioControlAvailable:
         previewMode || (groupLive ? true : app.calls.muteControlAvailable)
-    readonly property bool richMedia: previewMode || groupLive
+    readonly property bool richMedia:
+        !root.otherRoomBar && (previewMode || groupLive)
     readonly property bool legacyCamera:
-        !previewMode && !groupLive && legacyLive && app.calls.videoSupported
-    readonly property string formatText: groupLive ? qsTr("MatrixRTC")
-                                                   : qsTr("Direct")
+        !root.otherRoomBar && !previewMode && !groupLive && legacyLive
+        && app.calls.videoSupported
+    readonly property string formatText: root.groupLive ? qsTr("MatrixRTC")
+                                                   : root.otherRoomBar
+                                                     ? root.otherRoomLabel
+                                                     : qsTr("Direct")
     readonly property string formatTooltip: groupLive
         ? qsTr("MatrixRTC call: media goes through a call server")
         : qsTr("Direct call (m.call): media goes straight to the other person")
@@ -87,8 +104,10 @@ Rectangle {
     }
 
     visible: previewMode
-             || (live && callRoomId === app.currentRoomId
-                 && (root.dock || !root.stageOwnsControls))
+             || (root.otherRoomBar
+                 ? root.otherRoomLive
+                 : (live && callRoomId === app.currentRoomId
+                    && (root.dock || !root.stageOwnsControls)))
     implicitHeight: visible
                     ? bar.implicitHeight
                       + (root.compact ? AppTheme.spacing4 : AppTheme.spacing12) * 2
@@ -146,27 +165,41 @@ Rectangle {
                 visible: !root.narrow
                 text: root.stateText
                 color: AppTheme.stormText
-                font.pixelSize: 13
+                font.pixelSize: AppTheme.scaled(13)
                 font.weight: Font.Medium
             }
             Text {
                 id: formatLabel
                 objectName: "callBarFormatLabel"
-                visible: !root.narrow
+                visible: !root.narrow || root.otherRoomBar
                 text: root.formatText
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                Layout.preferredWidth: root.otherRoomBar
+                                        ? root.otherRoomLabelWidth : -1
+                Layout.maximumWidth: root.otherRoomBar
+                                     ? root.otherRoomLabelWidth
+                                     : Number.POSITIVE_INFINITY
                 color: AppTheme.stormTextMuted
                 font.pixelSize: AppTheme.textMeta
                 HoverHandler { id: formatHover }
-                ToolTip.text: root.formatTooltip
-                ToolTip.visible: formatHover.hovered
-                ToolTip.delay: 500
+                PlainToolTip {
+                    objectName: "callBarFormatTooltip"
+                    parent: formatLabel
+                    text: root.otherRoomBar ? root.otherRoomLabel
+                                            : root.formatTooltip
+                    visible: formatHover.hovered
+                    delay: 500
+                }
             }
         }
 
         RowLayout {
             spacing: 0
+            visible: !root.otherRoomBar
             CallControlButton {
                 objectName: "callBarMicButton"
+                toggle: true
                 iconName: root.micMuted ? "mic_off" : "mic"
                 role: root.micMuted ? "active" : "neutral"
                 diameter: root.controlDiameter
@@ -199,8 +232,10 @@ Rectangle {
 
         RowLayout {
             spacing: 0
+            visible: !root.otherRoomBar
             CallControlButton {
                 objectName: "callBarDeafenButton"
+                toggle: true
                 iconName: root.deafened ? "headset_off" : "headset_mic"
                 role: root.deafened ? "active" : "neutral"
                 diameter: root.controlDiameter
@@ -232,6 +267,7 @@ Rectangle {
                 spacing: 0
                 CallControlButton {
                     objectName: "callBarLegacyCameraButton"
+                    toggle: true
                     iconName: app.calls.cameraOn ? "videocam" : "videocam_off"
                     role: app.calls.cameraOn ? "active" : "neutral"
                     diameter: root.controlDiameter
@@ -262,6 +298,7 @@ Rectangle {
                 spacing: 0
                 CallControlButton {
                     objectName: "callBarCameraButton"
+                    toggle: true
                     iconName: app.groupCall.cameraOn ? "videocam"
                                                      : "videocam_off"
                     role: app.groupCall.cameraOn ? "active" : "neutral"
@@ -294,6 +331,7 @@ Rectangle {
                 spacing: 0
                 CallControlButton {
                     objectName: "callBarScreenShareButton"
+                    toggle: true
                     readonly property bool engaged: app.groupCall.screenSharing
                                                     || app.groupCall.screenShareStarting
                     iconName: engaged ? "stop_screen_share" : "screen_share"
@@ -314,6 +352,20 @@ Rectangle {
                         else
                             app.groupCall.requestScreenShare()
                     }
+                }
+                CallControlButton {
+                    objectName: "callBarSharePauseButton"
+                    visible: app.groupCall.screenSharing
+                    iconName: app.groupCall.screenSharePaused
+                              ? "play_arrow" : "pause"
+                    role: app.groupCall.screenSharePaused
+                          ? "active" : "neutral"
+                    diameter: root.controlDiameter
+                    glyphSize: root.controlGlyph
+                    tooltip: app.groupCall.screenSharePaused
+                             ? qsTr("Resume sharing the screen")
+                             : qsTr("Pause sharing the screen")
+                    onClicked: app.groupCall.toggleScreenSharePaused()
                 }
                 AbstractButton {
                     id: shareChevron
@@ -388,6 +440,7 @@ Rectangle {
             visible: active
             sourceComponent: CallControlButton {
                 objectName: "callBarHandButton"
+                toggle: true
                 iconName: "front_hand"
                 role: app.groupCall.handRaised ? "active" : "neutral"
                 diameter: root.controlDiameter
@@ -486,7 +539,7 @@ Rectangle {
                                     // fallback may pick a monochrome face).
                                     textFormat: Text.PlainText
                                     text: reactionChoice.modelData.emoji
-                                    font.pixelSize: 20
+                                    font.pixelSize: AppTheme.scaled(20)
                                     font.family:
                                         (typeof app !== "undefined" && app
                                          && app.emojiFontFamily) || ""
@@ -562,7 +615,7 @@ Rectangle {
         }
 
         Loader {
-            active: root.live && !root.tight
+            active: root.live && !root.tight && !root.otherRoomBar
             visible: active
             sourceComponent: CallControlButton {
                 objectName: "callBarPipButton"
@@ -578,7 +631,24 @@ Rectangle {
             }
         }
 
+        CallControlButton {
+            objectName: "callBarReturnButton"
+            visible: root.otherRoomBar
+            iconName: "open_in_full"
+            diameter: root.controlDiameter
+            glyphSize: root.controlGlyph
+            tooltip: qsTr("Return to call")
+            onClicked: {
+                if (!root.otherRoomLive)
+                    return;
+                var roomId = app.calls.activeRoomId;
+                if (roomId !== "" && roomId !== app.currentRoomId)
+                    app.openRoom(roomId);
+            }
+        }
+
         Rectangle {
+            visible: !root.otherRoomBar
             Layout.preferredWidth: 1
             Layout.preferredHeight: 22
             Layout.alignment: Qt.AlignVCenter

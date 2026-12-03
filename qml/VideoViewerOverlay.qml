@@ -165,7 +165,7 @@ Popup {
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Replay")
                     color: AppTheme.scrimInk
-                    font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                    font.pixelSize: AppTheme.textBody
                     font.weight: AppTheme.weightStrong
                     Accessible.ignored: true
                 }
@@ -228,7 +228,7 @@ Popup {
                     Layout.fillWidth: true
                     text: root.title.length > 0 ? root.title : qsTr("Video")
                     color: AppTheme.scrimInk
-                    font.pixelSize: AppTheme.scaled(AppTheme.textBody)
+                    font.pixelSize: AppTheme.textBody
                     font.weight: AppTheme.weightStrong
                     elide: Label.ElideMiddle
                 }
@@ -244,7 +244,7 @@ Popup {
                              : root.senderName)
                           : ""
                     color: AppTheme.scrimInkMuted
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     elide: Label.ElideRight
                 }
                 Label {
@@ -255,7 +255,7 @@ Popup {
                     visible: text.length > 0
                     textFormat: Text.PlainText
                     color: ok ? AppTheme.scrimSuccessInk : AppTheme.scrimDangerInk
-                    font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                    font.pixelSize: AppTheme.textMeta
                     font.weight: AppTheme.weightStrong
                     elide: Label.ElideRight
                     Timer {

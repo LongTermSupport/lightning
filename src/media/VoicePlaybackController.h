@@ -3,10 +3,12 @@
 #include <QHash>
 #include <QList>
 #include <QObject>
+#include <QPair>
 #include <QPointer>
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -18,7 +20,9 @@ namespace lightning::media {
 class QtAudioGate;
 }
 class MediaPlaybackController;
+class QAudioDecoder;
 class QAudioOutput;
+class QMediaDevices;
 class QMediaPlayer;
 class SettingsManager;
 
@@ -39,6 +43,8 @@ class SettingsManager;
 // next one from `upNext`, the run of voice messages that followed it in its
 // OWN timeline, snapshotted while that timeline was loaded, so the chain does
 // not depend on which room is on screen (GitHub #36, design-media B3).
+// A partly heard voice message resumes where it was left; its natural end,
+// a redaction and an account switch forget that position.
 //
 // Speed is per kind: voice messages play at the remembered
 // SettingsManager::voicePlaybackRate; an audio file starts at 1x and its
@@ -79,6 +85,12 @@ class VoicePlaybackController : public QObject
     Q_PROPERTY(bool hasNext READ hasNext NOTIFY upNextChanged)
     Q_PROPERTY(bool pausedForCall READ pausedForCall
                    NOTIFY pausedForCallChanged)
+    Q_PROPERTY(bool pausedForDeviceLoss READ pausedForDeviceLoss
+                   NOTIFY pausedForDeviceLossChanged)
+    // What the player would move to on the next resume; empty when the
+    // system names no output. Shown before an explicit resume.
+    Q_PROPERTY(QString newOutputName READ newOutputName
+                   NOTIFY pausedForDeviceLossChanged)
     Q_PROPERTY(QString trackTitle READ trackTitle NOTIFY metadataChanged)
     Q_PROPERTY(QString trackArtist READ trackArtist NOTIFY metadataChanged)
     Q_PROPERTY(QString artworkSource READ artworkSource
@@ -87,10 +99,18 @@ class VoicePlaybackController : public QObject
                    NOTIFY metadataChanged)
     Q_PROPERTY(bool rowOnScreen READ rowOnScreen NOTIFY rowOnScreenChanged)
     Q_PROPERTY(QObject *visibleRow READ visibleRow NOTIFY rowOnScreenChanged)
+    // Briefly true after playback jumped over a detected silence, so the
+    // player can say why the clock moved.
+    Q_PROPERTY(bool silenceSkippedRecently READ silenceSkippedRecently
+                   NOTIFY silenceSkippedRecentlyChanged)
 
 public:
     using SourceResolver = std::function<QString(const QString &mediaKey)>;
     using RoomNameResolver = std::function<QString(const QString &roomId)>;
+
+    static constexpr qint64 kMinResumeMs = 2000;
+    static constexpr qint64 kEndSlackMs = 2000;
+    static constexpr int kMaxResumeEntries = 256;
 
     explicit VoicePlaybackController(QObject *parent = nullptr);
     ~VoicePlaybackController() override;
@@ -105,6 +125,9 @@ public:
     // Out of line: QPointer needs the complete type to assign.
     void setAudioGateForTest(lightning::media::QtAudioGate *gate);
     int playerStartsForTest() const { return m_playerStarts; }
+    // Tests: pretend playback is bound to a device with this id, as
+    // QAudioOutput would report on a machine with audio devices.
+    void setOutputRouteForTest(const QString &deviceId);
 
     QString eventId() const { return m_eventId; }
     QString roomId() const { return m_roomId; }
@@ -131,6 +154,9 @@ public:
     QVariantList upNext() const { return m_upNext; }
     bool hasNext() const { return !m_upNext.isEmpty(); }
     bool pausedForCall() const { return m_pausedForCall; }
+    bool pausedForDeviceLoss() const { return m_pausedForDeviceLoss; }
+    QString newOutputName() const { return m_newRouteName; }
+    bool silenceSkippedRecently() const { return m_silenceFlash; }
     QString trackTitle() const;
     QString trackArtist() const;
     QString artworkSource() const;
@@ -151,8 +177,11 @@ public:
     void clearSession();
     Q_INVOKABLE bool playNext();
     Q_INVOKABLE void restart();
-    Q_INVOKABLE void setRate(qreal rate);
+    Q_INVOKABLE     void setRate(qreal rate);
     qreal volume() const;
+    // Connected to QMediaDevices::audioOutputsChanged; tests call it directly
+    // to simulate a device change.
+    void handleAudioOutputsChanged();
     Q_INVOKABLE void setVolume(qreal volume);
     Q_INVOKABLE QVariantMap clipInfo(const QString &mediaKey) const;
     Q_INVOKABLE void rememberEventCover(const QString &mediaKey,
@@ -185,8 +214,10 @@ Q_SIGNALS:
     void rateChanged();
     void upNextChanged();
     void pausedForCallChanged();
+    void pausedForDeviceLossChanged();
     void metadataChanged();
     void rowOnScreenChanged();
+    void silenceSkippedRecentlyChanged();
 
 private:
     void ensurePlayer();
@@ -207,7 +238,16 @@ private:
     void readMetadata();
     void applyPendingSeek();
     void setPausedForCall(bool paused);
+    void pauseForDeviceLoss();
+    void setPausedForDeviceLoss(bool paused);
+    void maybeSkipSilence(qint64 positionMs);
+    void maybeAnalyze();
+    void stopAnalysis();
+    void finishAnalysis(quint64 tag);
+    void applyVolumeGain();
     void onRowDestroyed(QObject *row);
+    void rememberResumePosition();
+    void forgetResumePosition(const QString &eventId);
     QString cacheKey() const;
 
     QPointer<MediaBridge> m_bridge;
@@ -218,6 +258,14 @@ private:
 
     std::unique_ptr<QAudioOutput> m_output;
     std::unique_ptr<QMediaPlayer> m_player;
+    std::unique_ptr<QMediaDevices> m_devices;
+    // The output device id playback is bound to, and the system default it
+    // was, so a later device event can be judged against them. Empty when
+    // the system named no device (headless CI): then nothing pauses.
+    QString m_routeId;
+    QString m_defaultRouteId;
+    QString m_newRouteName;
+    bool m_pausedForDeviceLoss = false;
 
     QString m_eventId;
     QString m_roomId;
@@ -253,4 +301,25 @@ private:
     QHash<QString, QVariantMap> m_clipInfo;
     QStringList m_clipInfoOrder;
     int m_clipInfoRevision = 0;
+    // Where each partly heard voice message was left, for this account/session
+    // only (clearSession drops it). Keyed by event id, bounded like clipInfo.
+    QHash<QString, qint64> m_resume;
+    QStringList m_resumeOrder;
+
+    // Local-only listening assistance for voice messages. The decoder never
+    // leaves this process and only ever reads the session's playable temp
+    // file; analysis is bounded to the clip's first minutes.
+    std::unique_ptr<QAudioDecoder> m_analyzer;
+    quint64 m_analysisTag = 0;
+    bool m_analyzeSilence = false;
+    bool m_analyzeLevel = false;
+    bool m_anFormatBad = false;
+    int m_anBlocks = 0;
+    int m_anN = 0;
+    double m_anSq = 0.0;
+    QList<float> m_anRms;
+    QList<QPair<qint64, qint64>> m_silences;
+    qreal m_levelGain = 1.0;
+    bool m_silenceFlash = false;
+    QTimer m_silenceFlashTimer;
 };

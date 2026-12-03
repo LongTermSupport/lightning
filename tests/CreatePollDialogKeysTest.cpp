@@ -1,6 +1,7 @@
 #include <QtTest/QtTest>
 
 #include <QElapsedTimer>
+#include <QFont>
 #include <QSignalSpy>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -71,17 +72,87 @@ class CreatePollDialogKeysTest : public QObject
         findAll(content, QStringLiteral("pollAnswerField"), f);
         return f;
     }
-    void setup()
+    QQuickItem *bodyFlick()
+    {
+        return findVisual(content, QStringLiteral("pollBodyFlick"));
+    }
+    // Every visible control must sit inside the scrolling body's width: the
+    // Flickable pins contentWidth to its own width, so anything wider is
+    // clipped with no way to reach it.
+    void checkNothingLeavesTheBody()
+    {
+        QQuickItem *flick = bodyFlick();
+        QVERIFY(flick);
+        auto *ci = flick->property("contentItem").value<QQuickItem *>();
+        const qreal bodyWidth = flick->width();
+        QList<QQuickItem *> controls;
+        for (const char *name : { "pollQuestionField", "pollAnswerField",
+                                  "pollAnswerRemoveButton", "pollAddAnswerButton",
+                                  "pollUndisclosedSwitch", "pollMultipleSwitch",
+                                  "pollPreviewPanel" })
+            findAll(content, QLatin1String(name), controls);
+        QVERIFY2(!controls.isEmpty(), "fixture: no controls found");
+        for (QQuickItem *item : std::as_const(controls)) {
+            if (!item->isVisible())
+                continue;
+            const qreal left = item->mapToItem(ci, QPointF(0, 0)).x();
+            const qreal right = left + item->width();
+            QVERIFY2(left >= -1.0,
+                qPrintable(QStringLiteral("%1 starts %2px left of the body")
+                               .arg(item->objectName()).arg(left)));
+            QVERIFY2(right <= bodyWidth + 1.0,
+                qPrintable(QStringLiteral("%1 ends %2px past the %3px body")
+                               .arg(item->objectName())
+                               .arg(right - bodyWidth).arg(bodyWidth)));
+        }
+    }
+    void assertPreviewStackedBelowEditor()
+    {
+        QQuickItem *flick = bodyFlick();
+        QVERIFY(flick);
+        auto *ci = flick->property("contentItem").value<QQuickItem *>();
+        QQuickItem *editor = findVisual(content, QStringLiteral("pollEditorColumn"));
+        QQuickItem *panel = findVisual(content, QStringLiteral("pollPreviewPanel"));
+        QVERIFY(editor && panel);
+        const qreal editorBottom =
+            editor->mapToItem(ci, QPointF(0, editor->height())).y();
+        const qreal panelTop = panel->mapToItem(ci, QPointF(0, 0)).y();
+        QVERIFY2(panelTop >= editorBottom - 1.0,
+            qPrintable(QStringLiteral("preview top %1 is above the editor's "
+                                      "bottom %2").arg(panelTop).arg(editorBottom)));
+        QVERIFY2(qFuzzyCompare(editor->width(), flick->width()),
+                 "the editor column does not fill the stacked body");
+        QVERIFY2(qFuzzyCompare(panel->width(), flick->width()),
+                 "the preview column does not fill the stacked body");
+    }
+    void assertFocusedItemFullyInView(QQuickItem *item)
+    {
+        QQuickItem *flick = bodyFlick();
+        auto *ci = flick->property("contentItem").value<QQuickItem *>();
+        const qreal top = item->mapToItem(ci, QPointF(0, 0)).y();
+        const qreal bottom = top + item->height();
+        const qreal cy = flick->property("contentY").toReal();
+        QVERIFY2(top >= cy - 1.0 && bottom <= cy + flick->height() + 1.0,
+            qPrintable(QStringLiteral("focused row [%1,%2] outside view [%3,%4]")
+                           .arg(top).arg(bottom).arg(cy).arg(cy + flick->height())));
+    }
+    void setup(bool mirrored = false)
     {
         app = std::make_unique<AppController>(AppController::MockBackend);
         engine = std::make_unique<QQmlEngine>();
         engine->rootContext()->setContextProperty("app", app.get());
         QQmlComponent comp(engine.get());
-        comp.setData("import QtQuick\nimport QtQuick.Controls\n"
-                     "import MatrixClient\n"
-                     "ApplicationWindow { width: 900; height: 600;"
-                     " visible: true; property alias dialog: d;"
-                     " CreatePollDialog { id: d } }",
+        comp.setData(QStringLiteral(
+                         "import QtQuick\nimport QtQuick.Controls\n"
+                         "import MatrixClient\n"
+                         "ApplicationWindow { width: 900; height: 600;"
+                         " visible: true; property alias dialog: d;"
+                         " LayoutMirroring.enabled: %1;"
+                         " LayoutMirroring.childrenInherit: %1;"
+                         " CreatePollDialog { id: d } }")
+                         .arg(mirrored ? QStringLiteral("true")
+                                       : QStringLiteral("false"))
+                         .toUtf8(),
                      QUrl());
         windowObj.reset(comp.create());
         QVERIFY2(windowObj, qPrintable(comp.errorString()));
@@ -252,6 +323,33 @@ private Q_SLOTS:
         QCOMPARE(finished.count(), 1);
         QVERIFY(finished.first().first().toBool());
         QVERIFY(!dialog->property("opened").toBool());
+        teardown();
+    }
+
+    void aRetargetedPollDoesNotSendIntoTheNewRoom()
+    {
+        setup();
+        app->setCurrentRoomId(QStringLiteral("!poll:mock.local"));
+        QMetaObject::invokeMethod(dialog, "openDialog");
+        settle();
+        fillValidPoll();
+        app->setCurrentRoomId(QStringLiteral("!other:mock.local"));
+        QCOMPARE(app->focusedPane()->roomId(), QStringLiteral("!other:mock.local"));
+        QCOMPARE(dialog->property("openedRoomId").toString(),
+                 QStringLiteral("!poll:mock.local"));
+        QVariant stillOpen;
+        QVERIFY(QMetaObject::invokeMethod(dialog, "targetStillOpen",
+                                          Q_RETURN_ARG(QVariant, stillOpen)));
+        QVERIFY2(!stillOpen.toBool(),
+                 "the retargeted poll still considers its target current");
+        QTRY_VERIFY(!dialog->property("opened").toBool());
+        app->composer()->setText(QStringLiteral("new room draft"));
+        QSignalSpy finished(app->composer(), SIGNAL(pollCreateFinished(bool)));
+        QVERIFY(finished.isValid());
+        QVERIFY(QMetaObject::invokeMethod(dialog, "submit"));
+        settle();
+        QCOMPARE(finished.count(), 0);
+        QCOMPARE(app->composer()->text(), QStringLiteral("new room draft"));
         teardown();
     }
 
@@ -432,6 +530,153 @@ private Q_SLOTS:
         settle();
         QVERIFY2(flick->property("contentY").toReal() > 0,
                  "PageDown did not scroll the poll body");
+        teardown();
+    }
+
+    void narrowWindowsStackThePreviewUnderTheEditor()
+    {
+        setup();
+        QQuickItem *flick = bodyFlick();
+        QQuickItem *editor = findVisual(content, QStringLiteral("pollEditorColumn"));
+        QQuickItem *panel = findVisual(content, QStringLiteral("pollPreviewPanel"));
+        QVERIFY(flick && editor && panel);
+        auto *ci = flick->property("contentItem").value<QQuickItem *>();
+        QPointF editorTopLeft = editor->mapToItem(ci, QPointF(0, 0));
+        QPointF panelTopLeft = panel->mapToItem(ci, QPointF(0, 0));
+        QVERIFY2(panelTopLeft.x() > editorTopLeft.x() + editor->width() - 1.0,
+                 "wide: the preview is not beside the editor");
+        QVERIFY2(qFuzzyCompare(editor->width(), 320.0),
+                 "wide: the editor column width moved");
+        QVERIFY2(qFuzzyCompare(panel->width(), 260.0),
+                 "wide: the preview column width moved");
+
+        window->setWidth(480);
+        settle();
+        assertPreviewStackedBelowEditor();
+        window->setWidth(320);
+        settle();
+        assertPreviewStackedBelowEditor();
+        checkNothingLeavesTheBody();
+        window->setWidth(680);
+        settle();
+        assertPreviewStackedBelowEditor();
+        window->setWidth(900);
+        settle();
+        editorTopLeft = editor->mapToItem(ci, QPointF(0, 0));
+        panelTopLeft = panel->mapToItem(ci, QPointF(0, 0));
+        QVERIFY2(panelTopLeft.x() > editorTopLeft.x() + editor->width() - 1.0,
+                 "wide again: the columns did not come back");
+        teardown();
+    }
+
+    void longContentStaysInsideTheBodyAtEveryTestedWidth()
+    {
+        setup();
+        QQuickItem *q = findVisual(content, QStringLiteral("pollQuestionField"));
+        q->setProperty("text", QString(300, QLatin1Char('Q')));
+        const QString longWord(200, QLatin1Char('w'));
+        QQmlExpression ex(engine->contextForObject(dialog), dialog,
+                          QStringLiteral("for (var i=0;i<2;++i) answerModel."
+                                         "setProperty(i,'answerText','%1');"
+                                         "answerModel.append({answerText:'%1'});"
+                                         "bumpAnswerRevision()").arg(longWord));
+        ex.evaluate();
+        for (const int w : { 320, 480, 680 }) {
+            window->setWidth(w);
+            settle();
+            checkNothingLeavesTheBody();
+        }
+        teardown();
+    }
+
+    void mirroredLayoutMirrorsTheColumnsAndStillStacks()
+    {
+        setup(true);
+        QQuickItem *flick = bodyFlick();
+        QQuickItem *editor = findVisual(content, QStringLiteral("pollEditorColumn"));
+        QQuickItem *panel = findVisual(content, QStringLiteral("pollPreviewPanel"));
+        QVERIFY(flick && editor && panel);
+        auto *ci = flick->property("contentItem").value<QQuickItem *>();
+        QPointF editorTopLeft = editor->mapToItem(ci, QPointF(0, 0));
+        QPointF panelTopLeft = panel->mapToItem(ci, QPointF(0, 0));
+        QVERIFY2(panelTopLeft.x() + panel->width() < editorTopLeft.x() + 1.0,
+                 "mirrored wide: the preview is not on the far left");
+        QQuickItem *q = findVisual(content, QStringLiteral("pollQuestionField"));
+        q->setProperty("text", QStringLiteral("Lunch?"));
+        settle();
+        QQuickItem *previewQuestion =
+            findVisual(content, QStringLiteral("pollPreviewQuestion"));
+        QVERIFY(previewQuestion);
+        QCOMPARE(previewQuestion->property("text").toString(),
+                 QStringLiteral("Lunch?"));
+        window->setWidth(480);
+        settle();
+        assertPreviewStackedBelowEditor();
+        teardown();
+    }
+
+    void addingAndRemovingAnswersKeepsTheFocusedRowInViewAtNarrowWidth()
+    {
+        setup();
+        window->setWidth(320);
+        settle();
+        QQmlExpression ex(engine->contextForObject(dialog), dialog,
+                          QStringLiteral("for (var i=2;i<12;++i) "
+                                         "answerModel.append({answerText:'a'+i});"));
+        ex.evaluate();
+        settle();
+        auto fields = answerFields();
+        QCOMPARE(fields.size(), 12);
+        QQuickItem *flick = bodyFlick();
+        QVERIFY(flick->property("contentHeight").toReal() > flick->height());
+        fields.last()->forceActiveFocus();
+        settle();
+        QTest::keyClick(window, Qt::Key_Return);
+        settle();
+        fields = answerFields();
+        QCOMPARE(fields.size(), 13);
+        QQuickItem *added = fields.last();
+        QVERIFY(added->hasActiveFocus());
+        assertFocusedItemFullyInView(added);
+        flick->setProperty("contentY", 0);
+        settle();
+        QList<QQuickItem *> rm;
+        findAll(content, QStringLiteral("pollAnswerRemoveButton"), rm);
+        QCOMPARE(rm.size(), 13);
+        QPointF c = rm[2]->mapToScene(QPointF(rm[2]->width() / 2, rm[2]->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, {}, c.toPoint());
+        settle();
+        fields = answerFields();
+        QCOMPARE(fields.size(), 12);
+        QVERIFY2(fields.last()->hasActiveFocus(),
+                 "removing another row stole the focused answer's focus");
+        assertFocusedItemFullyInView(fields.last());
+        teardown();
+    }
+
+    void largeTextKeepsTheStackedFormReachable()
+    {
+        setup();
+        window->setWidth(320);
+        settle();
+        QCOMPARE(eval(QStringLiteral("AppTheme.textScale = 2.0")).toReal(), 2.0);
+        settle();
+        QQuickItem *title = findVisual(content, QStringLiteral("pollDialogTitle"));
+        QVERIFY(title);
+        QCOMPARE(title->property("font").value<QFont>().pixelSize(), 32);
+        QQuickItem *label = findVisual(content, QStringLiteral("pollUndisclosedLabel"));
+        QVERIFY(label);
+        QVERIFY2(label->property("lineCount").toInt() >= 2,
+                 "200% text did not wrap the switch label");
+        assertPreviewStackedBelowEditor();
+        checkNothingLeavesTheBody();
+        for (const char *name : { "createPollCancelButton", "createPollSubmitButton" }) {
+            QQuickItem *button = findVisual(content, QLatin1String(name));
+            QVERIFY(button);
+            const qreal left = button->mapToItem(content, QPointF(0, 0)).x();
+            QVERIFY2(left >= -1.0 && left + button->width() <= content->width() + 1.0,
+                     qPrintable(QStringLiteral("%1 leaves the dialog").arg(name)));
+        }
         teardown();
     }
 };

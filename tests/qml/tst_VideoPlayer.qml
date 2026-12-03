@@ -700,6 +700,60 @@ TestCase {
         compare(tickedRows(barOf(again)), "videoAudioTrack1,videoSubtitleTrack1")
     }
 
+    function test_aResetDropsThePickAndReturnsToTheContainerDefaults() {
+        var card = tracksCard({ width: 480, height: 270, y: 300 })
+        var bar = barOf(card)
+        var player = playerOf(card)
+        pickTrack(bar, "videoAudioTrack1")
+        pickTrack(bar, "videoSubtitleTrack1")
+        tryCompare(player, "activeAudioTrack", 1)
+        tryCompare(player, "activeSubtitleTrack", 1)
+
+        pickTrack(bar, "videoTracksReset")
+        tryCompare(player, "activeAudioTrack", 0, 5000,
+                   "the reset did not return to the first audio track")
+        tryCompare(player, "activeSubtitleTrack", -1, 5000,
+                   "the reset did not turn the subtitles off")
+        compare(tickedRows(bar), "videoAudioTrack0,videoSubtitleOff")
+        compare(playback.tracks["$tracks"], [-1, -2],
+                "the reset did not drop the remembered pick")
+
+        var again = tracksCard({ width: 480, height: 270, y: 300 })
+        tryCompare(playerOf(again), "activeAudioTrack", 0, 5000,
+                   "a replay after the reset kept the old pick")
+        tryCompare(playerOf(again), "activeSubtitleTrack", -1, 5000,
+                   "a replay after the reset turned the subtitles on")
+    }
+
+    function test_aPickedTrackSurvivesAPauseAndASeek() {
+        var card = tracksCard({ width: 480, height: 270, y: 300 })
+        var bar = barOf(card)
+        var player = playerOf(card)
+        pickTrack(bar, "videoAudioTrack1")
+        tryCompare(player, "activeAudioTrack", 1)
+        player.pause()
+        tryVerify(function() { return player.seekable && player.duration > 0 },
+                  10000)
+        player.position = Math.floor(player.duration / 2)
+        tryVerify(function() { return player.activeAudioTrack === 1 }, 5000,
+                  "a pause and a seek reverted the picked audio track")
+        pickTrack(bar, "videoSubtitleTrack1")
+        tryCompare(player, "activeSubtitleTrack", 1)
+        player.position = 0
+        tryVerify(function() { return player.activeSubtitleTrack === 1 }, 5000,
+                  "a seek reverted the picked subtitle track")
+    }
+
+    function test_anUnavailableRememberedTrackIsIgnored() {
+        playback.tracks = { "$tracks": [5, 9] }
+        var card = tracksCard({ width: 480, height: 270, y: 300 })
+        var player = playerOf(card)
+        tryCompare(player, "activeAudioTrack", 0, 5000,
+                   "an out-of-range remembered audio pick was applied")
+        tryCompare(player, "activeSubtitleTrack", -1, 5000,
+                   "an out-of-range remembered subtitle pick was applied")
+    }
+
     function test_aShownSubtitleIsLiftedAboveTheBar() {
         var card = tracksCard({ width: 480, height: 270, y: 300 })
         var bar = barOf(card)
@@ -760,6 +814,33 @@ TestCase {
         verify(failureText(card).indexOf("format") >= 0, failureText(card))
         verify(!findChild(card, "videoRetryButton").visible)
         verify(findChild(card, "videoFailedDownloadButton").visible)
+    }
+    function test_aFileWhosePictureNeverArrivesSaysSoAndKeepsItsSound() {
+        var card = loadedCard({ width: 480, height: 270, y: 300,
+                                canSave: true })
+        card.noPictureGraceMs = 600
+        var player = playerOf(card)
+        tryCompare(player, "playbackState", MediaPlayer.PlayingState)
+        tryCompare(card, "fetchState", "failed", 5000)
+        compare(card.failureReason, "noPicture")
+        verify(failureText(card).indexOf("picture cannot be shown") >= 0,
+               failureText(card))
+        verify(!findChild(card, "videoRetryButton").visible,
+               "a missing picture offers a Retry that cannot help")
+        verify(findChild(card, "videoFailedDownloadButton").visible)
+        compare(player.playbackState, MediaPlayer.PlayingState,
+                "the sound was stopped with the picture")
+    }
+    function test_aPausedFileIsNotCalledPictureless() {
+        var card = loadedCard({ width: 480, height: 270, y: 300 })
+        card.noPictureGraceMs = 300
+        var player = playerOf(card)
+        tryCompare(player, "playbackState", MediaPlayer.PlayingState)
+        player.pause()
+        tryCompare(player, "playbackState", MediaPlayer.PausedState)
+        wait(700)
+        compare(card.fetchState, "idle")
+        compare(card.failureReason, "")
     }
 
     function test_theExpandedViewIsNotPausedWhenItsRowLeavesTheScreen() {
