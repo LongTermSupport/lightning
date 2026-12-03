@@ -21543,9 +21543,9 @@ Signing out and signing in again is the only fix.</source>
     <message numerus="yes">
         <location line="+55"/>
         <source>%n room(s) selected.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>%n room selected.</numerusform>
+            <numerusform>%n rooms selected.</numerusform>
         </translation>
     </message>
     <message>
