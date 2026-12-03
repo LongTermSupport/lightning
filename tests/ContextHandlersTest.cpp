@@ -92,13 +92,43 @@ private Q_SLOTS:
         QVERIFY(updates.first().at(3).toBool());
     }
 
-    void aSnapshotForAClosedListIsDroppedAtTheEndOfTheDrain()
+    void closingTheListMidDrainDropsThePendingSnapshot()
     {
         SettingsManager settings;
         RustSdkMatrixClient client(&settings);
         const QString room = QStringLiteral("!r:example.org");
+        client.m_threadListRoom = room;
         QSignalSpy updates(&client, &MatrixClient::threadListUpdated);
-        client.drainEventsForTest({ threadSnapshot(room, 1, 1) });
+        client.m_coalesceThreadList = true;
+        client.handleRustEventForTest(QJsonDocument::fromJson(threadSnapshot(room, 1, 1)).object());
+        QCOMPARE(updates.count(), 0);
+        client.closeThreadList();
+        client.m_coalesceThreadList = false;
+        client.flushThreadListReset();
+        QCOMPARE(updates.count(), 0);
+    }
+
+    void aPendingSnapshotIsNotAppliedToAnotherRoomsList()
+    {
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        const QString room = QStringLiteral("!r:example.org");
+        client.m_threadListRoom = room;
+        QSignalSpy updates(&client, &MatrixClient::threadListUpdated);
+        client.m_coalesceThreadList = true;
+        client.handleRustEventForTest(QJsonDocument::fromJson(threadSnapshot(room, 1, 1)).object());
+        client.m_threadListRoom = QStringLiteral("!other:example.org");
+        client.m_coalesceThreadList = false;
+        client.flushThreadListReset();
+        QCOMPARE(updates.count(), 0);
+    }
+
+    void aSnapshotForAClosedListIsIgnored()
+    {
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy updates(&client, &MatrixClient::threadListUpdated);
+        client.drainEventsForTest({ threadSnapshot(QStringLiteral("!r:example.org"), 1, 1) });
         QCOMPARE(updates.count(), 0);
     }
 

@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <QMutex>
 #include <QThreadPool>
+#include <utility>
 #include "app/SyncLatencyTracer.h"
 
 #include "accounts/HostRetirementPool.h"
@@ -1254,6 +1255,7 @@ void RustSdkMatrixClient::releaseRustHandle()
     m_tokenWriteFailingFor.invalidate();
     m_rustHandle = nullptr;
     m_handleGeneration = 0;
+    m_pendingThreadListReset = {};
     m_storePath.clear();
     m_mediaKeyOutcome.clear();
     m_networkRouteActive = false;
@@ -5103,6 +5105,7 @@ void RustSdkMatrixClient::openThreadList(const QString &roomId)
     if (!m_loggedIn || !m_rustHandle || roomId.isEmpty())
         return;
     m_threadListRoom = roomId;
+    m_pendingThreadListReset = {};
     m_threadListGeneration = 0;
     const QByteArray roomBytes = roomId.toUtf8();
     const QString result = takeRustString(
