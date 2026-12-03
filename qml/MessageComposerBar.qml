@@ -1962,7 +1962,7 @@ Item {
                     return where.arg(seconds)
                 }
                 color: AppTheme.stormTextSecondary
-                font.pixelSize: AppTheme.scaled(AppTheme.textMeta)
+                font.pixelSize: AppTheme.textMeta
                 wrapMode: Text.WordWrap
                 Accessible.name: text
             }

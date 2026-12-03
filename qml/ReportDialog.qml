@@ -8,6 +8,9 @@ import MatrixClient
 Dialog {
     id: root
     objectName: "reportDialog"
+    property bool lockPreserveDraft: false
+    property bool lockHidden: false
+    readonly property bool lockRequestActive: active
     modal: true
     Overlay.modal: Rectangle { color: AppTheme.modalScrim }
     focus: true
@@ -115,20 +118,23 @@ Dialog {
         if (active) {
             closeAccepted = false
             step = 0
-            if (!opened)
+            if (!opened && !app.appLock.locked)
                 open()
         } else {
             closeAccepted = true
             discardDialog.close()
-            if (opened)
+            noteField.text = ""
+            if (visible)
                 close()
         }
     }
     onKindChanged: step = 0
     onClosed: {
+        if (root.lockHidden || app.appLock.locked)
+            return
         if (root.state === "sending") {
             Qt.callLater(function() {
-                if (root.active && !root.opened)
+                if (root.active && !root.opened && !app.appLock.locked)
                     root.open()
             })
             return
@@ -151,7 +157,7 @@ Dialog {
     Connections {
         target: app.moderation
         function onReportPromptChanged() {
-            if (root.active && !root.opened
+            if (root.active && !root.opened && !app.appLock.locked
                 && (root.state === "editing" || root.state === "failed"))
                 root.open()
         }
@@ -526,6 +532,9 @@ Dialog {
     Dialog {
         id: discardDialog
         objectName: "reportDiscardDialog"
+        readonly property bool lockPreserveDraft: root.lockPreserveDraft
+        property bool lockHidden: false
+        readonly property bool lockRequestActive: root.active
         modal: true
         title: qsTr("Discard report?")
         parent: Overlay.overlay
@@ -533,7 +542,8 @@ Dialog {
         width: Math.min(400, root.width)
         standardButtons: Dialog.NoButton
         closePolicy: Popup.CloseOnEscape
-        onClosed: if (root.active && !root.opened) root.open()
+        onClosed: if (!lockHidden && !app.appLock.locked && root.active && !root.opened)
+                      root.open()
         contentItem: ColumnLayout {
             spacing: AppTheme.spacing12
             Label {
