@@ -888,7 +888,37 @@ Item {
                 : root.mapToItem(Overlay.overlay,
                                  x === undefined ? root.width : x,
                                  y === undefined ? 0 : y)
+        if (root.menuLinkTarget(root.hoveredLink) !== "") {
+            root.linkMenuTarget = root.hoveredLink
+            root.ensureLinkMenu().popup(Overlay.overlay, p.x, p.y)
+            return
+        }
         root.ensureContextMenu().popup(Overlay.overlay, p.x, p.y)
+    }
+    // The link under the pointer, kept by the body text's hover signal.
+    property string hoveredLink: ""
+    property string linkMenuTarget: ""
+    property var linkMenuItem: null
+    // What a link copies: the target, never the visible text. Empty for
+    // links that are not real targets (the spoiler toggle).
+    function menuLinkTarget(link) {
+        if (!link || link === "spoiler:toggle")
+            return ""
+        if (link.indexOf("mention:") === 0)
+            return link.substring(8)
+        return link
+    }
+    function linkIsEmail(link) {
+        return link.indexOf("mailto:") === 0
+    }
+    function linkIsMatrixToWeb(link) {
+        return link.indexOf("matrix.to/#/") !== -1
+            && /^https?:/i.test(link)
+    }
+    function ensureLinkMenu() {
+        if (!linkMenuItem)
+            linkMenuItem = linkMenuComponent.createObject(root)
+        return linkMenuItem
     }
     function openSenderProfileForRow(anchor) {
         if (!root.timelineView || !root.timelineView.openSenderProfile)
@@ -2432,7 +2462,7 @@ Item {
 
                             // Qt tracks link hover, and so shows the pointing hand,
                             // only while linkHovered is connected.
-                            onLinkHovered: function(link) {}
+                            onLinkHovered: function(link) { root.hoveredLink = link }
                             onLinkActivated: function(link) {
                                 root.openMessageLink(link)
                             }
@@ -2540,7 +2570,7 @@ Item {
                                                                segmentRow.modelData.text || "")
                                             selectionColor: AppTheme.textSelection
                                             selectedTextColor: AppTheme.text
-                                            onLinkHovered: function(link) {}
+                                            onLinkHovered: function(link) { root.hoveredLink = link }
                                             onLinkActivated: function(link) {
                                                 root.openMessageLink(link)
                                             }
@@ -4276,6 +4306,38 @@ Item {
             detailsDialogItem = detailsDialogComponent.createObject(root)
         detailsDialogItem.details = details
         detailsDialogItem.open()
+    }
+    Component {
+        id: linkMenuComponent
+        AppMenu {
+            id: linkMenu
+            objectName: "messageLinkMenu"
+            readonly property string target: root.menuLinkTarget(root.linkMenuTarget)
+            readonly property bool isEmail: root.linkIsEmail(target)
+            onClosed: root.linkMenuTarget = ""
+            AppMenuItem {
+                objectName: "openLinkMenuItem"
+                iconName: "open_in_new"
+                text: qsTr("Open link")
+                onTriggered: root.openMessageLink(root.linkMenuTarget)
+            }
+            AppMenuItem {
+                objectName: "openLinkInBrowserMenuItem"
+                iconName: "language"
+                text: qsTr("Open in browser")
+                visible: root.linkIsMatrixToWeb(linkMenu.target)
+                enabled: visible
+                onTriggered: app.media.openWebUrl(linkMenu.target)
+            }
+            AppMenuItem {
+                objectName: "copyLinkMenuItem"
+                iconName: "content_copy"
+                text: linkMenu.isEmail ? qsTr("Copy address") : qsTr("Copy link")
+                onTriggered: root.copyToClipboard(
+                    linkMenu.isEmail ? linkMenu.target.substring(7)
+                                     : linkMenu.target)
+            }
+        }
     }
     property var moreMenuItem: null
     Component {

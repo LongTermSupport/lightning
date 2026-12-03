@@ -570,6 +570,28 @@ private Q_SLOTS:
         QVERIFY2(!def.contains(QStringLiteral("powerLevel")),
                  "power levels are being computed in QML");
     }
+
+    void linkRightClickOpensTheLinkMenuNotTheMessageMenu()
+    {
+        const QString delegate = read(QStringLiteral("MessageDelegate.qml"));
+        QVERIFY(!delegate.isEmpty());
+        QCOMPARE(delegate.count(QStringLiteral(
+                     "onLinkHovered: function(link) { root.hoveredLink = link }")), 2);
+        const int open = delegate.indexOf(
+            QStringLiteral("function openContextMenu"));
+        const int linkPath = delegate.indexOf(
+            QStringLiteral("root.ensureLinkMenu().popup"), open);
+        const int messagePath = delegate.indexOf(
+            QStringLiteral("root.ensureContextMenu().popup"), open);
+        QVERIFY2(open >= 0 && linkPath > open && linkPath < messagePath,
+                 "the link menu must be tried before the message menu");
+        QVERIFY(delegate.contains(QStringLiteral("objectName: \"copyLinkMenuItem\"")));
+        QVERIFY(delegate.contains(QStringLiteral("qsTr(\"Copy address\")")));
+        QVERIFY(delegate.contains(QStringLiteral("qsTr(\"Open in browser\")")));
+        QVERIFY2(delegate.contains(QStringLiteral(
+                     "link === \"spoiler:toggle\"")),
+                 "a spoiler toggle must not get a link menu");
+    }
 };
 
 QTEST_GUILESS_MAIN(ContextMenuContractTest)
