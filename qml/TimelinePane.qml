@@ -3929,10 +3929,11 @@ Rectangle {
                              viewRow: row, followingLatest: false }
                 }
                 function saveRoomPosition() {
+                    if (root.threadInMainView)
+                        return
                     var snapshot = roomPositionSnapshot()
                     if (!snapshot) return
-                    if (!root.threadInMainView)
-                        lastRoomSnapshot = snapshot
+                    lastRoomSnapshot = snapshot
                     if (snapshot.followingLatest) {
                         pane.pagination.saveFollowingLatest(pane.roomId)
                         return

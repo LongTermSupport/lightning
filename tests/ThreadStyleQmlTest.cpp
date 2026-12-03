@@ -690,14 +690,18 @@ ApplicationWindow {
     {
         BigRoom room = openScrolledThreadRoom();
         moveRoomToRow(QStringLiteral("$big40"));
-        auto *view = item("timelineListView");
-        QVERIFY(view);
-        QQmlExpression onScreen(
-            qmlContext(view), view,
-            QStringLiteral("(function(id){ return messageIntersectsViewport("
-                           "viewRowForStableId(id)); })('%1')").arg(room.root));
-        QTRY_VERIFY(!onScreen.evaluate().toBool());
-        QVERIFY(!onScreen.hasError());
+        const auto rootOnScreen = [this, &room](bool expected) {
+            auto *view = item("timelineListView");
+            if (!view)
+                return false;
+            QQmlExpression onScreen(
+                qmlContext(view), view,
+                QStringLiteral("(function(id){ return messageIntersectsViewport("
+                               "viewRowForStableId(id)); })('%1')").arg(room.root));
+            const bool visible = onScreen.evaluate().toBool();
+            return !onScreen.hasError() && visible == expected;
+        };
+        QTRY_VERIFY(rootOnScreen(false));
         openThreadForRoom(room.root);
         QQuickItem *pane = item("timelinePane");
         QVERIFY(pane);
@@ -706,8 +710,7 @@ ApplicationWindow {
             Q_ARG(QVariant, QVariant(room.root))));
         QTRY_VERIFY_WITH_TIMEOUT(!m_controller->thread()->active(), 4000);
         QTRY_VERIFY_WITH_TIMEOUT(item("roomColumn")->isVisible(), 4000);
-        QTRY_VERIFY(onScreen.evaluate().toBool());
-        QVERIFY(onScreen.hasError() == false);
+        QTRY_VERIFY(rootOnScreen(true));
     }
 
     void aNewReaderActionCancelsAQueuedThreadReturn()
@@ -768,6 +771,8 @@ ApplicationWindow {
             reduced.append(e);
         }
         mock()->resetTimelineForTest(roomId, reduced, 0);
+        QTRY_VERIFY(item("timelineListView"));
+        view = item("timelineListView");
         QTRY_VERIFY(view->property("presentationReady").toBool());
         QTRY_COMPARE(timeline()->rowCount(), int(reduced.size()));
         QVariant shifted;

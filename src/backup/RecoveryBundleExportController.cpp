@@ -51,6 +51,7 @@ struct RecoveryBundleExportController::Job
     std::shared_ptr<QTemporaryDir> staging;
     QString keyPath;
     QString targetPath;
+    backup::TargetSnapshot expectedTarget;
     QString scope;
     QStringList roomIds;
     bool includeSettings = false;
@@ -301,6 +302,10 @@ bool RecoveryBundleExportController::start(const QUrl &target,
     job->generation = m_generation;
     job->accountId = m_accountId;
     job->targetPath = targetPath;
+    if (!backup::snapshotTarget(targetPath, &job->expectedTarget)) {
+        setError(QStringLiteral("invalid_path"));
+        return false;
+    }
     job->scope = scope;
     job->roomIds = unique;
     job->includeSettings = includeSettings;
@@ -537,6 +542,8 @@ void RecoveryBundleExportController::startPublication(
     QThreadPool::globalInstance()->start([self, job, gate, completionGate] {
         backup::WriteRequest request;
         request.targetPath = job->targetPath;
+        request.expectedTarget = job->expectedTarget;
+        request.expectedTargetSet = true;
         request.createdAt = job->createdAt;
         request.appVersion = job->appVersion;
         request.scope = job->scope == QLatin1String("all")
