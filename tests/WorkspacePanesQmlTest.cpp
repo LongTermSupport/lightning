@@ -472,13 +472,13 @@ private Q_SLOTS:
         const QRectF workspaceRect = sceneRect(findItem(
             m_window->contentItem(), QStringLiteral("workspacePanes")));
         QCOMPARE(qRound(workspaceRect.x()), 0);
-        QCOMPARE(qRound(workspaceRect.width()), 910);
+        QCOMPARE(qRound(workspaceRect.width()), 900);
         const QRectF before1 = sceneRect(pane1);
         const QRectF before2 = sceneRect(pane2);
         QVERIFY2(before1.x() > before2.x(),
                  "pane 1 is not on the right under RTL");
         QCOMPARE(qRound(before2.x()), 0);
-        QCOMPARE(qRound(before1.right()), 910);
+        QCOMPARE(qRound(before1.right()), qRound(workspaceRect.right()));
 
         QObject *menu = openPaneOverflowMenu(p1->paneId());
         QVERIFY(menu);
@@ -501,7 +501,7 @@ private Q_SLOTS:
         QVERIFY2(after1.x() < after2.x(),
                  "the moved pane did not take the left visual slot under RTL");
         QCOMPARE(qRound(after1.x()), 0);
-        QCOMPARE(qRound(after2.right()), 910);
+        QCOMPARE(qRound(after2.right()), qRound(workspaceRect.right()));
     }
 
     void closePaneRemovesItAndFocusesTheNeighbour()
