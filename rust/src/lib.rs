@@ -569,18 +569,19 @@ impl RustClient {
                 });
                 import_joined = joined;
             }
-            if !import_joined {
-                // The reader outlived its join budget: publish a receipt the
-                // bridge can poll after this handle is destroyed.
-                if let Some(receipt) = self
-                    .import_receipt
-                    .lock()
-                    .ok()
-                    .and_then(|guard| guard.clone())
-                {
-                    let token = keyimport::register_retired_receipt(&receipt);
-                    self.retired_import_receipt.store(token, Ordering::SeqCst);
-                }
+        }
+        // Joining (or having already taken) the async task does not prove that
+        // a detached blocking reader has stopped.
+        if let Some(receipt) = self
+            .import_receipt
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+        {
+            if !receipt.ready() || !import_joined {
+                import_joined = false;
+                let token = keyimport::register_retired_receipt(&receipt);
+                self.retired_import_receipt.store(token, Ordering::SeqCst);
             }
         }
 
@@ -5192,8 +5193,6 @@ pub unsafe extern "C" fn mx_rust_import_room_keys_op(
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
         let file_path = unsafe { cstr_arg(file_path) }?;
-        // matrix-sdk wraps the passphrase in Zeroizing before decrypting; this is
-        // the only other copy we keep.
         let passphrase = unsafe { cstr_arg(passphrase) }?;
         let authenticate_only = authenticate_only != 0;
 
@@ -5239,10 +5238,11 @@ pub unsafe extern "C" fn mx_rust_import_room_keys_op(
         if let Ok(mut guard) = bridge.import_receipt.lock() {
             *guard = Some(Arc::clone(&receipt));
         }
+        // The completion guard must already exist when the task is queued,
+        // and must drop after its permit even if the task is never polled.
+        let ownership = (permit, keyimport::AsyncReader::new(Arc::clone(&receipt)));
         let handle = bridge.runtime.spawn(async move {
-                let _async_reader =
-                    keyimport::AsyncReader::new(Arc::clone(&receipt));
-                let permit = permit;
+                let ownership = ownership;
                 let started_type = if authenticate_only {
                     "room_key_auth_started"
                 } else {
@@ -5257,7 +5257,7 @@ pub unsafe extern "C" fn mx_rust_import_room_keys_op(
                     let outcome = keyimport::with_snapshot_reader(
                         Path::new(&file_path),
                         &reader,
-                        &permit,
+                        &ownership.0,
                         move |snapshot| {
                             let file = std::fs::File::open(snapshot)
                                 .map_err(|err| err.to_string())?;
@@ -5312,7 +5312,7 @@ pub unsafe extern "C" fn mx_rust_import_room_keys_op(
                     let outcome = keyimport::with_snapshot_reader(
                         Path::new(&file_path),
                         &reader,
-                        &permit,
+                        &ownership.0,
                         move |snapshot| {
                             let file = std::fs::File::open(snapshot)
                                 .map_err(|err| err.to_string())?;
@@ -5404,7 +5404,9 @@ pub unsafe extern "C" fn mx_rust_import_room_keys_op(
                     }
                 }
                 import_flag.store(false, Ordering::SeqCst);
+                let (permit, completion) = ownership;
                 permit.release();
+                drop(completion);
         });
         if let Ok(mut guard) = bridge.import_task.lock() {
             *guard = Some(handle);
@@ -23271,6 +23273,47 @@ mod keyimport_ffi_tests {
         }
     }
 
+    #[test]
+    fn an_import_cancelled_before_its_first_poll_completes_the_receipt() {
+        let _lock = IMPORT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let scratch = Scratch::new("unpolled-import");
+        let mut bridge = RustClient::new(scratch.0.join("bridge")).expect("bridge");
+        bridge.runtime = Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+        );
+        let client = bridge.runtime.block_on(client_on_store(
+            &scratch.0.join("store"),
+            "DEVICE",
+        ));
+        *bridge.client.lock().unwrap() = Some(client);
+        let file = scratch.0.join("keys.txt");
+        std::fs::write(&file, export_with_rounds(500_000)).unwrap();
+        let path = CString::new(file.to_string_lossy().as_bytes()).unwrap();
+        let passphrase = CString::new("unpolled test passphrase").unwrap();
+        let ptr = &bridge as *const RustClient as *mut c_void;
+        let returned = unsafe {
+            take_cstring(mx_rust_import_room_keys_op(
+                ptr, path.as_ptr(), passphrase.as_ptr(), 43, 0,
+            ))
+        };
+        assert_eq!(returned, "");
+        let receipt = bridge.import_receipt.lock().unwrap().clone().unwrap();
+        let task = bridge.import_task.lock().unwrap().take().unwrap();
+        task.abort();
+        let cancelled = bridge.runtime.block_on(task).unwrap_err().is_cancelled();
+        let client = bridge.client.lock().unwrap().take();
+        bridge.runtime.block_on(async move { drop(client) });
+        assert!(cancelled);
+        assert!(receipt.ready(), "a never-polled task has no remaining reader");
+        keyimport::try_acquire_import_permit().expect("permit released").release();
+        assert!(bridge.events.lock().unwrap().is_empty());
+    }
+
     fn retired_reader_case(authenticate_only: c_int, op_id: u64, tag: &str) {
         let _lock = IMPORT_TEST_LOCK
             .lock()
@@ -23331,6 +23374,8 @@ mod keyimport_ffi_tests {
             panic!("the KDF permit cleared while the reader was still blocked");
         }
 
+        let repeated = unsafe { take_cstring(mx_rust_shutdown_tasks(ptr as *mut c_void)) };
+
         // The handle is destroyed while the reader is still inside the gate.
         let _ = unsafe { take_cstring(mx_rust_destroy_and_report(ptr as *mut c_void)) };
         assert_eq!(
@@ -23366,6 +23411,8 @@ mod keyimport_ffi_tests {
             .expect("the stopped reader must release the KDF permit")
             .release();
         keyimport::test_reader_gate::reset();
+        assert!(repeated.contains("import_joined=false"), "{repeated}");
+        assert!(repeated.contains(&format!("import_receipt={token}")), "{repeated}");
     }
 
     #[test]

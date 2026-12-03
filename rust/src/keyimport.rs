@@ -152,14 +152,14 @@ impl ImportReceipt {
         })
     }
 
-    fn ready(&self) -> bool {
+    pub(crate) fn ready(&self) -> bool {
         self.async_done.load(Ordering::SeqCst)
             && self.blocking_active.load(Ordering::SeqCst) == 0
     }
 }
 
-// Dropped by the spawned import task whether it finishes, is aborted by a
-// runtime shutdown or is detached by its join handle being dropped.
+// Dropped when the queued import task finishes or is cancelled, not when
+// its join handle is detached.
 pub(crate) struct AsyncReader {
     receipt: Arc<ImportReceipt>,
 }
@@ -311,15 +311,14 @@ where
 {
     let snapshot = prepare_path(path)?;
     let file = snapshot.path().to_path_buf();
-    let owner = snapshot.into_owner();
-    let blocking = receipt.begin_blocking();
-    let reader_permit = permit.share();
+    // Keep these as one capture: even a never-started job must release the
+    // snapshot and permit before marking its reader complete.
+    let ownership = (snapshot.into_owner(), permit.share(), receipt.begin_blocking());
     let joined = tokio::task::spawn_blocking(move || {
-        let _blocking = blocking;
-        let _permit = reader_permit;
+        let ownership = ownership;
         test_reader_gate::enter_if_enabled(&file);
         let outcome = read(&file);
-        drop(owner);
+        drop(ownership);
         outcome
     })
     .await;
