@@ -46,6 +46,7 @@
 #include "gif/GifSearchController.h"
 #include "gif/GifStarredStore.h"
 #include "models/TimelineModel.h"
+#include "storage/InMemorySecretStore.h"
 #include "threads/ThreadController.h"
 #include "support/SettledClick.h"
 
@@ -279,7 +280,10 @@ private slots:
             QStringLiteral("settings-shell-qml-test"));
         QSettings().clear();
 
-        m_controller = new AppController(AppController::MockBackend);
+        m_controller = new AppController(
+            AppController::MockBackend, false, [](QObject *parent) {
+                return std::make_unique<InMemorySecretStore>(parent);
+            });
         m_engine = new QQmlApplicationEngine;
         connect(m_engine, &QQmlEngine::warnings, this,
                 [this](const QList<QQmlError> &warnings) {
@@ -306,12 +310,14 @@ private slots:
         m_window->setHeight(944);
         QVERIFY(QTest::qWaitForWindowExposed(m_window));
 
-        QSignalSpy loginSpy(m_controller->auth(), &AuthManager::loginSucceeded);
-        m_controller->auth()->login(QStringLiteral("https://mock.local"),
-                                    QStringLiteral("alice"),
-                                    QStringLiteral("mock-password-fixture"));
-        QVERIFY(loginSpy.wait(kSignalTimeoutMs));
+        const QString account = QStringLiteral("@alice:mock.local");
+        m_controller->settings()->saveSession(
+            QStringLiteral("https://mock.local"), account,
+            QStringLiteral("ALICEDEVICE"), QStringLiteral("alice-fixture-token"));
+        m_controller->switchToAccount(account);
+        QTRY_VERIFY(!m_controller->accountSwitching());
         QTRY_VERIFY(m_controller->loggedIn());
+        QCOMPARE(m_controller->accounts()->activeUserId(), account);
         m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
         QCoreApplication::processEvents();
     }
@@ -519,6 +525,12 @@ private slots:
     {
         auto *mock = m_controller->findChild<MockMatrixClient *>();
         QVERIFY(mock);
+        const auto restoreScreen = qScopeGuard([&] {
+            mock->deferMediaClear = false;
+            m_controller->showSettingsSection(QStringLiteral("appearance"));
+            QCoreApplication::processEvents();
+            m_controller->showMain();
+        });
         m_controller->showSettings();
         m_controller->showSettingsSection(QStringLiteral("privacy"));
         QCoreApplication::processEvents();
@@ -626,15 +638,11 @@ private slots:
         QTRY_COMPARE(button->property("enabled").toBool(), true);
         m_controller->settings()->clearSessionForAccount(otherAccount);
 
-        mock->deferMediaClear = false;
         if (auto *loader = m_window->findChild<QQuickItem *>(
                 QStringLiteral("settingsViewLoader"))) {
             if (auto *screen = loader->property("item").value<QObject *>())
                 screen->setProperty("storedMediaStatus", QString());
         }
-        m_controller->showSettingsSection(QStringLiteral("appearance"));
-        QCoreApplication::processEvents();
-        m_controller->showMain();
     }
 
     void settingsTakesOverTheFullContentArea()

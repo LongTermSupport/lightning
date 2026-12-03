@@ -661,15 +661,17 @@ private Q_SLOTS:
                  kDevs);
 
         openAccountMenu();
-        QObject *row1 = m_root->findChild<QObject *>(
-            QStringLiteral("accountWorkspaceRow_w1"));
-        QObject *row2 = m_root->findChild<QObject *>(
+        auto *list = m_root->findChild<QQuickItem *>(
+            QStringLiteral("accountWorkspaceList"));
+        QVERIFY(list);
+        QQuickItem *row1 = findItem(list, QStringLiteral("accountWorkspaceRow_w1"));
+        QQuickItem *row2 = findItem(list,
             QStringLiteral("accountWorkspaceRow_") + second);
         QVERIFY(row1 && row2);
         QVERIFY(!row1->property("checked").toBool());
         QVERIFY(row2->property("checked").toBool());
 
-        QMetaObject::invokeMethod(row1, "click");
+        QVERIFY(QMetaObject::invokeMethod(row1, "triggered"));
         QTest::qWait(200);
         QCOMPARE(m_controller->workspaces()->activeWorkspaceId(),
                  QStringLiteral("w1"));
@@ -697,8 +699,9 @@ private Q_SLOTS:
             QStringLiteral("accountWorkspaceList"));
         QVERIFY(list);
         QCOMPARE(list->property("count").toInt(), 12);
-        QQuickItem *lastRow = m_root->findChild<QQuickItem *>(
-            QStringLiteral("accountWorkspaceRow_") + lastWorkspaceId);
+        const QString rowName = QStringLiteral("accountWorkspaceRow_") + lastWorkspaceId;
+        QTRY_VERIFY(findItem(list, rowName));
+        QQuickItem *lastRow = findItem(list, rowName);
         QVERIFY(lastRow);
         const int rowH = qRound(lastRow->height());
         QVERIFY(rowH > 0);
@@ -717,7 +720,8 @@ private Q_SLOTS:
         QTest::keyClick(m_window, Qt::Key_End);
         QTRY_COMPARE(list->property("currentIndex").toInt(), 11);
 
-        QTRY_VERIFY(lastRow->isVisible());
+        QTRY_VERIFY(findItem(list, rowName) && findItem(list, rowName)->isVisible());
+        lastRow = findItem(list, rowName);
         const QRectF rowRect = lastRow->mapRectToItem(
             list, QRectF(0, 0, lastRow->width(), lastRow->height()));
         const QRectF listRect(0, 0, list->width(), list->height());
@@ -808,8 +812,10 @@ private Q_SLOTS:
         QVERIFY(!second.isEmpty());
         QTest::qWait(120);
         actions = switcher->property("commandActions");
-        QVERIFY(hasAction(actions,
-                          QStringLiteral("switch-workspace-") + second));
+        QVERIFY(hasAction(actions, QStringLiteral("switch-workspace-w1")));
+        QVERIFY(m_controller->workspaces()->switchWorkspace(QStringLiteral("w1")));
+        QTRY_VERIFY(hasAction(switcher->property("commandActions"),
+                             QStringLiteral("switch-workspace-") + second));
 
         openTwoPanes();
         actions = switcher->property("commandActions");
