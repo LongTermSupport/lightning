@@ -1086,8 +1086,17 @@ impl DocumentWorker {
             op: "start".into(),
             ..RequestHeader::default()
         };
-        let (reply, _) = self.send(&header, &[])?;
-        if reply.state.as_deref() != Some("started") {
+        let (reply, payload) = match self.send(&header, &[]) {
+            Ok(reply) => reply,
+            Err(error) if error.is_payload_rejection() => {
+                return Err(self.fail(WorkerError::MalformedReply));
+            }
+            Err(error) => return Err(error),
+        };
+        if reply.kind != "state"
+            || reply.state.as_deref() != Some("started")
+            || !payload.is_empty()
+        {
             return Err(self.fail(WorkerError::MalformedReply));
         }
         self.started = true;
@@ -1647,6 +1656,79 @@ mod tests {
             worker.open_init(&[], &creator, &creator),
             Err(WorkerError::StaleReply)
         );
+    }
+
+    #[test]
+    fn doc_worker_rejects_non_admitting_start_replies_before_payload() {
+        struct BadStartTransport {
+            kind: &'static str,
+            payload: Vec<u8>,
+            exchanges: Arc<AtomicU64>,
+            terminations: Arc<AtomicU64>,
+        }
+
+        impl Transport for BadStartTransport {
+            fn exchange(
+                &mut self,
+                _header: &[u8],
+                payload: &[u8],
+                _deadline: Duration,
+            ) -> Result<(Vec<u8>, Vec<u8>), WorkerError> {
+                assert!(
+                    payload.is_empty(),
+                    "document payload reached an unadmitted helper"
+                );
+                self.exchanges.fetch_add(1, Ordering::Relaxed);
+                let reply = ResponseHeader {
+                    v: PROTOCOL_VERSION,
+                    id: 0,
+                    generation: 1,
+                    kind: self.kind.into(),
+                    state: Some("started".into()),
+                    outcome: None,
+                    hash: None,
+                    reason: Some("malformed".into()),
+                };
+                Ok((serde_json::to_vec(&reply).unwrap(), self.payload.clone()))
+            }
+            fn terminate(&mut self) {
+                self.terminations.fetch_add(1, Ordering::Relaxed);
+            }
+            fn restart(&mut self) {}
+            fn stderr_bytes(&self) -> u64 {
+                0
+            }
+            fn spawn_count(&self) -> u32 {
+                1
+            }
+        }
+
+        for (kind, payload) in [
+            ("state", vec![1]),
+            ("patch", Vec::new()),
+            ("error", Vec::new()),
+        ] {
+            let exchanges = Arc::new(AtomicU64::new(0));
+            let terminations = Arc::new(AtomicU64::new(0));
+            let mut worker = worker(
+                Box::new(BadStartTransport {
+                    kind,
+                    payload,
+                    exchanges: Arc::clone(&exchanges),
+                    terminations: Arc::clone(&terminations),
+                }),
+                1,
+            );
+            let creator = actor("47");
+            for _ in 0..2 {
+                assert_eq!(
+                    worker.open_init(b"document", &creator, &creator),
+                    Err(WorkerError::MalformedReply)
+                );
+            }
+            assert_eq!(exchanges.load(Ordering::Relaxed), 1);
+            assert_eq!(terminations.load(Ordering::Relaxed), 1);
+        }
     }
 
     #[cfg(unix)]

@@ -74,6 +74,7 @@ private:
     quint32 m_appliedCpuSeconds = 0;
     bool m_prepared = false;
     bool m_ready = false;
+    bool m_started = false;
     bool m_reaped = false;
     UnavailableReason m_failure = UnavailableReason::None;
 };

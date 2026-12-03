@@ -122,13 +122,14 @@ bool LinuxWorkerGuard::applyLimits()
 StartReply LinuxWorkerGuard::exchangeStart()
 {
     StartReply reply;
-    if (!m_ready) {
+    if (!m_ready || m_started) {
         reply.status = StartReply::Status::Failed;
         return reply;
     }
 
     if (!writeAll(encodeStartRequest(kProtocolVersion, 0))) {
         reply.status = StartReply::Status::Failed;
+        m_failure = UnavailableReason::HelperHandshakeFailed;
         terminateAndReap();
         return reply;
     }
@@ -138,6 +139,9 @@ StartReply LinuxWorkerGuard::exchangeStart()
     if (!readFrame(m_budget.exchangeDeadlineMs, &header, &payload)) {
         reply.status = processExited(m_process) ? StartReply::Status::Failed
                                                 : StartReply::Status::TimedOut;
+        m_failure = reply.status == StartReply::Status::TimedOut
+            ? UnavailableReason::HelperHandshakeTimeout
+            : UnavailableReason::HelperHandshakeFailed;
         terminateAndReap();
         return reply;
     }
@@ -149,9 +153,13 @@ StartReply LinuxWorkerGuard::exchangeStart()
 
     // An invalid start reply is terminal for this process, even though the
     // common admission layer maps the exact reason from the returned frame.
-    if (validateStartReply(header, payload, kProtocolVersion, 0).state
-        != GuardState::Ready) {
+    const HandshakeResult validated =
+        validateStartReply(header, payload, kProtocolVersion, 0);
+    if (validated.state != GuardState::Ready) {
+        m_failure = validated.reason;
         terminateAndReap();
+    } else {
+        m_started = true;
     }
     return reply;
 }
@@ -160,7 +168,7 @@ WorkerReply LinuxWorkerGuard::exchange(const QByteArray &header,
                                       const QByteArray &payload)
 {
     WorkerReply reply;
-    if (!m_ready) {
+    if (!m_ready || !m_started) {
         reply.reason = m_failure == UnavailableReason::None
             ? UnavailableReason::PlatformGuardFailed
             : m_failure;
@@ -181,6 +189,7 @@ WorkerReply LinuxWorkerGuard::exchange(const QByteArray &header,
     if (!writeAll(frame)
         || !readFrame(m_budget.exchangeDeadlineMs, &reply.header, &reply.payload)) {
         reply.reason = UnavailableReason::PlatformGuardFailed;
+        m_failure = reply.reason;
         terminateAndReap();
         return reply;
     }
@@ -260,6 +269,7 @@ bool LinuxWorkerGuard::waitForFinished(int timeoutMs)
 bool LinuxWorkerGuard::terminateAndReap(int timeoutMs)
 {
     m_ready = false;
+    m_started = false;
     if (m_processId <= 0)
         return false;
     if (m_process.state() != QProcess::NotRunning) {

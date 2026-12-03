@@ -22,15 +22,6 @@ QString fixturePath()
 #endif
 }
 
-QString realHelperPath()
-{
-#ifdef DOCUMENT_WORKER_REAL_HELPER
-    return QString::fromUtf8(DOCUMENT_WORKER_REAL_HELPER);
-#else
-    return QString();
-#endif
-}
-
 bool processAlive(qint64 pid)
 {
     if (pid <= 0)
@@ -123,6 +114,29 @@ private slots:
         QCOMPARE(guard.processId(), qint64(0));
         document.apply(reply);
         QCOMPARE(document.text, QStringLiteral("unchanged"));
+    }
+
+    void refusesPayloadAfterPrepareUntilStartAcknowledged()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString record = directory.filePath(QStringLiteral("frames.txt"));
+        LinuxWorkerGuard guard(fixturePath(), LinuxWorkerBudget(),
+                               {QStringLiteral("echo"), record});
+        QCOMPARE(guard.prepare().state, GuardState::Ready);
+        const qint64 pid = guard.processId();
+        QVERIFY(!guard.exchange(documentHeader("apply_change"),
+                                QByteArrayLiteral("untrusted")).ok);
+        QCOMPARE(frameCount(record), 0);
+        QCOMPARE(admitDocumentWorker(artifactFor(fixturePath()), &guard, &guard).state,
+                 GuardState::Ready);
+        QCOMPARE(frameCount(record), 1);
+        QCOMPARE(framePayloadSizes(record), QByteArrayLiteral("0"));
+        QVERIFY(guard.exchange(documentHeader("apply_change"),
+                               QByteArrayLiteral("untrusted")).ok);
+        QCOMPARE(frameCount(record), 2);
+        QCOMPARE(guard.processId(), pid);
+        QVERIFY(guard.terminateAndReap());
     }
 
     void missingHelperIsNotReady()
@@ -318,9 +332,12 @@ private slots:
 
     void actualHelperUsesTheAdmittedProcessForDocumentExchange()
     {
-        const QString helper = realHelperPath();
-        if (helper.isEmpty() || !QFileInfo(helper).isFile())
-            return;
+#ifndef DOCUMENT_WORKER_REAL_HELPER
+        QSKIP("Rust backend disabled; no real document helper is built");
+#else
+        const QString helper = QString::fromUtf8(DOCUMENT_WORKER_REAL_HELPER);
+        QVERIFY2(!helper.isEmpty() && QFileInfo(helper).isFile(),
+                 "Configured document helper is missing");
 
         LinuxWorkerGuard guard(helper);
         const Admission admission = admitDocumentWorker(
@@ -347,6 +364,7 @@ private slots:
         QVERIFY(guard.reaped() || guard.terminateAndReap());
         QVERIFY(guard.reaped());
         QVERIFY(!processAlive(pid));
+#endif
     }
 };
 
