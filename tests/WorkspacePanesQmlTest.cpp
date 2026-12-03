@@ -764,7 +764,7 @@ private Q_SLOTS:
 
         field->setProperty("text", QString());
         field->forceActiveFocus(Qt::MouseFocusReason);
-        QTest::keyClicks(m_window, QString(80, QLatin1Char('a')));
+        keyClicksWindow(m_window, QString(80, QLatin1Char('a')));
         QCOMPARE(int(field->property("text").toString().size()), 64);
 
         QTest::keyClick(m_window, Qt::Key_Escape);
