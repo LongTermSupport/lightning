@@ -4586,7 +4586,8 @@ void AppController::prepareForShutdown()
         if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get()))
             rust->drainShutdownActions();
 #endif
-        noteLiveAccountsStep(QStringLiteral("quit:actions-drained"), QString());
+        if (m_sessionPool)
+            noteLiveAccountsStep(QStringLiteral("quit:actions-drained"), QString());
     }
 
     const bool farewell = m_presence && m_presence->withdrawActivityLine();
@@ -4603,9 +4604,8 @@ void AppController::prepareForShutdown()
         stalltrace::Scope stallScope("quit-stop-sync");
         m_client->stopSync();
     }
-    noteLiveAccountsStep(QStringLiteral("quit:foreground-stopped"), QString());
-
     if (m_sessionPool) {
+        noteLiveAccountsStep(QStringLiteral("quit:foreground-stopped"), QString());
         stalltrace::Scope stallScope("quit-live-accounts");
 #ifdef ENABLE_RUST_SDK_BACKEND
         if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get())) {
