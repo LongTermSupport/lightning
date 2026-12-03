@@ -7995,7 +7995,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn a_created_room_lets_ordinary_members_publish_call_membership() {
         let opts = CreateRoomOptions {
             name: "Call room".to_owned(),
@@ -10606,9 +10605,9 @@ mod product_event_send_tests {
             &client,
             Arc::clone(&bridge.events),
             Arc::clone(&bridge.timelines),
-            Arc::new(std::sync::Mutex::new(None)),
-            Arc::new(std::sync::Mutex::new(None)),
-            Arc::new(std::sync::Mutex::new(None)),
+            Default::default(),
+            Default::default(),
+            Default::default(),
             Arc::new(crate::syncnotify::SyncNotify::default()),
         );
         let me = client.user_id().unwrap().to_owned();

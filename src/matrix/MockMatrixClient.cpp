@@ -1032,6 +1032,7 @@ bool MockMatrixClient::openThreadView(const QString &roomId,
 void MockMatrixClient::closeThreadView(const QString &roomId,
                                        const QString &rootEventId)
 {
+    recordClientRequest("closeThreadView");
     ++m_threadViewCloses;
     const QString timelineId = threadTimelineId(roomId, rootEventId);
     if (!m_openThreadTimelineIds.contains(timelineId))
@@ -1222,25 +1223,6 @@ void MockMatrixClient::editMessage(const QString &roomId,
             break;
         }
     }
-}
-
-quint64 MockMatrixClient::requestScheduledOwnRedaction(const QString &roomId,
-                                                        const QString &eventId)
-{
-    if (!m_scheduledRedactionSupported)
-        return 0;
-    ++m_scheduledRedactionCalls;
-    const quint64 op = ++m_scheduledOpCounter;
-    m_scheduledTargets.insert(op, qMakePair(roomId, eventId));
-    return op;
-}
-
-void MockMatrixClient::deliverScheduledRedactionForTest(
-    quint64 opId, bool ok, const QString &category, qint64 retryAfterMs)
-{
-    const QPair<QString, QString> target = m_scheduledTargets.take(opId);
-    Q_EMIT scheduledRedactionFinished(opId, target.first, target.second, ok,
-                                      category, retryAfterMs);
 }
 
 void MockMatrixClient::redactEvent(const QString &roomId,

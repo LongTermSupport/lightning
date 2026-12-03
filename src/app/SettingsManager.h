@@ -81,9 +81,6 @@ class SettingsManager : public QObject
                    READ labsConcurrentAccountsWarmSlot
                    WRITE setLabsConcurrentAccountsWarmSlot
                    NOTIFY labsConcurrentAccountsWarmSlotChanged)
-    Q_PROPERTY(bool labsMessageExpiry READ labsMessageExpiry
-                   WRITE setLabsMessageExpiry
-                   NOTIFY labsMessageExpiryChanged)
     // Keep media the user OPENS between sessions: the SDK media store
     // (encrypted with the account's key, rust/src/mediastore.rs), plus plain
     // kept files for what it refuses by size, never from an encrypted room.
@@ -548,8 +545,6 @@ public:
     void setLabsConcurrentAccounts(bool on);
     bool labsConcurrentAccountsWarmSlot() const;
     void setLabsConcurrentAccountsWarmSlot(bool on);
-    bool labsMessageExpiry() const;
-    void setLabsMessageExpiry(bool on);
     bool keepMediaOnDevice() const;
     bool developerTools() const;
     void setDeveloperTools(bool v);
@@ -1231,7 +1226,6 @@ Q_SIGNALS:
     void activityReadHorizonDaysChanged();
     void labsConcurrentAccountsChanged();
     void labsConcurrentAccountsWarmSlotChanged();
-    void labsMessageExpiryChanged();
     void keepMediaOnDeviceChanged();
     void developerToolsChanged();
     void alwaysAskWhereToSaveChanged();

@@ -55,9 +55,9 @@ CallSignal invite(const QString &callId)
 {
     CallSignal signal;
     signal.kind = CallSignal::Kind::Invite;
-    signal.roomId = QStringLiteral("!general:mock.local");
+    signal.roomId = QStringLiteral("!dm-bob:mock.local");
     signal.eventId = QStringLiteral("$invite-") + callId;
-    signal.sender = QStringLiteral("@peer:mock.local");
+    signal.sender = QStringLiteral("@bob:mock.local");
     signal.callId = callId;
     signal.partyId = QStringLiteral("peer-party");
     signal.lifetimeMs = 60000;
@@ -339,13 +339,14 @@ HandoffDialog { objectName: "lockHandoff" }
                                 QStringLiteral("$report-event"));
         QTRY_VERIFY_WITH_TIMEOUT(moderation->reportPromptActive(), 3000);
         auto *dialog = m_window->findChild<QObject *>(
-            QStringLiteral("reportMessageDialog"));
+            QStringLiteral("reportDialog"));
         QVERIFY(dialog);
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(), 3000);
         auto *reason = dialog->findChild<QQuickItem *>(
-            QStringLiteral("reportReasonField"));
+            QStringLiteral("reportNoteField"));
         QVERIFY(reason);
-        reason->setProperty("text", QStringLiteral("kept report reason"));
+        QVERIFY(dialog->setProperty("step", 3));
+        QVERIFY(reason->setProperty("text", QStringLiteral("kept report reason")));
         QCoreApplication::processEvents();
 
         lockNow();
@@ -354,7 +355,10 @@ HandoffDialog { objectName: "lockHandoff" }
 
         unlockNow();
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(), 3000);
+        QCOMPARE(dialog->property("step").toInt(), 3);
         QCOMPARE(reason->property("text").toString(),
+                 QStringLiteral("kept report reason"));
+        QCOMPARE(moderation->reportDraft().value(QStringLiteral("note")).toString(),
                  QStringLiteral("kept report reason"));
         QVERIFY(moderation->reportPromptActive());
         moderation->cancelReport();
@@ -364,7 +368,8 @@ HandoffDialog { objectName: "lockHandoff" }
                                 QStringLiteral("$report-event-2"));
         QTRY_VERIFY_WITH_TIMEOUT(moderation->reportPromptActive(), 3000);
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(), 3000);
-        reason->setProperty("text", QStringLiteral("cancelled reason"));
+        QVERIFY(dialog->setProperty("step", 3));
+        QVERIFY(reason->setProperty("text", QStringLiteral("cancelled reason")));
         lockNow();
         QTRY_VERIFY_WITH_TIMEOUT(!dialog->property("visible").toBool(), 3000);
         moderation->cancelReport();
@@ -384,8 +389,12 @@ HandoffDialog { objectName: "lockHandoff" }
         QVERIFY(notifications);
         LockMediaBackend backend;
         m_controller->calls()->setMediaBackend(&backend);
+        const CallSignal signal = invite(QStringLiteral("call-locked"));
+        MemberInfo self;
+        self.userId = client->currentUserId();
+        client->setRoomMemberForTest(signal.roomId, self);
         lockNow();
-        client->emitCallSignalForTest(invite(QStringLiteral("call-locked")));
+        client->emitCallSignalForTest(signal);
         QTRY_COMPARE_WITH_TIMEOUT(m_controller->calls()->state(),
                                   CallController::State::Ringing, 3000);
         QTRY_COMPARE_WITH_TIMEOUT(

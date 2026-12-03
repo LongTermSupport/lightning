@@ -284,6 +284,7 @@ struct LayoutProbe {
     media: crate::storecrypt::DiskState,
     search: crate::storecrypt::DiskState,
     ambiguous: bool,
+    media_ambiguous: bool,
     recorded_ownership: bool,
 }
 
@@ -296,6 +297,7 @@ impl LayoutProbe {
             media: crate::storecrypt::DiskState::Empty,
             search: crate::storecrypt::DiskState::Empty,
             ambiguous: false,
+            media_ambiguous: false,
             recorded_ownership: false,
         }
     }
@@ -404,7 +406,8 @@ fn probe_layout(store_path: &Path) -> Result<LayoutProbe, ()> {
         crypto,
         media,
         search,
-        ambiguous: event_ambiguous || media_ambiguous || search_ambiguous,
+        ambiguous: event_ambiguous || search_ambiguous,
+        media_ambiguous,
         recorded_ownership,
     })
 }
@@ -557,7 +560,7 @@ fn classify_account(
         }
         StoredMarker::Present(marker) => marker,
         StoredMarker::Absent => {
-            if probe.ambiguous {
+            if probe.ambiguous || probe.media_ambiguous {
                 return (Route::Refuse("its store layout is ambiguous"), probe);
             }
             if probe.all_stores_empty() && !probe.recorded_ownership {
@@ -597,7 +600,7 @@ fn classify_account(
     if let Err(reason) = validate_marker_modes(&marker) {
         return (Route::Refuse(reason), probe);
     }
-    if probe.ambiguous {
+    if probe.ambiguous || probe.media_ambiguous {
         return (Route::Refuse("its store layout is ambiguous"), probe);
     }
     let state = structural_plan(crate::storecrypt::MarkerState::Present(&marker), StoreKind::State, probe.state);
@@ -869,24 +872,16 @@ fn plan_account(store_path: &Path) -> Result<(AccountPlan, LayoutProbe), String>
             }
             let mut keys = BTreeMap::new();
             for kind in [StoreKind::State, StoreKind::EventCache, StoreKind::Crypto] {
+                if structural_plan(crate::storecrypt::MarkerState::Absent, kind, probe.disk(kind))
+                    != crate::storecrypt::OpenPlan::CreateFresh
+                {
+                    set_protection_state(store_path, PROTECTION_INSPECTION);
+                    return Err(protection_refusal("its store layout needs inspection"));
+                }
                 let key = snapshot.keys.get(&kind).cloned().ok_or_else(|| {
                     set_protection_state(store_path, PROTECTION_LOCKED);
                     protection_refusal("a store key was not delivered")
                 })?;
-                let custody =
-                    crate::storecrypt::KeyCustody::Present { key_id: store_key_id(kind, &key.0) };
-                match crate::storecrypt::plan_open(
-                    crate::storecrypt::MarkerState::Absent,
-                    kind,
-                    &custody,
-                    probe.disk(kind),
-                ) {
-                    crate::storecrypt::OpenPlan::CreateFresh => {}
-                    _ => {
-                        set_protection_state(store_path, PROTECTION_INSPECTION);
-                        return Err(protection_refusal("its store layout needs inspection"));
-                    }
-                }
                 keys.insert(kind, key);
             }
             let Some(account) = recorded else {
@@ -912,11 +907,17 @@ fn store_config_for(
         _ => store_path,
     };
     let base = crate::labs::sqlite_config(path, low_memory);
-    let (marker_state, keys, allow_create) = match plan {
+    let (marker_state, keys) = match plan {
         AccountPlan::Plain => return Ok(base),
-        AccountPlan::Fresh { keys, .. } => (crate::storecrypt::MarkerState::Absent, keys, true),
+        AccountPlan::Fresh { keys, .. } => {
+            let key = keys.get(&kind).ok_or_else(|| {
+                set_protection_state(store_path, PROTECTION_LOCKED);
+                protection_refusal("a store key was not delivered")
+            })?;
+            return Ok(base.key(Some(&key.0)));
+        }
         AccountPlan::Keyed { marker, keys } => {
-            (crate::storecrypt::MarkerState::Present(marker), keys, false)
+            (crate::storecrypt::MarkerState::Present(marker), keys)
         }
     };
     let custody = match keys.get(&kind) {
@@ -926,13 +927,6 @@ fn store_config_for(
     match crate::storecrypt::plan_open(marker_state, kind, &custody, probe.disk(kind)) {
         crate::storecrypt::OpenPlan::OpenPlain => Ok(base),
         crate::storecrypt::OpenPlan::OpenSdkKeyed => {
-            let Some(key) = keys.get(&kind) else {
-                set_protection_state(store_path, PROTECTION_LOCKED);
-                return Err(protection_refusal("a store key was not delivered"));
-            };
-            Ok(base.key(Some(&key.0)))
-        }
-        crate::storecrypt::OpenPlan::CreateFresh if allow_create => {
             let Some(key) = keys.get(&kind) else {
                 set_protection_state(store_path, PROTECTION_LOCKED);
                 return Err(protection_refusal("a store key was not delivered"));
@@ -1465,6 +1459,7 @@ pub(crate) async fn open_account_stores_with(
     let low_memory = context.as_ref().is_some_and(|context| context.low_memory_sqlite);
     let placement = {
         let path = store_path.to_path_buf();
+        let may_move_caches = may_move_caches && !layout_probe.media_ambiguous;
         tokio::task::spawn_blocking(move || crate::cachelayout::prepare(&path, may_move_caches))
             .await
             .map_err(build_error)?
@@ -1511,8 +1506,13 @@ pub(crate) async fn open_account_stores_with(
     if let Some((user_id, device_id)) = &required {
         crypto_account_precheck(&crypto, user_id, device_id).await?;
     }
-    let (media, active) =
-        open_media_in(store_path, &placement.media_store, placement.media_blocked, &media_plain).await?;
+    let (media, active) = open_media_in(
+        store_path,
+        &placement.media_store,
+        placement.media_blocked || layout_probe.media_ambiguous,
+        &media_plain,
+    )
+    .await?;
     record_active(store_path, active);
     match &account_plan {
         AccountPlan::Plain => set_protection_state(store_path, PROTECTION_UNPROTECTED),

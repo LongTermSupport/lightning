@@ -4897,6 +4897,7 @@ where
         },
         "sent_ts": u64::from(MilliSecondsSinceUnixEpoch::now().get()),
     });
+    let strategy = bridge.call_key_recipient_strategy();
     let plan = CallKeySendPlan {
         client,
         own_user,
@@ -4904,7 +4905,7 @@ where
         targets,
         dropped,
         content,
-        strategy: bridge.call_key_recipient_strategy(),
+        strategy,
     };
 
     let events = Arc::clone(&bridge.events);

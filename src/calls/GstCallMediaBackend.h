@@ -42,6 +42,7 @@ public:
     { return m_receivedVideoPackets.load(); }
     int decodedVideoFramesForTest() const { return m_decodedVideoFrames.load(); }
     bool cameraFrontLiveForTest() const { return m_session.camFront != nullptr; }
+    bool cameraReleasePendingForTest() const { return m_session.cameraReleasingFront != 0; }
     int sentVideoFramesForTest() const { return m_sentVideoFrames->load(); }
     void setNegotiationTimeoutForTest(int ms) { m_negotiationTimeoutMs = ms; }
     void failVideoReceiveForTest();
@@ -285,8 +286,6 @@ private:
     Q_SLOT void handleGatheringComplete(quintptr token);
     Q_SLOT void handleConnectionState(quintptr token, int state);
     void reportTransportHealth(quintptr token, int state);
-    Q_SLOT void handleCameraLost(quintptr token, const QString &category);
-    Q_SLOT void handleFailure(quintptr token, const QString &category);
     Q_SLOT void onCameraFrameTimeout();
     Q_SLOT void onCameraReleaseTimeout();
     bool tokenMatchesLiveSession(quintptr token) const;

@@ -503,7 +503,7 @@ void RecoveryCenterModel::rebuild()
                         .arg(m_backup->backedUp())
                         .arg(m_backup->total()),
                     QStringLiteral("openBackupProgress"), progressObserved));
-                if (m_health->keyBackupUsable() && progress.uploadStateKnown) {
+                if (m_health->keyBackupUsable()) {
                     rows.append(row(
                         QStringLiteral("backupUsable"), Severity::Info,
                         Knowledge::Known,

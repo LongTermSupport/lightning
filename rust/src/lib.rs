@@ -21432,9 +21432,10 @@ mod room_outcome_adapter_tests {
         let deadline = std::time::Instant::now()
             + std::time::Duration::from_secs(10);
         loop {
-            if let Some(found) = terminal_of_type(bridge, kind)
+            if let Some(found) = terminals_for_operation(bridge, op_id)
                 .into_iter()
-                .find(|event| event["op_id"].as_u64() == Some(op_id))
+                .map(|(_, event)| event)
+                .find(|event| event["type"] == kind)
             {
                 return found;
             }
@@ -21488,12 +21489,13 @@ mod room_outcome_adapter_tests {
             {
                 let bridge = bridge_with_sessionless_client();
                 let _guards = fill_completion_ledger(&bridge);
+                let op_id = COMMAND_QUEUE_CAP as u64 + 4;
                 let answer = rooms::remove_room_from_space(
-                    &bridge, space.clone(), room.clone(), 204,
+                    &bridge, space.clone(), room.clone(), op_id,
                 );
                 assert!(bridge.room_action_tasks.lock().expect("pool").is_empty(),
                         "a refused start still spawned a room action");
-                assert!(terminal_of_type(&bridge, "space_child_removed_result").is_empty());
+                assert!(terminals_for_operation(&bridge, op_id).is_empty());
                 answer
             },
         ] {
@@ -24664,12 +24666,8 @@ mod index_job_control_tests {
         let bridge = state(handle);
         let lifecycle = bridge.timelines.lifecycle();
         let mut jobs = bridge.index_jobs.lock().expect("jobs");
-        let admit = |op_id| {
-            let key = super::opoutcome::OperationKey::new(
-                bridge.bridge_id, bridge.timelines.lifecycle(), op_id);
-            super::admit_correlated_key(
-                bridge, super::opoutcome::Family::Search, key).expect("admit")
-        };
+        let admit = |op_id| super::admit_index_control(
+            bridge, lifecycle, op_id).expect("admit");
         jobs.start_job(8190, lifecycle,
             super::admit_index_job(bridge, lifecycle, 8190).expect("admit job"));
         assert!(jobs.queue_pause(8191, lifecycle, admit(8191),
@@ -25105,10 +25103,7 @@ mod index_job_control_tests {
         let (handle, dir) = bridge("index-control-capacity");
         let bridge = state(handle);
         let blockers = (1..super::COMMAND_QUEUE_CAP as u64).map(|id| {
-            let key = super::opoutcome::OperationKey::new(
-                bridge.bridge_id, bridge.timelines.lifecycle(), id);
-            super::admit_correlated_key(
-                bridge, super::opoutcome::Family::Search, key)
+            super::admit_index_control(bridge, bridge.timelines.lifecycle(), id)
                 .expect("reserve all but one slot")
         }).collect::<Vec<_>>();
         let result = super::start_index_all(bridge, 0, 8340, one_encrypted_room,
@@ -25341,7 +25336,7 @@ mod media_family_outcome_tests {
 
     fn remember_media(bridge: &super::RustClient, key: &str, name: &str) {
         bridge.timelines.remember_media(
-            "!media:localhost",
+            "!media:example.org",
             key.to_owned(),
             StoredMedia {
                 source: MediaSource::Plain(
@@ -31508,6 +31503,7 @@ mod utd_recovery_tests {
             Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
         let registry = Arc::new(TimelineRegistry::new(events));
         let room = "!DovneieKSTkdHKpIXy:morpheus.localhost";
+        registry.set_active_timeline_for_test(room, Arc::clone(&timeline));
         registry.set_active_room_for_test("!active:aaa.localhost");
         let key = format!("{room}\u{1f}{STALE_SESSION_A}");
         crate::timeline::recover_keys_for_utds_for_test(

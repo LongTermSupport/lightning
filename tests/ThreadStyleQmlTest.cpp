@@ -68,6 +68,10 @@ class ThreadStyleQmlTest : public QObject
 
     QObject *objectNamed(const QString &name) const
     {
+        if (auto *panel = item("threadPanel")) {
+            if (auto *object = panel->findChild<QObject *>(name))
+                return object;
+        }
         const auto objects = m_window->findChildren<QObject *>();
         for (QObject *o : objects)
             if (o->objectName() == name)
@@ -429,7 +433,19 @@ ApplicationWindow {
                  QString());
 
         QSignalSpy states(m_controller->thread(), SIGNAL(stateChanged()));
-        click(item("threadPlacementButton"));
+        const auto moveThread = [this] {
+            auto *button = item("threadPlacementButton");
+            if (button && button->isVisible()) {
+                click(button);
+                return;
+            }
+            auto *overflow = item("threadHeaderOverflowButton");
+            QVERIFY(overflow && overflow->isVisible());
+            click(overflow);
+            QTRY_VERIFY(item("threadPlacementButtonItem"));
+            click(item("threadPlacementButtonItem"));
+        };
+        moveThread();
         QTRY_COMPARE(m_controller->settings()->property("threadPlacement").toInt(), 0);
         QTRY_VERIFY(roomColumn->isVisible());
         QVERIFY(panel->isVisible());
@@ -437,7 +453,7 @@ ApplicationWindow {
                      qPrintable(QStringLiteral("panel %1 in a %2 px pane")
                                     .arg(panel->width()).arg(pane->width())));
         QTRY_VERIFY(receipts->property("timelineVisible").toBool());
-        click(item("threadPlacementButton"));
+        moveThread();
         QTRY_COMPARE(m_controller->settings()->property("threadPlacement").toInt(), 1);
         QTRY_VERIFY(!roomColumn->isVisible());
         QVERIFY(m_controller->thread()->active());

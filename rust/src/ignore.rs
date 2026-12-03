@@ -220,7 +220,7 @@ pub(crate) fn report_room(
             Ok(Err(err)) => (false, report_failure_category(&err)),
             Err(_) => (false, "uncertain"),
         };
-        enqueue(&events, report_result_payload(
+        crate::enqueue(&events, report_result_payload(
             "report_room_result", op_id, lifecycle, "room_id",
             room.room_id().to_string(), ok, category.to_owned()));
     });
@@ -261,7 +261,7 @@ pub(crate) fn report_user(
             Ok(Err(err)) => (false, report_failure_category(&err)),
             Err(_) => (false, "uncertain"),
         };
-        enqueue(&events, report_result_payload(
+        crate::enqueue(&events, report_result_payload(
             "report_user_result", op_id, lifecycle, "user_id",
             user, ok, category.to_owned()));
     });

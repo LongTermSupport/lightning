@@ -1403,6 +1403,15 @@ private Q_SLOTS:
     {
         QTemporaryDir folder;
         QVERIFY(folder.isValid());
+        const QByteArray oldConfig = qgetenv("XDG_CONFIG_HOME");
+        const auto restoreConfig = qScopeGuard([oldConfig] {
+            if (oldConfig.isNull())
+                qunsetenv("XDG_CONFIG_HOME");
+            else
+                qputenv("XDG_CONFIG_HOME", oldConfig);
+        });
+        QVERIFY(qputenv("XDG_CONFIG_HOME",
+                        folder.filePath(QStringLiteral("config")).toUtf8()));
         AppController controller(AppController::MockBackend);
         const QString roomId = loginAndRoomIdAt(controller,0);
         QVERIFY(!roomId.isEmpty());
