@@ -1449,7 +1449,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+9428"/>
+        <location filename="../src/app/AppController.cpp" line="+9427"/>
         <source>Room invitation</source>
         <translation>Convite para a sala</translation>
     </message>
@@ -1572,7 +1572,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>Chamada recebida</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-7023"/>
+        <location filename="../src/app/AppController.cpp" line="-7022"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>O fim da sessão foi cancelado porque a conta mudou. Nada foi reposto.</translation>
     </message>
@@ -1624,13 +1624,13 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     <message>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+5494"/>
+        <location line="+5493"/>
         <location line="+1178"/>
         <source>Not connected</source>
         <translation>Sem ligação</translation>
     </message>
     <message>
-        <location line="-6713"/>
+        <location line="-6712"/>
         <source>Connecting…</source>
         <translation>A ligar…</translation>
     </message>
@@ -1701,25 +1701,25 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     </message>
     <message>
         <location line="+4"/>
-        <location line="+4088"/>
+        <location line="+4087"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>O Lightning não conseguiu ler o ficheiro selecionado.</translation>
     </message>
     <message>
-        <location line="-4094"/>
+        <location line="-4093"/>
         <location line="+14"/>
         <source>A room-key import is already in progress.</source>
         <translation>Já está em curso uma importação de chaves de sala.</translation>
     </message>
     <message>
         <location line="-11"/>
-        <location line="+5264"/>
+        <location line="+5263"/>
         <source>Not signed in.</source>
         <translation>Sessão não iniciada.</translation>
     </message>
     <message>
-        <location line="-5262"/>
+        <location line="-5261"/>
         <source>Room-key import failed.</source>
         <translation>A importação de chaves de sala falhou.</translation>
     </message>
@@ -1734,7 +1734,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+886"/>
+        <location line="+885"/>
         <source>No answer.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1804,7 +1804,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>Use datas reais no formato YYYY-MM-DD, com «De» não posterior a «Até».</translation>
     </message>
     <message>
-        <location line="-6314"/>
+        <location line="-6313"/>
         <location line="+3264"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
@@ -1835,7 +1835,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>Aderiu a %1</translation>
     </message>
     <message>
-        <location line="+2050"/>
+        <location line="+2049"/>
         <source>Calls aren&apos;t available while this account uses a proxy.</source>
         <translation>As chamadas não estão disponíveis enquanto esta conta usa um proxy.</translation>
     </message>
@@ -2073,13 +2073,13 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     <message>
         <location line="+542"/>
         <location line="+1157"/>
-        <location line="+887"/>
+        <location line="+896"/>
         <location line="+20"/>
         <source>Removal did not finish: the account&apos;s data is still in use. Nothing was deleted.</source>
         <translation>A remoção não terminou: os dados da conta ainda estão em uso. Nada foi eliminado.</translation>
     </message>
     <message>
-        <location line="-1854"/>
+        <location line="-1863"/>
         <source>This backend cannot change your display name.</source>
         <translation>Este backend não pode alterar o seu nome de exibição.</translation>
     </message>
@@ -2105,8 +2105,8 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>Os nomes de exibição estão limitados a %1 caracteres.</translation>
     </message>
     <message>
-        <location line="-5101"/>
-        <location line="+5259"/>
+        <location line="-5100"/>
+        <location line="+5258"/>
         <location line="+919"/>
         <source>That account is not signed in on this device.</source>
         <translation>Essa conta não tem sessão iniciada neste dispositivo.</translation>
@@ -2123,17 +2123,17 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     </message>
     <message>
         <location line="+602"/>
-        <location line="+900"/>
+        <location line="+909"/>
         <source>This account can&apos;t be removed while the system keyring can&apos;t be read: its saved sign-in is there and would be left behind. Unlock the keyring, or start it, and try again.</source>
         <translation>Esta conta não pode ser removida enquanto o porta-chaves do sistema não puder ser lido: o seu início de sessão guardado está lá e ficaria para trás. Desbloqueie o porta-chaves, ou inicie-o, e tente novamente.</translation>
     </message>
     <message>
-        <location line="-618"/>
+        <location line="-627"/>
         <source>Up to %1 accounts can keep running. Turn one off first.</source>
         <translation>Podem manter-se em execução até %1 contas. Desative primeiro uma delas.</translation>
     </message>
     <message>
-        <location line="+291"/>
+        <location line="+300"/>
         <source>That account is being removed from this device.</source>
         <translation>Essa conta está a ser removida deste dispositivo.</translation>
     </message>
@@ -2170,7 +2170,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     </message>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+433"/>
-        <location filename="../src/app/AppController.cpp" line="-2847"/>
+        <location filename="../src/app/AppController.cpp" line="-2856"/>
         <location line="+25"/>
         <location line="+726"/>
         <location line="+478"/>
