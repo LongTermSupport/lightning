@@ -1073,6 +1073,8 @@ private:
                         quint64 eventGeneration, bool handleBound);
     void noteRoomsChanged();
     void flushRoomsChanged();
+    void flushThreadListReset();
+    void applyThreadListReset(const QJsonObject &event);
     void requestRoomListReset();
     void resetRoomListDrainState();
     void armPaginationPoll(quint64 chain, int ticksLeft, int quietTicks);
@@ -1299,6 +1301,8 @@ private:
     quint64 m_paginationPollChain = 0;
     QString m_threadListRoom;
     quint64 m_threadListGeneration = 0;
+    QJsonObject m_pendingThreadListReset;
+    bool m_coalesceThreadList = false;
     QHash<QString, qint64> m_lastDecryptionRetryMs;
 
     quint64 m_opCounter = 0;

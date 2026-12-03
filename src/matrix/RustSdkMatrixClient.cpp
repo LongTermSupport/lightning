@@ -5109,6 +5109,7 @@ void RustSdkMatrixClient::openThreadList(const QString &roomId)
         mx_rust_thread_list_open(m_rustHandle, roomBytes.constData()));
     if (!result.isEmpty()) {
         m_threadListRoom.clear();
+        m_pendingThreadListReset = {};
         Q_EMIT threadListUpdated(roomId, {}, true, true);
     }
 }
@@ -5118,6 +5119,7 @@ void RustSdkMatrixClient::closeThreadList()
     if (m_rustHandle && !m_threadListRoom.isEmpty())
         takeRustString(mx_rust_thread_list_close(m_rustHandle));
     m_threadListRoom.clear();
+    m_pendingThreadListReset = {};
     m_threadListGeneration = 0;
 }
 
@@ -5180,12 +5182,35 @@ void RustSdkMatrixClient::handleThreadListReset(const QJsonObject &event)
     if (generation < m_threadListGeneration)
         return;
     m_threadListGeneration = generation;
+    m_pendingThreadListReset = {};
 
     if (event.value(QStringLiteral("type")).toString()
         == QLatin1String("thread_list_error")) {
         Q_EMIT threadListUpdated(roomId, {}, true, true);
         return;
     }
+
+    // A drain applies only the newest snapshot: each one is the whole list.
+    if (m_coalesceThreadList) {
+        m_pendingThreadListReset = event;
+        return;
+    }
+    applyThreadListReset(event);
+}
+
+void RustSdkMatrixClient::flushThreadListReset()
+{
+    if (m_pendingThreadListReset.isEmpty())
+        return;
+    const QJsonObject event = std::exchange(m_pendingThreadListReset, {});
+    applyThreadListReset(event);
+}
+
+void RustSdkMatrixClient::applyThreadListReset(const QJsonObject &event)
+{
+    const QString roomId = event.value(QStringLiteral("room_id")).toString();
+    if (roomId != m_threadListRoom)
+        return;
 
     QVariantList threads;
     const QJsonArray items = event.value(QStringLiteral("items")).toArray();
@@ -5619,6 +5644,7 @@ void RustSdkMatrixClient::closeRoomTimeline()
     clearThreadTimelineState();
     clearContextTimelineState();
     m_threadListRoom.clear();
+    m_pendingThreadListReset = {};
     m_threadListGeneration = 0;
     const QString closingRequested = m_timelineTracker.requestedRoom();
     const QString closingActive = m_timelineTracker.activeRoom();
@@ -5717,6 +5743,7 @@ void RustSdkMatrixClient::drainSdkEvents(const std::function<QByteArray()> &next
 
     m_coalesceTimelineInserts = true;
     m_coalesceRoomsChanged = true;
+    m_coalesceThreadList = true;
     constexpr int kSoftDrainCap = 64;
     constexpr int kHardDrainCap = 256;
     bool backlog = false;
@@ -5756,6 +5783,8 @@ void RustSdkMatrixClient::drainSdkEvents(const std::function<QByteArray()> &next
             handleRustEvent(event, eventGeneration);
             m_coalesceTimelineInserts = false;
             m_coalesceRoomsChanged = false;
+            m_coalesceThreadList = false;
+            m_pendingThreadListReset = {};
             flushRoomsChanged();
             return;
         } else {
@@ -5781,6 +5810,8 @@ void RustSdkMatrixClient::drainSdkEvents(const std::function<QByteArray()> &next
     flushTimelineInsertBatch();
     m_coalesceTimelineInserts = false;
     m_coalesceRoomsChanged = false;
+    m_coalesceThreadList = false;
+    flushThreadListReset();
     if (tracePoll)
         eventClock.start();
     flushRoomsChanged();

@@ -3,6 +3,7 @@
 #include "app/SettingsManager.h"
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
 #include <QtTest>
@@ -31,7 +32,76 @@ class ContextHandlersTest : public QObject
         };
     }
 
+    static QByteArray threadSnapshot(const QString &room, int generation, int replies,
+                                     const QString &type = QStringLiteral("thread_list_reset"))
+    {
+        return QJsonDocument(QJsonObject{
+            { QStringLiteral("type"), type },
+            { QStringLiteral("room_id"), room },
+            { QStringLiteral("thread_list_generation"), generation },
+            { QStringLiteral("lifecycle"), 1 },
+            { QStringLiteral("end_reached"), false },
+            { QStringLiteral("failed"), false },
+            { QStringLiteral("items"), QJsonArray{ QJsonObject{
+                { QStringLiteral("root_event_id"), QStringLiteral("$root:x") },
+                { QStringLiteral("reply_count"), replies },
+            } } },
+        }).toJson(QJsonDocument::Compact);
+    }
+
 private Q_SLOTS:
+    void oneDrainAppliesOnlyTheNewestThreadListSnapshot()
+    {
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        const QString room = QStringLiteral("!r:example.org");
+        client.m_threadListRoom = room;
+        QSignalSpy updates(&client, &MatrixClient::threadListUpdated);
+        client.drainEventsForTest({ threadSnapshot(room, 1, 1), threadSnapshot(room, 2, 2),
+                                    threadSnapshot(room, 3, 3) });
+        QCOMPARE(updates.count(), 1);
+        const QVariantList threads = updates.first().at(1).toList();
+        QCOMPARE(threads.size(), 1);
+        QCOMPARE(threads.first().toMap().value(QStringLiteral("replyCount")).toInt(), 3);
+    }
+
+    void separateDrainsEachApplyTheirSnapshot()
+    {
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        const QString room = QStringLiteral("!r:example.org");
+        client.m_threadListRoom = room;
+        QSignalSpy updates(&client, &MatrixClient::threadListUpdated);
+        client.drainEventsForTest({ threadSnapshot(room, 1, 1) });
+        client.drainEventsForTest({ threadSnapshot(room, 2, 2) });
+        QCOMPARE(updates.count(), 2);
+    }
+
+    void aThreadListErrorSupersedesAnEarlierSnapshotInTheSameDrain()
+    {
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        const QString room = QStringLiteral("!r:example.org");
+        client.m_threadListRoom = room;
+        QSignalSpy updates(&client, &MatrixClient::threadListUpdated);
+        client.drainEventsForTest({ threadSnapshot(room, 1, 1),
+                                    threadSnapshot(room, 2, 0,
+                                                   QStringLiteral("thread_list_error")) });
+        QCOMPARE(updates.count(), 1);
+        QVERIFY(updates.first().at(1).toList().isEmpty());
+        QVERIFY(updates.first().at(3).toBool());
+    }
+
+    void aSnapshotForAClosedListIsDroppedAtTheEndOfTheDrain()
+    {
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        const QString room = QStringLiteral("!r:example.org");
+        QSignalSpy updates(&client, &MatrixClient::threadListUpdated);
+        client.drainEventsForTest({ threadSnapshot(room, 1, 1) });
+        QCOMPARE(updates.count(), 0);
+    }
+
     void aStaleClosedForTheSameEventDoesNotRejectTheReopensReset()
     {
         SettingsManager settings;
