@@ -594,6 +594,12 @@ private Q_SLOTS:
         QVERIFY2(read(QStringLiteral("LinkMenuLogic.js")).contains(
                      QStringLiteral("\"spoiler:toggle\"")),
                  "a spoiler toggle must not get a link menu");
+        QVERIFY2(delegate.contains(QStringLiteral(
+                     "onCopyRequested: (text) => root.copyInlineCode(text)")),
+                 "the timeline's link copy must report Copied like the thread panel's");
+        QVERIFY2(read(QStringLiteral("LinkMenuLogic.js")).contains(
+                     QStringLiteral("positionToRectangle(pos + 1)")),
+                 "link text must be probed mid-character, not at a fixed left offset");
         const QString thread = read(QStringLiteral("ThreadPanel.qml"));
         QVERIFY2(thread.contains(QStringLiteral("MessageLinkMenu {")),
                  "the thread panel's root message has no link menu");

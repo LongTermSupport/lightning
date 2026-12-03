@@ -4319,7 +4319,7 @@ Item {
         id: linkMenuComponent
         MessageLinkMenu {
             onOpenRequested: (link) => root.openMessageLink(link)
-            onCopyRequested: (text) => root.copyToClipboard(text)
+            onCopyRequested: (text) => root.copyInlineCode(text)
             onOpened: {
                 if (root.timelineView
                         && root.timelineView.claimTransientInteraction)

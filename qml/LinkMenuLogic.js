@@ -28,9 +28,15 @@ function textAt(edit, x, y) {
     var link = edit.linkAt(x, y)
     if (!link)
         return ""
+    // Probe the middle of the character: its two edges are the caret
+    // rectangles at pos and pos + 1, in either text direction. A character
+    // that wraps (the next caret is on another line) is probed just inside
+    // its own left edge.
     function inLink(pos) {
-        var r = edit.positionToRectangle(pos)
-        return edit.linkAt(r.x + 1, r.y + r.height / 2) === link
+        var a = edit.positionToRectangle(pos)
+        var b = edit.positionToRectangle(pos + 1)
+        var x = Math.abs(b.y - a.y) < a.height / 2 ? (a.x + b.x) / 2 : a.x + 1
+        return edit.linkAt(x, a.y + a.height / 2) === link
     }
     var pos = edit.positionAt(x, y)
     var len = edit.length
