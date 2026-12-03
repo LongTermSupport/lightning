@@ -8,6 +8,7 @@ import MatrixClient
 Dialog {
     id: root
     objectName: "reportDialog"
+    property bool lockPreserveDraft: false
     modal: true
     Overlay.modal: Rectangle { color: AppTheme.modalScrim }
     focus: true
