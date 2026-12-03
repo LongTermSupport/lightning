@@ -269,6 +269,7 @@ struct RustClient {
     // proven stopped after the join budget ran out.
     import_receipt: Mutex<Option<Arc<keyimport::ImportReceipt>>>,
     retired_import_receipt: AtomicU64,
+    pub(crate) export_active: Arc<AtomicBool>,
     // Parked media payloads for the take/free bridge, keyed by op id, between
     // `media_ready` and `mx_rust_media_take`. Cleared on shutdown so decrypted
     // media never outlives the session.
@@ -378,6 +379,7 @@ impl RustClient {
             import_terminals: Arc::new(Mutex::new(VecDeque::new())),
             import_receipt: Mutex::new(None),
             retired_import_receipt: AtomicU64::new(0),
+            export_active: Arc::new(AtomicBool::new(false)),
             media_results: Arc::new(Mutex::new(HashMap::new())),
             personal_background_results: Arc::new(Mutex::new(HashMap::new())),
             personal_switch_cache: Arc::new(tokio::sync::Mutex::new(None)),
@@ -1575,7 +1577,44 @@ pub unsafe extern "C" fn mx_rust_destroy_and_report(ptr: *mut c_void) -> *mut c_
     })
 }
 
+/// Bounded retirement that also keeps the exact owner's probes for an
+/// unconfirmed close, so the caller can release its store-ownership record
+/// only after those stores are positively gone.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_destroy_and_report_owned(
+    ptr: *mut c_void,
+    close_token: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        if ptr.is_null() {
+            return Ok(String::new());
+        }
+        let retired = retire_bridge_tagged(
+            unsafe { Box::from_raw(ptr as *mut RustClient) },
+            Some(close_token),
+        );
+        Ok(retired.summary())
+    })
+}
+
+/// 1: every build for this owner token is gone; 0: still held; -1: no deferred
+/// record. Does not consult any export result, only the store probes.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_store_release_state(close_token: u64) -> c_int {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        storeclose::release_state(close_token)
+    }))
+    .unwrap_or(-1)
+}
+
 fn retire_bridge(bridge: Box<RustClient>) -> storeclose::Released {
+    retire_bridge_tagged(bridge, None)
+}
+
+fn retire_bridge_tagged(
+    bridge: Box<RustClient>,
+    close_token: Option<u64>,
+) -> storeclose::Released {
     if let Ok(mut jobs) = bridge.index_jobs.lock() {
         for guard in jobs.retire() {
             detach_index_guard(&bridge.command_events, guard);
@@ -1607,11 +1646,15 @@ fn retire_bridge(bridge: Box<RustClient>) -> storeclose::Released {
     if let Some((events, commands)) = background_queues {
         bgsession::unregister(&events, &commands);
     }
-    storeclose::wait_released(
+    let released = storeclose::wait_released(
         &probes,
         std::time::Duration::from_millis(RETIRE_STORE_RELEASE_WAIT_MS),
         shutdown,
-    )
+    );
+    if let (false, Some(token)) = (released.closed, close_token) {
+        storeclose::defer_release(token, probes);
+    }
+    released
 }
 
 #[no_mangle]

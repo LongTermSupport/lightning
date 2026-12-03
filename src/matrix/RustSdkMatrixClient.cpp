@@ -1060,8 +1060,12 @@ void RustSdkMatrixClient::retireRustHandleAsync(void *handle,
             }
         }
         void *ledger = tracked ? mx_rust_token_ledger_retain(handle) : nullptr;
+        const quint64 rustSerial = mx_rust_handle_serial(handle);
+        const bool owned = storeRegistry && storeOwnershipSerial != 0 && rustSerial != 0;
         teardown.restart();
-        const QString released = takeRustString(mx_rust_destroy_and_report(handle));
+        const QString released = takeRustString(
+            owned ? mx_rust_destroy_and_report_owned(handle, rustSerial)
+                  : mx_rust_destroy_and_report(handle));
         const qint64 destroyMs = teardown.elapsed();
         bool rotatedWhileClosing = false;
         if (ledger) {
@@ -1110,9 +1114,20 @@ void RustSdkMatrixClient::retireRustHandleAsync(void *handle,
                                  "account store closed; a sign-out or reset that "
                                  "deletes the store now may not finish on Windows"
                               << released;
-        if (storeRegistry && storeOwnershipSerial != 0)
-            storeRegistry->noteClosed(storeOwnershipSerial,
-                                      released.startsWith(QLatin1String("store_closed=true")));
+        if (storeRegistry && storeOwnershipSerial != 0) {
+            const bool storeClosed =
+                released.startsWith(QLatin1String("store_closed=true"));
+            if (storeClosed || rustSerial == 0) {
+                storeRegistry->noteClosed(storeOwnershipSerial, storeClosed);
+            } else {
+                // Keep the record blocked until the exact owner's store
+                // probes are gone; an export result is not that proof.
+                storeRegistry->noteClosedWhenReleased(
+                    storeOwnershipSerial, [rustSerial] {
+                        return mx_rust_store_release_state(rustSerial);
+                    });
+            }
+        }
         if (handleGeneration != 0 && QCoreApplication::instance()) {
             QMetaObject::invokeMethod(QCoreApplication::instance(),
                                       [sink, handleGeneration, importJoined,
@@ -12599,7 +12614,7 @@ quint64 RustSdkMatrixClient::changePassword(const QString &currentPassword,
 quint64 RustSdkMatrixClient::exportRoomKeys(const QString &filePath,
                                             const QString &passphrase)
 {
-    return startRoomKeyExport(filePath, passphrase, nullptr);
+    return startRoomKeyExport(filePath, passphrase, nullptr, QString());
 }
 
 quint64 RustSdkMatrixClient::exportSelectedRoomKeys(const QString &filePath,
@@ -12611,13 +12626,42 @@ quint64 RustSdkMatrixClient::exportSelectedRoomKeys(const QString &filePath,
         ids.append(roomId);
     const QByteArray idsJson =
         QJsonDocument(ids).toJson(QJsonDocument::Compact);
-    return startRoomKeyExport(filePath, passphrase, &idsJson);
+    return startRoomKeyExport(filePath, passphrase, &idsJson, QString());
+}
+
+quint64 RustSdkMatrixClient::exportRoomKeysStrict(const QString &filePath,
+                                                  const QString &stagingDir,
+                                                  const QString &passphrase)
+{
+    return startRoomKeyExport(filePath, passphrase, nullptr, stagingDir);
+}
+
+quint64 RustSdkMatrixClient::exportSelectedRoomKeysStrict(
+    const QString &filePath, const QString &stagingDir,
+    const QString &passphrase, const QStringList &roomIds)
+{
+    QJsonArray ids;
+    for (const QString &roomId : roomIds)
+        ids.append(roomId);
+    const QByteArray idsJson =
+        QJsonDocument(ids).toJson(QJsonDocument::Compact);
+    return startRoomKeyExport(filePath, passphrase, &idsJson, stagingDir);
+}
+
+QString RustSdkMatrixClient::takeRoomKeyExportTerminal(quint64 opId)
+{
+    if (opId == 0)
+        return {};
+    return takeRustString(mx_rust_take_export_terminal(opId));
 }
 
 quint64 RustSdkMatrixClient::startRoomKeyExport(const QString &filePath,
                                                 const QString &passphrase,
-                                                const QByteArray *roomIdsJson)
+                                                const QByteArray *roomIdsJson,
+                                                const QString &stagingDir)
 {
+    const bool strict = !stagingDir.isEmpty();
+    const QByteArray stagingBytes = stagingDir.toUtf8();
     if (!m_loggedIn || !m_rustHandle || filePath.isEmpty()
         || passphrase.isEmpty())
         return 0;
@@ -12625,12 +12669,21 @@ quint64 RustSdkMatrixClient::startRoomKeyExport(const QString &filePath,
     const QByteArray pathBytes = filePath.toUtf8();
     QByteArray passphraseBytes = passphrase.toUtf8();
     const QString result = roomIdsJson
-        ? takeRustString(mx_rust_export_room_keys_scoped(
-              m_rustHandle, pathBytes.constData(), passphraseBytes.constData(),
-              roomIdsJson->constData(), opId))
-        : takeRustString(mx_rust_export_room_keys(
-              m_rustHandle, pathBytes.constData(), passphraseBytes.constData(),
-              opId));
+        ? takeRustString(strict
+              ? mx_rust_export_room_keys_scoped_strict(
+                    m_rustHandle, pathBytes.constData(),
+                    stagingBytes.constData(), passphraseBytes.constData(),
+                    roomIdsJson->constData(), opId)
+              : mx_rust_export_room_keys_scoped(
+                    m_rustHandle, pathBytes.constData(),
+                    passphraseBytes.constData(), roomIdsJson->constData(), opId))
+        : takeRustString(strict
+              ? mx_rust_export_room_keys_strict(
+                    m_rustHandle, pathBytes.constData(),
+                    stagingBytes.constData(), passphraseBytes.constData(), opId)
+              : mx_rust_export_room_keys(
+                    m_rustHandle, pathBytes.constData(),
+                    passphraseBytes.constData(), opId));
     volatile char *raw = passphraseBytes.data();
     for (qsizetype i = 0; i < passphraseBytes.size(); ++i)
         raw[i] = 0;

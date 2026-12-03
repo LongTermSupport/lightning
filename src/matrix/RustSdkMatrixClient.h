@@ -825,6 +825,14 @@ public:
     quint64 exportSelectedRoomKeys(const QString &filePath,
                                    const QString &passphrase,
                                    const QStringList &roomIds) override;
+    quint64 exportRoomKeysStrict(const QString &filePath,
+                                 const QString &stagingDir,
+                                 const QString &passphrase) override;
+    quint64 exportSelectedRoomKeysStrict(const QString &filePath,
+                                         const QString &stagingDir,
+                                         const QString &passphrase,
+                                         const QStringList &roomIds) override;
+    QString takeRoomKeyExportTerminal(quint64 opId) override;
     quint64 addRoomToSpace(const QString &spaceId, const QString &roomId) override;
     quint64 setSpaceChildOrder(const QString &spaceId, const QStringList &roomIds) override;
     quint64 setSpaceChildSuggested(const QString &spaceId,
@@ -1419,7 +1427,8 @@ private:
     quint64 nextOpId() { return ++m_opCounter; }
     quint64 startRoomKeyExport(const QString &filePath,
                                const QString &passphrase,
-                               const QByteArray *roomIdsJson);
+                               const QByteArray *roomIdsJson,
+                               const QString &stagingDir);
     bool handleRoomCommandEvent(const QString &type, const QJsonObject &event);
     void handleMediaReady(const QJsonObject &event);
     void handleSendOk(const QJsonObject &event);

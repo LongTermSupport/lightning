@@ -951,14 +951,19 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     }
 #endif
     m_portableBackup->setImporter(m_portableKeyImporter.get());
+    m_recoveryBundleExport = std::make_unique<RecoveryBundleExportController>(this);
+    m_recoveryBundleExport->setSettings(m_settings.get());
     connect(m_accounts.get(), &AccountManager::activeUserIdChanged, this,
             [this] {
                 if (m_portableKeyImporter)
                     m_portableKeyImporter->retire();
                 if (m_portableBackup)
                     m_portableBackup->setAccountId(m_accounts->activeUserId());
+                if (m_recoveryBundleExport)
+                    m_recoveryBundleExport->setAccountId(m_accounts->activeUserId());
             });
     m_portableBackup->setAccountId(m_accounts->activeUserId());
+    m_recoveryBundleExport->setAccountId(m_accounts->activeUserId());
     m_roomExport = std::make_unique<RoomExportController>(this);
     m_offlinePacks = std::make_unique<OfflinePackController>(this);
     m_moderation = std::make_unique<ModerationController>(this);
@@ -3162,6 +3167,7 @@ true, ringSeconds, acceptOffered,
     m_uia->setClient(m_client.get());
     m_passwordChange->setClient(m_client.get());
     m_roomKeyExport->setClient(m_client.get());
+    m_recoveryBundleExport->setClient(m_client.get());
     m_roomExport->setClient(m_client.get());
     m_offlinePacks->setClient(m_client.get());
     m_moderation->setClient(m_client.get());
@@ -3816,6 +3822,8 @@ true, ringSeconds, acceptOffered,
                 m_portableKeyImporter->retire();
             if (m_portableBackup)
                 m_portableBackup->setAccountId(QString());
+            if (m_recoveryBundleExport)
+                m_recoveryBundleExport->setAccountId(QString());
             m_roomKeyImportState.clear();
             m_roomKeyImportImported = 0;
             m_roomKeyImportTotal = 0;

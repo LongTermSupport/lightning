@@ -36,6 +36,15 @@ void  mx_rust_destroy(void *client);
  * Only this handle's own client builds are waited for. Names and counts only,
  * never a path. Free with mx_rust_free_cstring. */
 char *mx_rust_destroy_and_report(void *client);
+/* Same bounded retirement, plus: if the store did not close within the budget,
+ * keep this handle's own store probes under close_token so the caller can
+ * release its store-ownership record only after those exact probes are gone.
+ * The token is opaque to Rust. Free the report with mx_rust_free_cstring. */
+char *mx_rust_destroy_and_report_owned(void *client, unsigned long long close_token);
+/* 1 = every probe for this token is gone and the record is consumed;
+ * 0 = still held; -1 = no deferred record. Never derived from an export
+ * terminal or any other operation result. */
+int mx_rust_store_release_state(unsigned long long close_token);
 
 /*
  * Optional smoke-only MatrixSession sidecar. This lets
@@ -628,6 +637,27 @@ char *mx_rust_export_room_keys_scoped(void *client,
                                       const char *passphrase,
                                       const char *room_ids_json,
                                       unsigned long long op_id);
+
+/* Strict backup variants: the export is written only into a private sibling
+ * staging file and atomically renamed; a staging failure is reported and the
+ * destination is never opened directly. Correlation, scope and file format
+ * match the ordinary entry points. */
+char *mx_rust_export_room_keys_strict(void *client,
+                                      const char *file_path,
+                                      const char *staging_dir,
+                                      const char *passphrase,
+                                      unsigned long long op_id);
+char *mx_rust_export_room_keys_scoped_strict(void *client,
+                                             const char *file_path,
+                                             const char *staging_dir,
+                                             const char *passphrase,
+                                             const char *room_ids_json,
+                                             unsigned long long op_id);
+
+/* Durable terminal lookup for a retired export: removes and returns the JSON
+ * result ("type":"room_key_export_result",...) once the writer has stopped,
+ * independent of the GUI handle lifecycle. Empty means still running. */
+char *mx_rust_take_export_terminal(unsigned long long op_id);
 
 /*
  * Live SDK timeline (v0.5.7). Rust owns a persistent matrix-sdk-ui Timeline
