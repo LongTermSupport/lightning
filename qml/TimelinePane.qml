@@ -160,8 +160,8 @@ Rectangle {
             var seq = app.shortcuts.sequenceFor("timeline.readerMode")
             return seq === "" ? [] : [seq]
         }
-        enabled: app.currentScreen === 1 && pane.roomId !== ""
-                 && !root.focusInOverlay
+        enabled: !app.appLock.locked && app.currentScreen === 1
+                 && pane.roomId !== "" && !root.focusInOverlay
         onActivated: root.openReaderMode()
     }
 
