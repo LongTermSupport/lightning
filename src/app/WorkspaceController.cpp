@@ -271,7 +271,10 @@ void WorkspaceController::setPaneSizes(const QVariantList &sizes)
         values.append(size.toDouble());
     if (!m_set.setSizes(values))
         return;
-    afterMutation(false);
+    if (m_panes)
+        m_panes->setPaneSizes(m_set.activeWorkspace().panes);
+    markDirty();
+    Q_EMIT workspacesChanged();
 }
 
 bool WorkspaceController::replacePaneTarget(const QString &paneId,

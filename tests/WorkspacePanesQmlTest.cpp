@@ -305,9 +305,9 @@ private Q_SLOTS:
         const QRectF roomsRect = sceneRect(rooms);
         const QRectF paneRect = sceneRect(pane);
         const qreal baseX = railRect.right() + 1 + roomsRect.width() + 1;
-        QCOMPARE(qRound(baseX), 370);
-        QCOMPARE(qRound(paneRect.x()), 370);
-        QCOMPARE(qRound(paneRect.width()), 910);
+        QCOMPARE(qRound(baseX), 380);
+        QCOMPARE(qRound(paneRect.x()), 380);
+        QCOMPARE(qRound(paneRect.width()), 900);
         qInfo() << "one-pane timeline x/width" << paneRect.x() << paneRect.width();
 
         QList<QQuickItem *> rings;

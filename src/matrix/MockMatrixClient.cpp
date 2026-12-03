@@ -1032,6 +1032,7 @@ bool MockMatrixClient::openThreadView(const QString &roomId,
 void MockMatrixClient::closeThreadView(const QString &roomId,
                                        const QString &rootEventId)
 {
+    recordClientRequest("closeThreadView");
     ++m_threadViewCloses;
     const QString timelineId = threadTimelineId(roomId, rootEventId);
     if (!m_openThreadTimelineIds.contains(timelineId))
