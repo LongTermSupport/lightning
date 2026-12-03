@@ -576,7 +576,9 @@ private Q_SLOTS:
         const QString delegate = read(QStringLiteral("MessageDelegate.qml"));
         QVERIFY(!delegate.isEmpty());
         QCOMPARE(delegate.count(QStringLiteral(
-                     "onLinkHovered: function(link) { root.hoveredLink = link }")), 2);
+                     "root.hoveredLink = link")), 2);
+        const QString menu = read(QStringLiteral("MessageLinkMenu.qml"));
+        QVERIFY(!menu.isEmpty());
         const int open = delegate.indexOf(
             QStringLiteral("function openContextMenu"));
         const int linkPath = delegate.indexOf(
@@ -585,12 +587,16 @@ private Q_SLOTS:
             QStringLiteral("root.ensureContextMenu().popup"), open);
         QVERIFY2(open >= 0 && linkPath > open && linkPath < messagePath,
                  "the link menu must be tried before the message menu");
-        QVERIFY(delegate.contains(QStringLiteral("objectName: \"copyLinkMenuItem\"")));
-        QVERIFY(delegate.contains(QStringLiteral("qsTr(\"Copy address\")")));
-        QVERIFY(delegate.contains(QStringLiteral("qsTr(\"Open in browser\")")));
-        QVERIFY2(delegate.contains(QStringLiteral(
-                     "link === \"spoiler:toggle\"")),
+        QVERIFY(menu.contains(QStringLiteral("objectName: \"copyLinkMenuItem\"")));
+        QVERIFY(menu.contains(QStringLiteral("qsTr(\"Copy address\")")));
+        QVERIFY(menu.contains(QStringLiteral("qsTr(\"Open in browser\")")));
+        QVERIFY(menu.contains(QStringLiteral("qsTr(\"Copy link text\")")));
+        QVERIFY2(read(QStringLiteral("LinkMenuLogic.js")).contains(
+                     QStringLiteral("\"spoiler:toggle\"")),
                  "a spoiler toggle must not get a link menu");
+        const QString thread = read(QStringLiteral("ThreadPanel.qml"));
+        QVERIFY2(thread.contains(QStringLiteral("MessageLinkMenu {")),
+                 "the thread panel's root message has no link menu");
     }
 };
 
