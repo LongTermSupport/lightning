@@ -1232,8 +1232,8 @@ Rectangle {
             Layout.preferredHeight: AppTheme.scaled(10)
             Layout.leftMargin: AppTheme.spacing12
             Layout.rightMargin: AppTheme.spacing12
-            visible: app.thread.active
-                     && app.thread.state === ThreadController.Ready
+            visible: pane.thread.active
+                     && pane.thread.state === ThreadController.Ready
                      && panel.rootData.loaded === true && !panel.rootCollapsed
             activeFocusOnTab: visible
             Accessible.role: Accessible.Separator

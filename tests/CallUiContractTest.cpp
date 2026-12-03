@@ -10157,7 +10157,8 @@ Item {
                  "the notice does not read the room's call result");
         QVERIFY2(pane.contains(QStringLiteral("app.callResultRevision")),
                  "the notice cannot re-evaluate when a result changes");
-        QVERIFY2(pane.contains(QStringLiteral("pane.openRoomPermissions")),
+        QVERIFY2(pane.contains(QStringLiteral(
+                     "var permissions = pane.openRoomPermissions")),
                  "the Redial control does not follow its pane's send permission");
         QVERIFY2(pane.contains(QStringLiteral("callSendKnown"))
                      && pane.contains(QStringLiteral("canSendCallInvite")),

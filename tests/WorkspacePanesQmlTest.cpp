@@ -8,7 +8,6 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSettings>
-#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QVariantList>
 #include <QVariantMap>
@@ -20,8 +19,8 @@
 #include "app/PaneManager.h"
 #include "app/SettingsManager.h"
 #include "app/WorkspaceController.h"
-#include "auth/AuthManager.h"
 #include "models/MessageComposer.h"
+#include "storage/InMemorySecretStore.h"
 
 namespace {
 
@@ -255,12 +254,18 @@ private Q_SLOTS:
         settings.clear();
         settings.sync();
 
-        m_controller = new AppController(AppController::MockBackend);
-        QSignalSpy loginSpy(m_controller->auth(), &AuthManager::loginSucceeded);
-        m_controller->auth()->login(QStringLiteral("https://mock.local"),
-                                    QStringLiteral("alice"),
-                                    QStringLiteral("unused"));
-        QVERIFY2(loginSpy.wait(5000), "mock sign-in did not finish");
+        m_controller = new AppController(
+            AppController::MockBackend, false, [](QObject *parent) {
+                return std::make_unique<InMemorySecretStore>(parent);
+            });
+        const QString account = QStringLiteral("@alice:mock.local");
+        QVERIFY(m_controller->settings()->saveSession(
+            QStringLiteral("https://mock.local"), account,
+            QStringLiteral("ALICEDEVICE"), QStringLiteral("alice-fixture-token")));
+        m_controller->switchToAccount(account);
+        QTRY_VERIFY(!m_controller->accountSwitching());
+        QTRY_VERIFY(m_controller->loggedIn());
+        QCOMPARE(m_controller->accounts()->activeUserId(), account);
         m_engine = new QQmlEngine(this);
         m_engine->rootContext()->setContextProperty(QStringLiteral("app"),
                                                     m_controller);
@@ -698,6 +703,7 @@ private Q_SLOTS:
         QQuickItem *list = m_root->findChild<QQuickItem *>(
             QStringLiteral("accountWorkspaceList"));
         QVERIFY(list);
+        QVERIFY(list->isVisible());
         QCOMPARE(list->property("count").toInt(), 12);
         const QString rowName = QStringLiteral("accountWorkspaceRow_") + lastWorkspaceId;
         QTRY_VERIFY(findItem(list, rowName));
