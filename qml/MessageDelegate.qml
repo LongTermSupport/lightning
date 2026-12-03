@@ -854,6 +854,10 @@ Item {
     objectName: "messageDelegateRoot"
     function resetForReuse() {
         menuEventId = ""
+        hoveredLink = ""
+        hoveredEdit = null
+        if (linkMenuItem && linkMenuItem.visible)
+            linkMenuItem.close()
         if (detailsDialogItem) {
             detailsDialogItem.details = ({})
             if (detailsDialogItem.visible)
@@ -871,7 +875,9 @@ Item {
         refreshHeightSeed()
     }
 
-    function openContextMenu(x, y, alreadyInOverlaySpace) {
+    // `viaPointer` is true only for a right-click, the one path whose pointer
+    // can be over a link; keyboard and action-bar callers get the message menu.
+    function openContextMenu(x, y, alreadyInOverlaySpace, viaPointer) {
         var eventId = root.eventIdForActions()
         if (eventId === "" || root.isVirtualRow || root.isStateActivity
             || root.isCallEvent || root.isThreadKeyWait || root.readOnlyView)
@@ -889,7 +895,7 @@ Item {
                 : root.mapToItem(Overlay.overlay,
                                  x === undefined ? root.width : x,
                                  y === undefined ? 0 : y)
-        if (LinkLogic.target(root.hoveredLink) !== "") {
+        if (viaPointer === true && LinkLogic.target(root.hoveredLink) !== "") {
             var menu = root.ensureLinkMenu()
             menu.link = root.hoveredLink
             var ep = root.hoveredEdit
@@ -1736,7 +1742,8 @@ Item {
         acceptedButtons: Qt.RightButton
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         onTapped: (eventPoint, button) =>
-            root.openContextMenu(eventPoint.position.x, eventPoint.position.y)
+            root.openContextMenu(eventPoint.position.x, eventPoint.position.y,
+                                 false, true)
     }
 
     ColumnLayout {
@@ -2454,8 +2461,10 @@ Item {
                             // Qt tracks link hover, and so shows the pointing hand,
                             // only while linkHovered is connected.
                             onLinkHovered: function(link) {
-                                root.hoveredLink = link
-                                root.hoveredEdit = bodyLabel
+                                if (link !== "" || root.hoveredEdit === bodyLabel) {
+                                    root.hoveredLink = link
+                                    root.hoveredEdit = link !== "" ? bodyLabel : null
+                                }
                             }
                             onLinkActivated: function(link) {
                                 root.openMessageLink(link)
@@ -2565,8 +2574,10 @@ Item {
                                             selectionColor: AppTheme.textSelection
                                             selectedTextColor: AppTheme.text
                                             onLinkHovered: function(link) {
-                                                root.hoveredLink = link
-                                                root.hoveredEdit = segmentText
+                                                if (link !== "" || root.hoveredEdit === segmentText) {
+                                                    root.hoveredLink = link
+                                                    root.hoveredEdit = link !== "" ? segmentText : null
+                                                }
                                             }
                                             onLinkActivated: function(link) {
                                                 root.openMessageLink(link)
@@ -4309,7 +4320,20 @@ Item {
         MessageLinkMenu {
             onOpenRequested: (link) => root.openMessageLink(link)
             onCopyRequested: (text) => root.copyToClipboard(text)
-            onClosed: { root.hoveredLink = ""; root.hoveredEdit = null }
+            onOpened: {
+                if (root.timelineView
+                        && root.timelineView.claimTransientInteraction)
+                    root.timelineView.claimTransientInteraction("menu")
+            }
+            onClosed: {
+                root.menuEventId = ""
+                root.menuSelection = ""
+                root.hoveredLink = ""
+                root.hoveredEdit = null
+                if (root.timelineView
+                        && root.timelineView.releaseTransientInteraction)
+                    root.timelineView.releaseTransientInteraction("menu", "")
+            }
         }
     }
     property var moreMenuItem: null

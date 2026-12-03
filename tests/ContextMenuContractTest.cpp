@@ -582,7 +582,7 @@ private Q_SLOTS:
         const int open = delegate.indexOf(
             QStringLiteral("function openContextMenu"));
         const int linkPath = delegate.indexOf(
-            QStringLiteral("root.ensureLinkMenu().popup"), open);
+            QStringLiteral("root.ensureLinkMenu()"), open);
         const int messagePath = delegate.indexOf(
             QStringLiteral("root.ensureContextMenu().popup"), open);
         QVERIFY2(open >= 0 && linkPath > open && linkPath < messagePath,

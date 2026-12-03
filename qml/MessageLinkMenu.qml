@@ -17,13 +17,13 @@ AppMenu {
 
     AppMenuItem {
         objectName: "openLinkMenuItem"
-        iconName: "open_in_new"
+        iconName: "open_in_full"
         text: qsTr("Open link")
         onTriggered: root.openRequested(root.link)
     }
     AppMenuItem {
         objectName: "openLinkInBrowserMenuItem"
-        iconName: "language"
+        iconName: "public"
         text: qsTr("Open in browser")
         visible: LinkLogic.isMatrixToWeb(root.target)
         enabled: visible
@@ -34,11 +34,11 @@ AppMenu {
         iconName: "content_copy"
         text: root.isEmail ? qsTr("Copy address") : qsTr("Copy link")
         onTriggered: root.copyRequested(
-            root.isEmail ? root.target.substring(7) : root.target)
+            root.isEmail ? LinkLogic.emailAddress(root.target) : root.target)
     }
     AppMenuItem {
         objectName: "copyLinkTextMenuItem"
-        iconName: "content_copy"
+        iconName: "link"
         text: qsTr("Copy link text")
         visible: root.linkText.length > 0 && root.linkText !== root.target
         enabled: visible

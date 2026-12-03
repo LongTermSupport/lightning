@@ -10,7 +10,12 @@ function target(link) {
 }
 
 function isEmail(link) {
-    return link.indexOf("mailto:") === 0
+    return /^mailto:/i.test(link)
+}
+
+// The address of a mailto: link, without its query (?subject=...).
+function emailAddress(link) {
+    return link.replace(/^mailto:/i, "").split("?")[0]
 }
 
 function isMatrixToWeb(link) {
