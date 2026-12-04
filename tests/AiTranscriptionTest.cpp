@@ -161,7 +161,7 @@ class FakeRuntime final : public lightning::ai::AiRuntime
     Q_OBJECT
 
 public:
-    void hello() override
+    quint64 hello() override
     {
         QJsonArray capabilities;
         for (const char *id : { "transcription", "ocr", "translation",
@@ -175,19 +175,23 @@ public:
             { QStringLiteral("modelFormats"),
               QJsonArray{ QStringLiteral("mock") } },
         };
-        emit helloFinished(true, helloValue);
+        const quint64 id = ++m_nextLoad;
+        emit helloFinished(id, true, helloValue);
+        return id;
     }
     quint64 probe(const QString &, Capability) override { return 0; }
     quint64 load(const QString &modelPath, Capability capability, int threads) override
     {
         return loadModels({ modelPath }, capability, threads);
     }
-    quint64 loadModels(const QStringList &, Capability, int) override
+    quint64 loadModels(const QStringList &paths, Capability, int) override
     {
         const quint64 id = ++m_nextLoad;
+        m_loadedModel = paths.value(0);
         emit loadFinished(id, true, QString());
         return id;
     }
+    QString loadedModel() const override { return m_loadedModel; }
     void run(quint64 jobId, const JobRequest &request) override
     {
         runs.append(request);
@@ -217,12 +221,14 @@ public:
         pending.clear();
         requests.clear();
         m_nextLoad = 0;
+        m_loadedModel.clear();
     }
 
     QList<JobRequest> runs;
     QList<quint64> pending;
     QHash<quint64, JobRequest> requests;
     quint64 m_nextLoad = 0;
+    QString m_loadedModel;
 };
 
 class FakeFactory final : public lightning::ai::AiRuntimeFactory
