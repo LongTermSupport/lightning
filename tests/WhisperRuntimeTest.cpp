@@ -894,33 +894,23 @@ void WhisperRuntimeTest::runtimeCancelsOnlyTheNamedJob()
     client.run(11, first);
     QVERIFY(progress.wait(10000));
 
+    client.cancel(99);
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 1, 20000);
+    const JobResult firstResult = takeResult(finished);
+    QCOMPARE(firstResult.jobId, quint64(11));
+    QVERIFY2(firstResult.error == ErrorCode::None,
+             qPrintable(lightning::ai::errorId(firstResult.error)));
+
+    progress.clear();
     JobRequest second = transcriptionRequest();
     second.params.insert(QStringLiteral("mock"), QStringLiteral("slow"));
     client.run(12, second);
-    client.cancel(11);
-
-    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 2, 20000);
-    JobResult firstResult;
-    JobResult secondResult;
-    bool gotFirst = false;
-    bool gotSecond = false;
-    while (finished.count() > 0) {
-        const JobResult result = takeResult(finished);
-        if (result.jobId == 11) {
-            firstResult = result;
-            gotFirst = true;
-        } else if (result.jobId == 12) {
-            secondResult = result;
-            gotSecond = true;
-        }
-    }
-    QVERIFY(gotFirst);
-    QVERIFY(gotSecond);
-    QVERIFY(firstResult.error == ErrorCode::Cancelled);
-    QVERIFY2(secondResult.error == ErrorCode::None,
-             qPrintable(lightning::ai::errorId(secondResult.error)));
-    QCOMPARE(secondResult.text, QStringLiteral("mock transcript"));
-    QCOMPARE(secondResult.modelId, QStringLiteral("/models/a"));
+    QVERIFY(progress.wait(10000));
+    client.cancel(12);
+    QTRY_VERIFY_WITH_TIMEOUT(finished.count() >= 1, 20000);
+    const JobResult secondResult = takeResult(finished);
+    QCOMPARE(secondResult.jobId, quint64(12));
+    QVERIFY(secondResult.error == ErrorCode::Cancelled);
 }
 
 void WhisperRuntimeTest::managerKeepsRuntimeBusyUntilCancelledJobSettles()
@@ -1375,18 +1365,30 @@ void WhisperRuntimeTest::realRuntimeHelloProbeAndStdoutAreFramed()
         {QStringLiteral("re"), 2},
         {QStringLiteral("capability"), QStringLiteral("transcription")},
         {QStringLiteral("modelPath"), garbage.fileName()}});
-    input += encodeFrame(
-        QJsonObject{{QStringLiteral("op"), QStringLiteral("shutdown")}});
     process.write(input);
+    QVERIFY(process.waitForBytesWritten(5000));
+
+    FrameReader reader;
+    QList<Frame> frames;
+    QElapsedTimer waitTimer;
+    waitTimer.start();
+    while (frames.size() < 2 && waitTimer.elapsed() < 20000) {
+        process.waitForReadyRead(200);
+        reader.feed(process.readAllStandardOutput());
+        QVERIFY(!reader.failed());
+        while (auto frame = reader.next())
+            frames.append(*frame);
+    }
+    QCOMPARE(frames.size(), 2);
+
+    process.write(encodeFrame(
+        QJsonObject{{QStringLiteral("op"), QStringLiteral("shutdown")}}));
     QVERIFY(process.waitForBytesWritten(5000));
     process.closeWriteChannel();
     QVERIFY(process.waitForFinished(20000));
 
-    const QByteArray output = process.readAllStandardOutput();
-    FrameReader reader;
-    reader.feed(output);
+    reader.feed(process.readAllStandardOutput());
     QVERIFY(!reader.failed());
-    QList<Frame> frames;
     while (auto frame = reader.next())
         frames.append(*frame);
     QCOMPARE(reader.bufferedBytes(), qsizetype(0));

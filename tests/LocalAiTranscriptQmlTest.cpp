@@ -132,8 +132,19 @@ public:
         return map;
     }
 
+    Q_INVOKABLE QVariantMap resultForPane(const QString &, const QString &eventId,
+                                          const QString &capability,
+                                          const QString &) const
+    {
+        return result(eventId, capability);
+    }
+
     Q_INVOKABLE void discard(const QString &, const QString &) {}
+    Q_INVOKABLE void discardForPane(const QString &, const QString &,
+                                    const QString &, const QString &) {}
     Q_INVOKABLE void retry(const QString &, const QString &) {}
+    Q_INVOKABLE void retryForPane(const QString &, const QString &,
+                                  const QString &, const QString &) {}
     Q_INVOKABLE void cancelEvent(const QString &, const QString &) {}
     Q_INVOKABLE void cancel(quint64) {}
 
