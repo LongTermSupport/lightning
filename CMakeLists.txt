@@ -2372,6 +2372,20 @@ if(BUILD_TESTING)
             COMMAND local-ai-thread-panel-qml-test)
         set_tests_properties(local-ai-thread-panel-qml PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        qt_add_executable(local-ai-transcript-qml-test
+            tests/LocalAiTranscriptQmlTest.cpp)
+        lightning_configure_qml_test(local-ai-transcript-qml-test)
+        target_include_directories(local-ai-transcript-qml-test PRIVATE src)
+        target_compile_definitions(local-ai-transcript-qml-test PRIVATE
+            QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml"
+            AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>")
+        target_link_libraries(local-ai-transcript-qml-test PRIVATE Qt6::Test)
+        add_dependencies(local-ai-transcript-qml-test lightning-ai-mock)
+        add_test(NAME local-ai-transcript-qml
+            COMMAND local-ai-transcript-qml-test)
+        set_tests_properties(local-ai-transcript-qml PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
 
     # SignPath Foundation code-signing prerequisites kept in this repository
