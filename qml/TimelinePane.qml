@@ -160,8 +160,8 @@ Rectangle {
             var seq = app.shortcuts.sequenceFor("timeline.readerMode")
             return seq === "" ? [] : [seq]
         }
-        enabled: app.currentScreen === 1 && pane.roomId !== ""
-                 && !root.focusInOverlay
+        enabled: !app.appLock.locked && app.currentScreen === 1
+                 && pane.roomId !== "" && !root.focusInOverlay
         onActivated: root.openReaderMode()
     }
 
@@ -583,6 +583,15 @@ Rectangle {
             return
         infoPanel.openForRoom(pane.roomId)
         infoPanel.section = "overview"
+        infoOpen = true
+        rememberMemberPanel()
+    }
+
+    function openWidgetStatus() {
+        if (!root.isFocusedPane || pane.roomId === "" || !app.widgets)
+            return
+        infoPanel.openForRoom(pane.roomId)
+        infoPanel.section = "widgets"
         infoOpen = true
         rememberMemberPanel()
     }
@@ -1775,6 +1784,13 @@ Rectangle {
                             text: roomInfoButton.actionLabel
                             onTriggered: roomInfoButton.clicked()
                         }
+                        AppMenuItem {
+                            objectName: "overflowWidgetStatus"
+                            visible: app.widgets && !app.roomInfo.supported
+                            iconName: "info"
+                            text: roomInfoButton.actionLabel
+                            onTriggered: root.openWidgetStatus()
+                        }
                         AppMenuSeparator {
                             visible: roomHeaderActions.foldedActions.length > 0
                         }
@@ -1784,16 +1800,6 @@ Rectangle {
                             iconName: threadRepliesToggleButton.iconName
                             text: threadRepliesToggleButton.actionLabel
                             onTriggered: threadRepliesToggleButton.clicked()
-                        }
-                        AppMenuItem {
-                            objectName: "roomHeaderReportRoom"
-                            visible: app.currentRoomId !== ""
-                                     && app.moderation.roomReportSupported
-                            danger: true
-                            iconName: "flag"
-                            text: qsTr("Report room…")
-                            onTriggered: app.moderation.beginRoomReport(
-                                             app.currentRoomId)
                         }
                         AppMenuItem {
                             objectName: "roomHeaderChatBackground"
@@ -2038,13 +2044,10 @@ Rectangle {
                 var _media = app.calls.mediaBackendAvailable
                 var _video = app.calls.videoSupported
                 var _route = app.networkRoute ? app.networkRoute.route : null
-                // Redial follows the room's call-invite permission too.
-                var _permRoom = app.openRoomPermissions
-                    ? app.openRoomPermissions.roomId : null
-                var _permKnown = app.openRoomPermissions
-                    ? app.openRoomPermissions.callSendKnown : false
-                var _canSend = app.openRoomPermissions
-                    ? app.openRoomPermissions.canSendCallInvite : false
+                var permissions = pane.openRoomPermissions
+                var _permRoom = permissions ? permissions.roomId : null
+                var _permKnown = permissions ? permissions.callSendKnown : false
+                var _canSend = permissions ? permissions.canSendCallInvite : false
                 return shown && app.canRedialCall(pane.roomId)
             }
 

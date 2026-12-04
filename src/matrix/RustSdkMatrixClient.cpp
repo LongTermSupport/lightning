@@ -848,10 +848,13 @@ void RustSdkMatrixClient::applyStoreProtection(const QString &slug)
         const auto *bytes = resolution.key.isEmpty()
             ? nullptr
             : reinterpret_cast<const unsigned char *>(resolution.key.constData());
-        takeRustString(mx_rust_set_store_key(
+        const QString keyResult = takeRustString(mx_rust_set_store_key(
             m_rustHandle, static_cast<unsigned int>(kind), bytes,
             static_cast<unsigned long long>(resolution.key.size())));
-        if (resolution.state == stk::ResolutionState::Present)
+        if (!keyResult.isEmpty())
+            qCWarning(lcRust) << "store key delivery refused"
+                              << "kind=" << stk::secretName(kind);
+        else if (resolution.state == stk::ResolutionState::Present)
             delivered << QLatin1String(stk::secretName(kind));
         else
             qCWarning(lcRust) << "store key unavailable"
@@ -5473,13 +5476,7 @@ void RustSdkMatrixClient::reopenThreadView(const QString &timelineId)
     const QString rootId = threadTimelineRootId(timelineId);
     if (roomId.isEmpty() || rootId.isEmpty())
         return;
-    if (m_rustHandle && m_threadTrackers.contains(timelineId)) {
-        const QByteArray roomBytes = roomId.toUtf8();
-        const QByteArray rootBytes = rootId.toUtf8();
-        takeRustString(mx_rust_thread_view_close(
-            m_rustHandle, roomBytes.constData(), rootBytes.constData()));
-    }
-    retireThreadView(roomId, rootId);
+    closeThreadView(roomId, rootId);
     openThreadView(roomId, rootId);
 }
 
@@ -12417,32 +12414,6 @@ quint64 RustSdkMatrixClient::reportMessage(const QString &roomId,
         });
 }
 
-quint64 RustSdkMatrixClient::reportRoom(const QString &roomId,
-                                       const QString &reason)
-{
-    if (!m_rustHandle || roomId.isEmpty())
-        return 0;
-    const quint64 opId = nextOpId();
-    const QByteArray room = roomId.toUtf8();
-    const QByteArray reasonBytes = reason.toUtf8();
-    const QString result = takeRustString(mx_rust_report_room(
-        m_rustHandle, room.constData(), reasonBytes.constData(), opId));
-    return result.isEmpty() ? opId : 0;
-}
-
-quint64 RustSdkMatrixClient::reportUser(const QString &userId,
-                                       const QString &reason)
-{
-    if (!m_rustHandle || userId.isEmpty())
-        return 0;
-    const quint64 opId = nextOpId();
-    const QByteArray user = userId.toUtf8();
-    const QByteArray reasonBytes = reason.toUtf8();
-    const QString result = takeRustString(mx_rust_report_user(
-        m_rustHandle, user.constData(), reasonBytes.constData(), opId));
-    return result.isEmpty() ? opId : 0;
-}
-
 quint64 RustSdkMatrixClient::deleteDevices(const QStringList &deviceIds)
 {
     if (!m_rustHandle || deviceIds.isEmpty())
@@ -13296,8 +13267,9 @@ void RustSdkMatrixClient::cancelMediaFetch(quint64 opId)
 {
     if (opId == 0)
         return;
-    // An abandoned operation must not resurrect a late typed result.
-    m_operations.refuse(opId);
+    m_operations.settle(opId, m_lifecycle.activeGeneration(),
+                        matrix::operations::Family::Media,
+                        matrix::operations::Outcome::Cancelled);
     if (m_rustHandle)
         mx_rust_media_cancel(m_rustHandle, opId);
 }
@@ -16193,22 +16165,6 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
         Q_EMIT reportMessageFinished(
             opId(), event.value(QStringLiteral("room_id")).toString(),
             event.value(QStringLiteral("event_id")).toString(),
-            event.value(QStringLiteral("ok")).toBool(),
-            event.value(QStringLiteral("category")).toString());
-        return true;
-    }
-
-    if (type == QLatin1String("report_room_result")) {
-        Q_EMIT reportRoomFinished(
-            opId(), event.value(QStringLiteral("room_id")).toString(),
-            event.value(QStringLiteral("ok")).toBool(),
-            event.value(QStringLiteral("category")).toString());
-        return true;
-    }
-
-    if (type == QLatin1String("report_user_result")) {
-        Q_EMIT reportUserFinished(
-            opId(), event.value(QStringLiteral("user_id")).toString(),
             event.value(QStringLiteral("ok")).toBool(),
             event.value(QStringLiteral("category")).toString());
         return true;

@@ -12319,38 +12319,6 @@ pub unsafe extern "C" fn mx_rust_report_message(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mx_rust_report_room(
-    ptr: *mut c_void,
-    room_id: *const c_char,
-    reason: *const c_char,
-    op_id: u64,
-) -> *mut c_char {
-    ffi_string(|| {
-        let bridge = unsafe { bridge(ptr)? };
-        let room_id = unsafe { cstr_arg(room_id) }?;
-        let reason = unsafe { thread_root_arg(reason) }?;
-        ignore::report_room(bridge, room_id, reason, op_id)
-            .map(|_| String::new())
-    })
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn mx_rust_report_user(
-    ptr: *mut c_void,
-    user_id: *const c_char,
-    reason: *const c_char,
-    op_id: u64,
-) -> *mut c_char {
-    ffi_string(|| {
-        let bridge = unsafe { bridge(ptr)? };
-        let user_id = unsafe { cstr_arg(user_id) }?;
-        let reason = unsafe { thread_root_arg(reason) }?;
-        ignore::report_user(bridge, user_id, reason, op_id)
-            .map(|_| String::new())
-    })
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn mx_rust_delete_devices(
     ptr: *mut c_void,
     device_ids: *const c_char,
@@ -31503,6 +31471,7 @@ mod utd_recovery_tests {
             Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
         let registry = Arc::new(TimelineRegistry::new(events));
         let room = "!DovneieKSTkdHKpIXy:morpheus.localhost";
+        registry.set_active_timeline_for_test(room, Arc::clone(&timeline));
         registry.set_active_room_for_test("!active:aaa.localhost");
         let key = format!("{room}\u{1f}{STALE_SESSION_A}");
         crate::timeline::recover_keys_for_utds_for_test(

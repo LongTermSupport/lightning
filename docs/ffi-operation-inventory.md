@@ -47,11 +47,11 @@ specification.
 
 ## Totals
 
-- Exported declarations: **337** (313 string/buffer-returning `char*`/`unsigned char*`, 24 handle/status/void/number returns).
-- Kinds: accepted 151, send 72, auth 35, sub 32, sync 26, control 11, job 10.
+- Exported declarations: **355** (330 string/buffer-returning `char*`/`unsigned char*`, 25 handle/status/void/number returns).
+- Kinds: accepted 159, send 72, auth 35, sub 36, sync 29, control 14, job 10.
 - Asynchronous rows without a usable correlation key: **51** (recorded per row above).
-- Ignored-return call sites in `src/matrix/RustSdkMatrixClient.cpp`: **52**
-  (31 legacy-contract, 21 fire-and-forget).
+- Ignored-return call sites in `src/matrix/RustSdkMatrixClient.cpp`: **55**
+  (31 legacy-contract, 24 fire-and-forget).
 - Every row names `ffi-wrapper-contract` as its structural test; runtime behaviour belongs to
   the dependent cards.
 
@@ -401,11 +401,21 @@ mx_rust_take_custody	sync	reconcileAdoptedTokens	none	n/a (synchronous)	n/a (syn
 mx_rust_store_any_held	sync	RustBridgeApi	none	n/a (synchronous)	n/a (synchronous value)	none	none (no poll event)	ffi-wrapper-contract	Synchronous value; no operation identity or poll event.
 mx_rust_space_community	accepted	spaceCommunityAction	op_id	checked (error string)	space_community_result	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_timeline_view_open	sub	openRoomView	room_id	checked (error string)	timeline_reset, timeline_diff, timeline_pagination, timeline_error, timeline_closed, identity_warnings	lifecycle+room	handleRustEvent	ffi-wrapper-contract	Continuous subscription; consumers reject stale generations after close/switch.
-mx_rust_timeline_view_close	sub	closeRoomView	none	IGNORED (legacy contract: n/a (subscription drop; stale lists rejected by generation))	n/a (subscription drop; stale lists rejected by generation)	lifecycle+room	none (no poll event)	ffi-wrapper-contract	Continuous subscription; consumers reject stale generations after close/switch.
+mx_rust_timeline_view_close	sub	closeRoomView/reopenRoomView	none	IGNORED (legacy contract: n/a (subscription drop; stale lists rejected by generation))	n/a (subscription drop; stale lists rejected by generation)	lifecycle+room	none (no poll event)	ffi-wrapper-contract	Continuous subscription; consumers reject stale generations after close/switch.
 mx_rust_thread_view_open	sub	openThreadView	room_id	checked (error string)	thread_reset, thread_diff, thread_pagination, thread_error	lifecycle+room	handleRustEvent	ffi-wrapper-contract	Continuous subscription; consumers reject stale generations after close/switch.
 mx_rust_thread_view_close	sub	closeThreadView	none	IGNORED (legacy contract: n/a (subscription drop; stale lists rejected by generation))	n/a (subscription drop; stale lists rejected by generation)	lifecycle+room	none (no poll event)	ffi-wrapper-contract	Continuous subscription; consumers reject stale generations after close/switch.
 mx_rust_identity_pin	accepted	ABSENT (dependent identity UI card)	op_id	checked (error string)	identity_action_result / op_outcome	lifecycle+user	ABSENT (dependent identity UI card reads identity_action_result)	identity-actions	One-shot accepted operation answered by its correlated outcome.
 mx_rust_identity_withdraw_verification	accepted	ABSENT (dependent identity UI card)	op_id	checked (error string)	identity_action_result / op_outcome	lifecycle+user	ABSENT (dependent identity UI card reads identity_action_result)	identity-actions	One-shot accepted operation answered by its correlated outcome.
+mx_rust_room_redact_own_scheduled	accepted	requestScheduledOwnRedaction	op_id	checked (status)	scheduled_redaction_finished	lifecycle+room	handleRustEvent	ffi-wrapper-contract	Redacts one owned event after admission.
+mx_rust_outbox_snapshot	accepted	requestOutboxSnapshot	op_id	checked (error string)	outbox_update	lifecycle	handleRustEvent	ffi-wrapper-contract	Reads the active account queue.
+mx_rust_outbox_retry	accepted	retryOutboxItem	op_id	checked (error string)	outbox_update	lifecycle+room	handleRustEvent	ffi-wrapper-contract	Retries an existing SDK queue item.
+mx_rust_outbox_cancel	accepted	cancelOutboxItem	op_id	checked (error string)	outbox_update	lifecycle+room	handleRustEvent	ffi-wrapper-contract	Cancels an existing SDK queue item.
+mx_rust_set_store_protection	control	applyStoreProtection	none	checked (error string)	n/a (synchronous config)	lifecycle	none (no poll event)	ffi-wrapper-contract	Records the store protection preference before opening.
+mx_rust_set_store_key	control	applyStoreProtection	none	checked (error string)	n/a (synchronous config)	lifecycle	none (no poll event)	ffi-wrapper-contract	Copies one typed store key into the opening handle.
+mx_rust_store_protection_plan	sync	applyStoreProtection	none	n/a (synchronous)	n/a (synchronous value)	lifecycle	none (no poll event)	ffi-wrapper-contract	Describes the next store open without creating keys.
+mx_rust_store_protection_state	sync	storeProtectionState	none	n/a (synchronous)	n/a (synchronous value)	lifecycle	none (no poll event)	ffi-wrapper-contract	Describes protection established by the last store open.
+mx_rust_rtc_check_media_key_envelope	sync	RtcBridgePayloadTest	none	n/a (synchronous)	n/a (synchronous value)	none	none (no poll event)	ffi-wrapper-contract	Validates the shared Rust and C++ media-key envelope fixtures.
+mx_rust_drain_room_actions	control	drainShutdownActions	none	n/a (synchronous report)	n/a (synchronous report)	lifecycle	none (no poll event)	ffi-wrapper-contract	Drains the tracked room actions before stopping the session.
 ```
 <!-- ffi-inventory:end --><!-- ffi-inventory:end --><!-- ffi-inventory:end -->
 
@@ -447,6 +457,7 @@ src/matrix/RustSdkMatrixClient.cpp	mx_rust_thread_set_subscribed	setThreadSubscr
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_context_close	closeEventContext	legacy-contract	context_closed
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_timeline_close	closeRoomTimeline	legacy-contract	timeline_closed
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_timeline_view_close	closeRoomView	fire-and-forget	none (no poll event; subscription drop)
+src/matrix/RustSdkMatrixClient.cpp	mx_rust_timeline_view_close	reopenRoomView	fire-and-forget	none (no poll event; subscription drop)
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_thread_view_close	closeThreadView	fire-and-forget	none (no poll event; subscription drop)
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_fetch_upload_limit	handleRustEvent	legacy-contract	upload_limit
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_resync_rooms	handleRustEvent	legacy-contract	room_list_reset

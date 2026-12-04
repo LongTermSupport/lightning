@@ -104,18 +104,20 @@ impl OutgoingSource {
         self,
         timeline: &Timeline,
         mime: mime::Mime,
-        config: AttachmentConfig,
-    ) -> bool {
-        let source = match self.resolve().await {
-            Some(source) => source,
-            None => return false,
-        };
+        mut config: AttachmentConfig,
+    ) -> Option<matrix_sdk::ruma::OwnedTransactionId> {
+        let source = self.resolve().await?;
+        let transaction_id = config
+            .txn_id
+            .get_or_insert_with(matrix_sdk::ruma::TransactionId::new)
+            .clone();
         unwedge_send_queue(timeline);
         timeline
             .send_attachment(source, mime, config)
             .use_send_queue()
             .await
-            .is_ok()
+            .ok()
+            .map(|()| transaction_id)
     }
 }
 
@@ -2380,7 +2382,6 @@ impl TimelineRegistry {
             let events = Arc::clone(&self.events);
             let lane = send_lane_key(&room_id, "");
             self.spawn_ordered(runtime, lane, async move {
-                unwedge_send_queue(&timeline);
                 if op_id != 0 && watch_outcome {
                     let room = RoomId::parse(&room_id)
                         .ok()
@@ -2403,6 +2404,7 @@ impl TimelineRegistry {
                     );
                     return;
                 }
+                unwedge_send_queue(&timeline);
                 let queued = timeline.send(content).await.is_ok();
                 if op_id != 0 {
                     registry.report_queued(&room_id, op_id, queued, failure_category, lifecycle);
@@ -3001,10 +3003,12 @@ impl TimelineRegistry {
         let lane = send_lane_key(&room_id, "");
         self.spawn_ordered(runtime, lane, async move {
             let config = attachment_config(info, thumbnail, caption, in_reply_to);
-            let sent = source.send_on(&timeline, mime, config).await;
+            let transaction = source.send_on(&timeline, mime, config).await;
             if !registry.lifecycle_current(lifecycle) {
                 return;
             }
+            let accepted = transaction.is_some();
+            let transaction_id = transaction.map(|id| id.to_string()).unwrap_or_default();
             enqueue(
                 &events,
                 json!({
@@ -3013,8 +3017,10 @@ impl TimelineRegistry {
                     "room_id": room_id,
                     "room_generation": room_gen,
                     "lifecycle": lifecycle,
-                    "ok": sent,
-                    "category": if sent { "" } else { "rejected" },
+                    "ok": accepted,
+                    "accepted": accepted,
+                    "transaction_id": transaction_id,
+                    "category": if accepted { "" } else { "rejected" },
                 }),
             );
         });
@@ -3237,18 +3243,20 @@ impl TimelineRegistry {
                     .flatten()
                 }
             };
-            let sent = if let Some(timeline) = timeline {
+            let transaction = if let Some(timeline) = timeline {
                 let config = attachment_config(info, thumbnail, caption, in_reply_to);
                 source.send_on(&timeline, mime, config).await
             } else {
-                false
+                None
             };
-            if sent {
+            let accepted = transaction.is_some();
+            if accepted {
                 registry.subscribe_after_thread_send(
                     client.clone(), &room_id, &root_event_id, watcher, lifecycle,
                 );
             }
             if registry.lifecycle_current(lifecycle) {
+                let transaction_id = transaction.map(|id| id.to_string()).unwrap_or_default();
                 enqueue(
                     &events,
                     json!({
@@ -3257,8 +3265,10 @@ impl TimelineRegistry {
                         "room_id": room_id,
                         "thread_root_id": root_event_id,
                         "lifecycle": lifecycle,
-                        "ok": sent,
-                        "category": if sent { "" } else { "rejected" },
+                        "ok": accepted,
+                        "accepted": accepted,
+                        "transaction_id": transaction_id,
+                        "category": if accepted { "" } else { "rejected" },
                     }),
                 );
             }
