@@ -139,12 +139,14 @@ class RoomListClassicQmlTest : public QObject
             kTimeoutMs);
     }
 
-    bool load(Fixture &f, const char *qml, int w, int h)
+    bool load(Fixture &f, const char *qml, int w, int h, bool screenshotDemo = false)
     {
         f.controller = std::make_unique<AppController>(AppController::MockBackend);
+        if (screenshotDemo)
+            f.controller->findChild<MockMatrixClient *>()->setScreenshotDemoMode(true);
         QSignalSpy loginSpy(f.controller->auth(), &AuthManager::loginSucceeded);
         f.controller->auth()->login(QStringLiteral("https://mock.local"),
-                                    QStringLiteral("alice"),
+                                    QString::fromLatin1(screenshotDemo ? "alex" : "alice"),
                                     QStringLiteral("unused"));
         if (!loginSpy.wait(kTimeoutMs))
             return false;
@@ -1867,7 +1869,10 @@ RoomsPanel { width: 380; height: 700 }
     void theAttentionPillsDrawOutsideTheRealRows()
     {
         Fixture f;
-        QVERIFY(load(f, kPresenter, 320, 400));
+        // The demo dataset overflows the 400px window and carries unread rooms
+        // above and below it; the default two-room mock list fits and never
+        // shows a pill.
+        QVERIFY(load(f, kPresenter, 320, 400, true));
         QTRY_VERIFY_WITH_TIMEOUT(rowsOf(f.item.get()).size() >= 3, kTimeoutMs);
         auto *list = byName(f.item.get(), QStringLiteral("roomListView"));
         auto *above = byName(f.item.get(), QStringLiteral("roomListAttentionAbove"));
@@ -1879,6 +1884,7 @@ RoomsPanel { width: 380; height: 700 }
                           QSizeF(item->width(), item->height()));
         };
         const qreal maxContentY = list->property("contentHeight").toDouble() - list->height();
+        QVERIFY2(maxContentY > 0, "fixture list does not overflow the viewport");
         bool pillShown = false;
         for (qreal y = 0; y <= maxContentY && !pillShown; y += 40) {
             list->setProperty("contentY", y);
@@ -1899,10 +1905,17 @@ RoomsPanel { width: 380; height: 700 }
                 QVERIFY2(!sceneRect(name).intersects(pillRect), "a pill covers a room name");
             }
         };
-        if (above->isVisible())
-            checkPill(above);
-        if (below->isVisible())
-            checkPill(below);
+        for (QQuickItem *pill : {above, below}) {
+            if (!pill->isVisible())
+                continue;
+            checkPill(pill);
+            QTest::mouseMove(&f.window, pill->mapToScene(QPointF(pill->width() / 2,
+                                                                 pill->height() / 2)).toPoint());
+            QVERIFY2(QTest::qWaitFor([pill] { return pill->property("hovered").toBool(); },
+                                     kTimeoutMs),
+                     "the pill never reported hover");
+            checkPill(pill);
+        }
     }
 };
 
