@@ -598,14 +598,15 @@ private Q_SLOTS:
         auto *mock = m_app->findChild<MockMatrixClient *>();
         QVERIFY(mock);
         MemberInfo self;
-        self.userId = m_app->auth()->currentUserId();
+        self.userId = QStringLiteral("@alice:mock.local");
         self.displayName = QStringLiteral("Alice");
+        m_app->calls()->setOwnUserId(self.userId);
         mock->setRoomMemberForTest(room, self);
         CallSignal invite;
         invite.kind = CallSignal::Kind::Invite;
         invite.roomId = room;
         invite.eventId = QStringLiteral("$dictation-invite");
-        invite.sender = QStringLiteral("@peer:mock.local");
+        invite.sender = QStringLiteral("@bob:mock.local");
         invite.callId = QStringLiteral("dictation-call");
         invite.partyId = QStringLiteral("peer-party");
         invite.lifetimeMs = 60000;
