@@ -594,11 +594,12 @@ private Q_SLOTS:
     {
         QVERIFY(prepare());
         const QString room = QStringLiteral("!dm-bob:mock.local");
-        m_app->setCurrentRoomId(room);
+        m_app->setCurrentRoomId(QStringLiteral("!general:mock.local"));
         auto *mock = m_app->findChild<MockMatrixClient *>();
         QVERIFY(mock);
         MemberInfo self;
         self.userId = m_app->auth()->currentUserId();
+        self.displayName = QStringLiteral("Alice");
         mock->setRoomMemberForTest(room, self);
         CallSignal invite;
         invite.kind = CallSignal::Kind::Invite;
