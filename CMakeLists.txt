@@ -2921,6 +2921,14 @@ if(BUILD_TESTING)
     add_test(NAME font-manager COMMAND font-manager-test)
     add_test(NAME custom-app-icon COMMAND custom-app-icon-test)
 
+    # Accepted image formats have a decoder in this build (nix dev shell and CI).
+    qt_add_executable(image-decoders-test
+        tests/ImageDecodersTest.cpp
+    )
+    target_include_directories(image-decoders-test PRIVATE src)
+    target_link_libraries(image-decoders-test PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
+    add_test(NAME image-decoders COMMAND image-decoders-test)
+
     # The VAAPI texture-export warning gate: pass-through window, storm
     # suppression, periodic summaries, unrelated messages untouched.
     qt_add_executable(vaapi-log-gate-test tests/VaapiLogGateTest.cpp)
