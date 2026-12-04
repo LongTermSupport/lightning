@@ -6208,12 +6208,7 @@ Item {
                                         practiceCard.stop()
                                 }
                             }
-                            // Bound to the content so the card resizes when the
-                            // practice prompt appears or disappears.
-                            implicitHeight: practiceContent.implicitHeight
-                                            + topPadding + bottomPadding
                             ColumnLayout {
-                                id: practiceContent
                                 width: parent.width
                                 spacing: AppTheme.spacing8
                                 SettingsCheckBox {
