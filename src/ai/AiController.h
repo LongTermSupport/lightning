@@ -257,6 +257,8 @@ private:
     bool pendingMatches(const QString &key, quint64 attempt) const;
     bool pendingQueued(const QString &key, quint64 attempt) const;
     void onJobFinished(const JobResult &result);
+    bool attemptCurrent(const QString &key, quint64 attempt,
+                        quint64 generation) const;
     void finishWithError(const QString &key, ErrorCode error);
     void removeStoredResult(const PendingResult &pending);
     QString availabilityFor(Capability capability) const;

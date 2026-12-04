@@ -599,6 +599,15 @@ QString AiController::resultKey(const QString &eventId, const QString &capabilit
         + QChar(0x1f) + capability;
 }
 
+bool AiController::attemptCurrent(const QString &key, quint64 attempt,
+                                  quint64 generation) const
+{
+    if (generation != m_generation)
+        return false;
+    const auto it = m_pending.constFind(key);
+    return it != m_pending.constEnd() && it->attempt == attempt;
+}
+
 quint64 AiController::runForEvent(const QString &capability, const QString &roomId,
                                   const QString &eventId, const QVariantMap &params)
 {
@@ -682,6 +691,7 @@ quint64 AiController::startForEvent(const QString &paneId,
     if (scope.isValid())
         Q_EMIT operationStarted(scope, eventId);
     const quint64 generation = m_generation;
+    const quint64 attempt = pending.attempt;
     const QString room = roomId;
     const QString event = eventId;
     preparer->prepareForSource(
@@ -874,10 +884,10 @@ bool AiController::resolveModels(const JobRequest &request, EngineInfo *engine,
     return true;
 }
 
-void AiController::submitRequest(const QString &key, quint64 pendingId,
-                                 JobRequest request)
+void AiController::submitRequest(const QString &key, JobRequest request,
+                                 quint64 attempt, quint64 generation)
 {
-    if (!pendingQueued(key, pendingId))
+    if (!attemptCurrent(key, attempt, generation))
         return;
     if (m_admissionBlocked)
         return;
@@ -888,14 +898,6 @@ void AiController::submitRequest(const QString &key, quint64 pendingId,
     }
     if (pendingIt == m_pending.end())
         return;
-    if (sourceStale(pendingIt->scope)) {
-        finishWithError(key, ErrorCode::SourceChanged);
-        return;
-    }
-    const auto capabilityValue = capabilityFromId(pendingIt->capability);
-    if (!capabilityValue)
-        return;
-    const Capability capability = *capabilityValue;
 
     EngineInfo engine;
     QStringList paths;
@@ -1626,6 +1628,7 @@ void AiController::invalidateSource(const QString &roomId, const QString &eventI
         } else {
             it->state = QStringLiteral("failed");
             it->error = ErrorCode::SourceChanged;
+            it->attempt = 0;
             it->jobId = 0;
         }
     }
