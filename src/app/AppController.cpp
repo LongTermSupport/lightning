@@ -32,6 +32,10 @@
 #include "app/ApplicationBadge.h"
 #include "app/SessionDiagnostics.h"
 #include "app/SettingsManager.h"
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
+#include "ai/AiController.h"
+#include "ai/AiPreparers.h"
+#endif
 #include "app/ScratchpadController.h"
 #include "app/ClipboardWriteNotifier.h"
 #include "auth/AccountManager.h"
@@ -3193,6 +3197,12 @@ true, ringSeconds, acceptOffered,
             [this](const QString &id) { m_autoMarkRead->setAccount(id); });
     connect(this, &AppController::accountSwitchingChanged, m_autoMarkRead.get(),
             [this] { if (m_accountSwitching) m_autoMarkRead->setAccount({}); });
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
+    connect(this, &AppController::accountSwitchingChanged, this, [this] {
+        if (m_accountSwitching && m_ai)
+            m_ai->clearAll();
+    });
+#endif
     m_spaceModeration->setClient(m_client.get());
     m_roomClosure->setClient(m_client.get());
     m_mediaBridge->setClient(m_client.get());
@@ -5137,6 +5147,64 @@ SpaceChannelModel *AppController::spaceChannels() const
 QuickSwitcherModel *AppController::quickSwitcher() const
 { return m_quickSwitcher.get(); }
 QObject *AppController::scratchpad() const { return m_scratchpad.get(); }
+
+QObject *AppController::ai()
+{
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
+    if (!m_ai) {
+        m_ai = std::make_unique<lightning::ai::AiController>(this);
+
+        lightning::ai::PreparerContext context;
+        context.client = m_client.get();
+        context.media = m_mediaBridge.get();
+        context.ai = m_ai.get();
+        context.modelFor = [this](const QString &roomId, const QString &eventId)
+            -> TimelineModel * {
+            ConversationPane *pane = focusedPane();
+            if (!pane || pane->roomId() != roomId)
+                return nullptr;
+            const auto contains = [&eventId](TimelineModel *model) {
+                return model && !model->messageDetails(eventId).isEmpty();
+            };
+            ThreadController *threadController = pane->thread();
+            if (threadController && threadController->active()
+                && threadController->roomId() == roomId
+                && contains(threadController->model()))
+                return threadController->model();
+            if (contains(pane->timeline()))
+                return pane->timeline();
+            return nullptr;
+        };
+        lightning::ai::registerAvailablePreparers(*m_ai, context);
+
+        if (m_client) {
+            connect(m_client.get(), &MatrixClient::loggedOut, m_ai.get(), [this] {
+                if (m_ai)
+                    m_ai->clearAll();
+            });
+            connect(m_client.get(), &MatrixClient::eventRedacted, m_ai.get(),
+                    [this](const QString &roomId, const QString &eventId) {
+                        if (m_ai)
+                            m_ai->invalidateSource(roomId, eventId, true);
+                    });
+            connect(m_client.get(), &MatrixClient::eventEdited, m_ai.get(),
+                    [this](const QString &roomId, const QString &eventId) {
+                        if (m_ai)
+                            m_ai->invalidateSource(roomId, eventId, false);
+                    });
+            connect(m_client.get(), &MatrixClient::eventReplaced, m_ai.get(),
+                    [this](const QString &roomId, const QString &,
+                           const TimelineEvent &newEvent) {
+                        if (m_ai)
+                            m_ai->invalidateSource(roomId, newEvent.eventId, false);
+                    });
+        }
+    }
+    return m_ai.get();
+#else
+    return nullptr;
+#endif
+}
 QObject *AppController::backup() const { return m_backup.get(); }
 QObject *AppController::accountPrefs() const { return m_accountPrefs.get(); }
 QObject *AppController::scheduledSends() const { return m_scheduledSends.get(); }
@@ -8815,6 +8883,10 @@ void AppController::onLoginSucceeded()
             m_mediaVisibility->reloadForAccount();
         if (m_moderation)
             m_moderation->resetForAccountChange();
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
+        if (m_ai)
+            m_ai->clearAll();
+#endif
         if (m_pushRules)
             m_pushRules->resetForAccountChange();
         if (m_roomClosure)
