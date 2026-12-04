@@ -1878,11 +1878,14 @@ RoomsPanel { width: 380; height: 700 }
             return QRectF(item->mapToScene(QPointF(0, 0)),
                           QSizeF(item->width(), item->height()));
         };
-        list->setProperty("contentY",
-                          list->property("contentHeight").toDouble() / 2
-                              - list->height() / 2);
-        QTRY_VERIFY2_WITH_TIMEOUT(above->isVisible() || below->isVisible(),
-                                  "no attention pill to check", kTimeoutMs);
+        const qreal maxContentY = list->property("contentHeight").toDouble() - list->height();
+        bool pillShown = false;
+        for (qreal y = 0; y <= maxContentY && !pillShown; y += 40) {
+            list->setProperty("contentY", y);
+            pillShown = QTest::qWaitFor(
+                [&] { return above->isVisible() || below->isVisible(); }, 300);
+        }
+        QVERIFY2(pillShown, "no attention pill at any scroll position");
 
         const QRectF viewport = sceneRect(list);
         const auto checkPill = [&](QQuickItem *pill) {

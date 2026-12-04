@@ -511,10 +511,12 @@ Item {
         id: l
         objectName: "list"
         anchors.fill: parent
+        anchors.bottomMargin: attention.bottomBand
         model: 30
         delegate: Item { width: 300; height: 40 }
     }
     RoomListAttentionLocator {
+        id: attention
         anchors.fill: parent
         list: l
         attentionModel: QtObject {
