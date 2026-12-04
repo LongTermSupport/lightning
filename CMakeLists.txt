@@ -213,6 +213,8 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS
     Widgets
     # Inline video/audio playback.
     Multimedia
+    # Off-thread audio preparation for local transcription.
+    Concurrent
 )
 # Qt SVG library to rasterise SVGs the user picks to upload. Linking it makes the
 # deploy tools add the qsvg image PLUGIN, which the AppImage, macOS and Windows
@@ -1294,6 +1296,10 @@ if(LIGHTNING_ENABLE_LOCAL_AI)
         src/ai/AiController.cpp
         src/ai/AiPreparers.h
         src/ai/AiPreparers.cpp
+        src/ai/AudioPcm.h
+        src/ai/AudioPcm.cpp
+        src/ai/TranscriptionPreparer.h
+        src/ai/TranscriptionPreparer.cpp
     )
 endif()
 
@@ -1799,6 +1805,7 @@ function(_lightning_configure_qml_module target _scope)
         Qt6::Sql
         Qt6::Widgets
         Qt6::Multimedia
+        Qt6::Concurrent
         OpenSSL::Crypto
     )
     # Importing a sticker pack reads a user-supplied ZIP with the updater's
@@ -2298,6 +2305,22 @@ if(BUILD_TESTING)
             PRIVATE lightning-app-testlib Qt6::Test)
         add_test(NAME ai-controller COMMAND ai-controller-test)
         set_tests_properties(ai-controller PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        qt_add_executable(ai-audio-pcm-test tests/AudioPcmTest.cpp)
+        target_include_directories(ai-audio-pcm-test PRIVATE src)
+        target_link_libraries(ai-audio-pcm-test
+            PRIVATE lightning-app-testlib Qt6::Test)
+        add_test(NAME ai-audio-pcm COMMAND ai-audio-pcm-test)
+        set_tests_properties(ai-audio-pcm PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        qt_add_executable(ai-transcription-test tests/AiTranscriptionTest.cpp)
+        target_include_directories(ai-transcription-test PRIVATE src)
+        target_link_libraries(ai-transcription-test
+            PRIVATE lightning-app-testlib Qt6::Test)
+        add_test(NAME ai-transcription COMMAND ai-transcription-test)
+        set_tests_properties(ai-transcription PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
         qt_add_executable(ai-lifecycle-test tests/AiLifecycleTest.cpp)

@@ -599,15 +599,6 @@ QString AiController::resultKey(const QString &eventId, const QString &capabilit
         + QChar(0x1f) + capability;
 }
 
-bool AiController::attemptCurrent(const QString &key, quint64 attempt,
-                                  quint64 generation) const
-{
-    if (generation != m_generation)
-        return false;
-    const auto it = m_pending.constFind(key);
-    return it != m_pending.constEnd() && it->attempt == attempt;
-}
-
 quint64 AiController::runForEvent(const QString &capability, const QString &roomId,
                                   const QString &eventId, const QVariantMap &params)
 {
@@ -691,7 +682,6 @@ quint64 AiController::startForEvent(const QString &paneId,
     if (scope.isValid())
         Q_EMIT operationStarted(scope, eventId);
     const quint64 generation = m_generation;
-    const quint64 attempt = pending.attempt;
     const QString room = roomId;
     const QString event = eventId;
     preparer->prepareForSource(
@@ -884,10 +874,10 @@ bool AiController::resolveModels(const JobRequest &request, EngineInfo *engine,
     return true;
 }
 
-void AiController::submitRequest(const QString &key, JobRequest request,
-                                 quint64 attempt, quint64 generation)
+void AiController::submitRequest(const QString &key, quint64 pendingId,
+                                 JobRequest request)
 {
-    if (!attemptCurrent(key, attempt, generation))
+    if (!pendingQueued(key, pendingId))
         return;
     if (m_admissionBlocked)
         return;
@@ -898,6 +888,14 @@ void AiController::submitRequest(const QString &key, JobRequest request,
     }
     if (pendingIt == m_pending.end())
         return;
+    if (sourceStale(pendingIt->scope)) {
+        finishWithError(key, ErrorCode::SourceChanged);
+        return;
+    }
+    const auto capabilityValue = capabilityFromId(pendingIt->capability);
+    if (!capabilityValue)
+        return;
+    const Capability capability = *capabilityValue;
 
     EngineInfo engine;
     QStringList paths;
@@ -975,6 +973,7 @@ void AiController::submitRequest(const QString &key, JobRequest request,
                 pendingIt->jobId = jobId;
                 pendingIt->accountId = request.source.accountId;
                 pendingIt->modelIds = ids;
+                pendingIt->revision = request.source.revision;
             }
             if (m_earlyResults.contains(jobId)) {
                 const JobResult rejected = m_earlyResults.take(jobId);
@@ -1059,6 +1058,12 @@ void AiController::onJobFinished(const JobResult &result)
     if (it == m_pending.end() || it->attempt != job.attempt)
         return;
     if (sourceStale(it->scope)) {
+        m_pending.erase(it);
+        bump();
+        return;
+    }
+    if (m_sourceRevision && !it->revision.isEmpty()
+        && m_sourceRevision(it->scope, it->eventId) != it->revision) {
         m_pending.erase(it);
         bump();
         return;
@@ -1621,7 +1626,6 @@ void AiController::invalidateSource(const QString &roomId, const QString &eventI
         } else {
             it->state = QStringLiteral("failed");
             it->error = ErrorCode::SourceChanged;
-            it->attempt = 0;
             it->jobId = 0;
         }
     }
@@ -1638,6 +1642,11 @@ void AiController::setSourceResolver(SourceCapture capture,
 {
     m_captureSource = std::move(capture);
     m_sourceIsCurrent = std::move(isCurrent);
+}
+
+void AiController::setSourceRevision(SourceRevision revision)
+{
+    m_sourceRevision = std::move(revision);
 }
 
 void AiController::setAdmissionBlocked(bool blocked)

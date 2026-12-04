@@ -155,7 +155,10 @@ public:
         const QString &paneId, const QString &viewRootId,
         const QString &roomId, const QString &eventId)>;
     using SourceIsCurrent = std::function<bool(const SourceScope &)>;
+    using SourceRevision = std::function<QString(const SourceScope &,
+                                                 const QString &eventId)>;
     void setSourceResolver(SourceCapture capture, SourceIsCurrent isCurrent);
+    void setSourceRevision(SourceRevision revision);
     // Locks and account switches stop admission until the transition ends.
     void setAdmissionBlocked(bool blocked);
     bool admissionBlocked() const { return m_admissionBlocked; }
@@ -198,6 +201,7 @@ private:
         QString capability;
         quint64 attempt = 0;
         SourceScope scope;
+        QString revision;
     };
 
     struct JobIdentity
@@ -253,8 +257,6 @@ private:
     bool pendingMatches(const QString &key, quint64 attempt) const;
     bool pendingQueued(const QString &key, quint64 attempt) const;
     void onJobFinished(const JobResult &result);
-    bool attemptCurrent(const QString &key, quint64 attempt,
-                        quint64 generation) const;
     void finishWithError(const QString &key, ErrorCode error);
     void removeStoredResult(const PendingResult &pending);
     QString availabilityFor(Capability capability) const;
@@ -268,6 +270,7 @@ private:
     AiJobManager *m_jobs = nullptr;
     SourceCapture m_captureSource;
     SourceIsCurrent m_sourceIsCurrent;
+    SourceRevision m_sourceRevision;
     bool m_admissionBlocked = false;
     mutable AiResultStore m_results;
     QHash<Capability, std::shared_ptr<SourcePreparer>> m_preparers;

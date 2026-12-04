@@ -36,6 +36,7 @@
 #ifdef LIGHTNING_ENABLE_LOCAL_AI
 #include "ai/AiController.h"
 #include "ai/AiPreparers.h"
+#include "ai/TranscriptionPreparer.h"
 #endif
 #include "app/ScratchpadController.h"
 #include "app/ClipboardWriteNotifier.h"
@@ -5505,6 +5506,18 @@ QObject *AppController::ai()
             },
             [this](const lightning::ai::SourceScope &scope) {
                 return aiPaneForSource(scope) != nullptr;
+            });
+        m_ai->setSourceRevision(
+            [this](const lightning::ai::SourceScope &scope,
+                   const QString &eventId) -> QString {
+                TimelineModel *model = aiModelForSource(scope, eventId);
+                if (!model)
+                    return {};
+                return lightning::ai::TranscriptionPreparer::sourceRevision(
+                    model,
+                    scope.accountId.isEmpty() && m_client
+                        ? m_client->currentUserId() : scope.accountId,
+                    scope.roomId, eventId);
             });
 
         connect(m_ai.get(), &lightning::ai::AiController::operationStarted,

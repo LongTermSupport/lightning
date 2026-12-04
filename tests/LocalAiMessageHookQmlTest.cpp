@@ -393,6 +393,40 @@ private Q_SLOTS:
         QDir(storeRoot()).removeRecursively();
     }
 
+    void roomMenuUsesTheCapturedModel()
+    {
+#ifdef LIGHTNING_AI_SOURCE_SCOPED_PREPARERS
+        loadRow(true, true, false);
+        QVERIFY(m_row);
+        QVERIFY(!m_controller->accountSwitching());
+        QCOMPARE(ai()->availability(QStringLiteral("transcription")),
+                 QStringLiteral("ready"));
+        QVERIFY(ai()->canRunInView(QStringLiteral("transcription"), m_roomId,
+                                   m_rowEventId, QString()));
+        QCOMPARE(m_controller->focusedPane()->roomId(), m_roomId);
+        QVERIFY(m_controller->focusedPane()->timeline()
+                == m_controller->timeline());
+        QVERIFY(m_controller->canRunLocalAiForModel(
+            QStringLiteral("transcription"), m_controller->timeline(),
+            m_rowEventId));
+        openContextMenu();
+        QQuickItem *item = m_row->findChild<QQuickItem *>(
+            QStringLiteral("localAiTranscribeMenuItem"));
+        QVERIFY(item);
+        QTRY_VERIFY_WITH_TIMEOUT(item->isVisible(), 3000);
+
+        const QString paneId = m_controller->focusedPane()->paneId();
+        QVERIFY(QMetaObject::invokeMethod(item, "triggered"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            ai()->resultForPane(paneId, m_rowEventId,
+                                QStringLiteral("transcription"), QString())
+                .value(QStringLiteral("state")).toString(),
+            QStringLiteral("done"), 20000);
+#else
+        QSKIP("captured-source preparer API is not on this tree");
+#endif
+    }
+
     void menuHidesAnEventOutsideTheCapturedModel()
     {
         loadRow(false, false);

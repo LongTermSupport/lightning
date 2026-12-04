@@ -135,6 +135,7 @@ struct JobSource {
     QString threadRootId;
     QStringList eventIds;
     QByteArray contentHash;
+    QString revision;
     QString paneId;
 };
 
