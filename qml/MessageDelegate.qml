@@ -502,6 +502,12 @@ Item {
         root.localAiBlockLoader.mediaKey = Qt.binding(function() {
             return model.mediaKey || ""
         })
+        root.localAiBlockLoader.viewRootId = Qt.binding(function() {
+            return root.aiViewRootId
+        })
+        root.localAiBlockLoader.paneId = Qt.binding(function() {
+            return root.aiPaneId
+        })
     }
     function syncLocalAiBlocks() {
         if (typeof app === "undefined" || !app || !app.ai || !app.ai.enabled) {
@@ -1029,6 +1035,12 @@ Item {
     }
     readonly property bool inThreadPanel:
         root.timelineView && root.timelineView.threadContext === true
+    readonly property string aiViewRootId:
+        root.inThreadPanel && root.timelineView
+            ? (root.timelineView.suppressRootEventId || "") : ""
+    readonly property string aiPaneId:
+        typeof app.localAiPaneIdForModel === "function"
+            ? app.localAiPaneIdForModel(root.timelineModel) : ""
     function beginReply(eventId) {
         if (root.postForbiddenFor(eventId))
             return
@@ -4637,11 +4649,11 @@ Item {
                 visible: app.ai && app.ai.revision >= 0
                          && !root.spoilerHidden && !root.mediaHidden
                          && !root.collapseEmbedsSetting
-                         && app.ai.canRun("transcription",
-                                          root.localAiRoomId(root.menuEventId),
-                                          root.menuEventId)
-                onTriggered: app.ai.runForEvent(
-                    "transcription", root.localAiRoomId(root.menuEventId),
+                         && app.canRunLocalAiForModel("transcription",
+                                                root.timelineModel,
+                                                root.menuEventId)
+                onTriggered: app.runLocalAiForModel(
+                    "transcription", root.timelineModel,
                     root.menuEventId, ({ revealed: !root.spoilerHidden }))
             }
             AppMenuItem {
@@ -4652,11 +4664,11 @@ Item {
                 visible: app.ai && app.ai.revision >= 0
                          && !root.spoilerHidden && !root.mediaHidden
                          && !root.collapseEmbedsSetting
-                         && app.ai.canRun("ocr",
-                                          root.localAiRoomId(root.menuEventId),
-                                          root.menuEventId)
-                onTriggered: app.ai.runForEvent(
-                    "ocr", root.localAiRoomId(root.menuEventId),
+                         && app.canRunLocalAiForModel("ocr",
+                                                root.timelineModel,
+                                                root.menuEventId)
+                onTriggered: app.runLocalAiForModel(
+                    "ocr", root.timelineModel,
                     root.menuEventId, ({ revealed: !root.spoilerHidden }))
             }
             AppMenuItem {
@@ -4666,11 +4678,11 @@ Item {
                 text: qsTr("Translate")
                 visible: app.ai && app.ai.revision >= 0
                          && !root.spoilerHidden
-                         && app.ai.canRun("translation",
-                                          root.localAiRoomId(root.menuEventId),
-                                          root.menuEventId)
-                onTriggered: app.ai.runForEvent(
-                    "translation", root.localAiRoomId(root.menuEventId),
+                         && app.canRunLocalAiForModel("translation",
+                                                root.timelineModel,
+                                                root.menuEventId)
+                onTriggered: app.runLocalAiForModel(
+                    "translation", root.timelineModel,
                     root.menuEventId, ({ revealed: !root.spoilerHidden }))
             }
             AppMenuItem {

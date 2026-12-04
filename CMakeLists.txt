@@ -2283,6 +2283,17 @@ if(BUILD_TESTING)
         set_tests_properties(ai-controller PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+        qt_add_executable(ai-lifecycle-test tests/AiLifecycleTest.cpp)
+        lightning_configure_qml_test(ai-lifecycle-test)
+        target_include_directories(ai-lifecycle-test PRIVATE src tests)
+        target_compile_definitions(ai-lifecycle-test PRIVATE
+            AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>")
+        target_link_libraries(ai-lifecycle-test PRIVATE Qt6::Test)
+        add_dependencies(ai-lifecycle-test lightning-ai-mock)
+        add_test(NAME ai-lifecycle COMMAND ai-lifecycle-test)
+        set_tests_properties(ai-lifecycle PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
         qt_add_executable(local-ai-settings-qml-test
             tests/LocalAiSettingsQmlTest.cpp)
         lightning_configure_qml_test(local-ai-settings-qml-test)
