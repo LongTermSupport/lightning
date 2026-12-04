@@ -15,6 +15,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include "app/AppController.h"
+#include "app/SettingsManager.h"
 #include "auth/AuthManager.h"
 #include "matrix/MockMatrixClient.h"
 
@@ -640,6 +641,73 @@ private slots:
         QCOMPARE(card->property("practicing").toBool(), false);
         QCOMPARE(int(m_controller->currentScreen()),
                  int(AppController::SettingsScreen));
+    }
+
+    void shortcutCardsStayInsideTheColumnAndNeverOverlap()
+    {
+        auto *settings = m_controller->settings();
+        const int originalScale = settings->textScale();
+        const auto restoreScale = qScopeGuard([&] {
+            settings->setTextScale(originalScale);
+        });
+        const QList<int> scales{ 100, 150 };
+        for (int scale : scales) {
+            settings->setTextScale(scale);
+            for (bool practising : { false, true }) {
+                openSection(QStringLiteral("shortcuts"));
+                auto *heading = item("shortcutsHeading");
+                QVERIFY(heading);
+                QQuickItem *column = heading->parentItem();
+                QVERIFY(column);
+                auto *card = item("shortcutPracticeCard");
+                QVERIFY(card);
+                const auto stopPractice = qScopeGuard([&] {
+                    QMetaObject::invokeMethod(card, "stop");
+                });
+                if (practising) {
+                    QVERIFY(QMetaObject::invokeMethod(card, "start"));
+                    QTRY_VERIFY(card->property("practicing").toBool());
+                }
+                QCoreApplication::processEvents();
+                const QString where = QStringLiteral("scale=%1 practising=%2")
+                                          .arg(scale)
+                                          .arg(practising);
+
+                QList<QQuickItem *> rows;
+                for (QQuickItem *child : column->childItems()) {
+                    if (!child->isVisible() || child->height() <= 0)
+                        continue;
+                    rows.append(child);
+                }
+                QVERIFY2(rows.size() >= 4,
+                         qPrintable(where + ": too few section rows"));
+                QQuickItem *previous = nullptr;
+                for (QQuickItem *row : rows) {
+                    QVERIFY2(row->y() >= 0
+                                 && row->y() + row->height()
+                                        <= column->height() + 0.5,
+                             qPrintable(where + ": a row leaves its column"));
+                    if (previous) {
+                        QVERIFY2(previous->y() + previous->height()
+                                         <= row->y() + 0.5,
+                                 qPrintable(where + ": consecutive rows overlap"));
+                    }
+                    previous = row;
+                }
+
+                QQuickItem *content = card->property("contentItem")
+                                          .value<QQuickItem *>();
+                QVERIFY(content);
+                QVERIFY2(card->height() + 0.5 >= content->y() + content->height(),
+                         qPrintable(where + ": the practice card is shorter than its content"));
+                for (QQuickItem *child : content->childItems()) {
+                    if (!child->isVisible())
+                        continue;
+                    QVERIFY2(child->y() + child->height() <= content->height() + 0.5,
+                             qPrintable(where + ": practice card content overflows"));
+                }
+            }
+        }
     }
 };
 
