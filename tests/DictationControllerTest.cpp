@@ -606,6 +606,9 @@ private Q_SLOTS:
         invite.partyId = QStringLiteral("peer-party");
         invite.lifetimeMs = 60000;
         invite.originServerTs = QDateTime::currentMSecsSinceEpoch();
+        invite.version = QStringLiteral("1");
+        invite.sessionType = QStringLiteral("offer");
+        invite.hasDescription = true;
         mock->emitCallSignalForTest(invite);
         QTRY_COMPARE_WITH_TIMEOUT(m_app->calls()->state(),
                                   CallController::State::Ringing, 3000);

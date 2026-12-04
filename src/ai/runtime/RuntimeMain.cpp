@@ -278,8 +278,7 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                         std::chrono::steady_clock::now() - std::chrono::milliseconds(1000));
                 auto progress = [output, job = item.job, lastProgress](double fraction) {
                     const auto now = std::chrono::steady_clock::now();
-                    if (fraction < 1.0
-                        && now - *lastProgress < std::chrono::milliseconds(100))
+                    if (now - *lastProgress < std::chrono::milliseconds(100))
                         return;
                     *lastProgress = now;
                     writeFrame(output,
@@ -306,7 +305,13 @@ int runtimeMain(int argc, char **argv, std::unique_ptr<EngineBackend> backend)
                 // from the next read batch cannot be overwritten.
                 currentJob->store(0);
                 runActive->store(false);
-                if (!writeFrame(output, resultHeader(result, item.job))) {
+                // OCR keeps a flagged, truncated result; other capabilities
+                // fail with input_too_large instead of dropping content.
+                const QJsonObject terminal = item.capability == Capability::Ocr
+                    ? resultHeader(result, item.job)
+                    : buildHeader(result, item.job, result.text,
+                                  int(result.segments.size()), result.extra);
+                if (!writeFrame(output, terminal)) {
                     JobResult fallback;
                     fallback.capability = item.capability;
                     fallback.error = ErrorCode::InputTooLarge;

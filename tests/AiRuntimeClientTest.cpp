@@ -401,6 +401,7 @@ void AiRuntimeClientTest::runtimeTempDirectoryIsRemovedOnShutdownDuringWork()
 void AiRuntimeClientTest::runtimeTempDirectoryIsRemovedAfterForcedStop()
 {
     AiRuntimeClient client(kMockRuntime);
+    client.setWatchdogTimeoutForTest(500);
     QSignalSpy exited(&client, &AiRuntime::exited);
 
     client.run(13, transcriptionRequest(QStringLiteral("hang")));
@@ -408,7 +409,6 @@ void AiRuntimeClientTest::runtimeTempDirectoryIsRemovedAfterForcedStop()
     const QString path = client.runtimeTempPathForTest();
     QVERIFY(QFileInfo(path).isDir());
 
-    client.cancel(13);
     QVERIFY(exited.wait(15000));
     QVERIFY(!QFileInfo::exists(path));
 }
