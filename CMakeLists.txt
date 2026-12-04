@@ -2427,6 +2427,23 @@ if(BUILD_TESTING)
             COMMAND local-ai-dictation-qml-test)
         set_tests_properties(local-ai-dictation-qml PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        if(TARGET lightning-ai-tesseract-backend)
+            qt_add_executable(ai-runtime-tesseract-test
+                tests/TesseractRuntimeTest.cpp)
+            target_include_directories(ai-runtime-tesseract-test PRIVATE src)
+            target_compile_definitions(ai-runtime-tesseract-test PRIVATE
+                AI_TESSERACT_RUNTIME="$<TARGET_FILE:lightning-ai-tesseract>"
+                LIGHTNING_AI_TEST_TESSERACT_CATALOG="${CMAKE_CURRENT_SOURCE_DIR}/data/ai/catalog/ocr.json")
+            target_link_libraries(ai-runtime-tesseract-test
+                PRIVATE lightning-ai-tesseract-backend lightning-ai-runtime-sdk
+                    Qt6::Gui Qt6::Test)
+            add_dependencies(ai-runtime-tesseract-test lightning-ai-tesseract)
+            add_test(NAME ai-runtime-tesseract
+                COMMAND ai-runtime-tesseract-test)
+            set_tests_properties(ai-runtime-tesseract PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        endif()
     endif()
 
     # SignPath Foundation code-signing prerequisites kept in this repository
