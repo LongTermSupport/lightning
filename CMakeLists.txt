@@ -1306,6 +1306,8 @@ if(LIGHTNING_ENABLE_LOCAL_AI)
         src/ai/DictationAudioInput.cpp
         src/ai/UtteranceSegmenter.h
         src/ai/UtteranceSegmenter.cpp
+        src/ai/TranslationPairs.h
+        src/ai/TranslationPairs.cpp
     )
 endif()
 
@@ -2273,6 +2275,26 @@ if(BUILD_TESTING)
             PRIVATE lightning-app-testlib Qt6::Test)
         add_test(NAME ai-engine-registry COMMAND ai-engine-registry-test)
         set_tests_properties(ai-engine-registry PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        qt_add_executable(ai-translation-pairs-test
+            tests/TranslationPairsTest.cpp)
+        target_include_directories(ai-translation-pairs-test PRIVATE src)
+        target_link_libraries(ai-translation-pairs-test
+            PRIVATE lightning-app-testlib Qt6::Test)
+        add_test(NAME ai-translation-pairs COMMAND ai-translation-pairs-test)
+        set_tests_properties(ai-translation-pairs PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        qt_add_executable(ai-runtime-bergamot-backend-test
+            tests/BergamotBackendTest.cpp
+            src/ai/runtimes/bergamot/BergamotBackend.cpp)
+        target_include_directories(ai-runtime-bergamot-backend-test PRIVATE src)
+        target_link_libraries(ai-runtime-bergamot-backend-test
+            PRIVATE lightning-ai-runtime-sdk Qt6::Test)
+        add_test(NAME ai-runtime-bergamot-backend
+            COMMAND ai-runtime-bergamot-backend-test)
+        set_tests_properties(ai-runtime-bergamot-backend PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
         qt_add_executable(ai-model-manager-test tests/AiModelManagerTest.cpp)
