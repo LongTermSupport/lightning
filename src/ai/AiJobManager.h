@@ -57,6 +57,7 @@ private:
         quint64 jobId = 0;
         Capability capability = Capability::Transcription;
         QStringList paths;
+        quint64 requestId = 0;
     };
 
     static constexpr int kMaxQueuedPerCapability = 4;
@@ -65,7 +66,8 @@ private:
     void startJob(quint64 jobId);
     void schedule();
     void connectRuntime(AiRuntime *runtime);
-    void onLoadFinished(AiRuntime *runtime, bool ok, const QString &errorId);
+    void onLoadFinished(AiRuntime *runtime, quint64 requestId, bool ok,
+                        const QString &errorId);
     void onRuntimeFinished(AiRuntime *runtime, const JobResult &result);
     void onRuntimeExited(AiRuntime *runtime);
     void onRuntimeDestroyed(AiRuntime *runtime);

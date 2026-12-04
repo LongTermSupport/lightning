@@ -103,8 +103,8 @@ void AiJobManager::connectRuntime(AiRuntime *runtime)
                 emit jobPartial(jobId, text);
             });
     connect(runtime, &AiRuntime::loadFinished, this,
-            [this, runtime](quint64, bool ok, const QString &errorId) {
-                onLoadFinished(runtime, ok, errorId);
+            [this, runtime](quint64 requestId, bool ok, const QString &errorId) {
+                onLoadFinished(runtime, requestId, ok, errorId);
             });
     connect(runtime, &AiRuntime::jobFinished, this,
             [this, runtime](const JobResult &result) {
@@ -126,10 +126,13 @@ void AiJobManager::startJob(quint64 jobId)
     job.runtime->run(jobId, job.request);
 }
 
-void AiJobManager::onLoadFinished(AiRuntime *runtime, bool ok, const QString &errorId)
+void AiJobManager::onLoadFinished(AiRuntime *runtime, quint64 requestId, bool ok,
+                                  const QString &errorId)
 {
     const auto loadIt = m_loads.find(runtime);
     if (loadIt == m_loads.end())
+        return;
+    if (loadIt->requestId != 0 && loadIt->requestId != requestId)
         return;
     const LoadState load = loadIt.value();
     m_loads.erase(loadIt);
@@ -150,6 +153,7 @@ void AiJobManager::onLoadFinished(AiRuntime *runtime, bool ok, const QString &er
         result.capability = job.request.capability;
         result.source = job.request.source;
         result.error = errorFromId(errorId).value_or(ErrorCode::EngineFailed);
+        result.extra.insert(QStringLiteral("loadError"), errorId);
         emit jobFinished(result);
         schedule();
         return;
@@ -294,7 +298,14 @@ void AiJobManager::schedule()
                     load.paths = paths;
                     m_loaded.remove(it->runtime);
                     m_loads.insert(it->runtime, load);
-                    it->runtime->loadModels(paths, it->request.capability, 0);
+                    const quint64 jobId = it->id;
+                    AiRuntime *const runtime = it->runtime;
+                    const quint64 requestId =
+                        runtime->loadModels(paths, load.capability, 0);
+                    const auto loadIt = m_loads.find(runtime);
+                    if (loadIt != m_loads.end() && loadIt->jobId == jobId
+                        && loadIt->requestId == 0)
+                        loadIt->requestId = requestId;
                     return;
                 }
                 chosen = i;
