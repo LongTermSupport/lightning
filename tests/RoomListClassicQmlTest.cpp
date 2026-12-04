@@ -1863,6 +1863,44 @@ RoomsPanel { width: 380; height: 700 }
         QTRY_VERIFY(!reset->isVisible());
         QCOMPARE(settings->roomFilterMode(), 4);
     }
+
+    void theAttentionPillsDrawOutsideTheRealRows()
+    {
+        Fixture f;
+        QVERIFY(load(f, kPresenter, 320, 400));
+        QTRY_VERIFY_WITH_TIMEOUT(rowsOf(f.item.get()).size() >= 3, kTimeoutMs);
+        auto *list = byName(f.item.get(), QStringLiteral("roomListView"));
+        auto *above = byName(f.item.get(), QStringLiteral("roomListAttentionAbove"));
+        auto *below = byName(f.item.get(), QStringLiteral("roomListAttentionBelow"));
+        QVERIFY(list && above && below);
+
+        const auto sceneRect = [](QQuickItem *item) {
+            return QRectF(item->mapToScene(QPointF(0, 0)),
+                          QSizeF(item->width(), item->height()));
+        };
+        list->setProperty("contentY",
+                          list->property("contentHeight").toDouble() / 2
+                              - list->height() / 2);
+        QTRY_VERIFY2_WITH_TIMEOUT(above->isVisible() || below->isVisible(),
+                                  "no attention pill to check", kTimeoutMs);
+
+        const QRectF viewport = sceneRect(list);
+        const auto checkPill = [&](QQuickItem *pill) {
+            const QRectF pillRect = sceneRect(pill);
+            QVERIFY2(!pillRect.intersects(viewport), "a pill draws over the room list");
+            for (QQuickItem *row : rowsOf(f.item.get())) {
+                if (!sceneRect(row).intersects(viewport))
+                    continue;
+                QQuickItem *name = byName(row, QStringLiteral("roomNameLabel"));
+                QVERIFY(name);
+                QVERIFY2(!sceneRect(name).intersects(pillRect), "a pill covers a room name");
+            }
+        };
+        if (above->isVisible())
+            checkPill(above);
+        if (below->isVisible())
+            checkPill(below);
+    }
 };
 
 QTEST_MAIN(RoomListClassicQmlTest)
