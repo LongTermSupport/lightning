@@ -78,6 +78,16 @@ composer caret behavior remain available. Escape keeps its contextual
 dismissal behavior and never closes the open room; use Ctrl+Shift+W to resume
 selection without cancelling a reply.
 
+## Forward a range
+
+With a message selected in a room timeline or thread, extend the selection
+with Shift+K or Shift+J, then press F (`timeline.forwardMessage`). The bulk
+Forward dialog shows how many eligible text messages will be copied (up to
+50), in timeline order. It starts on **Just the message**; deliberately choose
+**With original sender** to include the sender, room name and time. Attachments
+still use single-message Forward. With no range, F opens the single-message
+picker. Right-click multi-select is a separate mode.
+
 ## Activity, the quick switcher and Settings
 
 The Activity Center is a modal dialog; the quick switcher is a modal

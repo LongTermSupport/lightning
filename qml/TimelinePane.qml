@@ -40,6 +40,27 @@ Rectangle {
         return null
     }
 
+    function forwardKeyboardRange(model, ids) {
+        if (app.forward.selecting || app.forward.busy || forwardSelectionDialog.visible)
+            return
+        const roomId = model.realRoomIdForEvent(ids[0])
+        const roomName = app.roomList.findRoom(roomId).name || ""
+        const snapshots = []
+        for (let i = 0; i < ids.length; ++i) {
+            if (model.realRoomIdForEvent(ids[i]) !== roomId)
+                continue
+            const snapshot = model.forwardSnapshotForEvent(ids[i])
+            if (!snapshot.eventId)
+                continue
+            snapshot.sourceRoomName = roomName
+            snapshots.push(snapshot)
+        }
+        app.forward.beginSelection(roomId, snapshots)
+        app.forward.setForwardMode("content")
+        forwardSelectionDialog.rangeSelection = true
+        forwardSelectionDialog.openDialog()
+    }
+
     function startDownload(mediaKey, filename, mime, ask, surface) {
         if (!mediaKey || mediaKey.length === 0 || !app.downloads)
             return
@@ -3550,6 +3571,11 @@ Rectangle {
                         }
                         break
                     case "timeline.forwardMessage":
+                        if (messageRangeIds.length > 1) {
+                            root.forwardKeyboardRange(pane.timeline, messageRangeIds)
+                            break
+                        }
+                        return runSelectedMessageAction(action)
                     case "timeline.replyInThread":
                     case "timeline.editMessage":
                     case "timeline.reactToMessage":
@@ -6488,6 +6514,7 @@ Rectangle {
             root.closeThreadSurface()
         }
         onOpenInRoomRequested: (eventId) => root.openThreadRootInRoom(eventId)
+        onForwardRangeRequested: (ids) => root.forwardKeyboardRange(pane.thread.model, ids)
         openImage: function(mediaKey, httpUrl) {
             imageViewer.openFor(mediaKey || "", httpUrl)
         }

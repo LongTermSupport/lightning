@@ -3499,6 +3499,32 @@ QString TimelineModel::accessibleTextForEvent(const QString &eventId) const
     return text;
 }
 
+QVariantMap TimelineModel::forwardSnapshotForEvent(const QString &eventId) const
+{
+    const int row = rowForEventId(eventId);
+    if (row < 0)
+        return {};
+    const auto &event = m_events.at(row);
+    if (event.redacted || event.isLocalEcho || event.undecryptable
+        || event.isVirtual())
+        return {};
+
+    if (event.type != TimelineEvent::TextMessage && event.type != TimelineEvent::Emote
+        && event.type != TimelineEvent::Notice)
+        return {};
+    const QString body = visibleBodyFor(event);
+    if (body.trimmed().isEmpty())
+        return {};
+
+    return {
+        {QStringLiteral("eventId"), eventId},
+        {QStringLiteral("senderName"), senderDisplayName(event)},
+        {QStringLiteral("timestampMs"), event.timestamp.toMSecsSinceEpoch()},
+        {QStringLiteral("body"), body},
+        {QStringLiteral("formattedBody"), data(index(row), FormattedBodyRole)},
+    };
+}
+
 QStringList TimelineModel::messageIdsBetween(const QString &firstId,
                                              const QString &secondId) const
 {

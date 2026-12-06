@@ -173,6 +173,7 @@ Rectangle {
     readonly property bool rootHasHiddenSpoiler:
         /spoiler:toggle[^>]*><span[^>]*;color:/.test(rootBodyHtml)
     signal openInRoomRequested(string eventId)
+    signal forwardRangeRequested(var ids)
     function openRootLink(link) {
         if (link === "spoiler:toggle") {
             pane.thread.model.toggleSpoilers(rootData.eventId || "")
@@ -1768,12 +1769,17 @@ Rectangle {
                         pane.thread.beginReply(selectedEventId)
                         panel.focusComposer()
                         break
+                    case "timeline.forwardMessage":
                     case "timeline.deleteMessage":
                     case "timeline.saveMessage":
                     case "timeline.reactToMessage":
                     case "timeline.copyMessageText":
                     case "timeline.copyMessageLink":
                     case "timeline.copyMessages":
+                        if (action === "timeline.forwardMessage" && messageRangeIds.length > 1) {
+                            panel.forwardRangeRequested(messageRangeIds)
+                            break
+                        }
                         var selected = rowForEvent(selectedEventId)
                         var rowItem = selected >= 0 ? itemAtIndex(selected) : null
                         if (rowItem && rowItem.runSelectionAction)

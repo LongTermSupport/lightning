@@ -14233,6 +14233,93 @@ private Q_SLOTS:
         QCOMPARE(mock->eventContextPaginateCount(), 1);
     }
 
+    void keyboardForwardOpensTheBulkDialogForTheRange()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller, 0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        const auto events = textFixture(roomId, 6, QStringLiteral("keyforward"),
+                                        QStringLiteral("body"));
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        auto *root = paneWithEvents(controller, engine, window, roomId, events,
+                                    0, 600, &timeline);
+        QVERIFY(root);
+        QTRY_VERIFY(itemAtViewRow(timeline, 2));
+        timeline->forceActiveFocus();
+        QVERIFY(root->setProperty("keyboardSelectedEventId", events.last().eventId));
+        QTest::keyClick(&window, Qt::Key_K, Qt::ShiftModifier);
+        QTest::keyClick(&window, Qt::Key_K, Qt::ShiftModifier);
+        QTRY_COMPARE(root->property("keyboardSelectedEventId").toString(),
+                     events.at(3).eventId);
+        auto *forward = controller.forward();
+        forward->setForwardMode(QStringLiteral("context"));
+        QTest::keyClick(&window, Qt::Key_F);
+        QVERIFY2(forward->selectionActive(), "Forward only opened for the focused message");
+        QCOMPARE(forward->forwardMode(), QStringLiteral("content"));
+        QCOMPARE(forward->selectedCount(), 3);
+        QVERIFY(!forward->active());
+        QVERIFY(!forward->selecting());
+        auto *dialog = root->findChild<QObject *>(QStringLiteral("forwardSelectionDialog"));
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTest::keyClick(&window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(forward->selectedCount(), 0);
+
+        timeline->forceActiveFocus();
+        QVERIFY(root->setProperty("keyboardSelectedEventId", events.last().eventId));
+        QTest::keyClick(&window, Qt::Key_F);
+        QVERIFY(forward->active());
+        QCOMPARE(forward->sourceEventId(), events.last().eventId);
+    }
+
+    void keyboardForwardUsesTheThreadRangeAndRealRoomId()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller, 0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const auto events = mock->timeline(roomId);
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        auto *root = paneWithEvents(controller, engine, window, roomId, events,
+                                    0, 600, &timeline);
+        QVERIFY(root);
+        const QString rootId = fixtureThreadRootId(controller);
+        QVERIFY(!rootId.isEmpty());
+        controller.thread()->openThread(roomId, rootId);
+        QTRY_COMPARE(controller.thread()->state(), ThreadController::Ready);
+
+        auto *replies = root->findChild<QQuickItem *>(QStringLiteral("threadReplyList"));
+        QVERIFY(replies);
+        auto *threadModel = controller.thread()->model();
+        QTRY_VERIFY(threadModel->rowCount() >= 2);
+        QStringList ids;
+        for (int row = 0; row < threadModel->rowCount(); ++row) {
+            const QString id = threadModel->eventIdAt(row);
+            if (id != rootId && !threadModel->copyTextForEvent(id).isEmpty())
+                ids.append(id);
+        }
+        QCOMPARE(ids.size(), 2);
+        QTRY_VERIFY(replies->isVisible());
+        QTRY_VERIFY(replies->height() > 0);
+        QVERIFY(QMetaObject::invokeMethod(replies, "takeSelectionFocus"));
+        QTRY_COMPARE(window.activeFocusItem(), replies);
+        QVERIFY(replies->setProperty("selectedEventId", ids.last()));
+        QTest::keyClick(&window, Qt::Key_K, Qt::ShiftModifier);
+        QTRY_COMPARE(replies->property("selectedEventId").toString(), ids.first());
+        QTest::keyClick(&window, Qt::Key_F);
+        auto *forward = controller.forward();
+        QVERIFY(forward->selectionActive());
+        QCOMPARE(forward->selectedCount(), 2);
+        QCOMPARE(forward->sourceRoomId(), roomId);
+        QVERIFY(!forward->active());
+    }
+
     void forwardPreviewFromTheDelegateConcealsASpoiler()
     {
         AppController controller(AppController::MockBackend);

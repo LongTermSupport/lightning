@@ -11,7 +11,14 @@ Dialog {
     Overlay.modal: Rectangle { color: AppTheme.modalScrim }
     focus: true
     standardButtons: Dialog.NoButton
-    closePolicy: Popup.CloseOnEscape
+    closePolicy: rangeSelection && sending ? Popup.NoAutoClose : Popup.CloseOnEscape
+    property bool rangeSelection: false
+    onClosed: {
+        if (rangeSelection) {
+            app.forward.cancelSelecting()
+            rangeSelection = false
+        }
+    }
     parent: Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(520, parent ? parent.width - AppTheme.spacing24 * 2 : 520)
@@ -75,6 +82,16 @@ Dialog {
             color: AppTheme.textPrimary
             font.pixelSize: AppTheme.textTitle
             font.weight: AppTheme.weightStrong
+        }
+
+        Label {
+            Layout.fillWidth: true
+            visible: root.rangeSelection && !app.forward.selectionActive
+                     && app.forward.error.length > 0
+            text: visible ? app.forward.error : ""
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: AppTheme.danger
         }
 
         // ── Mode ──
@@ -260,14 +277,16 @@ Dialog {
             AppButton {
                 text: root.finished ? qsTr("Done") : qsTr("Cancel")
                 kind: "ghost"
+                enabled: !root.rangeSelection || !root.sending
                 onClicked: {
-                    if (root.finished)
+                    if (root.finished && !root.rangeSelection)
                         app.forward.cancelSelecting()
                     root.close()
                 }
             }
             AppButton {
-                visible: root.finished && app.forward.failureCount > 0
+                visible: root.finished && app.forward.selectionActive
+                         && app.forward.failureCount > 0
                 text: qsTr("Retry failed")
                 onClicked: app.forward.retryFailures()
             }
