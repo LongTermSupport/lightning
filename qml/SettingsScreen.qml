@@ -6203,32 +6203,6 @@ Item {
                                         pressed.length > 0 ? "wrong" : "none"
                                 return true
                             }
-                            Item {
-                                id: practiceSink
-                                objectName: "shortcutPracticeSink"
-                                width: 0
-                                height: 0
-                                focus: false
-                                activeFocusOnTab: false
-                                Keys.onShortcutOverride: (event) => {
-                                    if (practiceCard.practicing)
-                                        event.accepted = true
-                                }
-                                Keys.onPressed: (event) => {
-                                    if (!practiceCard.practicing)
-                                        return
-                                    event.accepted = true
-                                    if (event.isAutoRepeat)
-                                        return
-                                    if (practiceCard.practicePress(
-                                            event.key, event.modifiers))
-                                        event.accepted = true
-                                }
-                                onActiveFocusChanged: {
-                                    if (!activeFocus && practiceCard.practicing)
-                                        practiceCard.stop()
-                                }
-                            }
                             ColumnLayout {
                                 width: parent.width
                                 spacing: AppTheme.spacing8
@@ -6240,6 +6214,32 @@ Item {
                                     onToggled: practiceCard.practicing
                                         ? practiceCard.stop()
                                         : practiceCard.start()
+                                    Item {
+                                        id: practiceSink
+                                        objectName: "shortcutPracticeSink"
+                                        width: 0
+                                        height: 0
+                                        focus: false
+                                        activeFocusOnTab: false
+                                        Keys.onShortcutOverride: (event) => {
+                                            if (practiceCard.practicing)
+                                                event.accepted = true
+                                        }
+                                        Keys.onPressed: (event) => {
+                                            if (!practiceCard.practicing)
+                                                return
+                                            event.accepted = true
+                                            if (event.isAutoRepeat)
+                                                return
+                                            if (practiceCard.practicePress(
+                                                    event.key, event.modifiers))
+                                                event.accepted = true
+                                        }
+                                        onActiveFocusChanged: {
+                                            if (!activeFocus && practiceCard.practicing)
+                                                practiceCard.stop()
+                                        }
+                                    }
                                 }
                                 Label {
                                     Layout.fillWidth: true
