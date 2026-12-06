@@ -163,6 +163,8 @@ constexpr auto kNhekoMessageSpacing = "ui/nhekoCompact/messageSpacing";
 constexpr auto kNhekoThreadPlacement = "ui/nhekoCompact/threadPlacement";
 constexpr auto kSmoothScrolling     = "ui/smoothScrolling";
 constexpr auto kConversationReturn  = "ui/conversationReturnMode";
+constexpr auto kForwardWithSender = "ui/forwardWithSenderByDefault";
+constexpr auto kAutoCloseSuccessfulForward = "ui/autoCloseSuccessfulForward";
 constexpr auto kShowSelectionReturn = "ui/showSelectionOnReturn";
 constexpr auto kDisableCursorBlink  = "ui/disableCursorBlink";
 constexpr auto kShowProfileColors   = "ui/showProfileColors";
@@ -1135,6 +1137,8 @@ void SettingsManager::setActiveAccountUserId(const QString &userId)
     Q_EMIT sidePanelWidthChanged();
     Q_EMIT smoothScrollingChanged();
     Q_EMIT conversationReturnModeChanged();
+    Q_EMIT forwardWithSenderByDefaultChanged();
+    Q_EMIT autoCloseSuccessfulForwardChanged();
     Q_EMIT showSelectionOnReturnChanged();
     Q_EMIT collapseEmbedsChanged();
     Q_EMIT bubbleScopeChanged();
@@ -5707,6 +5711,32 @@ void SettingsManager::setConversationReturnMode(int mode)
         return;
     setAppearanceValue(kConversationReturn, mode);
     Q_EMIT conversationReturnModeChanged();
+}
+
+bool SettingsManager::forwardWithSenderByDefault() const
+{
+    return appearanceValue(kForwardWithSender, false).toBool();
+}
+
+void SettingsManager::setForwardWithSenderByDefault(bool v)
+{
+    if (forwardWithSenderByDefault() == v)
+        return;
+    setAppearanceValue(kForwardWithSender, v);
+    Q_EMIT forwardWithSenderByDefaultChanged();
+}
+
+bool SettingsManager::autoCloseSuccessfulForward() const
+{
+    return appearanceValue(kAutoCloseSuccessfulForward, false).toBool();
+}
+
+void SettingsManager::setAutoCloseSuccessfulForward(bool v)
+{
+    if (autoCloseSuccessfulForward() == v)
+        return;
+    setAppearanceValue(kAutoCloseSuccessfulForward, v);
+    Q_EMIT autoCloseSuccessfulForwardChanged();
 }
 
 bool SettingsManager::showSelectionOnReturn() const

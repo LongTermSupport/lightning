@@ -378,6 +378,21 @@ private Q_SLOTS:
         QCOMPARE(client.roomSends.at(1).body, QStringLiteral("second"));
     }
 
+    void aBatchCannotBeDispatchedTwice()
+    {
+        FakeClient client;
+        ForwardController fwd;
+        fwd.setClient(&client);
+        fwd.beginSelection(kRoomA, {selectedText(kEventA, QStringLiteral("one"))});
+        const QVariantList target{QVariantMap{{QStringLiteral("roomId"), kRoomB}}};
+        fwd.sendSelection(target);
+        fwd.sendSelection(target);
+        QCOMPARE(client.roomSends.size(), 1);
+        client.ackAll();
+        fwd.sendSelection(target);
+        QCOMPARE(client.roomSends.size(), 1);
+    }
+
     void aThreadDestinationSendsIntoThatThread()
     {
         FakeClient client;

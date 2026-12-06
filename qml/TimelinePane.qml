@@ -56,7 +56,6 @@ Rectangle {
             snapshots.push(snapshot)
         }
         app.forward.beginSelection(roomId, snapshots)
-        app.forward.setForwardMode("content")
         forwardSelectionDialog.rangeSelection = true
         forwardSelectionDialog.openDialog()
     }
@@ -3571,11 +3570,6 @@ Rectangle {
                         }
                         break
                     case "timeline.forwardMessage":
-                        if (messageRangeIds.length > 1) {
-                            root.forwardKeyboardRange(pane.timeline, messageRangeIds)
-                            break
-                        }
-                        return runSelectedMessageAction(action)
                     case "timeline.replyInThread":
                     case "timeline.editMessage":
                     case "timeline.reactToMessage":
@@ -3586,6 +3580,10 @@ Rectangle {
                     case "timeline.copyMessageLink":
                     case "timeline.copyMessages":
                     case "timeline.viewMessageSource":
+                        if (action === "timeline.forwardMessage" && messageRangeIds.length > 1) {
+                            root.forwardKeyboardRange(pane.timeline, messageRangeIds)
+                            break
+                        }
                         return runSelectedMessageAction(action)
                     default: return false
                     }
@@ -6404,6 +6402,7 @@ Rectangle {
                 enabled: !app.appLock.locked
                          && app.forward.selecting === true
                          && app.currentScreen === 1
+                         && !forwardSelectionDialog.visible
                          && !middleClickScroller.active
                 onActivated: app.forward.cancelSelecting()
             }

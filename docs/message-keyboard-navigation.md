@@ -88,6 +88,22 @@ Forward dialog shows how many eligible text messages will be copied (up to
 still use single-message Forward. With no range, F opens the single-message
 picker. Right-click multi-select is a separate mode.
 
+Both pickers focus **Search rooms** on open. Search by words from the room
+name, alias or ID, in any order. **Ctrl+J/K** (the rebindable Dialogs
+next/previous actions) or **Down/Up** highlight a destination without
+sending. In the bulk picker, **Ctrl+Space** checks or unchecks the highlighted
+room without leaving search. **Enter** sends to all checked rooms or to the
+highlighted room if none are checked. In the single picker, **Enter** sends to
+the highlighted room.
+
+In **Settings → Chat → Forwarding**, you can opt into including original
+sender, room and time by default for bulk copies, or closing the bulk
+dialog after every copy is confirmed sent. Both options are off by default.
+Partial failures and unconfirmed copies still leave the results open.
+In the bulk picker, **Esc** or the shared **Dialogs → Close** shortcut
+(**Ctrl+C** by default) dismisses the picker or its results, but not a
+send in progress. With search text selected, **Ctrl+C** copies it instead.
+
 ## Activity, the quick switcher and Settings
 
 The Activity Center is a modal dialog; the quick switcher is a modal

@@ -341,6 +341,10 @@ class SettingsManager : public QObject
     Q_PROPERTY(int conversationReturnMode READ conversationReturnMode
                    WRITE setConversationReturnMode
                    NOTIFY conversationReturnModeChanged)
+    Q_PROPERTY(bool forwardWithSenderByDefault READ forwardWithSenderByDefault
+               WRITE setForwardWithSenderByDefault NOTIFY forwardWithSenderByDefaultChanged)
+    Q_PROPERTY(bool autoCloseSuccessfulForward READ autoCloseSuccessfulForward
+               WRITE setAutoCloseSuccessfulForward NOTIFY autoCloseSuccessfulForwardChanged)
     Q_PROPERTY(bool showSelectionOnReturn READ showSelectionOnReturn
                    WRITE setShowSelectionOnReturn
                    NOTIFY showSelectionOnReturnChanged)
@@ -923,6 +927,10 @@ public:
     static constexpr int kReturnSelected = 2;
     int conversationReturnMode() const;
     void setConversationReturnMode(int mode);
+    bool forwardWithSenderByDefault() const;
+    void setForwardWithSenderByDefault(bool v);
+    bool autoCloseSuccessfulForward() const;
+    void setAutoCloseSuccessfulForward(bool v);
     bool showSelectionOnReturn() const;
     void setShowSelectionOnReturn(bool v);
     bool showBridgeBadges() const;
@@ -1316,6 +1324,8 @@ Q_SIGNALS:
     void threadRootBodyHeightChanged();
     void smoothScrollingChanged();
     void conversationReturnModeChanged();
+    void forwardWithSenderByDefaultChanged();
+    void autoCloseSuccessfulForwardChanged();
     void showSelectionOnReturnChanged();
     void showBridgeBadgesChanged();
     void compactRoomListChanged();

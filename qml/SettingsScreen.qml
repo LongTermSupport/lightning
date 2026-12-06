@@ -1179,6 +1179,7 @@ Item {
         ],
         "chat": [
             { label: qsTr("Timeline"), anchors: ["showRoomActivityCheck"] },
+            { label: qsTr("Forwarding"), anchors: ["forwardWithSenderByDefaultCheck"] },
             { label: qsTr("Message box"),
               anchors: ["enterInsertsNewlineCheck"] },
             { label: qsTr("Emoji and sticker packs"),
@@ -5605,6 +5606,43 @@ Item {
                                     Accessible.description: qsTr(
                                         "Outline the message you last selected without "
                                         + "moving the keyboard focus")
+                                }
+                            }
+                        }
+
+                        SettingsCard {
+                            ColumnLayout {
+                                width: parent.width
+                                spacing: AppTheme.spacing8
+                                Label {
+                                    text: qsTr("Forwarding")
+                                    color: AppTheme.stormTextSecondary
+                                    font.pixelSize: AppTheme.settingsOptionSize
+                                    font.weight: AppTheme.weightStrong
+                                }
+                                SettingsCheckBox {
+                                    palette.windowText: AppTheme.stormText
+                                    objectName: "forwardWithSenderByDefaultCheck"
+                                    text: qsTr("Include original sender by default")
+                                    checked: app.settings.forwardWithSenderByDefault
+                                    onToggled: app.settings.forwardWithSenderByDefault = checked
+                                    Accessible.description: forwardingContextHint.text
+                                }
+                                Label {
+                                    id: forwardingContextHint
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: AppTheme.spacing4
+                                    wrapMode: Text.WordWrap
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("When forwarding multiple messages, include the original sender, room name, and time in each copy.")
+                                }
+                                SettingsCheckBox {
+                                    palette.windowText: AppTheme.stormText
+                                    objectName: "autoCloseSuccessfulForwardCheck"
+                                    text: qsTr("Close the Forward dialog after all copies are sent")
+                                    checked: app.settings.autoCloseSuccessfulForward
+                                    onToggled: app.settings.autoCloseSuccessfulForward = checked
                                 }
                             }
                         }

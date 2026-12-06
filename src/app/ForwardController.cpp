@@ -386,7 +386,8 @@ QString ForwardController::contextPrefixFor(const QVariantMap &snapshot) const
 
 void ForwardController::sendSelection(const QVariantList &targets)
 {
-    if (!m_selectionActive || !m_client || targets.isEmpty())
+    if (!m_selectionActive || !m_client || m_busy || m_progressTotal > 0
+        || targets.isEmpty())
         return;
     m_queue.clear();
     m_inFlight.clear();
