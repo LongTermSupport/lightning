@@ -33752,12 +33752,12 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+556"/>
+        <location line="+530"/>
         <source>Practice shortcuts</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+40"/>
         <source>Lightning asks for a shortcut and checks what you press against your own bindings. No action runs while you practise, so nothing is sent, changed or deleted.</source>
         <translation type="unfinished"></translation>
     </message>

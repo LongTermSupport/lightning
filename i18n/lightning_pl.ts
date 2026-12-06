@@ -33132,12 +33132,12 @@ Te powiązania zostają w stanie pokoju. Jeśli chcesz kontynuować w następcy,
         <translation>Dla każdego konta, jak motyw. Naciśnij Zmień, a potem wybraną kombinację.</translation>
     </message>
     <message>
-        <location line="+93"/>
+        <location line="+67"/>
         <source>Practice shortcuts</source>
         <translation>Ćwicz skróty</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+40"/>
         <source>Lightning asks for a shortcut and checks what you press against your own bindings. No action runs while you practise, so nothing is sent, changed or deleted.</source>
         <translation>Lightning prosi o skrót i sprawdza, co naciśniesz, względem Twoich przypisań. Podczas ćwiczeń żadna akcja się nie wykonuje, więc nic nie zostanie wysłane, zmienione ani usunięte.</translation>
     </message>
