@@ -1479,7 +1479,7 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
     <name>AppController</name>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+433"/>
-        <location filename="../src/app/AppController.cpp" line="+8930"/>
+        <location filename="../src/app/AppController.cpp" line="+9066"/>
         <location line="+25"/>
         <location line="+734"/>
         <location line="+478"/>
@@ -1487,13 +1487,13 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
         <translation>Lightning nie może teraz odczytać zapisanych logowań tego urządzenia — systemowy pęk kluczy jest zablokowany lub niedostępny. Odblokuj go i spróbuj ponownie.</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-9117"/>
-        <location line="+3301"/>
+        <location filename="../src/app/AppController.cpp" line="-9252"/>
+        <location line="+3305"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3300"/>
+        <location line="-3304"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>To jest powiadomienie testowe. Jeśli je widzisz, powiadomienia na pulpicie działają.</translation>
     </message>
@@ -1560,13 +1560,13 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
     <message>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+6023"/>
+        <location line="+6158"/>
         <location line="+1178"/>
         <source>Not connected</source>
         <translation>Brak połączenia</translation>
     </message>
     <message>
-        <location line="-7242"/>
+        <location line="-7377"/>
         <source>Connecting…</source>
         <translation>Łączenie…</translation>
     </message>
@@ -1632,27 +1632,27 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
     </message>
     <message>
         <location line="+4"/>
-        <location line="+4592"/>
+        <location line="+4727"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>Lightning nie może odczytać wybranego pliku.</translation>
     </message>
     <message>
-        <location line="-4598"/>
+        <location line="-4733"/>
         <location line="+23"/>
-        <location line="+4590"/>
+        <location line="+4725"/>
         <source>A room-key import is already in progress.</source>
         <translation>Import kluczy pokojów już trwa.</translation>
     </message>
     <message>
-        <location line="-4610"/>
-        <location line="+4611"/>
+        <location line="-4745"/>
+        <location line="+4746"/>
         <location line="+1176"/>
         <source>Not signed in.</source>
         <translation>Nie zalogowano.</translation>
     </message>
     <message>
-        <location line="-5785"/>
+        <location line="-5920"/>
         <source>The room-key import stopped because the account changed.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1662,7 +1662,7 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
         <translation>Import kluczy pokojów nie powiódł się.</translation>
     </message>
     <message>
-        <location line="+1857"/>
+        <location line="+1992"/>
         <source>Calls aren&apos;t available while this account uses a proxy.</source>
         <translation>Połączenia są niedostępne, gdy to konto korzysta z proxy.</translation>
     </message>
@@ -1957,14 +1957,14 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
         <translation>Zaproszenie do pokoju</translation>
     </message>
     <message>
-        <location line="-5712"/>
-        <location line="+5762"/>
+        <location line="-5843"/>
+        <location line="+5893"/>
         <location line="+919"/>
         <source>That account is not signed in on this device.</source>
         <translation>To konto nie jest zalogowane na tym urządzeniu.</translation>
     </message>
     <message>
-        <location line="-6695"/>
+        <location line="-6826"/>
         <source>That notification&apos;s account is not available, so nothing was sent. Open that account and try again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1974,7 +1974,7 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1368"/>
+        <location line="+1499"/>
         <source>No answer.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -13519,6 +13519,24 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     </message>
 </context>
 <context>
+    <name>LocalAiDictationOptions</name>
+    <message>
+        <location filename="../qml/LocalAiDictationOptions.qml" line="+37"/>
+        <source>Automatic</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Spoken language</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Dictation language</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>LocalAiResultBlock</name>
     <message>
         <location filename="../qml/LocalAiResultBlock.qml" line="+27"/>
@@ -15896,7 +15914,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Nie masz uprawnień do pisania w tym pokoju.</translation>
     </message>
     <message>
-        <location line="+45"/>
+        <location line="+65"/>
         <source>A recording is already in progress.</source>
         <translation>Nagrywanie już trwa.</translation>
     </message>
@@ -15906,7 +15924,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Nagrywanie głosu jest niedostępne.</translation>
     </message>
     <message>
-        <location line="+727"/>
+        <location line="+806"/>
         <location line="+33"/>
         <source>Add link</source>
         <translation>Dodaj link</translation>
@@ -16030,7 +16048,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Utwórz wydarzenie…</translation>
     </message>
     <message>
-        <location line="+211"/>
+        <location line="+236"/>
         <source>Continue in new room</source>
         <translation>Kontynuuj w nowym pokoju</translation>
     </message>
@@ -16040,7 +16058,17 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Kontynuuj w nowym pokoju</translation>
     </message>
     <message>
-        <location line="+188"/>
+        <location line="+33"/>
+        <source>Processing…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Listening…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+184"/>
         <source>Failed</source>
         <translation>Niepowodzenie</translation>
     </message>
@@ -16192,19 +16220,19 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     <message>
         <location line="+30"/>
         <location line="+1"/>
-        <location line="+1200"/>
+        <location line="+1254"/>
         <source>Underline</source>
         <translation>Podkreślenie</translation>
     </message>
     <message>
-        <location line="-1185"/>
+        <location line="-1239"/>
         <location line="+1"/>
-        <location line="+1193"/>
+        <location line="+1247"/>
         <source>Numbered list</source>
         <translation>Lista numerowana</translation>
     </message>
     <message>
-        <location line="-1178"/>
+        <location line="-1232"/>
         <source>Heading</source>
         <translation>Nagłówek</translation>
     </message>
@@ -16220,18 +16248,18 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+1142"/>
+        <location line="+1196"/>
         <source>Switch to Markdown composing</source>
         <translation>Przełącz na pisanie w Markdown</translation>
     </message>
     <message>
-        <location line="-1141"/>
-        <location line="+1142"/>
+        <location line="-1195"/>
+        <location line="+1196"/>
         <source>Switch to rich-text composing</source>
         <translation>Przełącz na pisanie z formatowaniem</translation>
     </message>
     <message>
-        <location line="-1097"/>
+        <location line="-1151"/>
         <source>Sending as %1</source>
         <translation>Wysyłanie jako %1</translation>
     </message>
@@ -16258,18 +16286,18 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+1022"/>
+        <location line="+1076"/>
         <source>Hide formatting</source>
         <translation>Ukryj formatowanie</translation>
     </message>
     <message>
-        <location line="-1021"/>
-        <location line="+1022"/>
+        <location line="-1075"/>
+        <location line="+1076"/>
         <source>Show formatting</source>
         <translation>Pokaż formatowanie</translation>
     </message>
     <message>
-        <location line="-672"/>
+        <location line="-713"/>
         <source>Select a room to start typing</source>
         <translation>Wybierz pokój, aby zacząć pisać</translation>
     </message>
@@ -16289,7 +16317,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Wiadomość do %1</translation>
     </message>
     <message>
-        <location line="+197"/>
+        <location line="+203"/>
         <source>Add to dictionary</source>
         <translation>Dodaj do słownika</translation>
     </message>
@@ -16319,18 +16347,18 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Zaznacz wszystko</translation>
     </message>
     <message>
-        <location line="+140"/>
+        <location line="+147"/>
         <source>Insert emoji</source>
         <translation>Wstaw emoji</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+323"/>
+        <location line="+351"/>
         <source>Emoji</source>
         <translation>Emoji</translation>
     </message>
     <message>
-        <location line="-305"/>
+        <location line="-333"/>
         <source>Insert a GIF or sticker</source>
         <translation>Wstaw GIF lub naklejkę</translation>
     </message>
@@ -16341,12 +16369,12 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+307"/>
+        <location line="+335"/>
         <source>GIFs and stickers</source>
         <translation>GIF-y i naklejki</translation>
     </message>
     <message>
-        <location line="-306"/>
+        <location line="-334"/>
         <source>GIF</source>
         <translation>GIF</translation>
     </message>
@@ -16358,12 +16386,29 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     <message>
         <location line="+18"/>
         <location line="+1"/>
-        <location line="+295"/>
+        <location line="+344"/>
         <source>Record a voice message</source>
         <translation>Nagraj wiadomość głosową</translation>
     </message>
     <message>
-        <location line="-281"/>
+        <location line="-326"/>
+        <location line="+307"/>
+        <source>Dictate (on this device)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-303"/>
+        <location line="+303"/>
+        <source>Stop dictation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-302"/>
+        <source>Dictate</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+19"/>
         <location line="+1"/>
         <source>More</source>
         <translation>Więcej</translation>
@@ -16446,7 +16491,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Rozwiń pole wiadomości</translation>
     </message>
     <message>
-        <location line="+93"/>
+        <location line="+114"/>
         <source>Send later…</source>
         <translation>Wyślij później…</translation>
     </message>
@@ -42438,7 +42483,17 @@ Proponowani odbiorcy
         <translation>Anuluj odpowiedź</translation>
     </message>
     <message>
-        <location line="+116"/>
+        <location line="+84"/>
+        <source>Processing…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Listening…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+62"/>
         <source>Failed</source>
         <translation>Niepowodzenie</translation>
     </message>
@@ -42494,12 +42549,12 @@ Proponowani odbiorcy
     </message>
     <message>
         <location line="+1"/>
-        <location line="+831"/>
+        <location line="+874"/>
         <source>Attach files</source>
         <translation>Załącz pliki</translation>
     </message>
     <message>
-        <location line="-830"/>
+        <location line="-873"/>
         <source>Attach</source>
         <translation>Załącz</translation>
     </message>
@@ -42515,13 +42570,13 @@ Proponowani odbiorcy
     </message>
     <message>
         <location line="+26"/>
-        <location line="+192"/>
+        <location line="+199"/>
         <source>Press Enter again to send it as a message.</source>
         <translation>Naciśnij Enter ponownie, aby wysłać to jako wiadomość.</translation>
     </message>
     <message>
-        <location line="-149"/>
-        <location line="+167"/>
+        <location line="-156"/>
+        <location line="+174"/>
         <source>Reply in thread</source>
         <translation>Odpowiedz w wątku</translation>
     </message>
@@ -42561,7 +42616,7 @@ Proponowani odbiorcy
         <translation>Zaznacz wszystko</translation>
     </message>
     <message>
-        <location line="+168"/>
+        <location line="+175"/>
         <source>Insert emoji</source>
         <translation>Wstaw emoji</translation>
     </message>
@@ -42591,7 +42646,22 @@ Proponowani odbiorcy
         <translation>Naklejka</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+18"/>
+        <source>Dictate (on this device)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Stop dictation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Dictate</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+21"/>
         <location line="+1"/>
         <source>Record a voice message</source>
         <translation>Nagraj wiadomość głosową</translation>
@@ -42663,7 +42733,7 @@ Proponowani odbiorcy
         <translation>Rozwiń pole wiadomości</translation>
     </message>
     <message>
-        <location line="+98"/>
+        <location line="+142"/>
         <source>The microphone was disconnected. The recording was kept — review it below.</source>
         <translation>Mikrofon został odłączony. Nagranie zachowano — przejrzyj je poniżej.</translation>
     </message>
@@ -45578,7 +45648,7 @@ Proponowani odbiorcy
 <context>
     <name>lightning::ai::AiController</name>
     <message>
-        <location filename="../src/ai/AiController.cpp" line="+331"/>
+        <location filename="../src/ai/AiController.cpp" line="+344"/>
         <source>Off. Turn on Local AI and this capability in Settings › Labs.</source>
         <translation type="unfinished"></translation>
     </message>

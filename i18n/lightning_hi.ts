@@ -1467,7 +1467,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+10078"/>
+        <location filename="../src/app/AppController.cpp" line="+10214"/>
         <source>Room invitation</source>
         <translation>रूम का आमंत्रण</translation>
     </message>
@@ -1590,7 +1590,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>आने वाली कॉल</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-7563"/>
+        <location filename="../src/app/AppController.cpp" line="-7698"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>खाता बदलने के कारण साइन-आउट रद्द कर दिया गया। कुछ भी रीसेट नहीं हुआ।</translation>
     </message>
@@ -1642,13 +1642,13 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+6023"/>
+        <location line="+6158"/>
         <location line="+1178"/>
         <source>Not connected</source>
         <translation>कनेक्ट नहीं है</translation>
     </message>
     <message>
-        <location line="-7242"/>
+        <location line="-7377"/>
         <source>Connecting…</source>
         <translation>कनेक्ट हो रहा है…</translation>
     </message>
@@ -1719,32 +1719,32 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+4"/>
-        <location line="+4592"/>
+        <location line="+4727"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>Lightning चुनी गई फ़ाइल पढ़ नहीं सका।</translation>
     </message>
     <message>
-        <location line="-4598"/>
+        <location line="-4733"/>
         <location line="+23"/>
-        <location line="+4590"/>
+        <location line="+4725"/>
         <source>A room-key import is already in progress.</source>
         <translation>रूम-कुंजी आयात पहले से चल रहा है।</translation>
     </message>
     <message>
-        <location line="-4610"/>
-        <location line="+4611"/>
+        <location line="-4745"/>
+        <location line="+4746"/>
         <location line="+1176"/>
         <source>Not signed in.</source>
         <translation>साइन इन नहीं है।</translation>
     </message>
     <message>
-        <location line="-5782"/>
+        <location line="-5917"/>
         <source>Room-key import failed.</source>
         <translation>रूम-कुंजी आयात विफल रहा।</translation>
     </message>
     <message>
-        <location line="+249"/>
+        <location line="+253"/>
         <source>That notification&apos;s account is not available, so nothing was sent. Open that account and try again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1754,7 +1754,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1368"/>
+        <location line="+1499"/>
         <source>No answer.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1824,13 +1824,13 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>YYYY-MM-DD प्रारूप में वास्तविक तिथियाँ दें, जहाँ “से” तिथि “तक” तिथि के बाद की न हो।</translation>
     </message>
     <message>
-        <location line="-6833"/>
-        <location line="+3301"/>
+        <location line="-6968"/>
+        <location line="+3305"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3300"/>
+        <location line="-3304"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>यह एक टेस्ट सूचना है। यदि आप इसे पढ़ पा रहे हैं, तो डेस्कटॉप सूचनाएँ काम कर रही हैं।</translation>
     </message>
@@ -1860,7 +1860,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1860"/>
+        <location line="+1995"/>
         <source>Calls aren&apos;t available while this account uses a proxy.</source>
         <translation>जब तक यह खाता प्रॉक्सी का उपयोग करता है, कॉल उपलब्ध नहीं हैं।</translation>
     </message>
@@ -2130,8 +2130,8 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>प्रदर्शित नाम अधिकतम %1 वर्णों का हो सकता है।</translation>
     </message>
     <message>
-        <location line="-5604"/>
-        <location line="+5762"/>
+        <location line="-5735"/>
+        <location line="+5893"/>
         <location line="+919"/>
         <source>That account is not signed in on this device.</source>
         <translation>वह खाता इस डिवाइस पर साइन इन नहीं है।</translation>
@@ -13465,6 +13465,24 @@ Signing out and signing in again is the only fix.</source>
     </message>
 </context>
 <context>
+    <name>LocalAiDictationOptions</name>
+    <message>
+        <location filename="../qml/LocalAiDictationOptions.qml" line="+37"/>
+        <source>Automatic</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Spoken language</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Dictation language</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>LocalAiResultBlock</name>
     <message>
         <location filename="../qml/LocalAiResultBlock.qml" line="+27"/>
@@ -15817,7 +15835,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>MessageComposerBar</name>
     <message>
-        <location filename="../qml/MessageComposerBar.qml" line="+824"/>
+        <location filename="../qml/MessageComposerBar.qml" line="+923"/>
         <location line="+33"/>
         <source>Add link</source>
         <translation>लिंक जोड़ें</translation>
@@ -15941,7 +15959,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>इवेंट बनाएँ…</translation>
     </message>
     <message>
-        <location line="+211"/>
+        <location line="+236"/>
         <source>Continue in new room</source>
         <translation>नए रूम में जारी रखें</translation>
     </message>
@@ -15951,7 +15969,17 @@ Signing out and signing in again is the only fix.</source>
         <translation>नए रूम में जारी रखें</translation>
     </message>
     <message>
-        <location line="+188"/>
+        <location line="+33"/>
+        <source>Processing…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Listening…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+184"/>
         <source>Failed</source>
         <translation>विफल</translation>
     </message>
@@ -16103,19 +16131,19 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+30"/>
         <location line="+1"/>
-        <location line="+1200"/>
+        <location line="+1254"/>
         <source>Underline</source>
         <translation>रेखांकित</translation>
     </message>
     <message>
-        <location line="-1185"/>
+        <location line="-1239"/>
         <location line="+1"/>
-        <location line="+1193"/>
+        <location line="+1247"/>
         <source>Numbered list</source>
         <translation>क्रमांकित सूची</translation>
     </message>
     <message>
-        <location line="-1178"/>
+        <location line="-1232"/>
         <source>Heading</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16131,18 +16159,18 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+1142"/>
+        <location line="+1196"/>
         <source>Switch to Markdown composing</source>
         <translation>Markdown में लिखने पर जाएँ</translation>
     </message>
     <message>
-        <location line="-1141"/>
-        <location line="+1142"/>
+        <location line="-1195"/>
+        <location line="+1196"/>
         <source>Switch to rich-text composing</source>
         <translation>रिच-टेक्स्ट में लिखने पर जाएँ</translation>
     </message>
     <message>
-        <location line="-1097"/>
+        <location line="-1151"/>
         <source>Sending as %1</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16157,7 +16185,24 @@ Signing out and signing in again is the only fix.</source>
         <translation>अटैच करें</translation>
     </message>
     <message>
-        <location line="+1037"/>
+        <location line="+863"/>
+        <location line="+307"/>
+        <source>Dictate (on this device)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-303"/>
+        <location line="+303"/>
+        <source>Stop dictation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-302"/>
+        <source>Dictate</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+223"/>
         <source>Collapse message box</source>
         <translation>संदेश बॉक्स को संक्षिप्त करें</translation>
     </message>
@@ -16167,7 +16212,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>संदेश बॉक्स का विस्तार करें</translation>
     </message>
     <message>
-        <location line="-1021"/>
+        <location line="-1075"/>
         <source>Aa</source>
         <comment>text-formatting button mark</comment>
         <translation>Aa</translation>
@@ -16179,18 +16224,18 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+1022"/>
+        <location line="+1076"/>
         <source>Hide formatting</source>
         <translation>फ़ॉर्मेटिंग छिपाएं</translation>
     </message>
     <message>
-        <location line="-1021"/>
-        <location line="+1022"/>
+        <location line="-1075"/>
+        <location line="+1076"/>
         <source>Show formatting</source>
         <translation>फ़ॉर्मेटिंग दिखाएं</translation>
     </message>
     <message>
-        <location line="-672"/>
+        <location line="-713"/>
         <source>Select a room to start typing</source>
         <translation>टाइप करना शुरू करने के लिए कोई रूम चुनें</translation>
     </message>
@@ -16210,7 +16255,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>%1 में संदेश लिखें</translation>
     </message>
     <message>
-        <location line="+197"/>
+        <location line="+203"/>
         <source>Add to dictionary</source>
         <translation>शब्दकोश में जोड़ें</translation>
     </message>
@@ -16240,18 +16285,18 @@ Signing out and signing in again is the only fix.</source>
         <translation>सभी का चयन करें</translation>
     </message>
     <message>
-        <location line="+140"/>
+        <location line="+147"/>
         <source>Insert emoji</source>
         <translation>इमोजी डालें</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+323"/>
+        <location line="+351"/>
         <source>Emoji</source>
         <translation>इमोजी</translation>
     </message>
     <message>
-        <location line="-299"/>
+        <location line="-327"/>
         <source>GIF</source>
         <translation>GIF</translation>
     </message>
@@ -16263,17 +16308,17 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+18"/>
         <location line="+1"/>
-        <location line="+295"/>
+        <location line="+344"/>
         <source>Record a voice message</source>
         <translation>वॉइस संदेश रिकॉर्ड करें</translation>
     </message>
     <message>
-        <location line="-3462"/>
+        <location line="-3671"/>
         <source>A recording is already in progress.</source>
         <translation>एक रिकॉर्डिंग पहले से चल रही है।</translation>
     </message>
     <message>
-        <location line="-48"/>
+        <location line="-68"/>
         <source>This room has been replaced.</source>
         <translation>यह रूम बदल दिया गया है।</translation>
     </message>
@@ -16283,12 +16328,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>आपको इस रूम में पोस्ट करने की अनुमति नहीं है।</translation>
     </message>
     <message>
-        <location line="+47"/>
+        <location line="+67"/>
         <source>Voice recording is unavailable.</source>
         <translation>वॉइस रिकॉर्डिंग उपलब्ध नहीं है।</translation>
     </message>
     <message>
-        <location line="+3179"/>
+        <location line="+3367"/>
         <location line="+1"/>
         <source>More</source>
         <translation>और</translation>
@@ -16335,7 +16380,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>भेजें</translation>
     </message>
     <message>
-        <location line="+151"/>
+        <location line="+172"/>
         <source>Draft shelf…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16350,12 +16395,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>शेड्यूल किए संदेश</translation>
     </message>
     <message>
-        <location line="-169"/>
+        <location line="-190"/>
         <source>Save edit</source>
         <translation>संपादन सहेजें</translation>
     </message>
     <message>
-        <location line="-193"/>
+        <location line="-221"/>
         <source>Insert a GIF or sticker</source>
         <translation>GIF या स्टिकर डालें</translation>
     </message>
@@ -16366,7 +16411,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+307"/>
+        <location line="+335"/>
         <source>GIFs and stickers</source>
         <translation>GIF और स्टिकर</translation>
     </message>
@@ -16392,7 +16437,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>भेजने के विकल्प (%1 शेड्यूल किए)</translation>
     </message>
     <message>
-        <location line="+119"/>
+        <location line="+140"/>
         <source>Send later…</source>
         <translation>बाद में भेजें…</translation>
     </message>
@@ -42228,7 +42273,17 @@ Proposed audience
         <translation>जवाब रद्द करें</translation>
     </message>
     <message>
-        <location line="+116"/>
+        <location line="+84"/>
+        <source>Processing…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Listening…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+62"/>
         <source>Failed</source>
         <translation>विफल</translation>
     </message>
@@ -42284,12 +42339,12 @@ Proposed audience
     </message>
     <message>
         <location line="+1"/>
-        <location line="+831"/>
+        <location line="+874"/>
         <source>Attach files</source>
         <translation>फ़ाइलें अटैच करें</translation>
     </message>
     <message>
-        <location line="-830"/>
+        <location line="-873"/>
         <source>Attach</source>
         <translation>अटैच करें</translation>
     </message>
@@ -42304,12 +42359,27 @@ Proposed audience
         <translation>पोल बनाएं…</translation>
     </message>
     <message>
-        <location line="+235"/>
+        <location line="+242"/>
         <source>Reply…</source>
         <translation>उत्तर दें…</translation>
     </message>
     <message>
-        <location line="+549"/>
+        <location line="+373"/>
+        <source>Dictate (on this device)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Stop dictation</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Dictate</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+206"/>
         <source>Collapse message box</source>
         <translation>संदेश बॉक्स को संक्षिप्त करें</translation>
     </message>
@@ -42319,7 +42389,7 @@ Proposed audience
         <translation>संदेश बॉक्स का विस्तार करें</translation>
     </message>
     <message>
-        <location line="+98"/>
+        <location line="+142"/>
         <source>The microphone was disconnected. The recording was kept — review it below.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -42334,14 +42404,14 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-863"/>
-        <location line="+192"/>
+        <location line="-950"/>
+        <location line="+199"/>
         <source>Press Enter again to send it as a message.</source>
         <translation>इसे संदेश के रूप में भेजने के लिए Enter फिर दबाएँ।</translation>
     </message>
     <message>
-        <location line="-149"/>
-        <location line="+167"/>
+        <location line="-156"/>
+        <location line="+174"/>
         <source>Reply in thread</source>
         <translation>थ्रेड में जवाब दें</translation>
     </message>
@@ -42376,7 +42446,7 @@ Proposed audience
         <translation>सभी का चयन करें</translation>
     </message>
     <message>
-        <location line="+168"/>
+        <location line="+175"/>
         <source>Insert emoji</source>
         <translation>इमोजी डालें</translation>
     </message>
@@ -42406,7 +42476,7 @@ Proposed audience
         <translation>स्टिकर</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+45"/>
         <location line="+1"/>
         <source>Record a voice message</source>
         <translation>वॉइस मैसेज रिकॉर्ड करें</translation>
@@ -45355,7 +45425,7 @@ Proposed audience
 <context>
     <name>lightning::ai::AiController</name>
     <message>
-        <location filename="../src/ai/AiController.cpp" line="+331"/>
+        <location filename="../src/ai/AiController.cpp" line="+344"/>
         <source>Off. Turn on Local AI and this capability in Settings › Labs.</source>
         <translation type="unfinished"></translation>
     </message>

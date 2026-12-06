@@ -1294,12 +1294,20 @@ if(LIGHTNING_ENABLE_LOCAL_AI)
         src/ai/AiModelManager.cpp
         src/ai/AiController.h
         src/ai/AiController.cpp
+        src/ai/DictationController.h
+        src/ai/DictationController.cpp
         src/ai/AiPreparers.h
         src/ai/AiPreparers.cpp
         src/ai/AudioPcm.h
         src/ai/AudioPcm.cpp
         src/ai/TranscriptionPreparer.h
         src/ai/TranscriptionPreparer.cpp
+        src/ai/DictationAudioInput.h
+        src/ai/DictationAudioInput.cpp
+        src/ai/UtteranceSegmenter.h
+        src/ai/UtteranceSegmenter.cpp
+        src/ai/TranslationPairs.h
+        src/ai/TranslationPairs.cpp
     )
 endif()
 
@@ -2269,6 +2277,26 @@ if(BUILD_TESTING)
         set_tests_properties(ai-engine-registry PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+        qt_add_executable(ai-translation-pairs-test
+            tests/TranslationPairsTest.cpp)
+        target_include_directories(ai-translation-pairs-test PRIVATE src)
+        target_link_libraries(ai-translation-pairs-test
+            PRIVATE lightning-app-testlib Qt6::Test)
+        add_test(NAME ai-translation-pairs COMMAND ai-translation-pairs-test)
+        set_tests_properties(ai-translation-pairs PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        qt_add_executable(ai-runtime-bergamot-backend-test
+            tests/BergamotBackendTest.cpp
+            src/ai/runtimes/bergamot/BergamotBackend.cpp)
+        target_include_directories(ai-runtime-bergamot-backend-test PRIVATE src)
+        target_link_libraries(ai-runtime-bergamot-backend-test
+            PRIVATE lightning-ai-runtime-sdk Qt6::Test)
+        add_test(NAME ai-runtime-bergamot-backend
+            COMMAND ai-runtime-bergamot-backend-test)
+        set_tests_properties(ai-runtime-bergamot-backend PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
         qt_add_executable(ai-model-manager-test tests/AiModelManagerTest.cpp)
         target_include_directories(ai-model-manager-test PRIVATE src)
         qt_add_resources(ai-model-manager-test "ai_catalog"
@@ -2288,6 +2316,16 @@ if(BUILD_TESTING)
             PRIVATE lightning-app-testlib Qt6::Test)
         add_test(NAME ai-model-manager COMMAND ai-model-manager-test)
         set_tests_properties(ai-model-manager PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        qt_add_executable(ai-utterance-segmenter-test
+            tests/UtteranceSegmenterTest.cpp)
+        target_include_directories(ai-utterance-segmenter-test PRIVATE src)
+        target_link_libraries(ai-utterance-segmenter-test
+            PRIVATE lightning-app-testlib Qt6::Test)
+        add_test(NAME ai-utterance-segmenter
+            COMMAND ai-utterance-segmenter-test)
+        set_tests_properties(ai-utterance-segmenter PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
         qt_add_executable(ai-controller-test tests/AiControllerTest.cpp)
@@ -2332,6 +2370,18 @@ if(BUILD_TESTING)
         add_dependencies(ai-lifecycle-test lightning-ai-mock)
         add_test(NAME ai-lifecycle COMMAND ai-lifecycle-test)
         set_tests_properties(ai-lifecycle PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        qt_add_executable(ai-dictation-test
+            tests/DictationControllerTest.cpp)
+        target_include_directories(ai-dictation-test PRIVATE src)
+        target_compile_definitions(ai-dictation-test PRIVATE
+            AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>")
+        target_link_libraries(ai-dictation-test
+            PRIVATE lightning-app-testlib Qt6::Test)
+        add_dependencies(ai-dictation-test lightning-ai-mock)
+        add_test(NAME ai-dictation COMMAND ai-dictation-test)
+        set_tests_properties(ai-dictation PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
         qt_add_executable(local-ai-settings-qml-test
@@ -2386,6 +2436,36 @@ if(BUILD_TESTING)
             COMMAND local-ai-transcript-qml-test)
         set_tests_properties(local-ai-transcript-qml PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        qt_add_executable(local-ai-dictation-qml-test
+            tests/DictationComposerQmlTest.cpp)
+        lightning_configure_qml_test(local-ai-dictation-qml-test)
+        target_include_directories(local-ai-dictation-qml-test PRIVATE src)
+        target_compile_definitions(local-ai-dictation-qml-test PRIVATE
+            AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>")
+        target_link_libraries(local-ai-dictation-qml-test PRIVATE Qt6::Test)
+        add_dependencies(local-ai-dictation-qml-test lightning-ai-mock)
+        add_test(NAME local-ai-dictation-qml
+            COMMAND local-ai-dictation-qml-test)
+        set_tests_properties(local-ai-dictation-qml PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        if(TARGET lightning-ai-tesseract-backend)
+            qt_add_executable(ai-runtime-tesseract-test
+                tests/TesseractRuntimeTest.cpp)
+            target_include_directories(ai-runtime-tesseract-test PRIVATE src)
+            target_compile_definitions(ai-runtime-tesseract-test PRIVATE
+                AI_TESSERACT_RUNTIME="$<TARGET_FILE:lightning-ai-tesseract>"
+                LIGHTNING_AI_TEST_TESSERACT_CATALOG="${CMAKE_CURRENT_SOURCE_DIR}/data/ai/catalog/ocr.json")
+            target_link_libraries(ai-runtime-tesseract-test
+                PRIVATE lightning-ai-tesseract-backend lightning-ai-runtime-sdk
+                    Qt6::Gui Qt6::Test)
+            add_dependencies(ai-runtime-tesseract-test lightning-ai-tesseract)
+            add_test(NAME ai-runtime-tesseract
+                COMMAND ai-runtime-tesseract-test)
+            set_tests_properties(ai-runtime-tesseract PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        endif()
     endif()
 
     # SignPath Foundation code-signing prerequisites kept in this repository
