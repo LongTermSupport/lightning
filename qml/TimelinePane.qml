@@ -8,6 +8,18 @@ Rectangle {
     id: root
     property ConversationPane pane: app.focusedPane
 
+    property string replySelectionTarget: ""
+    onPaneChanged: replySelectionTarget = ""
+
+    function jumpFromReply(eventId, selectTarget) {
+        if (!eventId)
+            return
+        root.stopAutoscroll()
+        timeline.cancelWheelMotion()
+        root.replySelectionTarget = selectTarget === true ? eventId : ""
+        pane.pagination.jumpToEvent(eventId)
+    }
+
     readonly property bool isFocusedPane: root.pane === app.focusedPane
     readonly property bool focusedContextActive:
         root.isFocusedPane && app.eventContext.active
@@ -186,6 +198,7 @@ Rectangle {
     }
 
     function focusComposerForTyping() {
+        root.replySelectionTarget = ""
         if (!root.composerFocusable)
             return false
         root.engageComposer()
@@ -422,7 +435,10 @@ Rectangle {
         // firstUnreadRow NOTIFYs on countChanged; roomId covers a model that
         // loads its rows before it names the room.
         function onCountChanged() { root.noteLoadedReadMarker() }
-        function onRoomIdChanged() { root.noteLoadedReadMarker() }
+        function onRoomIdChanged() {
+            root.replySelectionTarget = ""
+            root.noteLoadedReadMarker()
+        }
     }
     Connections {
         target: pane.readReceipts
@@ -3569,6 +3585,8 @@ Rectangle {
                             root.focusComposerForTyping()
                         }
                         break
+                    case "timeline.jumpToRepliedMessage":
+                    case "timeline.showReplies":
                     case "timeline.forwardMessage":
                     case "timeline.replyInThread":
                     case "timeline.editMessage":
@@ -3779,6 +3797,7 @@ Rectangle {
                 property int navigationEpoch: 0
                 property int resetEpoch: 0
                 function noteReaderTookControl() {
+                    root.replySelectionTarget = ""
                     readerControlledSinceReset = true
                     wheelLeftNewest = false
                     ++navigationEpoch
@@ -3872,6 +3891,18 @@ Rectangle {
                     } else {
                         positionViewAtViewRow(viewRow, false)
                         setPositionY(anchorPositionForItem(item) + pixelOffset, "saved-restore")
+                    }
+                    const landedId = pane.timeline.eventIdAt(row)
+                    if (highlight && root.replySelectionTarget !== ""
+                            && root.replySelectionTarget === landedId) {
+                        root.replySelectionTarget = ""
+                        const selected = navigableEventAt(viewRow)
+                        if (selected !== "" && root.isFocusedPane) {
+                            forceActiveFocus()
+                            root.rangeAnchorEventId = ""
+                            root.keyboardSelectedEventId = selected
+                            selectionDetached = false
+                        }
                     }
                     stickToBottom = atBottomEdge()
                     ++diagNavigationLandings
@@ -4060,13 +4091,7 @@ Rectangle {
                 property var openSenderProfile: function(member, anchor) {
                     senderProfilePopover.openFor(member, anchor)
                 }
-                property var navigateToEvent: function(eventId) {
-                    if (!eventId || eventId.length === 0)
-                        return
-                    root.stopAutoscroll()
-                    timeline.cancelWheelMotion()
-                    pane.pagination.jumpToEvent(eventId)
-                }
+                property var navigateToEvent: root.jumpFromReply
                 readonly property string navigationHighlightEventId:
                     pane.pagination.highlightedEventId
                 property var openReceiptList: function(readers, totalOthers,
@@ -5316,6 +5341,10 @@ Rectangle {
                                                             locatedId)
                         })
                     }
+                    function onNavigationChanged() {
+                        if (pane.pagination.navigationMessage !== "")
+                            root.replySelectionTarget = ""
+                    }
                     function onRestoreLatestRequested() {
                         root.applyReturnSelection()
                         timeline.releaseRestoreHold()
@@ -6230,6 +6259,9 @@ Rectangle {
                 id: contextView
                 pane: root.pane
                 visible: root.focusedContextActive
+                replySelectionTarget: root.replySelectionTarget
+                onReplySelectionConsumed: root.replySelectionTarget = ""
+                jumpFromReply: root.jumpFromReply
                 anchors.fill: parent
                 z: 100
                 currentRoom: root.currentRoom

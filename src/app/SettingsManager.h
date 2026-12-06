@@ -345,6 +345,10 @@ class SettingsManager : public QObject
                WRITE setForwardWithSenderByDefault NOTIFY forwardWithSenderByDefaultChanged)
     Q_PROPERTY(bool autoCloseSuccessfulForward READ autoCloseSuccessfulForward
                WRITE setAutoCloseSuccessfulForward NOTIFY autoCloseSuccessfulForwardChanged)
+    Q_PROPERTY(bool selectReplyJumpTarget READ selectReplyJumpTarget
+               WRITE setSelectReplyJumpTarget NOTIFY selectReplyJumpTargetChanged)
+    Q_PROPERTY(bool skipSingleReplyPicker READ skipSingleReplyPicker
+               WRITE setSkipSingleReplyPicker NOTIFY skipSingleReplyPickerChanged)
     Q_PROPERTY(bool showSelectionOnReturn READ showSelectionOnReturn
                    WRITE setShowSelectionOnReturn
                    NOTIFY showSelectionOnReturnChanged)
@@ -931,6 +935,10 @@ public:
     void setForwardWithSenderByDefault(bool v);
     bool autoCloseSuccessfulForward() const;
     void setAutoCloseSuccessfulForward(bool v);
+    bool selectReplyJumpTarget() const;
+    void setSelectReplyJumpTarget(bool v);
+    bool skipSingleReplyPicker() const;
+    void setSkipSingleReplyPicker(bool v);
     bool showSelectionOnReturn() const;
     void setShowSelectionOnReturn(bool v);
     bool showBridgeBadges() const;
@@ -1326,6 +1334,8 @@ Q_SIGNALS:
     void conversationReturnModeChanged();
     void forwardWithSenderByDefaultChanged();
     void autoCloseSuccessfulForwardChanged();
+    void selectReplyJumpTargetChanged();
+    void skipSingleReplyPickerChanged();
     void showSelectionOnReturnChanged();
     void showBridgeBadgesChanged();
     void compactRoomListChanged();

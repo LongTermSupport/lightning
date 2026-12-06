@@ -245,6 +245,12 @@ Item {
           keywords: QT_TR_NOOP("selection outline highlight return reopen keyboard"),
           section: "chat", breadcrumb: qsTr("Chat · Timeline"),
           anchor: "showSelectionOnReturnCheck" },
+        { title: qsTr("Select the destination after keyboard reply jumps"),
+          section: "chat", breadcrumb: qsTr("Chat · Replying"),
+          anchor: "selectReplyJumpTargetCheck" },
+        { title: qsTr("Skip the replies popup when there is only one reply"),
+          section: "chat", breadcrumb: qsTr("Chat · Replying"),
+          anchor: "skipSingleReplyPickerCheck" },
         { title: qsTr("Joins, leaves and invites"),
           keywords: QT_TR_NOOP("membership join leave invite kick ban activity hide"),
           section: "chat", breadcrumb: qsTr("Chat · Timeline"),
@@ -1180,6 +1186,7 @@ Item {
         "chat": [
             { label: qsTr("Timeline"), anchors: ["showRoomActivityCheck"] },
             { label: qsTr("Forwarding"), anchors: ["forwardWithSenderByDefaultCheck"] },
+            { label: qsTr("Replying"), anchors: ["selectReplyJumpTargetCheck"] },
             { label: qsTr("Message box"),
               anchors: ["enterInsertsNewlineCheck"] },
             { label: qsTr("Emoji and sticker packs"),
@@ -5643,6 +5650,33 @@ Item {
                                     text: qsTr("Close the Forward dialog after all copies are sent")
                                     checked: app.settings.autoCloseSuccessfulForward
                                     onToggled: app.settings.autoCloseSuccessfulForward = checked
+                                }
+                            }
+                        }
+
+                        SettingsCard {
+                            ColumnLayout {
+                                width: parent.width
+                                spacing: AppTheme.spacing8
+                                Label {
+                                    text: qsTr("Replying")
+                                    color: AppTheme.stormTextSecondary
+                                    font.pixelSize: AppTheme.settingsOptionSize
+                                    font.weight: AppTheme.weightStrong
+                                }
+                                SettingsCheckBox {
+                                    palette.windowText: AppTheme.stormText
+                                    objectName: "selectReplyJumpTargetCheck"
+                                    text: qsTr("Select the destination after keyboard reply jumps")
+                                    checked: app.settings.selectReplyJumpTarget
+                                    onToggled: app.settings.selectReplyJumpTarget = checked
+                                }
+                                SettingsCheckBox {
+                                    palette.windowText: AppTheme.stormText
+                                    objectName: "skipSingleReplyPickerCheck"
+                                    text: qsTr("Skip the replies popup when there is only one reply")
+                                    checked: app.settings.skipSingleReplyPicker
+                                    onToggled: app.settings.skipSingleReplyPicker = checked
                                 }
                             }
                         }

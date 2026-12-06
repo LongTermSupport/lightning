@@ -407,6 +407,21 @@ Rectangle {
         target: pane.thread
         function onNavigationTargetLocated(row) {
             replyList.positionAtNavigationRow(row)
+            if (replyList.replySelectionTarget !== ""
+                    && replyList.replySelectionTarget === pane.thread.model.eventIdAt(row)) {
+                replyList.replySelectionTarget = ""
+                replyList.rangeAnchorEventId = ""
+                replyList.selectedEventId = pane.thread.model.eventIdAt(row)
+                replyList.takeSelectionFocus()
+            }
+        }
+        function onStateChanged() {
+            if (pane.thread.state !== ThreadController.Ready)
+                replyList.replySelectionTarget = ""
+        }
+        function onNavigationChanged() {
+            if (pane.thread.navigationMessage !== "")
+                replyList.replySelectionTarget = ""
         }
     }
     Component.onCompleted: {
@@ -1499,7 +1514,10 @@ Rectangle {
                 }
                 property string navigationHighlightEventId:
                     pane.thread.navigationHighlightEventId
-                property var navigateToEvent: function(eventId) {
+                property string replySelectionTarget: ""
+                property var navigateToEvent: function(eventId, selectTarget) {
+                    replySelectionTarget = selectTarget === true && eventId !== pane.thread.rootEventId
+                        ? eventId : ""
                     pane.thread.navigateToEvent(eventId || "")
                 }
                 property bool landedSinceRestore: false
@@ -1620,6 +1638,7 @@ Rectangle {
                 property string rangeAnchorEventId: ""
                 property bool extendingRange: false
                 onSelectedEventIdChanged: {
+                    replySelectionTarget = ""
                     if (!extendingRange)
                         rangeAnchorEventId = ""
                 }
@@ -1770,6 +1789,8 @@ Rectangle {
                         panel.focusComposer()
                         break
                     case "timeline.forwardMessage":
+                    case "timeline.jumpToRepliedMessage":
+                    case "timeline.showReplies":
                     case "timeline.deleteMessage":
                     case "timeline.saveMessage":
                     case "timeline.reactToMessage":

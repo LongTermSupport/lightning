@@ -21,6 +21,8 @@ the keyboard. The quick switcher keeps its keyboard focus while open.
 | U | `timeline.halfPageUp` | Immediately scroll up half a viewport. |
 | D | `timeline.halfPageDown` | Immediately scroll down half a viewport. |
 | R | `timeline.reply` | Reply to the selected message and focus compose. |
+| O | `timeline.jumpToRepliedMessage` | Follow the selected reply to its original message, like clicking its quote. |
+| G | `timeline.showReplies` | Open the selected message's list of loaded replies, if it has any. |
 
 The plain letters (lowercase k/j/u/d/r, nvim style) run only while the room
 timeline itself has focus, which a click on the timeline gives it. No text
@@ -47,8 +49,25 @@ remains outlined while active, but selection shortcuts do not act on it
 when an individual row has focus.
 Use Ctrl+Shift+W to return to message selection before replying with R.
 Redacted messages, local echoes, call cards and room-activity rows are
-skipped as reply targets. Rebind any action in Settings if you prefer a
-different arrangement.
+skipped as reply targets. O does nothing on a message without a reply quote.
+It also works in the thread panel, using the thread's own navigation rather
+than jumping into the room timeline. Rebind any action in Settings if you
+prefer a different arrangement.
+
+G opens the same **Replies** popup as clicking the count. It highlights the
+first reply without jumping. Use **Up/Down** or the rebindable Dialogs
+previous/next actions (**Ctrl+K/J** by default), **Home/End** to go to the
+first/last reply, **Enter/Space** to jump, or **Escape** to close and return
+focus. From the thread panel, G only lists quotes within that thread; in the
+room timeline it does not list thread replies. **T** still opens a thread.
+The **Replies popup** shortcut category can override the shared previous,
+next, and close bindings for this popup alone. For example, bare **J/K**
+there can coexist with the timeline keys. **Escape** still closes it.
+
+In **Settings → Chat → Replying**, **Select the destination after keyboard reply jumps**
+moves the keyboard selection after O or a jump from the Replies popup.
+**Skip the replies popup when there is only one reply** lets G jump directly
+to that reply. Both are off by default and do not change mouse clicks.
 
 Half-pages move the viewport, retaining the selected message only while
 it intersects the viewport. After paging, the first older-message key selects the newest visible
@@ -195,6 +214,8 @@ timeline.newerMessage=J
 timeline.halfPageUp=U
 timeline.halfPageDown=D
 timeline.reply=R
+timeline.jumpToRepliedMessage=O
+timeline.showReplies=G
 ```
 
 Qt's stored `K`, `J`, `U`, `D` and `R` mean lowercase letters without Shift.

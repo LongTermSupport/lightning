@@ -166,6 +166,8 @@ constexpr auto kConversationReturn  = "ui/conversationReturnMode";
 constexpr auto kForwardWithSender = "ui/forwardWithSenderByDefault";
 constexpr auto kAutoCloseSuccessfulForward = "ui/autoCloseSuccessfulForward";
 constexpr auto kShowSelectionReturn = "ui/showSelectionOnReturn";
+constexpr auto kSelectReplyJumpTarget = "ui/selectReplyJumpTarget";
+constexpr auto kSkipSingleReplyPicker = "ui/skipSingleReplyPicker";
 constexpr auto kDisableCursorBlink  = "ui/disableCursorBlink";
 constexpr auto kShowProfileColors   = "ui/showProfileColors";
 constexpr auto kShowBridgeBadges    = "ui/showBridgeBadges";
@@ -1140,6 +1142,8 @@ void SettingsManager::setActiveAccountUserId(const QString &userId)
     Q_EMIT forwardWithSenderByDefaultChanged();
     Q_EMIT autoCloseSuccessfulForwardChanged();
     Q_EMIT showSelectionOnReturnChanged();
+    Q_EMIT selectReplyJumpTargetChanged();
+    Q_EMIT skipSingleReplyPickerChanged();
     Q_EMIT collapseEmbedsChanged();
     Q_EMIT bubbleScopeChanged();
     Q_EMIT timelineAvatarsChanged();
@@ -5737,6 +5741,32 @@ void SettingsManager::setAutoCloseSuccessfulForward(bool v)
         return;
     setAppearanceValue(kAutoCloseSuccessfulForward, v);
     Q_EMIT autoCloseSuccessfulForwardChanged();
+}
+
+bool SettingsManager::selectReplyJumpTarget() const
+{
+    return appearanceValue(kSelectReplyJumpTarget, false).toBool();
+}
+
+void SettingsManager::setSelectReplyJumpTarget(bool v)
+{
+    if (selectReplyJumpTarget() == v)
+        return;
+    setAppearanceValue(kSelectReplyJumpTarget, v);
+    Q_EMIT selectReplyJumpTargetChanged();
+}
+
+bool SettingsManager::skipSingleReplyPicker() const
+{
+    return appearanceValue(kSkipSingleReplyPicker, false).toBool();
+}
+
+void SettingsManager::setSkipSingleReplyPicker(bool v)
+{
+    if (skipSingleReplyPicker() == v)
+        return;
+    setAppearanceValue(kSkipSingleReplyPicker, v);
+    Q_EMIT skipSingleReplyPickerChanged();
 }
 
 bool SettingsManager::showSelectionOnReturn() const
