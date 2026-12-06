@@ -3909,7 +3909,7 @@ Rectangle {
                 && ".,!?;:%)]}".indexOf(after) < 0)
             body += " "
         if (panel.richMode)
-            app.richComposer.replaceRange(editor.textDocument, start,
+            pane.richComposer.replaceRange(editor.textDocument, start,
                                           end - start, body)
         else {
             editor.remove(start, end)
@@ -3921,7 +3921,7 @@ Rectangle {
         panel.dictationSelectionEnd = caret
         panel.dictationCursorPosition = caret
         if (!panel.richMode)
-            app.thread.text = threadComposerInput.text
+            pane.thread.text = threadComposerInput.text
         editor.forceActiveFocus()
     }
     readonly property bool composerFocusable:

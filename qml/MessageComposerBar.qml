@@ -758,7 +758,7 @@ Item {
                 && ".,!?;:%)]}".indexOf(after) < 0)
             body += " "
         if (root.richMode)
-            app.richComposer.replaceRange(editor.textDocument, start,
+            pane.richComposer.replaceRange(editor.textDocument, start,
                                           end - start, body)
         else {
             editor.remove(start, end)
@@ -770,7 +770,7 @@ Item {
         root.dictationSelectionEnd = caret
         root.dictationCursorPosition = caret
         if (!root.richMode)
-            app.composer.text = input.text
+            pane.composer.text = input.text
         root.focusEditor()
     }
 
