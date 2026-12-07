@@ -928,8 +928,7 @@ Item {
     objectName: "messageDelegateRoot"
     function resetForReuse() {
         menuEventId = ""
-        hoveredLink = ""
-        hoveredEdit = null
+        linkEdit = null
         if (linkMenuItem && linkMenuItem.visible)
             linkMenuItem.close()
         if (detailsDialogItem) {
@@ -974,22 +973,21 @@ Item {
                 : root.mapToItem(Overlay.overlay,
                                  x === undefined ? root.width : x,
                                  y === undefined ? 0 : y)
-        if (viaPointer === true && LinkLogic.target(root.hoveredLink) !== "") {
+        var edit = viaPointer === true ? root.linkEdit : null
+        var ep = edit ? edit.mapFromItem(Overlay.overlay, p.x, p.y) : null
+        var link = ep ? edit.linkAt(ep.x, ep.y) : ""
+        if (LinkLogic.target(link) !== "") {
             var menu = root.ensureLinkMenu()
-            menu.link = root.hoveredLink
-            var ep = root.hoveredEdit
-                     ? root.hoveredEdit.mapFromItem(Overlay.overlay, p.x, p.y)
-                     : null
-            menu.linkText = ep ? LinkLogic.textAt(root.hoveredEdit, ep.x, ep.y) : ""
+            menu.link = link
+            menu.linkText = LinkLogic.textAt(edit, ep.x, ep.y)
             menu.popup(Overlay.overlay, p.x, p.y)
             return
         }
         root.ensureContextMenu().popup(Overlay.overlay, p.x, p.y)
     }
-    // The link under the pointer, and the text edit it is in, kept by the
-    // body text's hover signal.
-    property string hoveredLink: ""
-    property var hoveredEdit: null
+    // The last text edit that reported a hovered link. Probed at the click point
+    // rather than trusting hover state, which a menu's own hover leave clears.
+    property var linkEdit: null
     property var linkMenuItem: null
     function ensureLinkMenu() {
         if (!linkMenuItem)
@@ -2637,10 +2635,8 @@ Item {
                             // Qt tracks link hover, and so shows the pointing hand,
                             // only while linkHovered is connected.
                             onLinkHovered: function(link) {
-                                if (link !== "" || root.hoveredEdit === bodyLabel) {
-                                    root.hoveredLink = link
-                                    root.hoveredEdit = link !== "" ? bodyLabel : null
-                                }
+                                if (link !== "")
+                                    root.linkEdit = bodyLabel
                             }
                             onLinkActivated: function(link) {
                                 root.openMessageLink(link)
@@ -2752,10 +2748,8 @@ Item {
                                             selectByKeyboard: selectByMouse
                                             onSelectedTextChanged: root.textSelectionTick++
                                             onLinkHovered: function(link) {
-                                                if (link !== "" || root.hoveredEdit === segmentText) {
-                                                    root.hoveredLink = link
-                                                    root.hoveredEdit = link !== "" ? segmentText : null
-                                                }
+                                                if (link !== "")
+                                                    root.linkEdit = segmentText
                                             }
                                             onLinkActivated: function(link) {
                                                 root.openMessageLink(link)
@@ -4528,8 +4522,6 @@ Item {
             onClosed: {
                 root.menuEventId = ""
                 root.menuSelection = ""
-                root.hoveredLink = ""
-                root.hoveredEdit = null
                 if (root.timelineView
                         && root.timelineView.releaseTransientInteraction)
                     root.timelineView.releaseTransientInteraction("menu", "")

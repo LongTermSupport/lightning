@@ -575,8 +575,9 @@ private Q_SLOTS:
     {
         const QString delegate = read(QStringLiteral("MessageDelegate.qml"));
         QVERIFY(!delegate.isEmpty());
-        QCOMPARE(delegate.count(QStringLiteral(
-                     "root.hoveredLink = link")), 2);
+        QCOMPARE(delegate.count(QStringLiteral("root.linkEdit = ")), 2);
+        QVERIFY2(delegate.contains(QStringLiteral("edit.linkAt(ep.x, ep.y)")),
+                 "the link menu must probe the click point, not the last hover");
         const QString menu = read(QStringLiteral("MessageLinkMenu.qml"));
         QVERIFY(!menu.isEmpty());
         const int open = delegate.indexOf(
