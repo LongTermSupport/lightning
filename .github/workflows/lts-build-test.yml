@@ -2,13 +2,13 @@
 # context-menu contract and the localization test. The Rust backend is not built here (see "lts build and test (rust)").
 # The Nix dev shell does not fit the runner's disk, hence the container.
 #
-# A full run takes about two hours. It starts only by hand, or on a push to `lts` that changes code (not docs or
-# translations), and a newer run on the same ref cancels the older one.
+# A push to `lts` or a `cand/*` branch that changes code builds and runs only the focused suites below. The full
+# suite (about two hours) starts only by hand with `full` set. A newer run on the same ref cancels the older one.
 name: lts build and test
 
 on:
   push:
-    branches: [lts]
+    branches: [lts, 'cand/**']
     paths:
       - 'src/**'
       - 'qml/**'
@@ -17,13 +17,19 @@ on:
       - 'cmake/**'
       - 'CMakeLists.txt'
       - '.github/lts-ci-build.sh'
+      - '.github/workflows/lts-build-test.yml'
   workflow_dispatch:
+    inputs:
+      full:
+        description: 'build and run everything (about two hours)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-test-${{ github.ref }}
+  group: build-test-${{ github.ref }}-${{ github.event.inputs.full == 'true' && 'full' || 'focused' }}
   cancel-in-progress: true
 
 jobs:
@@ -40,8 +46,17 @@ jobs:
             /usr/share/swift /usr/local/share/boost /opt/hostedtoolcache/CodeQL
           df -h /
       - name: Build and test in Fedora 44
+        env:
+          FULL: ${{ github.event.inputs.full }}
         run: |
+          targets=""
+          args=""
+          if [ "${FULL}" != "true" ]; then
+            targets="localization-test allocator-policy-test context-menu-contract-test modal-backdrop-close-contract-test saved-messages-panel-qml-test activity-center-panel-qml-test policy-list-controller-test thread-runaway-stress-qml-test"
+            args="-R ^(localization|allocator-policy|context-menu-contract|modal-backdrop-close-contract|saved-messages-panel-qml|activity-center-panel-qml|policy-list-controller|thread-runaway-stress-qml)$"
+          fi
           # -g0: hundreds of test binaries with debug info do not fit the runner's disk (the link step ran out of space).
           docker run --rm -v "$PWD:/src" -w /src \
+            -e BUILD_TARGETS="${targets}" -e CTEST_ARGS="${args}" \
             -e CMAKE_ARGS="-DCMAKE_CXX_FLAGS_DEBUG=-g0 -DCMAKE_C_FLAGS_DEBUG=-g0" \
             fedora:44 bash .github/lts-ci-build.sh
