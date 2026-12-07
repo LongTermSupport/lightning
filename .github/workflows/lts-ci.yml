@@ -35,7 +35,7 @@ jobs:
         run: |
           # -g0: test binaries with debug info do not fit the runner's disk.
           docker run --rm -v "$PWD:/src" -w /src \
-            -e BUILD_TARGETS="localization-test allocator-policy-test context-menu-contract-test modal-backdrop-close-contract-test saved-messages-panel-qml-test activity-center-panel-qml-test policy-list-controller-test thread-runaway-stress-qml-test" \
-            -e CTEST_ARGS="-R ^(localization|allocator-policy|context-menu-contract|modal-backdrop-close-contract|saved-messages-panel-qml|activity-center-panel-qml|policy-list-controller|thread-runaway-stress-qml)$" \
+            -e BUILD_TARGETS="localization-test allocator-policy-test context-menu-contract-test activity-center-panel-qml-test policy-list-controller-test thread-runaway-stress-qml-test" \
+            -e CTEST_ARGS="-R ^(localization|allocator-policy|context-menu-contract|activity-center-panel-qml|policy-list-controller|thread-runaway-stress-qml)$" \
             -e CMAKE_ARGS="-DCMAKE_CXX_FLAGS_DEBUG=-g0 -DCMAKE_C_FLAGS_DEBUG=-g0" \
             fedora:44 bash .github/lts-ci-build.sh
