@@ -1,0 +1,41 @@
+# The one CI job of this fork, deliberately small: a push to `lts` that changes code (or a manual run) builds the
+# non-Rust tree in a Fedora 44 container (Qt 6.11) and runs the focused suites below. Nothing else runs here: no
+# schedule, no matrix, no pull-request trigger, and the pr/* branches meant for upstream carry no workflow.
+name: lts ci
+
+on:
+  push:
+    branches: [lts]
+    paths:
+      - 'src/**'
+      - 'qml/**'
+      - 'tests/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - '.github/lts-ci-build.sh'
+      - '.github/workflows/lts-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lts-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free runner disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/share/swift
+      - name: Build and test in Fedora 44
+        run: |
+          # -g0: test binaries with debug info do not fit the runner's disk.
+          docker run --rm -v "$PWD:/src" -w /src \
+            -e BUILD_TARGETS="localization-test allocator-policy-test context-menu-contract-test modal-backdrop-close-contract-test saved-messages-panel-qml-test activity-center-panel-qml-test policy-list-controller-test thread-runaway-stress-qml-test" \
+            -e CTEST_ARGS="-R ^(localization|allocator-policy|context-menu-contract|modal-backdrop-close-contract|saved-messages-panel-qml|activity-center-panel-qml|policy-list-controller|thread-runaway-stress-qml)$" \
+            -e CMAKE_ARGS="-DCMAKE_CXX_FLAGS_DEBUG=-g0 -DCMAKE_C_FLAGS_DEBUG=-g0" \
+            fedora:44 bash .github/lts-ci-build.sh
