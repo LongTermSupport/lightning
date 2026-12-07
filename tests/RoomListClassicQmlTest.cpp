@@ -1892,9 +1892,14 @@ RoomsPanel { width: 380; height: 700 }
                 [&] { return above->isVisible() || below->isVisible(); }, 300);
         }
         QObject *locator = above->parentItem();
+        const auto indexAt = [list](const QString &point) {
+            QQmlExpression expression(qmlContext(list), list, point);
+            return expression.evaluate().toInt();
+        };
         QVERIFY2(pillShown, qPrintable(QStringLiteral(
             "no attention pill at any scroll position: contentY=%1 contentHeight=%2 "
-            "height=%3 count=%4 rooms=%5 modelFromTop=%6 locatorAbove=%7 locatorBelow=%8")
+            "height=%3 count=%4 rooms=%5 modelFromTop=%6 locatorAbove=%7 locatorBelow=%8 "
+            "indexAtTop=%9 indexAtBottom=%10")
             .arg(list->property("contentY").toDouble())
             .arg(list->property("contentHeight").toDouble())
             .arg(list->height())
@@ -1902,7 +1907,9 @@ RoomsPanel { width: 380; height: 700 }
             .arg(f.controller->roomList()->rowCount())
             .arg(f.controller->roomList()->attentionRowFrom(0, 1))
             .arg(locator->property("attentionAboveRow").toInt())
-            .arg(locator->property("attentionBelowRow").toInt())));
+            .arg(locator->property("attentionBelowRow").toInt())
+            .arg(indexAt(QStringLiteral("indexAt(width / 2, contentY + 1)")))
+            .arg(indexAt(QStringLiteral("indexAt(width / 2, contentY + height - 2)")))));
 
         const QRectF viewport = sceneRect(list);
         const auto checkPill = [&](QQuickItem *pill) {
