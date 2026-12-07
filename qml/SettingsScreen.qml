@@ -246,9 +246,11 @@ Item {
           section: "chat", breadcrumb: qsTr("Chat · Timeline"),
           anchor: "showSelectionOnReturnCheck" },
         { title: qsTr("Select the destination after keyboard reply jumps"),
+          keywords: "",
           section: "chat", breadcrumb: qsTr("Chat · Replying"),
           anchor: "selectReplyJumpTargetCheck" },
         { title: qsTr("Skip the replies popup when there is only one reply"),
+          keywords: "",
           section: "chat", breadcrumb: qsTr("Chat · Replying"),
           anchor: "skipSingleReplyPickerCheck" },
         { title: qsTr("Joins, leaves and invites"),
@@ -5640,6 +5642,8 @@ Item {
                                     Layout.fillWidth: true
                                     Layout.leftMargin: AppTheme.spacing4
                                     wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
                                     color: AppTheme.stormTextMuted
                                     font.pixelSize: AppTheme.settingsHintSize
                                     text: qsTr("When forwarding multiple messages, include the original sender, room name, and time in each copy.")

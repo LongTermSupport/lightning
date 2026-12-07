@@ -2950,6 +2950,23 @@ private slots:
                  QStringLiteral("Go to the message this replies to"));
     }
 
+    void settingsSearchReturnsBothReplyPreferences()
+    {
+        m_controller->showSettingsSection(QStringLiteral("chat"));
+        QTRY_VERIFY(item("settingsSearchField"));
+        auto *screen = item("settingsScreenRoot");
+        QVERIFY(screen);
+        auto *search = item("settingsSearchField");
+        QVERIFY(search->setProperty("text", QStringLiteral("replying")));
+        const QVariantList hits = screen->property("matchedSearchResults").toList();
+        search->setProperty("text", QString());
+        QStringList anchors;
+        for (const auto &hit : hits)
+            anchors.append(hit.toMap().value(QStringLiteral("anchor")).toString());
+        QVERIFY(anchors.contains(QStringLiteral("selectReplyJumpTargetCheck")));
+        QVERIFY(anchors.contains(QStringLiteral("skipSingleReplyPickerCheck")));
+    }
+
     void settingsSearchFindsShortcutActionsAndTheirKeys()
     {
         m_controller->showSettingsSection(QStringLiteral("appearance"));

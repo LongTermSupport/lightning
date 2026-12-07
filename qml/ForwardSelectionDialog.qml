@@ -17,9 +17,9 @@ Dialog {
     onOpened: filterField.forceActiveFocus()
     onClosed: {
         submitted = false
-        if (rangeSelection) {
-            app.forward.cancelSelecting()
+        if (rangeSelection || finished) {
             rangeSelection = false
+            app.forward.cancelSelecting()
         }
     }
     parent: Overlay.overlay
@@ -60,19 +60,8 @@ Dialog {
     }
 
     function dismiss() {
-        if (sending)
-            return
-        if (finished)
-            closeAfterResult()
-        else
+        if (!sending)
             root.close()
-    }
-
-    function closeAfterResult() {
-        submitted = false
-        if (!rangeSelection)
-            app.forward.cancelSelecting()
-        root.close()
     }
 
     Connections {
@@ -84,7 +73,7 @@ Dialog {
                     && !app.forward.busy && app.forward.progressTotal > 0
                     && app.forward.progressDone === app.forward.progressTotal
                     && app.forward.failureCount === 0 && app.forward.unconfirmedCount === 0)
-                root.closeAfterResult()
+                root.close()
         }
     }
 

@@ -169,7 +169,7 @@ public:
         m_mode = mode;
         Q_EMIT changed();
     }
-    Q_INVOKABLE void cancelSelecting() {}
+    Q_INVOKABLE void cancelSelecting() { ++selectionCancellations; }
     Q_INVOKABLE void retryFailures() {}
     Q_INVOKABLE void sendSelection(const QVariantList &destinations)
     {
@@ -189,6 +189,7 @@ public:
 
     QStringList singleSends;
     QList<QVariantList> batchSends;
+    int selectionCancellations = 0;
 
 Q_SIGNALS:
     void activeChanged();
@@ -694,6 +695,44 @@ private Q_SLOTS:
         f.forward->settleBatch(1);
         QTest::keyClick(window, Qt::Key_X, Qt::AltModifier);
         QTRY_VERIFY(!dialog->property("visible").toBool());
+    }
+
+    void escapeClearsFinishedSelectionButPreservesUnsentPointerSelection_data()
+    {
+        QTest::addColumn<bool>("range");
+        QTest::addColumn<bool>("sent");
+        QTest::addColumn<int>("expectedCancellations");
+        QTest::newRow("unsent pointer") << false << false << 0;
+        QTest::newRow("finished pointer") << false << true << 1;
+        QTest::newRow("unsent range") << true << false << 1;
+        QTest::newRow("finished range") << true << true << 1;
+    }
+
+    void escapeClearsFinishedSelectionButPreservesUnsentPointerSelection()
+    {
+        QFETCH(bool, range);
+        QFETCH(bool, sent);
+        QFETCH(int, expectedCancellations);
+        Fixture f;
+        QVERIFY(f.build());
+        auto *window = qobject_cast<QQuickWindow *>(f.window.get());
+        auto *dialog = f.dialog(QStringLiteral("forwardSelectionDialog"));
+        QVERIFY(window && dialog);
+        QVERIFY(dialog->setProperty("rangeSelection", range));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "openDialog"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        if (sent) {
+            QTest::keyClick(window, Qt::Key_Down);
+            QTest::keyClick(window, Qt::Key_Return);
+            QCOMPARE(f.forward->batchSends.size(), 1);
+            f.forward->settleBatch(1);
+        }
+        QCOMPARE(dialog->property("finished").toBool(), sent);
+        QCOMPARE(f.forward->selectionCancellations, 0);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(f.forward->selectionCancellations, expectedCancellations);
+        QVERIFY(!dialog->property("rangeSelection").toBool());
     }
 
     void theResultClosesOnlyOnOptedInFullSuccess_data()
