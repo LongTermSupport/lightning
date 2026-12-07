@@ -1900,6 +1900,8 @@ RoomChannelsPresenter { objectName: "presenter"; width: 320; height: 400 }
         f.controller->settings()->setCompactRoomList(compactRoomList);
 
         auto *rooms = f.controller->roomList();
+        auto *mock = f.controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
         int firstRoom = -1;
         int lastRoom = -1;
         QString firstRoomId;
@@ -1915,12 +1917,7 @@ RoomChannelsPresenter { objectName: "presenter"; width: 320; height: 400 }
                 if (channelModel->data(index, SpaceChannelModel::KindRole).toString()
                         != QLatin1String("room")
                     || channelModel->data(index, SpaceChannelModel::IsInviteRole)
-                           .toBool()
-                    || (channelModel->data(index, SpaceChannelModel::UnreadCountRole)
-                                .toInt() <= 0
-                        && channelModel->data(
-                               index, SpaceChannelModel::HighlightCountRole).toInt()
-                               <= 0))
+                           .toBool())
                     continue;
                 if (firstRoom < 0)
                     firstRoom = row;
@@ -1995,6 +1992,9 @@ RoomChannelsPresenter { objectName: "presenter"; width: 320; height: 400 }
         if (!channels) {
             rooms->markRoomUnread(firstRoomId);
             rooms->markRoomUnread(lastRoomId);
+        } else {
+            mock->setRoomThreadUnreadForTest(firstRoomId, 1);
+            mock->setRoomThreadUnreadForTest(lastRoomId, 1);
         }
         QTRY_COMPARE_WITH_TIMEOUT(
             (channels ? channelModel->attentionRowFrom(firstRoom, 1)
