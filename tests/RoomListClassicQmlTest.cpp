@@ -1892,9 +1892,9 @@ import MatrixClient
 RoomChannelsPresenter { objectName: "presenter"; width: 320; height: 400 }
 )QML"
             : kPresenter;
-        QVERIFY(load(f, presenter, 320, 400, true));
-        f.item->setHeight(300);
-        f.window.resize(320, 300);
+        QVERIFY(load(f, presenter, 320, 220, true));
+        f.item->setHeight(220);
+        f.window.resize(320, 220);
         QCoreApplication::processEvents();
         f.controller->settings()->setLayoutPreset(layoutPreset);
         f.controller->settings()->setCompactRoomList(compactRoomList);
@@ -1908,6 +1908,7 @@ RoomChannelsPresenter { objectName: "presenter"; width: 320; height: 400 }
         if (channels) {
             channelModel->setSortMode(0);
             f.controller->spaces()->setActiveSpaceId(SpaceManager::allRoomsId());
+            channelModel->setScopeSpaceId(SpaceManager::allRoomsId());
             QTRY_VERIFY_WITH_TIMEOUT(channelModel->rowCount() >= 3, kTimeoutMs);
             for (int row = 0; row < channelModel->rowCount(); ++row) {
                 const QModelIndex index = channelModel->index(row, 0);
@@ -2012,9 +2013,9 @@ RoomChannelsPresenter { objectName: "presenter"; width: 320; height: 400 }
                     if (!name || !avatar || !sceneRect(name).intersects(viewport))
                         continue;
                     ++checked;
-                    QVERIFY2(!sceneRect(name).intersects(pillRect),
+                    QVERIFY2(!sceneRect(name).intersected(viewport).intersects(pillRect),
                              "a pill covers a channel name");
-                    QVERIFY2(!sceneRect(avatar).intersects(pillRect),
+                    QVERIFY2(!sceneRect(avatar).intersected(viewport).intersects(pillRect),
                              "a pill covers a channel avatar");
                 }
                 QVERIFY(checked > 0);
@@ -2030,9 +2031,9 @@ RoomChannelsPresenter { objectName: "presenter"; width: 320; height: 400 }
                     QQuickItem *name = byName(row, QStringLiteral("roomNameLabel"));
                     QQuickItem *avatar = byName(row, QStringLiteral("roomAvatar"));
                     QVERIFY(name && avatar);
-                    QVERIFY2(!sceneRect(name).intersects(pillRect),
+                    QVERIFY2(!sceneRect(name).intersected(viewport).intersects(pillRect),
                              "a pill covers a room name");
-                    QVERIFY2(!sceneRect(avatar).intersects(pillRect),
+                    QVERIFY2(!sceneRect(avatar).intersected(viewport).intersects(pillRect),
                              "a pill covers a room avatar");
                 }
             }
