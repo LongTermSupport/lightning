@@ -1993,8 +1993,8 @@ RoomChannelsPresenter { objectName: "presenter"; width: 320; height: 400 }
             rooms->markRoomUnread(firstRoomId);
             rooms->markRoomUnread(lastRoomId);
         } else {
-            mock->setRoomThreadUnreadForTest(firstRoomId, 1);
-            mock->setRoomThreadUnreadForTest(lastRoomId, 1);
+            mock->setRoomUnreadCountsForTest(firstRoomId, 1);
+            mock->setRoomUnreadCountsForTest(lastRoomId, 1);
         }
         QTRY_COMPARE_WITH_TIMEOUT(
             (channels ? channelModel->attentionRowFrom(firstRoom, 1)
