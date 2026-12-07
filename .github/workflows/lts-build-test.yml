@@ -1,10 +1,22 @@
-# Builds the non-Rust tree inside the repository's own Nix dev shell on every push to any branch
-# and runs the whole CTest suite, which includes the context-menu contract and the localization
-# test. The Rust backend is not built here: it is slow and these QML/C++ suites do not need it.
+# Builds the non-Rust tree in a Fedora 44 container (Qt 6.11) and runs the whole CTest suite, which includes the
+# context-menu contract and the localization test. The Rust backend is not built here (see "lts build and test (rust)").
+# The Nix dev shell does not fit the runner's disk, hence the container.
+#
+# A full run takes about two hours. It starts only by hand, or on a push to `lts` that changes code (not docs or
+# translations), and a newer run on the same ref cancels the older one.
 name: lts build and test
 
 on:
   push:
+    branches: [lts]
+    paths:
+      - 'src/**'
+      - 'qml/**'
+      - 'rust/**'
+      - 'tests/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - '.github/lts-ci-build.sh'
   workflow_dispatch:
 
 permissions:
@@ -17,25 +29,19 @@ concurrency:
 jobs:
   build-test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
-      # No third-party action: the fork's Actions policy allows only GitHub-owned ones and a short list.
-      - name: Install Nix
+      - name: Free runner disk
         run: |
           set -euo pipefail
-          curl --proto '=https' --tlsv1.2 -fsSL https://nixos.org/nix/install -o "${RUNNER_TEMP}/nix-install.sh"
-          sh "${RUNNER_TEMP}/nix-install.sh" --daemon --yes
-          echo "/nix/var/nix/profiles/default/bin" >> "${GITHUB_PATH}"
-          printf 'experimental-features = nix-command flakes\n' | sudo tee -a /etc/nix/nix.conf
-          sudo systemctl restart nix-daemon
-      - name: Configure
-        run: nix develop -c cmake -S . -B build -G Ninja
-      - name: Build
-        run: nix develop -c cmake --build build -j"$(nproc)"
-      - name: Test
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /usr/share/swift /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Build and test in Fedora 44
         run: |
-          set -o pipefail
-          export QT_QPA_PLATFORM=offscreen
-          nix develop -c dbus-run-session -- ctest --test-dir build \
-            --output-on-failure -j"$(nproc)" --no-tests=error
+          # -g0: hundreds of test binaries with debug info do not fit the runner's disk (the link step ran out of space).
+          docker run --rm -v "$PWD:/src" -w /src \
+            -e CMAKE_ARGS="-DCMAKE_CXX_FLAGS_DEBUG=-g0 -DCMAKE_C_FLAGS_DEBUG=-g0" \
+            fedora:44 bash .github/lts-ci-build.sh

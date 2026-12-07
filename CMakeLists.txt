@@ -683,6 +683,8 @@ set(APP_SOURCES
     src/app/SessionDiagnostics.cpp
     src/app/GuiStallTracer.h
     src/app/GuiStallTracer.cpp
+    src/app/GuiStallDump.h
+    src/app/GuiStallDump.cpp
     src/app/FrameIntervalProbe.h
     src/app/FrameIntervalProbe.cpp
     src/app/AsyncLogSink.h
@@ -3383,6 +3385,33 @@ if(BUILD_TESTING)
     set_tests_properties(thread-panel-pagination-anchor-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # The test's own watchdog aborts a stalled run; TIMEOUT is the backstop.
+    qt_add_executable(thread-runaway-stress-qml-test
+        tests/ThreadRunawayStressQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(thread-runaway-stress-qml-test)
+    target_link_libraries(thread-runaway-stress-qml-test PRIVATE Qt6::Test)
+    add_test(NAME thread-runaway-stress-qml
+             COMMAND thread-runaway-stress-qml-test)
+    set_tests_properties(thread-runaway-stress-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        LABELS stress
+        RUN_SERIAL TRUE
+        TIMEOUT 600)
+    # Real scene-graph rendering (software GL) under Xvfb; not registered without xvfb-run.
+    find_program(LIGHTNING_XVFB_RUN xvfb-run)
+    if(LIGHTNING_XVFB_RUN)
+        add_test(NAME thread-runaway-stress-qml-xvfb
+                 COMMAND ${LIGHTNING_XVFB_RUN} -a -s "-screen 0 1280x1024x24"
+                         $<TARGET_FILE:thread-runaway-stress-qml-test>)
+        set_tests_properties(thread-runaway-stress-qml-xvfb PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=xcb;LIBGL_ALWAYS_SOFTWARE=1;QSG_RHI_BACKEND=opengl"
+            LABELS stress
+            RUN_SERIAL TRUE
+            TIMEOUT 600)
+    endif()
+
     qt_add_executable(thread-matrix-a-test
         tests/ThreadMatrixATest.cpp
         ${APP_LIB_SOURCES}
@@ -5474,6 +5503,22 @@ if(BUILD_TESTING)
     target_link_libraries(gui-stall-trace-test PRIVATE
         Qt6::Core Qt6::Test)
     add_test(NAME gui-stall-trace COMMAND gui-stall-trace-test)
+
+    qt_add_executable(gui-stall-dump-test
+        tests/GuiStallDumpTest.cpp
+        src/app/GuiStallTracer.h
+        src/app/GuiStallTracer.cpp
+        src/app/GuiStallDump.h
+        src/app/GuiStallDump.cpp
+    )
+    target_include_directories(gui-stall-dump-test PRIVATE src)
+    target_link_libraries(gui-stall-dump-test PRIVATE
+        Qt6::Core Qt6::Qml Qt6::Test)
+    add_test(NAME gui-stall-dump COMMAND gui-stall-dump-test)
+    set_tests_properties(gui-stall-dump PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        RUN_SERIAL TRUE
+        TIMEOUT 120)
 
     # QML contracts: copy image, reply thumbnails, receipt popover, space
     # invites and nested subspaces, rail indent, initial avatars.

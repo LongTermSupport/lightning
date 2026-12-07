@@ -27,6 +27,7 @@
 #endif
 #include <functional>
 #include <QQuickItem>
+#include <QScopeGuard>
 #include "app/FontManager.h"
 #include "app/StorageController.h"
 #include "app/QuitSignalBridge.h"
@@ -46,6 +47,7 @@
 #include "media/StagedImageProvider.h"
 #include "app/AsyncLogSink.h"
 #include "app/LogExport.h"
+#include "app/GuiStallDump.h"
 #include "app/GuiStallTracer.h"
 #include "app/FrameIntervalProbe.h"
 #include "app/WindowFrameTheme.h"
@@ -2659,6 +2661,9 @@ int main(int argc, char *argv[])
     controller.localization()->applyStoredLanguage();
 
     QQmlApplicationEngine engine;
+    stalltrace::watchEngine(&engine);
+    const auto unwatchEngine =
+        qScopeGuard([&engine] { stalltrace::unwatchEngine(&engine); });
     QObject::connect(controller.localization(),
                      &LocalizationManager::retranslateRequested,
                      &engine, [&engine] { engine.retranslate(); });

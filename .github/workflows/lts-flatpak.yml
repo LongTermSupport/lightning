@@ -13,11 +13,8 @@
 # publish.
 name: lts flatpak
 
+# Manual only: it is the one workflow that reads a secret, so nothing may start it but a person.
 on:
-  pull_request:
-    branches: [lts]
-  push:
-    branches: [lts]
   workflow_dispatch:
     inputs:
       restart_history:
@@ -28,12 +25,6 @@ on:
         required: false
         default: false
         type: boolean
-  workflow_call:
-    inputs:
-      ref:
-        description: The commit to build
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -66,7 +57,7 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ github.sha }}
           # flatpak-builder clones this checkout as a git source; a shallow clone cannot be cloned.
           fetch-depth: 0
 
@@ -96,7 +87,7 @@ jobs:
 
       - name: Write the build manifest from the Flathub one
         env:
-          BUILD_SHA: ${{ inputs.ref || github.sha }}
+          BUILD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           # flatpak-builder mirrors this checkout by its refs; a pull request's merge commit is on
@@ -245,7 +236,7 @@ jobs:
           IsRuntime=false
           GPGKey=${key}
           EOF
-          printf '%s\n' "built from ${GITHUB_REPOSITORY}@${{ inputs.ref || github.sha }}" \
+          printf '%s\n' "built from ${GITHUB_REPOSITORY}@${{ github.sha }}" \
             "signing key ${GPG_KEY_ID}" > site/build-info.txt
           size="$(du -sb site | awk '{ print $1 }')"
           echo "site is ${size} bytes"

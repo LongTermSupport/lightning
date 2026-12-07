@@ -1,7 +1,8 @@
-# Keeps this fork in step with lightning-matrix/lightning, then builds and publishes the Flatpak.
+# Keeps this fork in step with lightning-matrix/lightning, and starts one build and test run when it merged something.
 #
-#   main  mirrors upstream main and is only ever fast-forwarded. A main holding a commit upstream
-#         does not have is reported, never overwritten.
+#   upstream  mirrors upstream main exactly and is only ever fast-forwarded; it carries no commit of ours.
+#         A branch holding a commit upstream does not have is reported, never overwritten. (This
+#         repository's own `main` is the wrapper, not a mirror.)
 #   lts   is this fork's own line: upstream main plus whatever we carry (these workflows, and any
 #         fix not yet upstream). Upstream is merged into it; a conflict is reported and nothing is
 #         pushed.
@@ -15,12 +16,13 @@ name: lts resync
 
 on:
   schedule:
-    - cron: "23 */4 * * *"
+    - cron: "23 3 * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
   issues: write
+  actions: write
 
 concurrency:
   group: lts-resync
@@ -29,7 +31,7 @@ concurrency:
 env:
   UPSTREAM_URL: https://github.com/lightning-matrix/lightning.git
   UPSTREAM_BRANCH: main
-  MIRROR_BRANCH: main
+  MIRROR_BRANCH: upstream
   LINE_BRANCH: lts
   ISSUE_TITLE: lts resync blocked
 
@@ -37,9 +39,6 @@ jobs:
   resync:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    outputs:
-      changed: ${{ steps.sync.outputs.changed }}
-      sha: ${{ steps.sync.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -113,16 +112,12 @@ jobs:
           echo "merged upstream ${up} into ${LINE_BRANCH} as ${merged}"
           echo "changed=true" >> "${GITHUB_OUTPUT}"
           echo "sha=${merged}" >> "${GITHUB_OUTPUT}"
-
-  # A push made with the workflow token starts no workflow, so the build is called from here.
-  flatpak:
-    needs: resync
-    if: needs.resync.outputs.changed == 'true'
-    uses: ./.github/workflows/lts-flatpak.yml
-    with:
-      ref: ${{ needs.resync.outputs.sha }}
-    secrets: inherit
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
+          # A push with the workflow token starts no workflow; ask for the build and test run explicitly,
+          # and only when the merge changed code (the same paths as the build workflow's push filter).
+          codeChanges="$(git diff --name-only "${line}" "${merged}" -- src qml rust tests cmake CMakeLists.txt .github/lts-ci-build.sh)"
+          if [[ -n "${codeChanges}" ]]; then
+            gh workflow run lts-build-test.yml --repo "${GITHUB_REPOSITORY}" --ref "${LINE_BRANCH}" \
+              || echo "::warning::could not start lts build and test"
+          else
+            echo "merge changed no code; no build started"
+          fi
