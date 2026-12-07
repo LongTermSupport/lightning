@@ -1,4 +1,4 @@
-# Keeps this fork in step with lightning-matrix/lightning, then builds and publishes the Flatpak.
+# Keeps this fork in step with lightning-matrix/lightning and starts a build of what it merged.
 #
 #   upstream  mirrors upstream main exactly and is only ever fast-forwarded; it carries no commit of ours.
 #         A branch holding a commit upstream does not have is reported, never overwritten.
