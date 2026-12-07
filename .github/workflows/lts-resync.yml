@@ -39,16 +39,13 @@ jobs:
   resync:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    outputs:
-      changed: ${{ steps.sync.outputs.changed }}
-      sha: ${{ steps.sync.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.LINE_BRANCH }}
           fetch-depth: 0
 
-      - name: Fast-forward main, merge upstream into lts
+      - name: Fast-forward the upstream mirror, merge upstream onto a resync branch
         id: sync
         env:
           GH_TOKEN: ${{ github.token }}
