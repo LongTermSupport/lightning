@@ -1902,6 +1902,15 @@ RoomChannelsPresenter { objectName: "presenter"; width: 320; height: 400 }
         auto *rooms = f.controller->roomList();
         auto *mock = f.controller->findChild<MockMatrixClient *>();
         QVERIFY(mock);
+        QStringList channelFixtureRoomIds;
+        if (channels) {
+            for (int i = 0; i < 10; ++i) {
+                const QString roomId =
+                    QStringLiteral("!attention-fixture-%1:mock.local").arg(i);
+                mock->addRoomForTest(roomId);
+                channelFixtureRoomIds.append(roomId);
+            }
+        }
         int firstRoom = -1;
         int lastRoom = -1;
         QString firstRoomId;
@@ -1911,13 +1920,19 @@ RoomChannelsPresenter { objectName: "presenter"; width: 320; height: 400 }
             channelModel->setSortMode(0);
             f.controller->spaces()->setActiveSpaceId(SpaceManager::allRoomsId());
             channelModel->setScopeSpaceId(SpaceManager::allRoomsId());
-            QTRY_VERIFY_WITH_TIMEOUT(channelModel->rowCount() >= 3, kTimeoutMs);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                channelModel->rowForRoom(channelFixtureRoomIds.last()) >= 0,
+                kTimeoutMs);
             for (int row = 0; row < channelModel->rowCount(); ++row) {
                 const QModelIndex index = channelModel->index(row, 0);
                 if (channelModel->data(index, SpaceChannelModel::KindRole).toString()
                         != QLatin1String("room")
                     || channelModel->data(index, SpaceChannelModel::IsInviteRole)
                            .toBool())
+                    continue;
+                const QString roomId =
+                    channelModel->data(index, SpaceChannelModel::RoomIdRole).toString();
+                if (!channelFixtureRoomIds.contains(roomId))
                     continue;
                 if (firstRoom < 0)
                     firstRoom = row;
