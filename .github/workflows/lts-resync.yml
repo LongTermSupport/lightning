@@ -1,11 +1,11 @@
-# Keeps this fork in step with lightning-matrix/lightning, and starts one build and test run when it merged something.
+# Keeps this fork in step with lightning-matrix/lightning, then builds and publishes the Flatpak.
 #
 #   upstream  mirrors upstream main exactly and is only ever fast-forwarded; it carries no commit of ours.
-#         A branch holding a commit upstream does not have is reported, never overwritten. (This
-#         repository's own `main` is the wrapper, not a mirror.)
+#         A branch holding a commit upstream does not have is reported, never overwritten.
 #   lts   is this fork's own line: upstream main plus whatever we carry (these workflows, and any
-#         fix not yet upstream). Upstream is merged into it; a conflict is reported and nothing is
-#         pushed.
+#         fix not yet upstream). This workflow never pushes it. It merges upstream onto a branch
+#         `resync/<upstream sha>`, starts CI on that branch, and stops; a person merges the green head
+#         into lts with a signed merge commit. A conflict is reported and nothing is pushed.
 #
 # Nothing here force-pushes. A run that cannot proceed fails red and files (or comments on) one
 # open issue titled "lts resync blocked", so a stuck resync is visible without reading run logs.
@@ -39,6 +39,9 @@ jobs:
   resync:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      changed: ${{ steps.sync.outputs.changed }}
+      sha: ${{ steps.sync.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,6 +54,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # The Flatpak build is not started from here.
           runUrl="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 
           report() {
@@ -101,23 +105,28 @@ jobs:
             report "Upstream changed files under \`.github/workflows/\`, which the workflow token cannot push. Merge upstream \`${UPSTREAM_BRANCH}\` (${up}) into \`${LINE_BRANCH}\` by hand. Files: ${workflowChanges//$'\n'/, }"
           fi
 
-          git checkout -B "${LINE_BRANCH}" "${line}"
+          # lts is NEVER pushed from here. The merge goes to a branch named for the upstream commit; CI checks that
+          # branch, and lts moves only when a person merges its green head with a signed merge commit.
+          resyncBranch="resync/${up:0:12}"
+          if git ls-remote --exit-code --heads origin "${resyncBranch}" >/dev/null 2>&1; then
+            echo "${resyncBranch} already exists: waiting for it to be checked and merged"
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+            echo "sha=${line}" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          git checkout -B "${resyncBranch}" "${line}"
           if ! git merge --no-ff --no-edit -m "Merge upstream ${UPSTREAM_BRANCH} ${up} into ${LINE_BRANCH}" "${up}"; then
             conflicts="$(git diff --name-only --diff-filter=U)"
             git merge --abort
             report "Merging upstream \`${UPSTREAM_BRANCH}\` (${up}) into \`${LINE_BRANCH}\` (${line}) conflicts. Nothing was pushed. Conflicting files: ${conflicts//$'\n'/, }"
           fi
           merged="$(git rev-parse HEAD)"
-          git push origin "${merged}:refs/heads/${LINE_BRANCH}"
-          echo "merged upstream ${up} into ${LINE_BRANCH} as ${merged}"
+          git push origin "${merged}:refs/heads/${resyncBranch}"
+          echo "merged upstream ${up} onto ${resyncBranch} as ${merged}; ${LINE_BRANCH} is unchanged"
           echo "changed=true" >> "${GITHUB_OUTPUT}"
           echo "sha=${merged}" >> "${GITHUB_OUTPUT}"
-          # A push with the workflow token starts no workflow; ask for the build and test run explicitly,
-          # and only when the merge changed code (the same paths as the build workflow's push filter).
-          codeChanges="$(git diff --name-only "${line}" "${merged}" -- src qml rust tests cmake CMakeLists.txt .github/lts-ci-build.sh)"
-          if [[ -n "${codeChanges}" ]]; then
-            gh workflow run lts-build-test.yml --repo "${GITHUB_REPOSITORY}" --ref "${LINE_BRANCH}" \
-              || echo "::warning::could not start lts build and test"
-          else
-            echo "merge changed no code; no build started"
-          fi
+          printf 'Upstream %s is on `%s` (%s). Not in `%s` until a signed merge of a green head.\n' \
+            "${up}" "${resyncBranch}" "${merged}" "${LINE_BRANCH}" >> "${GITHUB_STEP_SUMMARY}"
+          # A push with the workflow token starts no workflow; ask for the build and test run explicitly.
+          gh workflow run lts-build-test.yml --repo "${GITHUB_REPOSITORY}" --ref "${resyncBranch}" \
+            || echo "::warning::could not start lts build and test"
