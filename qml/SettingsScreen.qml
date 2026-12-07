@@ -852,6 +852,27 @@ Item {
                          + "in live keep running switch"),
           section: "labs", breadcrumb: qsTr("Labs"),
           anchor: "labsConcurrentAccountsSwitch" },
+        { title: qsTr("Local AI"),
+          keywords: QT_TR_NOOP("local ai offline on device transcription ocr "
+                         + "translation dictation model download import"),
+          section: "labs", breadcrumb: qsTr("Labs"),
+          anchor: "localAiMasterSwitch" },
+        { title: qsTr("Transcribe voice messages"),
+          keywords: QT_TR_NOOP("transcription voice message audio speech whisper"),
+          section: "labs", breadcrumb: qsTr("Labs · Local AI"),
+          anchor: "localAiMasterSwitch" },
+        { title: qsTr("Extract text from images"),
+          keywords: QT_TR_NOOP("ocr image text tesseract extract"),
+          section: "labs", breadcrumb: qsTr("Labs · Local AI"),
+          anchor: "localAiMasterSwitch" },
+        { title: qsTr("Translate messages"),
+          keywords: QT_TR_NOOP("translation translate language bergamot"),
+          section: "labs", breadcrumb: qsTr("Labs · Local AI"),
+          anchor: "localAiMasterSwitch" },
+        { title: qsTr("Dictation"),
+          keywords: QT_TR_NOOP("dictation speech to text microphone voice typing"),
+          section: "labs", breadcrumb: qsTr("Labs · Local AI"),
+          anchor: "localAiMasterSwitch" },
         { title: qsTr("Game activity"),
           keywords: QT_TR_NOOP("playing game status steam presence activity"),
           section: "labs", breadcrumb: qsTr("Labs"),
@@ -6182,32 +6203,6 @@ Item {
                                         pressed.length > 0 ? "wrong" : "none"
                                 return true
                             }
-                            Item {
-                                id: practiceSink
-                                objectName: "shortcutPracticeSink"
-                                width: 0
-                                height: 0
-                                focus: false
-                                activeFocusOnTab: false
-                                Keys.onShortcutOverride: (event) => {
-                                    if (practiceCard.practicing)
-                                        event.accepted = true
-                                }
-                                Keys.onPressed: (event) => {
-                                    if (!practiceCard.practicing)
-                                        return
-                                    event.accepted = true
-                                    if (event.isAutoRepeat)
-                                        return
-                                    if (practiceCard.practicePress(
-                                            event.key, event.modifiers))
-                                        event.accepted = true
-                                }
-                                onActiveFocusChanged: {
-                                    if (!activeFocus && practiceCard.practicing)
-                                        practiceCard.stop()
-                                }
-                            }
                             ColumnLayout {
                                 width: parent.width
                                 spacing: AppTheme.spacing8
@@ -6219,6 +6214,32 @@ Item {
                                     onToggled: practiceCard.practicing
                                         ? practiceCard.stop()
                                         : practiceCard.start()
+                                    Item {
+                                        id: practiceSink
+                                        objectName: "shortcutPracticeSink"
+                                        width: 0
+                                        height: 0
+                                        focus: false
+                                        activeFocusOnTab: false
+                                        Keys.onShortcutOverride: (event) => {
+                                            if (practiceCard.practicing)
+                                                event.accepted = true
+                                        }
+                                        Keys.onPressed: (event) => {
+                                            if (!practiceCard.practicing)
+                                                return
+                                            event.accepted = true
+                                            if (event.isAutoRepeat)
+                                                return
+                                            if (practiceCard.practicePress(
+                                                    event.key, event.modifiers))
+                                                event.accepted = true
+                                        }
+                                        onActiveFocusChanged: {
+                                            if (!activeFocus && practiceCard.practicing)
+                                                practiceCard.stop()
+                                        }
+                                    }
                                 }
                                 Label {
                                     Layout.fillWidth: true
@@ -12366,6 +12387,7 @@ Item {
                                 }
                             }
                         }
+                        LocalAiSettings {}
                         SettingsGroupLabel {
                             objectName: "gameActivityHeading"
                             text: qsTr("Game activity")
