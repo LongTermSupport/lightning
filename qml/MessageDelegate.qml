@@ -442,6 +442,11 @@ Item {
     readonly property string actionKey: (model.itemId && model.itemId.length > 0)
                                         ? model.itemId
                                         : (model.eventId || "")
+    readonly property string mediaMsgtype:
+        model.isImage === true || model.isSticker === true ? "image"
+        : model.isVideo === true ? "video"
+        : model.isAudio === true ? "audio"
+        : model.isFile === true ? "file" : ""
     readonly property bool mediaHideable:
         (model.isImage === true || model.isSticker === true)
         && model.redacted !== true
@@ -4970,7 +4975,8 @@ Item {
                         root.timelineView.saveMedia(
                             model.mediaKey || "",
                             model.mediaFilename || "",
-                            model.mediaMimetype || "", true)
+                            model.mediaMimetype || "", true,
+                            root.mediaMsgtype)
                 }
             }
             AppMenuItem {
@@ -6372,7 +6378,8 @@ Item {
                                             galleryTile.key,
                                             galleryTile.modelData.filename || "",
                                             galleryTile.modelData.mimetype || "",
-                                            false)
+                                            false,
+                                            galleryTile.modelData.kind || "")
                                     }
                                 }
                             }
@@ -6437,7 +6444,8 @@ Item {
                                     galleryFile.modelData.mediaKey,
                                     galleryFile.modelData.filename || "",
                                     galleryFile.modelData.mimetype || "",
-                                    false)
+                                    false,
+                                    galleryFile.modelData.kind || "")
                             }
                         }
                     }
@@ -6787,7 +6795,8 @@ Item {
                         root.timelineView.saveMedia(model.mediaKey || "",
                                                     model.mediaFilename || "",
                                                     model.mediaMimetype
-                                                    || "image/svg+xml", true)
+                                                    || "image/svg+xml", true,
+                                                    "m.image")
                     return
                 }
                 if (root.timelineView && root.timelineView.openImage)
@@ -7346,7 +7355,7 @@ Item {
                     root.timelineView.saveMedia(model.mediaKey || "",
                                                  model.mediaFilename || "",
                                                  model.mediaMimetype || "",
-                                                 false)
+                                                 false, root.mediaMsgtype)
             }
 
             readonly property bool showPlaceholder:
@@ -7599,7 +7608,7 @@ Item {
                     root.timelineView.saveMedia(model.mediaKey || "",
                                                  model.mediaFilename || "",
                                                  model.mediaMimetype || "",
-                                                 false)
+                                                 false, root.mediaMsgtype)
             }
             onOpenExternalRequested: {
                 if (model.mediaUrl && model.mediaUrl.toString().length > 0)
@@ -7796,7 +7805,7 @@ Item {
                             root.timelineView.saveMedia(model.mediaKey || "",
                                                          model.mediaFilename || "",
                                                          model.mediaMimetype || "",
-                                                         false)
+                                                         false, root.mediaMsgtype)
                     }
                 }
                 Loader {

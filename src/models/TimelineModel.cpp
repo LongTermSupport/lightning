@@ -2502,6 +2502,7 @@ QVariantList TimelineModel::mediaEntries() const
                 entry.insert(QStringLiteral("row"), raw);
                 entry.insert(QStringLiteral("mediaKey"), g.mediaKey);
                 entry.insert(QStringLiteral("filename"), g.filename);
+                entry.insert(QStringLiteral("kind"), g.kind);
                 entry.insert(QStringLiteral("sender"), senderDisplayName(e));
                 entry.insert(QStringLiteral("timestamp"), e.timestamp);
                 entry.insert(QStringLiteral("mime"), g.mimetype);
@@ -2519,6 +2520,15 @@ QVariantList TimelineModel::mediaEntries() const
         entry.insert(QStringLiteral("row"), raw);
         entry.insert(QStringLiteral("mediaKey"), e.mediaKey);
         entry.insert(QStringLiteral("filename"), e.mediaFilename);
+        entry.insert(QStringLiteral("kind"),
+                     e.type == TimelineEvent::Image
+                         || e.type == TimelineEvent::Sticker
+                         ? QStringLiteral("image")
+                         : e.type == TimelineEvent::Video
+                             ? QStringLiteral("video")
+                             : e.type == TimelineEvent::Audio
+                                 ? QStringLiteral("audio")
+                                 : QStringLiteral("file"));
         entry.insert(QStringLiteral("sender"), senderDisplayName(e));
         entry.insert(QStringLiteral("timestamp"), e.timestamp);
         entry.insert(QStringLiteral("mime"), e.mediaMimetype);
