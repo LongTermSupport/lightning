@@ -18,6 +18,7 @@ struct Room {
     QString name;
     bool isSpace = false;
     QString membership;
+    QString alias;
 };
 
 // The forward pickers list joined rooms only; spaces and invites share the
@@ -74,7 +75,7 @@ public:
         case MembershipRole:
             return room.membership;
         case CanonicalAliasRole:
-            return QString();
+            return room.alias;
         }
         return {};
     }
@@ -113,6 +114,13 @@ public:
             return;
         m_rooms[row].membership = membership;
         Q_EMIT dataChanged(index(row), index(row), { MembershipRole });
+    }
+
+    void rename(int row, const QString &name, const QString &alias)
+    {
+        m_rooms[row].name = name;
+        m_rooms[row].alias = alias;
+        Q_EMIT dataChanged(index(row), index(row), { NameRole, CanonicalAliasRole });
     }
 
 private:
@@ -788,25 +796,72 @@ private Q_SLOTS:
         QVERIFY(QMetaObject::invokeMethod(dialog, "openDialog"));
         QTRY_VERIFY(dialog->property("opened").toBool());
         settle();
-        verifyRows(list, 38, f.rooms->visibleCount(),
+        const qreal rowHeight = list->property("rowHeight").toReal();
+        QVERIFY(rowHeight > 0);
+        verifyRows(list, rowHeight, f.rooms->visibleCount(),
                    QStringLiteral("after open"));
 
-        list->setProperty("contentY", 8 * 42.0);
+        list->setProperty("contentY", 8 * (rowHeight + list->property("spacing").toReal()));
         settle();
-        verifyRows(list, 38, f.rooms->visibleCount(),
+        verifyRows(list, rowHeight, f.rooms->visibleCount(),
                    QStringLiteral("scrolled past the first screen"));
 
         dialog->setProperty("filter", QStringLiteral("Room number 1"));
         settle();
-        verifyRows(list, 38, f.rooms->visibleCount(QStringLiteral("Room number 1")),
+        verifyRows(list, rowHeight, f.rooms->visibleCount(QStringLiteral("Room number 1")),
                    QStringLiteral("filtering while scrolled"));
         QVERIFY(qAbs(list->property("contentY").toReal()
                    - list->property("originY").toReal()) < 0.5);
 
         dialog->setProperty("filter", QString());
         settle();
-        verifyRows(list, 38, f.rooms->visibleCount(),
+        verifyRows(list, rowHeight, f.rooms->visibleCount(),
                    QStringLiteral("filter cleared while scrolled"));
+    }
+
+    void selectionDialogTellsSameNamedRoomsApartInsideTheirRows()
+    {
+        Fixture f;
+        f.rooms->rename(0, QStringLiteral("General"), QStringLiteral("#general:one.example"));
+        f.rooms->rename(1, QStringLiteral("General"), QStringLiteral("#general:two.example"));
+        f.rooms->rename(2, QStringLiteral("General"), QString());
+        QVERIFY(f.build());
+        QObject *dialog = f.dialog(QStringLiteral("forwardSelectionDialog"));
+        QVERIFY(dialog);
+        QQuickItem *list = f.listOf(dialog, QStringLiteral("forwardDestinationList"));
+        QVERIFY(list);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "openDialog"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        dialog->setProperty("filter", QStringLiteral("General"));
+        settle();
+
+        const QList<Row> rows = rowsOf(list);
+        QStringList addresses;
+        for (const Row &row : rows) {
+            auto *name = row.item->findChild<QQuickItem *>(QStringLiteral("forwardDestinationName"));
+            auto *address = row.item->findChild<QQuickItem *>(QStringLiteral("forwardDestinationAddress"));
+            auto *check = row.item->findChild<QQuickItem *>(QStringLiteral("forwardDestinationCheck"));
+            auto *band = row.item->property("background").value<QQuickItem *>();
+            QVERIFY2(name && address && check && band, qPrintable(row.roomId));
+            QCOMPARE(name->property("text").toString(), QStringLiteral("General"));
+            addresses << address->property("text").toString();
+
+            QCOMPARE(band->y(), 0.0);
+            QCOMPARE(band->height(), row.height);
+            for (QQuickItem *part : { name, address, check }) {
+                const QRectF box = part->mapRectToItem(row.item, QRectF(0, 0, part->width(), part->height()));
+                QVERIFY2(box.top() >= -0.5 && box.bottom() <= row.height + 0.5,
+                         qPrintable(QStringLiteral("%1: %2 spans %3..%4 in a %5 px row")
+                                        .arg(row.roomId, part->objectName())
+                                        .arg(box.top()).arg(box.bottom()).arg(row.height)));
+            }
+            QVERIFY2(address->y() >= name->y() + name->height() - 0.5,
+                     qPrintable(row.roomId + QStringLiteral(": the address overlaps the name")));
+        }
+        addresses.sort();
+        QCOMPARE(addresses, (QStringList{ QStringLiteral("!r2:x"),
+                                          QStringLiteral("#general:one.example"),
+                                          QStringLiteral("#general:two.example") }));
     }
 };
 

@@ -223,14 +223,38 @@ Dialog {
             }
             ScrollBar.vertical: AppScrollBar {}
             SmoothWheelArea {}
+            readonly property int rowHeight:
+                Math.max(36, Math.ceil(destNameMetrics.lineSpacing
+                                       + destAddressMetrics.lineSpacing)
+                             + AppTheme.spacing4 * 2)
+            FontMetrics {
+                id: destNameMetrics
+                font.family: AppTheme.uiFont
+                font.pixelSize: AppTheme.textBody
+            }
+            FontMetrics {
+                id: destAddressMetrics
+                font.family: AppTheme.uiFont
+                font.pixelSize: AppTheme.textMeta
+            }
             delegate: ItemDelegate {
+                id: destRow
                 required property int index
                 required property string roomId
                 required property string name
+                required property string canonicalAlias
                 required property bool isSpace
                 required property string membership
+                readonly property string visibleName: name.length > 0 ? name : roomId
+                // Rooms can share a display name; the alias or the room id tells them apart.
+                readonly property string addressLine:
+                    canonicalAlias.length > 0 ? canonicalAlias : roomId
                 width: ListView.view.width
-                height: 38
+                height: destList.rowHeight
+                topPadding: 0
+                bottomPadding: 0
+                leftPadding: AppTheme.spacing8
+                rightPadding: AppTheme.spacing8
                 activeFocusOnTab: visible
                 Keys.forwardTo: [pickerKeys]
                 highlighted: visualFocus || pickerKeys.highlightedRoomId === roomId
@@ -241,20 +265,48 @@ Dialog {
                     }
                 }
                 onClicked: root.toggleTarget(roomId)
+                Accessible.name: addressLine === visibleName
+                                 ? visibleName
+                                 : qsTr("%1 (%2)").arg(visibleName).arg(addressLine)
+                background: Rectangle {
+                    objectName: "forwardDestinationBackground"
+                    radius: AppTheme.radiusMd
+                    color: destRow.highlighted ? AppTheme.stormSelection
+                           : destRow.hovered ? AppTheme.hover : "transparent"
+                }
                 contentItem: RowLayout {
                     spacing: AppTheme.spacing8
                     CheckBox {
                         objectName: "forwardDestinationCheck"
-                        checked: root.isChosen(roomId)
+                        padding: 0
+                        checked: root.isChosen(destRow.roomId)
                         enabled: false
                         opacity: 1
                     }
-                    Label {
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        textFormat: Text.PlainText
-                        text: name
-                        color: AppTheme.textPrimary
-                        elide: Label.ElideRight
+                        Layout.alignment: Qt.AlignVCenter
+                        spacing: 0
+                        Label {
+                            objectName: "forwardDestinationName"
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: destRow.visibleName
+                            color: AppTheme.textPrimary
+                            font.family: AppTheme.uiFont
+                            font.pixelSize: AppTheme.textBody
+                            elide: Label.ElideRight
+                        }
+                        Label {
+                            objectName: "forwardDestinationAddress"
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: destRow.addressLine
+                            color: AppTheme.textMuted
+                            font.family: AppTheme.uiFont
+                            font.pixelSize: AppTheme.textMeta
+                            elide: Label.ElideMiddle
+                        }
                     }
                 }
             }
