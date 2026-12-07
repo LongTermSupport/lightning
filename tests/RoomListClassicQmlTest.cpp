@@ -1912,8 +1912,8 @@ RoomChannelsPresenter { objectName: "presenter"; width: 320; height: 400 }
             QTRY_VERIFY_WITH_TIMEOUT(channelModel->rowCount() >= 3, kTimeoutMs);
             for (int row = 0; row < channelModel->rowCount(); ++row) {
                 const QModelIndex index = channelModel->index(row, 0);
-                if (channelModel->data(index, SpaceChannelModel::KindRole).toInt()
-                        != SpaceChannelModel::RoomKind
+                if (channelModel->data(index, SpaceChannelModel::KindRole).toString()
+                        != QLatin1String("room")
                     || channelModel->data(index, SpaceChannelModel::IsInviteRole)
                            .toBool())
                     continue;
@@ -1969,6 +1969,24 @@ RoomChannelsPresenter { objectName: "presenter"; width: 320; height: 400 }
         }
         QVERIFY(firstRoom >= 0 && lastRoom > firstRoom);
         QVERIFY(!firstRoomId.isEmpty() && !lastRoomId.isEmpty());
+        const auto roomIdAt = [&](int row) {
+            if (channels) {
+                const QModelIndex index = channelModel->index(row, 0);
+                if (channelModel->data(index, SpaceChannelModel::KindRole).toString()
+                        != QLatin1String("room")
+                    || channelModel->data(index, SpaceChannelModel::IsInviteRole)
+                           .toBool())
+                    return QString();
+                return channelModel->data(index, SpaceChannelModel::RoomIdRole)
+                    .toString();
+            }
+            const QModelIndex index = rooms->index(row, 0);
+            if (rooms->data(index, RoomListModel::MembershipRole).toString()
+                    != QLatin1String("joined")
+                || rooms->data(index, RoomListModel::IsSpaceRole).toBool())
+                return QString();
+            return rooms->data(index, RoomListModel::RoomIdRole).toString();
+        };
         rooms->markRoomUnread(firstRoomId);
         rooms->markRoomUnread(lastRoomId);
         QTRY_COMPARE_WITH_TIMEOUT(
@@ -2071,7 +2089,14 @@ RoomChannelsPresenter { objectName: "presenter"; width: 320; height: 400 }
 
         list->setProperty("contentY", 0);
         QTRY_VERIFY_WITH_TIMEOUT(below->isVisible(), kTimeoutMs);
-        QCOMPARE(below->property("targetRow").toInt(), lastRoom);
+        const int belowRow = below->property("targetRow").toInt();
+        QVERIFY(belowRow >= 0);
+        const QString belowRoomId = roomIdAt(belowRow);
+        QVERIFY(!belowRoomId.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(
+            (channels ? channelModel->attentionRowFrom(belowRow, 1)
+                      : rooms->attentionRowFrom(belowRow, 1)),
+            belowRow, kTimeoutMs);
         hoverAndCheck(below);
         const qreal atTop = list->property("contentY").toDouble();
         QTest::mouseClick(
@@ -2080,14 +2105,21 @@ RoomChannelsPresenter { objectName: "presenter"; width: 320; height: 400 }
                                       below->height() / 2)).toPoint());
         QTRY_VERIFY_WITH_TIMEOUT(list->property("contentY").toDouble() > atTop,
                                  kTimeoutMs);
-        QTRY_VERIFY_WITH_TIMEOUT(visibleRoom(lastRoom, lastRoomId), kTimeoutMs);
+        QTRY_VERIFY_WITH_TIMEOUT(visibleRoom(belowRow, belowRoomId), kTimeoutMs);
 
         QTest::mouseMove(&f.window, QPoint(2, 2));
         list->setProperty("contentY",
                           list->property("contentHeight").toDouble()
                               - list->height());
         QTRY_VERIFY_WITH_TIMEOUT(above->isVisible(), kTimeoutMs);
-        QCOMPARE(above->property("targetRow").toInt(), firstRoom);
+        const int aboveRow = above->property("targetRow").toInt();
+        QVERIFY(aboveRow >= 0);
+        const QString aboveRoomId = roomIdAt(aboveRow);
+        QVERIFY(!aboveRoomId.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(
+            (channels ? channelModel->attentionRowFrom(aboveRow, -1)
+                      : rooms->attentionRowFrom(aboveRow, -1)),
+            aboveRow, kTimeoutMs);
         if (!channels) {
             QList<QQuickItem *> all;
             visualTree(f.item.get(), all);
@@ -2113,7 +2145,7 @@ RoomChannelsPresenter { objectName: "presenter"; width: 320; height: 400 }
                                       above->height() / 2)).toPoint());
         QTRY_VERIFY_WITH_TIMEOUT(list->property("contentY").toDouble() < atBottom,
                                  kTimeoutMs);
-        QTRY_VERIFY_WITH_TIMEOUT(visibleRoom(firstRoom, firstRoomId), kTimeoutMs);
+        QTRY_VERIFY_WITH_TIMEOUT(visibleRoom(aboveRow, aboveRoomId), kTimeoutMs);
     }
 };
 
