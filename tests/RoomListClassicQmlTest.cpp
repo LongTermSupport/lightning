@@ -1892,9 +1892,9 @@ import MatrixClient
 RoomChannelsPresenter { objectName: "presenter"; width: 320; height: 400 }
 )QML"
             : kPresenter;
-        QVERIFY(load(f, presenter, 320, 220, true));
-        f.item->setHeight(220);
-        f.window.resize(320, 220);
+        QVERIFY(load(f, presenter, 320, 140, true));
+        f.item->setHeight(140);
+        f.window.resize(320, 140);
         QCoreApplication::processEvents();
         f.controller->settings()->setLayoutPreset(layoutPreset);
         f.controller->settings()->setCompactRoomList(compactRoomList);
