@@ -4327,21 +4327,24 @@ Item {
         root.timelineView.dragSelection.copy(app.settings.clockTimeFormat)
         return true
     }
-    function messageIdsForCopy() {
-        return root.inMessageRange ? root.messageRangeIds : [root.menuEventId]
+    // The keyboard range leaves out rows with no copy text, so the selected end
+    // itself may be missing from it while the rest of the range still copies.
+    function messageIdsForCopy(fromKeyboard) {
+        return root.inMessageRange
+               || (fromKeyboard === true && root.messageRangeIds.length > 0)
+               ? root.messageRangeIds : [root.menuEventId]
     }
-    function copyMessageText() {
+    function copyMessageText(fromKeyboard) {
         if (root.copyDragSelection())
             return
-        if (root.inMessageRange || root.copyableText)
-            root.copyToClipboard(root.timelineModel.bodyTextForMessages(
-                root.messageIdsForCopy()))
+        root.copyToClipboard(root.timelineModel.bodyTextForMessages(
+            root.messageIdsForCopy(fromKeyboard)))
     }
-    function copyMessages() {
+    function copyMessages(fromKeyboard) {
         if (root.copyDragSelection())
             return
         root.copyToClipboard(root.timelineModel.plainTextForMessages(
-            root.messageIdsForCopy(), app.settings.clockTimeFormat))
+            root.messageIdsForCopy(fromKeyboard), app.settings.clockTimeFormat))
     }
     function copyMessageLink() {
         if (root.menuEventId !== "")
@@ -4415,9 +4418,9 @@ Item {
             else
                 deleteThisMessage()
             return true
-        case "timeline.copyMessageText": copyMessageText(); return true
+        case "timeline.copyMessageText": copyMessageText(true); return true
         case "timeline.copyMessageLink": copyMessageLink(); return true
-        case "timeline.copyMessages": copyMessages(); return true
+        case "timeline.copyMessages": copyMessages(true); return true
         case "timeline.viewMessageSource":
             if (root.timelineModel.requestEventSource)
                 openEventSource(root.menuEventId)

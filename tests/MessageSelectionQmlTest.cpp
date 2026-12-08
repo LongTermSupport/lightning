@@ -1740,6 +1740,63 @@ ApplicationWindow {
         QTRY_COMPARE(clipboard->text(), QStringLiteral("y"));
     }
 
+    void aRangeEndingOnAnUncaptionedFileStillCopiesTheOtherMessages()
+    {
+        openJoinedRoom();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString room = m_controller->currentRoomId();
+        TimelineEvent a;
+        a.eventId = QStringLiteral("$edge-a:lightning.example");
+        a.sender = QStringLiteral("@peer:example.org");
+        a.timestamp = QDateTime::currentDateTimeUtc().addSecs(-2);
+        a.body = QStringLiteral("A");
+        TimelineEvent b = a;
+        b.eventId = QStringLiteral("$edge-b:lightning.example");
+        b.timestamp = a.timestamp.addSecs(1);
+        b.body = QStringLiteral("B");
+        TimelineEvent file = a;
+        file.eventId = QStringLiteral("$edge-file:lightning.example");
+        file.timestamp = b.timestamp.addSecs(1);
+        file.type = TimelineEvent::File;
+        file.body = QStringLiteral("notes.pdf");
+        file.mediaFilename = QStringLiteral("notes.pdf");
+        mock->resetTimelineForTest(room, {a, b, file}, 0);
+        auto *model = m_controller->timeline();
+        auto *pane = item("timelinePane");
+        auto *view = item("timelineListView");
+        QVERIFY(pane && view);
+        QTRY_VERIFY(view->property("presentationReady").toBool());
+        QCOMPARE(model->copyTextForEvent(file.eventId), QString());
+        const auto selected = [&] {
+            return pane->property("keyboardSelectedEventId").toString();
+        };
+        auto *clipboard = QGuiApplication::clipboard();
+        const auto copy = [&](Qt::KeyboardModifiers modifiers) {
+            clipboard->setText(QStringLiteral("untouched"));
+            QTest::keyClick(m_window, Qt::Key_C, modifiers);
+        };
+
+        QTest::keyClick(m_window, Qt::Key_Space,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(selected(), file.eventId);
+        QTest::keyClick(m_window, Qt::Key_K);
+        QTest::keyClick(m_window, Qt::Key_K);
+        QTRY_COMPARE(selected(), a.eventId);
+        QTest::keyClick(m_window, Qt::Key_J, Qt::ShiftModifier);
+        QTest::keyClick(m_window, Qt::Key_J, Qt::ShiftModifier);
+        QTRY_COMPARE(selected(), file.eventId);
+        QTRY_COMPARE(rangeIds(view), (QStringList{a.eventId, b.eventId}));
+
+        copy(Qt::ControlModifier);
+        QTRY_COMPARE(clipboard->text(), QStringLiteral("A\n\nB"));
+        const QString withContext = expectedBlocks(
+            model, {a.eventId, b.eventId}, m_controller->settings()->clockTimeFormat());
+        QVERIFY(!withContext.isEmpty());
+        copy(Qt::ShiftModifier);
+        QTRY_COMPARE(clipboard->text(), withContext);
+    }
+
     void aForwardSelectionCarriesEachRowsTimeAndGoesOutInTimelineOrder()
     {
         openJoinedRoom();
