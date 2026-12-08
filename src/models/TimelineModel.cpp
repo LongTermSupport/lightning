@@ -3439,6 +3439,12 @@ const TimelineEvent *TimelineModel::eventForId(const QString &eventId) const
     return row >= 0 ? &m_events.at(row) : nullptr;
 }
 
+bool TimelineModel::isThreadRootEvent(const QString &eventId) const
+{
+    const auto *event = eventForId(eventId);
+    return event && (event->isThreadRoot || m_threadReplyCounts.contains(event->eventId));
+}
+
 QString TimelineModel::visibleTextForEvent(const QString &eventId) const
 {
     const auto *event = eventForId(eventId);
