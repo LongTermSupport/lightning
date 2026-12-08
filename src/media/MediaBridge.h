@@ -291,7 +291,7 @@ public:
 private:
     static QString sanitizedFileName(const QString &name);
     void writeSaveFile(const QUrl &destination, const QByteArray &bytes,
-                       const QString &mediaKey, const SaveHints &hints = {},
+                       const QString &mediaKey, const SaveHints &hints = SaveHints{},
                        const QString &hydratedName = {},
                        const QString &hydratedMime = {});
 public:
