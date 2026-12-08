@@ -2344,7 +2344,7 @@ QString MediaBridge::suggestedSaveName(const QString &rawName) const
 
 void MediaBridge::saveAs(const QString &mediaKey, const QUrl &destination)
 {
-    startSave(mediaKey, destination, {});
+    startSave(mediaKey, destination, MediaSaveHints{});
 }
 
 void MediaBridge::saveAs(const QString &mediaKey, const QUrl &destination,
@@ -2356,7 +2356,7 @@ void MediaBridge::saveAs(const QString &mediaKey, const QUrl &destination,
 void MediaBridge::saveInto(const QString &mediaKey, const QString &folder,
                            const QString &leaf)
 {
-    saveInto(mediaKey, folder, leaf, {});
+    saveInto(mediaKey, folder, leaf, MediaSaveHints{});
 }
 
 void MediaBridge::saveInto(const QString &mediaKey, const QString &folder,

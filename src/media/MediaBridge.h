@@ -26,6 +26,15 @@ class MatrixClient;
 class PlayableFileWriter;
 class VideoPosterExtractor;
 
+struct MediaSaveHints
+{
+    bool hasSenderMetadata = false;
+    bool useSenderName = false;
+    QString rawName;
+    QString mime;
+    QString msgtype;
+};
+
 class MediaBridge : public QObject
 {
     Q_OBJECT
@@ -162,14 +171,7 @@ public:
 
     Q_INVOKABLE void dropQueuedSpeculative();
 
-    struct SaveHints
-    {
-        bool hasSenderMetadata = false;
-        bool useSenderName = false;
-        QString rawName;
-        QString mime;
-        QString msgtype;
-    };
+    using SaveHints = MediaSaveHints;
     Q_INVOKABLE void saveAs(const QString &mediaKey, const QUrl &destination);
     void saveAs(const QString &mediaKey, const QUrl &destination,
                 const SaveHints &hints);
@@ -291,7 +293,7 @@ public:
 private:
     static QString sanitizedFileName(const QString &name);
     void writeSaveFile(const QUrl &destination, const QByteArray &bytes,
-                       const QString &mediaKey, const SaveHints &hints = SaveHints{},
+                       const QString &mediaKey, const SaveHints &hints = MediaSaveHints{},
                        const QString &hydratedName = {},
                        const QString &hydratedMime = {});
 public:
