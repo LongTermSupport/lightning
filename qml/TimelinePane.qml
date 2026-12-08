@@ -72,14 +72,16 @@ Rectangle {
         forwardSelectionDialog.openDialog()
     }
 
-    function startDownload(mediaKey, filename, mime, ask, surface) {
+    function startDownload(mediaKey, filename, mime, ask, surface, msgtype) {
         if (!mediaKey || mediaKey.length === 0 || !app.downloads)
             return
         DownloadNotices.begin(mediaKey, surface || "")
         if (ask === true)
-            app.downloads.saveAs(mediaKey, filename || "", mime || "")
+            app.downloads.saveAs(mediaKey, filename || "", mime || "",
+                                 msgtype || "")
         else
-            app.downloads.download(mediaKey, filename || "", mime || "")
+            app.downloads.download(mediaKey, filename || "", mime || "",
+                                   msgtype || "")
     }
     color: AppTheme.timelineBackground
 
@@ -4132,8 +4134,10 @@ Rectangle {
                     pane.thread.openThread(pane.roomId, rootId)
                 }
                 property string downloadSurface: "main"
-                property var saveMedia: function(mediaKey, filename, mime, ask) {
-                    root.startDownload(mediaKey, filename, mime, ask, "main")
+                property var saveMedia: function(mediaKey, filename, mime, ask,
+                                                 msgtype) {
+                    root.startDownload(mediaKey, filename, mime, ask, "main",
+                                       msgtype)
                 }
                 property string saveInFlightKey: ""
                 property string lastSavedKey: ""
@@ -6271,8 +6275,9 @@ Rectangle {
                 openArtwork: function(source, title) {
                     imageViewer.openArtwork(source, title)
                 }
-                saveMedia: function(mediaKey, filename, mime, ask) {
-                    root.startDownload(mediaKey, filename, mime, ask, "context")
+                saveMedia: function(mediaKey, filename, mime, ask, msgtype) {
+                    root.startDownload(mediaKey, filename, mime, ask, "context",
+                                       msgtype)
                 }
                 openReactionPicker: timeline.openReactionPicker
                 openSenderProfile: timeline.openSenderProfile
@@ -6552,8 +6557,9 @@ Rectangle {
         openArtwork: function(source, title) {
             imageViewer.openArtwork(source, title)
         }
-        saveMedia: function(mediaKey, filename, mime, ask) {
-            root.startDownload(mediaKey, filename, mime, ask, "thread")
+        saveMedia: function(mediaKey, filename, mime, ask, msgtype) {
+            root.startDownload(mediaKey, filename, mime, ask, "thread",
+                               msgtype)
         }
     }
 

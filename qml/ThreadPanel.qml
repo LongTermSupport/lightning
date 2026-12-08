@@ -120,7 +120,7 @@ Rectangle {
     }
     property var openImage: function(mediaKey, httpUrl) {}
     property var openArtwork: function(source, title) {}
-    property var saveMedia: function(mediaKey, filename, mime, ask) {}
+    property var saveMedia: function(mediaKey, filename, mime, ask, msgtype) {}
 
     property var rootData: ({})
     function refreshRoot() { rootData = pane.thread.rootInfo() }
