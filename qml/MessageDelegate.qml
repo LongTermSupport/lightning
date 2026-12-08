@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import MatrixClient
+import "LinkMenuLogic.js" as LinkLogic
 
 Item {
     id: root
@@ -932,6 +933,9 @@ Item {
     objectName: "messageDelegateRoot"
     function resetForReuse() {
         menuEventId = ""
+        linkEdit = null
+        if (linkMenuItem && linkMenuItem.visible)
+            linkMenuItem.close()
         if (detailsDialogItem) {
             detailsDialogItem.details = ({})
             if (detailsDialogItem.visible)
@@ -949,7 +953,14 @@ Item {
         refreshHeightSeed()
     }
 
+    // Three parameters on purpose: callers (and tests) reach this by name with that arity.
     function openContextMenu(x, y, alreadyInOverlaySpace) {
+        root.openContextMenuFrom(x, y, alreadyInOverlaySpace, false)
+    }
+
+    // `viaPointer` is true only for a right-click, the one path whose pointer
+    // can be over a link; keyboard and action-bar callers get the message menu.
+    function openContextMenuFrom(x, y, alreadyInOverlaySpace, viaPointer) {
         var eventId = root.eventIdForActions()
         if (eventId === "" || root.isVirtualRow || root.isStateActivity
             || root.isCallEvent || root.isThreadKeyWait || root.readOnlyView)
@@ -967,7 +978,26 @@ Item {
                 : root.mapToItem(Overlay.overlay,
                                  x === undefined ? root.width : x,
                                  y === undefined ? 0 : y)
+        var edit = viaPointer === true ? root.linkEdit : null
+        var ep = edit ? edit.mapFromItem(Overlay.overlay, p.x, p.y) : null
+        var link = ep ? edit.linkAt(ep.x, ep.y) : ""
+        if (LinkLogic.target(link) !== "") {
+            var menu = root.ensureLinkMenu()
+            menu.link = link
+            menu.linkText = LinkLogic.textAt(edit, ep.x, ep.y)
+            menu.popup(Overlay.overlay, p.x, p.y)
+            return
+        }
         root.ensureContextMenu().popup(Overlay.overlay, p.x, p.y)
+    }
+    // The last text edit that reported a hovered link. Probed at the click point
+    // rather than trusting hover state, which a menu's own hover leave clears.
+    property var linkEdit: null
+    property var linkMenuItem: null
+    function ensureLinkMenu() {
+        if (!linkMenuItem)
+            linkMenuItem = linkMenuComponent.createObject(root)
+        return linkMenuItem
     }
     function openSenderProfileForRow(anchor) {
         if (!root.timelineView || !root.timelineView.openSenderProfile)
@@ -1335,20 +1365,29 @@ Item {
         repliesPopupLoader.item.rows = rows
         repliesPopupLoader.item.open()
     }
-    function navigateToReplyEvent(eventId) {
+    function showRepliesFromKeyboard() {
+        const rows = root.timelineModel ? root.timelineModel.repliesForEvent(root.eventIdForActions()) : []
+        if (rows.length === 1 && app.settings.skipSingleReplyPicker)
+            root.navigateToReplyEvent(rows[0].eventId, true)
+        else
+            root.openReplies(rows)
+    }
+    function navigateToReplyEvent(eventId, fromKeyboard) {
         if (!eventId)
             return
         if (repliesPopupLoader.item)
             repliesPopupLoader.item.close()
         if (root.timelineView && root.timelineView.navigateToEvent)
-            root.timelineView.navigateToEvent(eventId)
+            root.timelineView.navigateToEvent(eventId,
+                fromKeyboard === true && app.settings.selectReplyJumpTarget)
     }
-    function navigateToReplyTarget() {
+    function navigateToReplyTarget(fromKeyboard) {
         var target = model.replyToEventId || ""
         if (target.length === 0)
             return
         if (root.timelineView && root.timelineView.navigateToEvent)
-            root.timelineView.navigateToEvent(target)
+            root.timelineView.navigateToEvent(target,
+                fromKeyboard === true && app.settings.selectReplyJumpTarget)
     }
 
     readonly property string replySenderKey: model.replyToSenderId || ""
@@ -1845,7 +1884,8 @@ Item {
         acceptedButtons: Qt.RightButton
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         onTapped: (eventPoint, button) =>
-            root.openContextMenu(eventPoint.position.x, eventPoint.position.y)
+            root.openContextMenuFrom(eventPoint.position.x, eventPoint.position.y,
+                                     false, true)
     }
 
     ColumnLayout {
@@ -2599,7 +2639,10 @@ Item {
 
                             // Qt tracks link hover, and so shows the pointing hand,
                             // only while linkHovered is connected.
-                            onLinkHovered: function(link) {}
+                            onLinkHovered: function(link) {
+                                if (link !== "")
+                                    root.linkEdit = bodyLabel
+                            }
                             onLinkActivated: function(link) {
                                 root.openMessageLink(link)
                             }
@@ -2709,7 +2752,10 @@ Item {
                                             selectedTextColor: AppTheme.text
                                             selectByKeyboard: selectByMouse
                                             onSelectedTextChanged: root.textSelectionTick++
-                                            onLinkHovered: function(link) {}
+                                            onLinkHovered: function(link) {
+                                                if (link !== "")
+                                                    root.linkEdit = segmentText
+                                            }
                                             onLinkActivated: function(link) {
                                                 root.openMessageLink(link)
                                             }
@@ -4327,6 +4373,15 @@ Item {
     function runSelectionAction(action) {
         if (model.isVirtual === true || !model.eventId)
             return false
+        if (action === "timeline.jumpToRepliedMessage" || action === "timeline.showReplies") {
+            if (root.rowActionsEnabled) {
+                if (action === "timeline.showReplies")
+                    root.showRepliesFromKeyboard()
+                else
+                    root.navigateToReplyTarget(true)
+            }
+            return true
+        }
         root.menuEventId = model.eventId
         switch (action) {
         case "timeline.replyInThread":
@@ -4458,6 +4513,25 @@ Item {
             detailsDialogItem = detailsDialogComponent.createObject(root)
         detailsDialogItem.details = details
         detailsDialogItem.open()
+    }
+    Component {
+        id: linkMenuComponent
+        MessageLinkMenu {
+            onOpenRequested: (link) => root.openMessageLink(link)
+            onCopyRequested: (text) => root.copyInlineCode(text)
+            onOpened: {
+                if (root.timelineView
+                        && root.timelineView.claimTransientInteraction)
+                    root.timelineView.claimTransientInteraction("menu")
+            }
+            onClosed: {
+                root.menuEventId = ""
+                root.menuSelection = ""
+                if (root.timelineView
+                        && root.timelineView.releaseTransientInteraction)
+                    root.timelineView.releaseTransientInteraction("menu", "")
+            }
+        }
     }
     property var moreMenuItem: null
     Component {
@@ -8457,7 +8531,50 @@ Item {
                             parent ? parent.width - 32 : AppTheme.scaled(420))
             property var rows: []
             property string targetEventId: ""
-            onClosed: Qt.callLater(function () { repliesPopupLoader.active = false })
+            onOpened: {
+                repliesPopupList.currentIndex = rows.length > 0 ? 0 : -1
+                repliesPopupList.forceActiveFocus()
+            }
+            onClosed: Qt.callLater(function () {
+                if (repliesPopupLoader.item && !repliesPopupLoader.item.visible)
+                    repliesPopupLoader.active = false
+            })
+            function dialogAction(event) {
+                return app.shortcuts.repliesPopupActionForKey(event.key, event.modifiers)
+            }
+            function handleKey(event) {
+                const action = dialogAction(event)
+                if (action === "replies.close") {
+                    event.accepted = true
+                    close()
+                    return
+                }
+                const key = event.modifiers === Qt.NoModifier ? event.key : 0
+                let row = repliesPopupList.currentIndex
+                if (action === "replies.previousItem" || key === Qt.Key_Up)
+                    --row
+                else if (action === "replies.nextItem" || key === Qt.Key_Down)
+                    ++row
+                else if (key === Qt.Key_Home)
+                    row = 0
+                else if (key === Qt.Key_End)
+                    row = rows.length - 1
+                else if (key === Qt.Key_Return || key === Qt.Key_Space
+                         || (event.key === Qt.Key_Enter
+                             && (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier)) {
+                    event.accepted = true
+                    if (!event.isAutoRepeat && row >= 0 && row < rows.length)
+                        root.navigateToReplyEvent(rows[row].eventId, true)
+                    return
+                } else {
+                    return
+                }
+                event.accepted = true
+                if (rows.length > 0) {
+                    repliesPopupList.currentIndex = Math.max(0, Math.min(row, rows.length - 1))
+                    repliesPopupList.positionViewAtIndex(repliesPopupList.currentIndex, ListView.Contain)
+                }
+            }
             function refreshRows() {
                 if (!opened || targetEventId === "")
                     return
@@ -8471,7 +8588,11 @@ Item {
                     close()
                     return
                 }
+                const row = repliesPopupList.currentIndex
+                const previous = rows[row]?.eventId
                 rows = next
+                const kept = next.findIndex(reply => reply.eventId === previous)
+                repliesPopupList.currentIndex = kept >= 0 ? kept : Math.max(0, Math.min(row, next.length - 1))
             }
             Connections {
                 target: root.timelineModel
@@ -8513,24 +8634,26 @@ Item {
                     clip: true
                     spacing: 2
                     model: repliesPopup.rows
+                    keyNavigationEnabled: false
+                    activeFocusOnTab: true
+                    Keys.onShortcutOverride: (event) => {
+                        if (repliesPopup.dialogAction(event) !== "")
+                            event.accepted = true
+                    }
+                    Keys.onPressed: (event) => repliesPopup.handleKey(event)
                     delegate: Item {
                         id: repliesPopupRow
                         objectName: "messageRepliesRow"
                         required property var modelData
                         width: ListView.view ? ListView.view.width : 0
                         implicitHeight: repliesPopupRowLayout.implicitHeight + 10
-                        activeFocusOnTab: true
+                        Accessible.role: Accessible.ListItem
+                        Accessible.name: [modelData.senderDisplayName || modelData.sender,
+                                          replyTime.text, modelData.preview].filter(Boolean).join(", ")
+                        Accessible.selected: ListView.isCurrentItem
+                        Accessible.onPressAction: activate()
                         function activate() {
                             root.navigateToReplyEvent(modelData.eventId)
-                        }
-                        Keys.onReturnPressed: (event) => {
-                            repliesPopupRow.activate(); event.accepted = true
-                        }
-                        Keys.onEnterPressed: (event) => {
-                            repliesPopupRow.activate(); event.accepted = true
-                        }
-                        Keys.onSpacePressed: (event) => {
-                            repliesPopupRow.activate(); event.accepted = true
                         }
                         Rectangle {
                             anchors.fill: parent
@@ -8540,7 +8663,7 @@ Item {
                         }
                         Rectangle {
                             anchors.fill: parent
-                            visible: repliesPopupRow.activeFocus
+                            visible: repliesPopupRow.ListView.isCurrentItem
                             color: "transparent"
                             radius: AppTheme.radiusSm
                             border.width: 2
@@ -8580,6 +8703,7 @@ Item {
                                 }
                             }
                             Label {
+                                id: replyTime
                                 text: Qt.formatDateTime(modelData.timestamp,
                                                         app.settings.clockTimeFormat)
                                 color: AppTheme.textMuted
@@ -8593,11 +8717,7 @@ Item {
                             cursorShape: Qt.PointingHandCursor
                             onTapped: repliesPopupRow.activate()
                         }
-                        Accessible.role: Accessible.Button
-                        Accessible.name: qsTr("Go to message from %1")
-                            .arg(modelData.senderDisplayName
-                                 || modelData.sender || "")
-                        Accessible.onPressAction: repliesPopupRow.activate()
+
                     }
                 }
             }
