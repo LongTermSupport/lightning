@@ -262,6 +262,8 @@ public:
     Q_INVOKABLE int imageGridLeaderRow(int row) const;
     Q_INVOKABLE QVariantMap layoutMetadataAt(int row) const;
 
+    // Whether the loaded event has thread replies (the same rule as the isThreadRoot role).
+    Q_INVOKABLE bool isThreadRootEvent(const QString &eventId) const;
     Q_INVOKABLE QString visibleTextForEvent(const QString &eventId) const;
     // What a copy of the row carries: covered spoilers masked, and nothing for
     // media without a caption.
