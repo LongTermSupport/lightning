@@ -9028,7 +9028,7 @@ mod tests {
         let mut redacted = StickyStore::new(1);
         apply_sticky(&mut redacted, 1, "!r:x", "@a:x", "$sticky-1",
                      &content, Some("D1"), 1_000, Some(60_000));
-        assert_eq!(redacted.redact(1, "!r:x", "$sticky-1", 1_500),
+        assert_eq!(redacted.redact(1, 0, "!r:x", "$sticky-1", 1_500),
                    StickyIngest::Applied);
         let (gone, _) = project_mixed_members(
             "!r:x", vec![], vec![], Some(redacted.view(1_500)), 1_500);
