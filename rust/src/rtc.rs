@@ -1,5 +1,5 @@
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -9,10 +9,10 @@ use matrix_sdk::event_handler::EventHandlerDropGuard;
 use matrix_sdk::ruma::events::macros::EventContent;
 use matrix_sdk::ruma::events::relation::Reference;
 use matrix_sdk::ruma::events::{Mentions, StateEventType};
-use matrix_sdk::ruma::{EventId, MilliSecondsSinceUnixEpoch, OwnedEventId};
+use matrix_sdk::ruma::{EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedServerName};
 use matrix_sdk_base::crypto::CollectStrategy;
 use matrix_sdk::config::RequestConfig;
-use matrix_sdk::ruma::api::client::state::get_state_events;
+use matrix_sdk::ruma::api::client::state::{get_state_event_for_key, get_state_events};
 use matrix_sdk::{Client, Room};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -37,6 +37,8 @@ const SLOT_ID_ROOM: &str = "ROOM";
 const SLOT_ID_STABLE_ROOM: &str = "m.call#room";
 const EV_SLOT_STABLE: &str = "m.rtc.slot";
 const EV_MEMBER_STABLE: &str = "m.rtc.member";
+/// Stable publication stays gated until the writer and capability gates land.
+const STABLE_LANE_SUPPORTED: bool = false;
 
 const DEFAULT_EXPIRE_MS: u64 = 4 * 60 * 60 * 1000;
 /// Ceiling on how far past the envelope's origin_server_ts a membership may
@@ -93,7 +95,22 @@ fn sane_string(value: Option<&serde_json::Value>, max: usize) -> Option<String> 
     sane(value?.as_str()?, max).map(ToOwned::to_owned)
 }
 
+pub(crate) fn sane_server_name(value: &str) -> Option<String> {
+    let name = sane(value, MAX_WIRE_LEN)?;
+    OwnedServerName::try_from(name)
+        .ok()
+        .map(|name| name.as_str().to_owned())
+}
+
 fn sane_https_url(value: &str) -> Option<String> {
+    sane_secure_url(value, "https")
+}
+
+fn sane_websocket_url(value: &str) -> Option<String> {
+    sane_secure_url(value, "wss")
+}
+
+fn sane_secure_url(value: &str, scheme: &str) -> Option<String> {
     let trimmed = sane(value, MAX_URL_LEN)?;
     // `Url::parse` drops surrounding whitespace, and we advertise this string
     // as written, so refuse it rather than publish a spelling nobody matches.
@@ -101,57 +118,132 @@ fn sane_https_url(value: &str) -> Option<String> {
         return None;
     }
     let parsed = url::Url::parse(trimmed).ok()?;
-    if parsed.scheme() != "https" {
+    if parsed.scheme() != scheme {
         return None;
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return None;
     }
-    // This is an endpoint base. Appending /get_token or /sfu/get must
-    // extend the path, never a query or fragment (including empty ?/#).
+    // This is an endpoint base. Appending a token path must extend the path,
+    // never a query or fragment (including empty ?/#).
     if parsed.query().is_some() || parsed.fragment().is_some() {
         return None;
     }
-    let host = parsed.host()?;
-    // Foci come from remote participants, so refuse the obvious SSRF shapes
-    // here; a DNS-resolution check happens at connection time. Uses the same
-    // `public_ip` policy as link previews (which unmaps `::ffff:a.b.c.d` and
-    // refuses CGNAT, multicast and the rest).
+    if !public_url_host(parsed.host()?) {
+        return None;
+    }
+    // Keep the validated spelling: Element Call keys transports by this
+    // literal string, including whether a bare origin has a trailing slash.
+    Some(trimmed.to_owned())
+}
+
+/// Foci come from remote participants, so refuse the obvious SSRF shapes
+/// here; a DNS-resolution check happens at connection time. Uses the same
+/// `public_ip` policy as link previews (which unmaps `::ffff:a.b.c.d` and
+/// refuses CGNAT, multicast and the rest).
+fn public_url_host(host: url::Host<&str>) -> bool {
     match host {
         url::Host::Ipv4(addr) => {
             #[cfg(feature = "test-loopback-foci")]
             if !public_ip(std::net::IpAddr::V4(addr)) && !addr.is_loopback() {
-                return None;
+                return false;
             }
             #[cfg(not(feature = "test-loopback-foci"))]
             if !public_ip(std::net::IpAddr::V4(addr)) {
-                return None;
+                return false;
             }
         }
         url::Host::Ipv6(addr) => {
             #[cfg(feature = "test-loopback-foci")]
             if !public_ip(std::net::IpAddr::V6(addr)) && !addr.is_loopback() {
-                return None;
+                return false;
             }
             #[cfg(not(feature = "test-loopback-foci"))]
             if !public_ip(std::net::IpAddr::V6(addr)) {
-                return None;
+                return false;
             }
         }
         url::Host::Domain(name) => {
             #[cfg(feature = "test-loopback-foci")]
             if !public_hostname(name) && !loopback_hostname(name) {
-                return None;
+                return false;
             }
             #[cfg(not(feature = "test-loopback-foci"))]
             if !public_hostname(name) {
-                return None;
+                return false;
             }
         }
     }
-    // Keep the validated spelling: Element Call keys transports by this
-    // literal string, including whether a bare origin has a trailing slash.
-    Some(trimmed.to_owned())
+    true
+}
+
+/// An MSC4195 transport `url` is the LiveKit WebSocket URL.
+pub(crate) fn normalize_cs_livekit_url(value: &str) -> Option<String> {
+    sane_websocket_url(value)
+}
+
+fn token_base_allowed(base: &url::Url) -> bool {
+    if !base.username().is_empty()
+        || base.password().is_some()
+        || base.query().is_some()
+        || base.fragment().is_some()
+    {
+        return false;
+    }
+    if base.scheme() == "https" {
+        return true;
+    }
+    #[cfg(test)]
+    if base.scheme() == "http" && base.host_str() == Some("127.0.0.1") {
+        return true;
+    }
+    false
+}
+
+/// The token endpoint is built from the authenticated homeserver base, never
+/// from a transport URL chosen by another participant.
+pub(crate) fn token_endpoint(
+    base: &url::Url,
+    segments: &[&str],
+) -> Result<url::Url, String> {
+    if !token_base_allowed(base) {
+        return Err("untrusted homeserver".to_owned());
+    }
+    if segments.is_empty()
+        || segments.iter().any(|segment| {
+            segment.is_empty()
+                || segment.contains('/')
+                || segment.chars().any(char::is_control)
+        })
+    {
+        return Err("invalid endpoint".to_owned());
+    }
+    let mut url = base.clone();
+    url.path_segments_mut()
+        .map_err(|_| "invalid endpoint".to_owned())?
+        .pop_if_empty()
+        .extend(segments);
+    Ok(url)
+}
+
+/// The token request carries the access token, so it refuses redirects and
+/// plaintext while honouring the account's proxy route.
+pub(crate) fn token_http_client(
+    store_path: &std::path::Path,
+) -> Result<reqwest::Client, String> {
+    let builder = match crate::route::client_for_builder(store_path)
+        .map_err(str::to_owned)?
+    {
+        Some(builder) => builder,
+        None => reqwest::Client::builder()
+            .user_agent(crate::USER_AGENT)
+            .min_tls_version(reqwest::tls::Version::TLS_1_2),
+    };
+    builder
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| "invalid_request".to_owned())
 }
 
 fn same_focus_url(left: &str, right: &str) -> bool {
@@ -244,20 +336,21 @@ pub(crate) async fn resolve_focus_hosts(
     Ok(addresses)
 }
 
-/// The foci the user's own homeserver advertises in its `.well-known`, the only
-/// source trusted to name a non-public focus. `None` when it could not be read.
+/// The transports the user's own homeserver advertises: its authenticated
+/// endpoint, else its public `.well-known`. These two are the only sources
+/// trusted to name a non-public focus. `None` when neither could be read.
 pub(crate) async fn own_homeserver_transports(
     client: &matrix_sdk::Client,
     store_path: &std::path::Path,
 ) -> Option<Vec<LivekitTransport>> {
     match transports_endpoint::get(client, store_path, DISCOVERY_TIMEOUT).await {
-        Ok(answer) if (200..300).contains(&answer.status) => Some(answer
+        Ok(answer) => Some(answer
             .transports
             .iter()
             .filter_map(parse_transport)
             .take(MAX_TRANSPORTS)
             .collect()),
-        Ok(answer) if answer.status == 404 => Some(Vec::new()),
+        Err(err) if err.status_code() == Some(404) => Some(Vec::new()),
         _ => None,
     }
 }
@@ -277,10 +370,243 @@ pub(crate) async fn resolve_public_host(
         .and_then(|addresses| addresses.into_iter().next())
 }
 
+/// How the token service is reached. A legacy focus is a separate service
+/// authorized with an OpenID token; an MSC4195 transport is authorized by the
+/// user's own homeserver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TransportKind {
+    LegacyService,
+    CsLivekit,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LivekitTransport {
     pub service_url: String,
     pub alias: Option<String>,
+}
+
+impl LivekitTransport {
+    pub(crate) fn legacy(service_url: String) -> Self {
+        Self { service_url, alias: None }
+    }
+}
+
+/// MSC4195 `url` values are WebSocket URLs; the legacy focus service URL is
+/// https. The scheme is therefore the wire-visible distinction.
+pub(crate) fn is_cs_livekit_url(service_url: &str) -> bool {
+    url::Url::parse(service_url)
+        .ok()
+        .is_some_and(|url| url.scheme() == "wss")
+}
+
+/// The stable membership instance this client published. A CS token request
+/// must name that instance, not a legacy slot fallback.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CsLivekitConnection {
+    pub server_name: Option<String>,
+    pub slot_id: String,
+    pub member_id: String,
+}
+
+/// The call and client generation that published a stable membership. A
+/// tuple from an earlier client or join must never authorize the next one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ConnectionGeneration {
+    pub client: u64,
+    pub call: u64,
+}
+
+#[derive(Clone, Debug)]
+struct ConnectionTransport {
+    kind: TransportKind,
+    account: Option<(String, String)>,
+    stable: Option<(ConnectionGeneration, CsLivekitConnection)>,
+}
+
+const MAX_CONNECTION_TRANSPORTS: usize = 256;
+static CONNECTION_TRANSPORTS: Mutex<
+    BTreeMap<(String, String, String), ConnectionTransport>
+> = Mutex::new(BTreeMap::new());
+static CALL_GENERATIONS: Mutex<BTreeMap<(String, String), u64>> =
+    Mutex::new(BTreeMap::new());
+
+fn connection_key(
+    store_path: &std::path::Path,
+    room_id: &str,
+    service_url: &str,
+) -> (String, String, String) {
+    (store_path.to_string_lossy().into_owned(), room_id.to_owned(),
+     service_url.to_owned())
+}
+
+fn call_generation_key(
+    store_path: &std::path::Path,
+    room_id: &str,
+) -> (String, String) {
+    (store_path.to_string_lossy().into_owned(), room_id.to_owned())
+}
+
+/// Start a new call/join generation for this account and room and drop the
+/// previous stable tuple. Stable publication calls this before recording the
+/// new member id.
+pub(crate) fn begin_call_generation(
+    store_path: &std::path::Path,
+    room_id: &str,
+) -> u64 {
+    let key = call_generation_key(store_path, room_id);
+    let generation = match CALL_GENERATIONS.lock() {
+        Ok(mut generations) => {
+            let value = generations.entry(key).or_insert(0);
+            *value = value.saturating_add(1);
+            *value
+        }
+        Err(_) => 0,
+    };
+    let store = store_path.to_string_lossy();
+    if let Ok(mut connections) = CONNECTION_TRANSPORTS.lock() {
+        for ((connection_store, connection_room, _), transport)
+            in connections.iter_mut()
+        {
+            if connection_store.as_str() == store.as_ref()
+                && connection_room == room_id
+            {
+                transport.stable = None;
+            }
+        }
+    }
+    generation
+}
+
+pub(crate) fn current_call_generation(
+    store_path: &std::path::Path,
+    room_id: &str,
+) -> u64 {
+    let key = call_generation_key(store_path, room_id);
+    CALL_GENERATIONS.lock().ok()
+        .and_then(|generations| generations.get(&key).copied())
+        .unwrap_or(0)
+}
+
+/// Record the transport in the room's connection plan. `stable` is the local
+/// stable membership tuple once one has been published; discovery records the
+/// transport first so publishing can attach the tuple later.
+pub(crate) fn record_connection_transport(
+    store_path: &std::path::Path,
+    room_id: &str,
+    transport: &RtcTransport,
+    account: Option<(&str, &str)>,
+    generation: ConnectionGeneration,
+    stable: Option<(&str, &str)>,
+) {
+    let (service_url, kind, server_name) = match transport {
+        RtcTransport::Livekit { url, server_name } => {
+            (url.as_str(), TransportKind::CsLivekit, server_name.clone())
+        }
+        RtcTransport::LegacyServiceUrl(transport) => {
+            (transport.service_url.as_str(), TransportKind::LegacyService,
+             None)
+        }
+    };
+    let key = connection_key(store_path, room_id, service_url);
+    let stable = match (kind, stable) {
+        (TransportKind::CsLivekit, Some((slot_id, member_id))) => {
+            Some((generation, CsLivekitConnection {
+                server_name,
+                slot_id: slot_id.to_owned(),
+                member_id: member_id.to_owned(),
+            }))
+        }
+        _ => None,
+    };
+    let account = account.map(|(user, device)| {
+        (user.to_owned(), device.to_owned())
+    });
+    if let Ok(mut connections) = CONNECTION_TRANSPORTS.lock() {
+        if !connections.contains_key(&key)
+            && connections.len() >= MAX_CONNECTION_TRANSPORTS
+        {
+            if let Some(oldest) = connections.keys().next().cloned() {
+                connections.remove(&oldest);
+            }
+        }
+        // A later discovery pass must not erase a tuple that publishing set.
+        if let Some(existing) = connections.get_mut(&key) {
+            if existing.stable.is_some() && kind != TransportKind::CsLivekit {
+                return;
+            }
+            existing.kind = kind;
+            if account.is_some() {
+                existing.account = account;
+            }
+            if stable.is_some() {
+                existing.stable = stable;
+            }
+            return;
+        }
+        connections.insert(key, ConnectionTransport {
+            kind,
+            account,
+            stable,
+        });
+    }
+}
+
+fn forget_connection_transports_for_account(user_id: &str, device_id: &str) {
+    if let Ok(mut connections) = CONNECTION_TRANSPORTS.lock() {
+        connections.retain(|_, transport| {
+            transport.account.as_ref().is_none_or(|(user, device)| {
+                user != user_id || device != device_id
+            })
+        });
+    }
+}
+
+fn forget_room_connection_transports(
+    room_id: &str,
+    account: Option<(&str, &str)>,
+) {
+    if let Ok(mut connections) = CONNECTION_TRANSPORTS.lock() {
+        connections.retain(|(_, room, _), transport| {
+            if room != room_id {
+                return true;
+            }
+            account.is_some_and(|(user, device)| {
+                transport.account.as_ref().is_none_or(|(known_user, known_device)| {
+                    known_user != user || known_device != device
+                })
+            })
+        });
+    }
+}
+
+/// The connection plan for this account, room and service URL. A wss URL
+/// without a current stable tuple is refused rather than silently using the
+/// legacy identity; an https URL with no plan keeps the legacy default.
+pub(crate) fn cs_livekit_connection(
+    store_path: &std::path::Path,
+    room_id: &str,
+    service_url: &str,
+    generation: ConnectionGeneration,
+) -> Result<Option<CsLivekitConnection>, &'static str> {
+    let key = connection_key(store_path, room_id, service_url);
+    let found = CONNECTION_TRANSPORTS.lock().ok()
+        .and_then(|connections| connections.get(&key).cloned());
+    match found {
+        Some(connection) if connection.kind == TransportKind::CsLivekit => {
+            match connection.stable {
+                Some((published, connection)) if published == generation => {
+                    Ok(Some(connection))
+                }
+                Some(_) => Err("stale_stable_context"),
+                None => Err("stable_context_missing"),
+            }
+        }
+        Some(_) => Ok(None),
+        None if is_cs_livekit_url(service_url) => {
+            Err("stable_context_missing")
+        }
+        None => Ok(None),
+    }
 }
 
 /// Legacy members publish on the oldest member's focus. Compatibility
@@ -598,7 +924,7 @@ pub(crate) fn parse_session_membership(
 
 /// Protocol of a parsed RTC membership. The supported unstable alias normalises
 /// to `Stable4143` because its content is identical to the stable schema.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum RtcProtocol {
     Legacy3401,
     Stable4143,
@@ -634,6 +960,15 @@ pub(crate) struct AuthenticatedDevice {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RtcTransport {
+    /// MSC4195 `m.livekit` transport.
+    Livekit { url: String, server_name: Option<String> },
+    /// Legacy Element Call service URL, kept only for compatibility.
+    LegacyServiceUrl(LivekitTransport),
+}
+
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StableCallMembership {
     pub protocol: RtcProtocol,
     pub sender: String,
@@ -641,9 +976,11 @@ pub(crate) struct StableCallMembership {
     pub slot_id: String,
     pub action: MembershipAction,
     pub intent: Option<CallIntent>,
-    pub transports: Vec<LivekitTransport>,
+    pub transports: Vec<RtcTransport>,
     pub sticky_key: String,
     pub authenticated: Option<AuthenticatedDevice>,
+    pub event_id: String,
+    pub origin_server_ts_ms: u64,
 }
 
 impl StableCallMembership {
@@ -655,12 +992,84 @@ impl StableCallMembership {
     }
 }
 
-fn stable_content_within_bound(content: &serde_json::Value) -> bool {
-    serde_json::to_vec(content)
-        .is_ok_and(|encoded| encoded.len() <= MAX_STABLE_CONTENT_BYTES)
+struct BoundedJsonWriter {
+    written: usize,
 }
 
-fn stable_transports(value: Option<&serde_json::Value>) -> Option<Vec<LivekitTransport>> {
+impl std::io::Write for BoundedJsonWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let total = self.written.saturating_add(bytes.len());
+        if total > MAX_STABLE_CONTENT_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "membership content exceeds bound",
+            ));
+        }
+        self.written = total;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn stable_content_within_bound(content: &serde_json::Value) -> bool {
+    let mut writer = BoundedJsonWriter { written: 0 };
+    serde_json::to_writer(&mut writer, content).is_ok()
+}
+
+fn same_transport(left: &RtcTransport, right: &RtcTransport) -> bool {
+    match (left, right) {
+        (
+            RtcTransport::Livekit {
+                url: left_url,
+                server_name: left_server,
+            },
+            RtcTransport::Livekit {
+                url: right_url,
+                server_name: right_server,
+            },
+        ) => left_url == right_url && left_server == right_server,
+        (
+            RtcTransport::LegacyServiceUrl(left),
+            RtcTransport::LegacyServiceUrl(right),
+        ) => {
+            same_focus_url(&left.service_url, &right.service_url)
+                && left.alias == right.alias
+        }
+        _ => false,
+    }
+}
+
+/// Parse one published/discovered RTC transport. `Ok(None)` is an unknown
+/// type that must be skipped; `Err(())` is a malformed known type.
+fn parse_rtc_transport(
+    value: &serde_json::Value,
+) -> Result<Option<RtcTransport>, ()> {
+    let object = value.as_object().ok_or(())?;
+    let kind = sane_string(object.get("type"), MAX_WIRE_LEN).ok_or(())?;
+    match kind.as_str() {
+        "m.livekit" => {
+            let raw_url = object.get("url").and_then(|value| value.as_str())
+                .ok_or(())?;
+            let url = sane_websocket_url(raw_url).ok_or(())?;
+            let server_name = match object.get("server_name") {
+                Some(value) => {
+                    let name = value.as_str().ok_or(())?;
+                    Some(sane_server_name(name).ok_or(())?)
+                }
+                None => None,
+            };
+            Ok(Some(RtcTransport::Livekit { url, server_name }))
+        }
+        "livekit" => Ok(Some(RtcTransport::LegacyServiceUrl(
+            parse_transport(value).ok_or(())?))),
+        _ => Ok(None),
+    }
+}
+
+fn stable_transports(value: Option<&serde_json::Value>) -> Option<Vec<RtcTransport>> {
     let Some(value) = value else {
         return Some(Vec::new());
     };
@@ -672,15 +1081,13 @@ fn stable_transports(value: Option<&serde_json::Value>) -> Option<Vec<LivekitTra
             return None;
         }
         for entry in array {
-            let kind = sane_string(entry.get("type"), MAX_WIRE_LEN)?;
-            if kind != "livekit" {
+            let Some(transport) = parse_rtc_transport(entry).ok()? else {
                 continue;
-            }
-            let transport = parse_transport(entry)?;
-            if !transports.iter().any(|existing: &LivekitTransport| {
-                same_focus_url(&existing.service_url, &transport.service_url)
-                    && existing.alias == transport.alias
-            }) {
+            };
+            if !transports
+                .iter()
+                .any(|existing| same_transport(existing, &transport))
+            {
                 transports.push(transport);
             }
         }
@@ -721,6 +1128,14 @@ pub(crate) fn parse_stable_call_membership(
         "leave" => MembershipAction::Leave,
         _ => return None,
     };
+    if let (Some(stable), Some(unstable)) = (
+        object.get("sticky_key"),
+        object.get("msc4354_sticky_key"),
+    ) {
+        if stable != unstable {
+            return None;
+        }
+    }
     let sticky_key = sane(
         object
             .get("sticky_key")
@@ -738,13 +1153,16 @@ pub(crate) fn parse_stable_call_membership(
             if sane_string(application.get("type"), MAX_WIRE_LEN)? != APPLICATION_CALL {
                 return None;
             }
-            let intent = match application.get("intent").and_then(|value| value.as_str()) {
-                Some("m.video") => CallIntent::Video,
-                Some("m.audio") | None => CallIntent::Audio,
-                Some(_) => return None,
+            let intent = match application.get("intent") {
+                Some(value) => match value.as_str() {
+                    Some("m.audio") => Some(CallIntent::Audio),
+                    Some("m.video") => Some(CallIntent::Video),
+                    _ => return None,
+                },
+                None => None,
             };
             let transports = stable_transports(object.get("transports"))?;
-            (Some(intent), transports)
+            (intent, transports)
         }
     };
     let authenticated = authenticated.filter(|auth| {
@@ -762,6 +1180,8 @@ pub(crate) fn parse_stable_call_membership(
         transports,
         sticky_key: sticky_key.to_owned(),
         authenticated,
+        event_id: String::new(),
+        origin_server_ts_ms: 0,
     })
 }
 
@@ -834,7 +1254,15 @@ pub(crate) fn slot_state_from_events(
         else {
             continue;
         };
-        if event_type != EV_SLOT && event_type != EV_SLOT_STABLE {
+        let type_matches = match lane {
+            // The legacy writer used the unstable type; a stable-typed event
+            // must not become the legacy slot by name collision.
+            SlotLane::Legacy => event_type == EV_SLOT,
+            SlotLane::Stable => {
+                event_type == EV_SLOT || event_type == EV_SLOT_STABLE
+            }
+        };
+        if !type_matches {
             continue;
         }
         if event.get("state_key").and_then(|value| value.as_str()) != Some(key) {
@@ -877,17 +1305,12 @@ pub(crate) fn slot_state_from_events(
     }
 }
 
-/// Stable joins only count while their sender is joined. Authentication comes
-/// from the SDK decryption seam, never from content.
-pub(crate) fn stable_lane_members(
+fn stable_memberships_from_events(
     events: &[serde_json::Value],
-    sender_joined: impl Fn(&str) -> bool,
+    sender_joined: &impl Fn(&str) -> bool,
     mut authenticate: impl FnMut(&str) -> Option<AuthenticatedDevice>,
-) -> StableLaneMembers {
-    let mut lane = StableLaneMembers {
-        present: false,
-        all_authenticated: true,
-    };
+) -> Vec<StableCallMembership> {
+    let mut out = Vec::new();
     for event in events {
         let Some(event_type) = event.get("type").and_then(|value| value.as_str())
         else {
@@ -906,11 +1329,31 @@ pub(crate) fn stable_lane_members(
         let Some(content) = event.get("content") else {
             continue;
         };
-        let Some(member) =
+        let Some(mut member) =
             parse_stable_call_membership(content, sender, authenticate(sender))
         else {
             continue;
         };
+        member.event_id = event
+            .get("event_id")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        member.origin_server_ts_ms = event
+            .get("origin_server_ts")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0);
+        out.push(member);
+    }
+    out
+}
+
+fn lane_members(members: &[StableCallMembership]) -> StableLaneMembers {
+    let mut lane = StableLaneMembers {
+        present: false,
+        all_authenticated: true,
+    };
+    for member in members {
         if member.action != MembershipAction::Join {
             continue;
         }
@@ -920,6 +1363,20 @@ pub(crate) fn stable_lane_members(
         }
     }
     lane
+}
+
+/// Stable joins only count while their sender is joined. Authentication comes
+/// from the SDK decryption seam, never from content.
+pub(crate) fn stable_lane_members(
+    events: &[serde_json::Value],
+    sender_joined: impl Fn(&str) -> bool,
+    authenticate: impl FnMut(&str) -> Option<AuthenticatedDevice>,
+) -> StableLaneMembers {
+    lane_members(&stable_memberships_from_events(
+        events,
+        &sender_joined,
+        authenticate,
+    ))
 }
 
 pub(crate) fn stable_lane_joinable(
@@ -933,21 +1390,111 @@ pub(crate) fn stable_lane_joinable(
             || members.all_authenticated)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum MembershipRead {
+    #[default]
+    Complete,
+    Incomplete,
+}
+
+impl MembershipRead {
+    fn authoritative(self) -> bool {
+        self == MembershipRead::Complete
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SlotRead {
+    pub legacy: SlotState,
+    pub stable: SlotState,
+    pub stable_requested: bool,
+    pub stable_membership: MembershipRead,
+    pub stable_members: Vec<StableCallMembership>,
+}
+
+impl SlotRead {
+    /// The legacy writer owns the join decision until the stable lane is
+    /// supported; the stable decision is kept for the gated lane.
+    pub(crate) fn active(&self, stable_lane_supported: bool) -> SlotState {
+        if stable_lane_supported && self.stable_requested {
+            self.stable
+        } else {
+            self.legacy
+        }
+    }
+}
+
+pub(crate) fn read_slots(
+    slot_events: &[serde_json::Value],
+    member_events: &[serde_json::Value],
+    stable_membership: MembershipRead,
+    room_encryption: RoomEncryptionState,
+    sender_joined: impl Fn(&str) -> bool,
+    authenticate: impl FnMut(&str) -> Option<AuthenticatedDevice>,
+) -> SlotRead {
+    let legacy = slot_state_from_events(
+        slot_events,
+        SlotLane::Legacy,
+        room_encryption,
+        &sender_joined,
+    );
+    let stable_members = stable_memberships_from_events(
+        member_events,
+        &sender_joined,
+        authenticate,
+    );
+    let stable_lane = lane_members(&stable_members);
+    let stable_slot = slot_state_from_events(
+        slot_events,
+        SlotLane::Stable,
+        room_encryption,
+        &sender_joined,
+    );
+    let membership_ready = room_encryption != RoomEncryptionState::Encrypted
+        || stable_membership.authoritative();
+    SlotRead {
+        legacy,
+        stable: SlotState {
+            present: stable_slot.present,
+            closed: !stable_lane_joinable(
+                stable_slot,
+                stable_lane,
+                room_encryption,
+            ) || !membership_ready,
+        },
+        stable_requested: stable_slot.present || stable_lane.present,
+        stable_membership,
+        stable_members,
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RtcSession {
     pub members: Vec<RtcMember>,
     pub slot_closed: bool,
     pub slot_present: bool,
+    pub stable_slot_closed: bool,
+    pub stable_slot_present: bool,
+    pub stable_membership_complete: bool,
     pub source: &'static str,
     pub raw_count: usize,
-    /// A bounded raw candidate/member store overflowed, so this view is not
-    /// an authoritative participant set.
+    pub raw_capped: bool,
+    /// A bounded sticky-store view overflowed, so its participant list is not
+    /// authoritative.
     pub incomplete: bool,
 }
 
 /// Rows without a proven device are distinct members: an empty device is
 /// unknown, not a shared identity every unresolved member belongs to.
 fn member_identity_key(member: &RtcMember) -> (String, String) {
+    if member.protocol == RtcProtocol::Stable4143
+        && !member.member_instance.is_empty()
+    {
+        return (
+            member.user_id.clone(),
+            format!("\u{1f}stable\u{1f}{}", member.member_instance),
+        );
+    }
     if !member.device_id.is_empty() {
         return (member.user_id.clone(), member.device_id.clone());
     }
@@ -992,42 +1539,92 @@ pub(crate) fn aggregate_session(
     out
 }
 
-fn sticky_member_row(member: &StickyMember) -> RtcMember {
-    let authenticated = member
-        .authenticated
-        .as_ref()
-        .map(|auth| auth.device_id.clone());
+fn legacy_focus(transport: &RtcTransport) -> Option<LivekitTransport> {
+    match transport {
+        RtcTransport::LegacyServiceUrl(transport) => Some(transport.clone()),
+        // The stable m.livekit lane is gated off; its wss URL is not a focus.
+        RtcTransport::Livekit { .. } => None,
+    }
+}
+
+fn stable_member_row(
+    member_id: &str,
+    sender: &str,
+    slot_id: &str,
+    intent: Option<CallIntent>,
+    transports: &[RtcTransport],
+    authenticated_device: Option<String>,
+    event_id: &str,
+    created_ts: u64,
+    expires_at_ms: u64,
+) -> RtcMember {
     RtcMember {
-        user_id: member.sender.clone(),
-        device_id: authenticated.clone().unwrap_or_default(),
-        rtc_identity: member.member_id.clone(),
+        user_id: sender.to_owned(),
+        device_id: authenticated_device.clone().unwrap_or_default(),
+        rtc_identity: member_id.to_owned(),
         hashed_rtc_identity: None,
-        slot_id: member.slot_id.clone(),
-        intent: match member.intent {
+        slot_id: slot_id.to_owned(),
+        intent: match intent {
             Some(CallIntent::Video) => "video",
             _ => "audio",
         },
-        created_ts: member.received_at_ms,
-        expires_at_ms: member.expires_at_ms,
-        foci: member.transports.clone(),
+        created_ts,
+        expires_at_ms,
+        foci: transports.iter().filter_map(legacy_focus).collect(),
         focus_selection: FocusSelection::MultiSfu,
         kind: MembershipKind::Rtc,
         display_name: String::new(),
         avatar_mxc: String::new(),
-        event_id: member.event_id.clone(),
+        event_id: event_id.to_owned(),
         protocol: RtcProtocol::Stable4143,
-        member_instance: member.member_id.clone(),
-        authenticated_device: authenticated,
+        member_instance: member_id.to_owned(),
+        authenticated_device,
     }
 }
 
-/// Merges legacy session rows and a stable sticky view for one room call.
-/// A stable row aliases a legacy row only when SDK decryption proved the same
-/// sending device; an unresolved stable row stays its own unknown member.
-/// Rows from another room or call slot are stale projections and are dropped.
+fn sticky_member_row(member: &StickyMember) -> RtcMember {
+    stable_member_row(
+        &member.member_id,
+        &member.sender,
+        &member.slot_id,
+        member.intent,
+        &member.transports,
+        member
+            .authenticated
+            .as_ref()
+            .map(|auth| auth.device_id.clone()),
+        &member.event_id,
+        member.received_at_ms,
+        member.expires_at_ms,
+    )
+}
+
+fn stable_state_row(member: &StableCallMembership) -> RtcMember {
+    stable_member_row(
+        &member.member_id,
+        &member.sender,
+        &member.slot_id,
+        member.intent,
+        &member.transports,
+        member
+            .authenticated
+            .as_ref()
+            .map(|auth| auth.device_id.clone()),
+        &member.event_id,
+        member.origin_server_ts_ms,
+        u64::MAX,
+    )
+}
+
+/// Merges legacy session rows, stable state memberships and an optional
+/// sticky view for one room call. A stable row aliases a legacy row only when
+/// SDK decryption proved the same sending device; an unresolved stable row
+/// stays its own unknown member. Rows from another room or call slot are
+/// stale projections and are dropped.
 pub(crate) fn project_mixed_members(
     room_id: &str,
     legacy: Vec<RtcMember>,
+    stable: Vec<StableCallMembership>,
     sticky: Option<StickyView>,
     now_ms: u64,
 ) -> (Vec<RtcMember>, bool) {
@@ -1035,6 +1632,7 @@ pub(crate) fn project_mixed_members(
         .into_iter()
         .filter(|member| member.slot_id == SLOT_KEY_LEGACY)
         .collect();
+    let mut stable_rows: Vec<RtcMember> = Vec::new();
     let mut incomplete = false;
     if let Some(view) = sticky {
         incomplete = view.incomplete;
@@ -1045,26 +1643,42 @@ pub(crate) fn project_mixed_members(
                 .authenticated
                 .as_ref()
                 .map(|auth| auth.device_id.clone());
-            let alias = device.as_ref().and_then(|device| {
-                members
-                    .iter_mut()
-                    .find(|legacy| {
-                        legacy.user_id == member.sender
-                            && legacy.device_id == *device
-                    })
-            });
-            if let Some(existing) = alias {
-                existing.protocol = RtcProtocol::Stable4143;
-                existing.member_instance = member.member_id.clone();
-                existing.authenticated_device = device;
-                if existing.foci.is_empty() {
-                    existing.foci = member.transports.clone();
+            if let Some(device) = device.as_ref() {
+                if let Some(existing) = members.iter_mut().find(|legacy| {
+                    legacy.user_id == member.sender
+                        && legacy.device_id == *device
+                }) {
+                    existing.protocol = RtcProtocol::Stable4143;
+                    existing.member_instance = member.member_id.clone();
+                    existing.authenticated_device = Some(device.clone());
+                    if existing.foci.is_empty() {
+                        existing.foci = member
+                            .transports
+                            .iter()
+                            .filter_map(legacy_focus)
+                            .collect();
+                    }
+                    continue;
                 }
-                continue;
             }
-            members.push(sticky_member_row(member));
+            stable_rows.push(sticky_member_row(member));
         }
     }
+    for member in stable.iter().filter(|member| {
+        member.action == MembershipAction::Join
+    }) {
+        let same_instance = |row: &RtcMember| {
+            row.user_id == member.sender
+                && row.member_instance == member.member_id
+        };
+        if members.iter().any(&same_instance)
+            || stable_rows.iter().any(&same_instance)
+        {
+            continue;
+        }
+        stable_rows.push(stable_state_row(member));
+    }
+    members.extend(stable_rows);
     (aggregate_session(members, now_ms), incomplete)
 }
 
@@ -1086,11 +1700,85 @@ pub(crate) fn select_focus(members: &[RtcMember]) -> Option<LivekitTransport> {
 }
 
 mod transports_endpoint {
+    use matrix_sdk::ruma::api::FeatureFlag;
     use matrix_sdk::Client;
 
     pub(super) struct Answer {
-        pub status: u16,
         pub transports: Vec<serde_json::Value>,
+    }
+
+    /// A discovery failure that is not a usable answer. `unsupported` is the
+    /// one category that also exists as a settled "no RTC here" answer.
+    #[derive(Debug, Clone, Copy)]
+    pub(super) struct DiscoveryError {
+        category: &'static str,
+        status: Option<u16>,
+    }
+
+    impl DiscoveryError {
+        fn new(category: &'static str) -> Self {
+            Self { category, status: None }
+        }
+
+        fn with_status(category: &'static str, status: u16) -> Self {
+            Self { category, status: Some(status) }
+        }
+
+        fn invalid() -> Self {
+            Self::new("invalid")
+        }
+
+        fn network() -> Self {
+            Self::new("network")
+        }
+
+        pub(super) fn category(self) -> &'static str {
+            self.category
+        }
+
+        pub(super) fn status_code(self) -> Option<u16> {
+            self.status
+        }
+    }
+
+    /// The three discovery paths. `Legacy` is the public well-known, the only
+    /// one that was ever known before MSC4143's endpoint.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum DiscoveryPath {
+        Stable,
+        Unstable,
+        Legacy,
+    }
+
+    impl DiscoveryPath {
+        fn segments(self) -> Option<&'static [&'static str]> {
+            match self {
+                Self::Stable => Some(&["_matrix", "client", "v1", "rtc", "transports"]),
+                Self::Unstable => Some(&[
+                    "_matrix",
+                    "client",
+                    "unstable",
+                    "org.matrix.msc4143",
+                    "rtc",
+                    "transports",
+                ]),
+                Self::Legacy => None,
+            }
+        }
+
+        /// Stable answers use `transports`; the reference unstable endpoint
+        /// exported the same list as `rtc_transports`.
+        fn keys(self) -> &'static [&'static str] {
+            match self {
+                Self::Stable => &["transports"],
+                Self::Unstable => &["rtc_transports"],
+                Self::Legacy => &["org.matrix.msc4143.rtc_foci", "m.rtc_foci"],
+            }
+        }
+
+        fn key_required(self) -> bool {
+            !matches!(self, Self::Legacy)
+        }
     }
 
     fn endpoints(client: &Client) -> Result<(String, Option<String>), String> {
@@ -1171,66 +1859,338 @@ mod transports_endpoint {
             .map_err(|_| "invalid_request".to_owned())
     }
 
+    /// The endpoint carries the access token, so it must never follow a
+    /// redirect: a same-host redirect could still be a downgrade.
+    fn endpoint_http_client(
+        store_path: &std::path::Path,
+    ) -> Result<reqwest::Client, DiscoveryError> {
+        let builder = match crate::route::client_for_builder(store_path)
+            .map_err(|_| DiscoveryError::invalid())?
+        {
+            Some(builder) => builder,
+            None => reqwest::Client::builder()
+                .user_agent(crate::USER_AGENT)
+                .min_tls_version(reqwest::tls::Version::TLS_1_2),
+        };
+        builder
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| DiscoveryError::invalid())
+    }
+
+    async fn discovery_paths(client: &Client) -> Result<Vec<DiscoveryPath>, DiscoveryError> {
+        let features = client
+            .unstable_features()
+            .await
+            .map_err(|err| sdk_error(&err))?;
+        let mut paths = Vec::new();
+        if features.contains(&FeatureFlag::from("org.matrix.msc4143.stable")) {
+            paths.push(DiscoveryPath::Stable);
+        }
+        if features.contains(&FeatureFlag::from("org.matrix.msc4143")) {
+            paths.push(DiscoveryPath::Unstable);
+        }
+        Ok(paths)
+    }
+
+    fn sdk_error(err: &matrix_sdk::HttpError) -> DiscoveryError {
+        match err.as_client_api_error() {
+            Some(api) => {
+                let status = api.status_code.as_u16();
+                DiscoveryError::with_status(super::status_category(status), status)
+            }
+            None => DiscoveryError::network(),
+        }
+    }
+
+    fn endpoint_at(
+        base: &url::Url,
+        path: DiscoveryPath,
+    ) -> Result<(String, DiscoveryPath), DiscoveryError> {
+        let segments = path.segments().ok_or_else(DiscoveryError::invalid)?;
+        let mut url = base.clone();
+        url.path_segments_mut()
+            .map_err(|_| DiscoveryError::invalid())?
+            .pop_if_empty()
+            .extend(segments);
+        Ok((url.to_string(), path))
+    }
+
+    fn homeserver_endpoints(
+        client: &Client,
+        paths: &[DiscoveryPath],
+    ) -> Result<Vec<(String, DiscoveryPath)>, DiscoveryError> {
+        let base = client.homeserver();
+        if base.scheme() != "https"
+            || !base.username().is_empty()
+            || base.password().is_some()
+            || base.query().is_some()
+            || base.fragment().is_some()
+        {
+            return Err(DiscoveryError::invalid());
+        }
+        paths
+            .iter()
+            .map(|&path| endpoint_at(&base, path))
+            .collect()
+    }
+
+    #[cfg(test)]
+    fn test_base(client: &Client) -> Option<url::Url> {
+        let base = client.homeserver();
+        (base.scheme() == "http" && base.host_str() == Some("127.0.0.1")).then_some(base)
+    }
+
     pub(super) async fn get(
         client: &Client,
         store_path: &std::path::Path,
         timeout: std::time::Duration,
-    ) -> Result<Answer, String> {
-        let (url, fallback) = endpoints(client)?;
-        let http = http_client(store_path)?;
-        let first = get_once(&http, url, timeout).await;
-        if let Some(fallback) = fallback {
-            if !matches!(&first, Ok(answer)
-                if (200..300).contains(&answer.status) && !answer.transports.is_empty())
-            {
-                return get_once(&http, fallback, timeout).await;
-            }
+    ) -> Result<Answer, DiscoveryError> {
+        let paths = discovery_paths(client).await?;
+        let token = client.access_token();
+
+        #[cfg(test)]
+        if let Some(base) = test_base(client) {
+            let endpoint_urls = paths
+                .iter()
+                .map(|&path| endpoint_at(&base, path))
+                .collect::<Result<Vec<_>, _>>()?;
+            let well_known = vec![
+                base.join("/.well-known/matrix/client")
+                    .map_err(|_| DiscoveryError::invalid())?
+                    .to_string(),
+                base.join("/.well-known/matrix/client-bare")
+                    .map_err(|_| DiscoveryError::invalid())?
+                    .to_string(),
+            ];
+            let http = reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|_| DiscoveryError::invalid())?;
+            return discover(
+                &endpoint_urls,
+                token.as_deref(),
+                &http,
+                &http,
+                &well_known,
+                timeout,
+            )
+            .await;
         }
-        first
+
+        let endpoint_urls = homeserver_endpoints(client, &paths)?;
+        let (well_known, fallback) =
+            endpoints(client).map_err(|_| DiscoveryError::invalid())?;
+        let mut well_known = vec![well_known];
+        if let Some(fallback) = fallback {
+            well_known.push(fallback);
+        }
+        let endpoint_http = endpoint_http_client(store_path)?;
+        let well_known_http =
+            http_client(store_path).map_err(|_| DiscoveryError::invalid())?;
+        discover(
+            &endpoint_urls,
+            token.as_deref(),
+            &endpoint_http,
+            &well_known_http,
+            &well_known,
+            timeout,
+        )
+        .await
     }
 
-    async fn get_once(
-        http: &reqwest::Client,
-        url: String,
+    async fn discover(
+        endpoints: &[(String, DiscoveryPath)],
+        bearer: Option<&str>,
+        endpoint_http: &reqwest::Client,
+        well_known_http: &reqwest::Client,
+        well_known_urls: &[String],
         timeout: std::time::Duration,
-    ) -> Result<Answer, String> {
-        // No Authorization header: the file is public, and a bearer token would
-        // leak to whatever host the MXID's domain resolves to.
-        let response = http
-            .get(url)
-            .timeout(timeout)
-            .send()
-            .await
-            .map_err(|err| err.to_string())?;
+    ) -> Result<Answer, DiscoveryError> {
+        let mut empty_answer = None;
+        for (url, path) in endpoints {
+            match fetch(endpoint_http, url, *path, bearer, timeout).await {
+                Ok(fetched) if fetched.succeeded() && fetched.has_usable_transport() => {
+                    return Ok(fetched.into_answer())
+                }
+                Ok(fetched) if fetched.succeeded() => {
+                    empty_answer = Some(fetched);
+                    break;
+                }
+                Ok(fetched) if fetched.is_absent() => continue,
+                Ok(fetched) => return Err(fetched.failure()),
+                Err(err) => return Err(err),
+            }
+        }
+        match well_known(well_known_http, well_known_urls, timeout).await {
+            Ok(answer) => Ok(answer),
+            Err(err) => match empty_answer {
+                Some(fetched) => Ok(fetched.into_answer()),
+                None => Err(err),
+            },
+        }
+    }
+
+    async fn well_known(
+        http: &reqwest::Client,
+        urls: &[String],
+        timeout: std::time::Duration,
+    ) -> Result<Answer, DiscoveryError> {
+        let Some(first) = urls.first() else {
+            return Err(DiscoveryError::invalid());
+        };
+        let first = fetch(http, first, DiscoveryPath::Legacy, None, timeout).await;
+        if let Some(fallback) = urls.get(1) {
+            if matches!(&first, Ok(fetched) if fetched.is_absent()) {
+                return finish(
+                    fetch(http, fallback, DiscoveryPath::Legacy, None, timeout).await,
+                );
+            }
+        }
+        finish(first)
+    }
+
+    fn finish(result: Result<Fetched, DiscoveryError>) -> Result<Answer, DiscoveryError> {
+        match result {
+            Ok(fetched) if fetched.succeeded() => Ok(fetched.into_answer()),
+            Ok(fetched) => Err(fetched.failure()),
+            Err(err) => Err(err),
+        }
+    }
+
+    struct Fetched {
+        status: u16,
+        transports: Vec<serde_json::Value>,
+        errcode: Option<String>,
+        invalid: bool,
+        oversized: bool,
+    }
+
+    impl Fetched {
+        fn succeeded(&self) -> bool {
+            (200..300).contains(&self.status) && !self.invalid && !self.oversized
+        }
+
+        /// Only a transport Lightning can actually use may end discovery; an
+        /// endpoint answer with none is as good as an empty one.
+        fn has_usable_transport(&self) -> bool {
+            self.transports
+                .iter()
+                .any(|entry| super::parse_transport(entry).is_some())
+        }
+
+        /// A well-formed "I do not have this endpoint" reply, as opposed to
+        /// any other refusal. Only this may fall back to the well-known.
+        fn is_absent(&self) -> bool {
+            matches!(self.status, 404 | 405)
+                || (self.status == 400
+                    && self.errcode.as_deref() == Some("M_UNRECOGNIZED"))
+        }
+
+        fn into_answer(self) -> Answer {
+            Answer { transports: self.transports }
+        }
+
+        fn failure(self) -> DiscoveryError {
+            if self.is_absent() {
+                DiscoveryError::with_status("unsupported", self.status)
+            } else if (200..300).contains(&self.status)
+                && (self.invalid || self.oversized)
+            {
+                DiscoveryError::with_status("invalid", self.status)
+            } else {
+                DiscoveryError::with_status(
+                    super::status_category(self.status),
+                    self.status,
+                )
+            }
+        }
+    }
+
+    async fn fetch(
+        http: &reqwest::Client,
+        url: &str,
+        path: DiscoveryPath,
+        bearer: Option<&str>,
+        timeout: std::time::Duration,
+    ) -> Result<Fetched, DiscoveryError> {
+        let mut request = http.get(url).timeout(timeout);
+        if let Some(token) = bearer {
+            request = request.header(
+                reqwest::header::AUTHORIZATION,
+                format!("Bearer {token}"),
+            );
+        }
+        let response = request.send().await.map_err(|_| DiscoveryError::network())?;
         let status = response.status().as_u16();
         if response
             .content_length()
             .is_some_and(|len| len > super::MAX_DISCOVERY_BODY as u64)
         {
-            return Ok(Answer { status, transports: Vec::new() });
+            return Ok(Fetched {
+                status,
+                transports: Vec::new(),
+                errcode: None,
+                invalid: false,
+                oversized: true,
+            });
         }
         let mut body = Vec::with_capacity(1024);
         let mut stream = response;
         while let Some(chunk) =
-            stream.chunk().await.map_err(|err| err.to_string())?
+            stream.chunk().await.map_err(|_| DiscoveryError::network())?
         {
             if body.len() + chunk.len() > super::MAX_DISCOVERY_BODY {
-                return Ok(Answer { status, transports: Vec::new() });
+                return Ok(Fetched {
+                    status,
+                    transports: Vec::new(),
+                    errcode: None,
+                    invalid: false,
+                    oversized: true,
+                });
             }
             body.extend_from_slice(&chunk);
         }
-        let body = String::from_utf8_lossy(&body).into_owned();
-        let transports = serde_json::from_str::<serde_json::Value>(&body)
-            .ok()
-            .and_then(|value| {
-                value
-                    .get("org.matrix.msc4143.rtc_foci")
-                    .or_else(|| value.get("m.rtc_foci"))
-                    .and_then(|list| list.as_array())
-                    .cloned()
-            })
-            .unwrap_or_default();
-        Ok(Answer { status, transports })
+        Ok(parse_body(&body, status, path))
+    }
+
+    fn parse_body(body: &[u8], status: u16, path: DiscoveryPath) -> Fetched {
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
+            return Fetched {
+                status,
+                transports: Vec::new(),
+                errcode: None,
+                invalid: true,
+                oversized: false,
+            };
+        };
+        let Some(object) = value.as_object() else {
+            return Fetched {
+                status,
+                transports: Vec::new(),
+                errcode: None,
+                invalid: true,
+                oversized: false,
+            };
+        };
+        let transports = path.keys().iter().find_map(|key| {
+            object
+                .get(*key)
+                .and_then(|value| value.as_array())
+                .cloned()
+        });
+        Fetched {
+            status,
+            transports: transports.clone().unwrap_or_default(),
+            errcode: object
+                .get("errcode")
+                .and_then(|value| value.as_str())
+                .map(ToOwned::to_owned),
+            invalid: transports.is_none() && path.key_required(),
+            oversized: false,
+        }
     }
 }
 
@@ -1541,13 +2501,15 @@ pub(crate) fn merge_membership_events(
     store: Vec<serde_json::Value>,
     server: Vec<serde_json::Value>,
     now_ms: u64,
-) -> Vec<serde_json::Value> {
+) -> (Vec<serde_json::Value>, bool) {
     fn ts(value: &serde_json::Value) -> u64 {
         value
             .get("origin_server_ts")
             .and_then(|value| value.as_u64())
             .unwrap_or(0)
     }
+    let input_capped = store.len() >= MAX_RAW_MEMBER_EVENTS
+        || server.len() >= MAX_RAW_MEMBER_EVENTS;
     let mut best: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut unkeyed: Vec<serde_json::Value> = Vec::new();
     for value in store.into_iter().chain(server.into_iter()) {
@@ -1564,14 +2526,15 @@ pub(crate) fn merge_membership_events(
     }
     let mut out: Vec<serde_json::Value> = best.into_values().collect();
     out.append(&mut unkeyed);
-    bound_membership_events(out, now_ms, MAX_RAW_MEMBER_EVENTS)
+    let capped = input_capped || out.len() >= MAX_RAW_MEMBER_EVENTS;
+    (bound_membership_events(out, now_ms, MAX_RAW_MEMBER_EVENTS), capped)
 }
 
 async fn read_membership_events(
     room: &Room,
     now_ms: u64,
     prefer_server: bool,
-) -> (Vec<serde_json::Value>, &'static str) {
+) -> (Vec<serde_json::Value>, &'static str, bool) {
     let from_store = bound_membership_events(
         room.get_state_events(StateEventType::from(EV_MEMBER_LEGACY))
             .await
@@ -1582,6 +2545,7 @@ async fn read_membership_events(
         now_ms,
         MAX_RAW_MEMBER_EVENTS,
     );
+    let store_capped = from_store.len() >= MAX_RAW_MEMBER_EVENTS;
 
     if !prefer_server {
         let room_id = room.room_id().as_str();
@@ -1592,13 +2556,13 @@ async fn read_membership_events(
             room_has_published_membership(room_id),
             rtc_ring_is_recent(user_id, room_id),
         ) {
-            StoreVerdict::Answer => return (from_store, "store"),
+            StoreVerdict::Answer => return (from_store, "store", store_capped),
             StoreVerdict::AnswerNoSession => {
-                return (from_store, "store-no-session")
+                return (from_store, "store-no-session", store_capped)
             }
             StoreVerdict::AskServer(reason) => {
                 if !claim_server_escalation(user_id, room_id) {
-                    return (from_store, reason.cooling_word());
+                    return (from_store, reason.cooling_word(), store_capped);
                 }
             }
         }
@@ -1611,7 +2575,7 @@ async fn read_membership_events(
     let request = get_state_events::v3::Request::new(room.room_id().to_owned());
     let Ok(response) = client.send(request).with_request_config(config).await
     else {
-        return (from_store, "store-fallback");
+        return (from_store, "store-fallback", store_capped);
     };
     let mut from_server = Vec::new();
     for raw in response.room_state.iter() {
@@ -1628,16 +2592,16 @@ async fn read_membership_events(
         }
     }
     if from_server.is_empty() {
-        return (from_store, "server-none");
+        return (from_store, "server-none", store_capped);
     }
-    let merged = merge_membership_events(from_store, from_server, now_ms);
+    let (merged, capped) = merge_membership_events(from_store, from_server, now_ms);
     if !prefer_server && store_view_is_usable(&merged, now_ms) {
         note_server_escalation_found_live(
             room.own_user_id().as_str(),
             room.room_id().as_str(),
         );
     }
-    (merged, "server")
+    (merged, "server", capped)
 }
 
 async fn read_session(
@@ -1647,7 +2611,7 @@ async fn read_session(
 ) -> RtcSession {
     let mut members = Vec::new();
 
-    let (raw_members, source) =
+    let (raw_members, source, raw_capped) =
         read_membership_events(room, now_ms, prefer_server).await;
     let raw_count = raw_members.len();
 
@@ -1692,10 +2656,16 @@ async fn read_session(
         }
     }
 
-    let (slot_present, slot_closed) = read_slot(room).await;
+    let slots = read_slot(room).await;
+    let active_slot = slots.active(STABLE_LANE_SUPPORTED);
 
     let (mut members, incomplete) = project_mixed_members(
-        room.room_id().as_str(), members, None, now_ms);
+        room.room_id().as_str(),
+        members,
+        slots.stable_members.clone(),
+        None,
+        now_ms,
+    );
     for member in &mut members {
         let Ok(user_id) = matrix_sdk::ruma::UserId::parse(&member.user_id)
         else {
@@ -1713,15 +2683,47 @@ async fn read_session(
 
     RtcSession {
         members,
-        slot_closed,
-        slot_present,
+        slot_closed: active_slot.closed,
+        slot_present: active_slot.present,
+        stable_slot_closed: slots.stable.closed,
+        stable_slot_present: slots.stable.present,
+        stable_membership_complete: slots.stable_membership.authoritative(),
         source,
         raw_count,
+        raw_capped,
         incomplete,
     }
 }
 
-async fn read_slot(room: &Room) -> (bool, bool) {
+fn collect_member_events(
+    reads: Vec<Result<Vec<Option<serde_json::Value>>, ()>>,
+) -> (Vec<serde_json::Value>, MembershipRead) {
+    let mut events = Vec::new();
+    let mut state = MembershipRead::Complete;
+    for read in reads {
+        let Ok(values) = read else {
+            state = MembershipRead::Incomplete;
+            break;
+        };
+        for value in values {
+            if events.len() >= MAX_RAW_MEMBER_EVENTS {
+                state = MembershipRead::Incomplete;
+                break;
+            }
+            let Some(value) = value else {
+                state = MembershipRead::Incomplete;
+                break;
+            };
+            events.push(value);
+        }
+        if state == MembershipRead::Incomplete {
+            break;
+        }
+    }
+    (events, state)
+}
+
+async fn read_slot(room: &Room) -> SlotRead {
     let room_encryption = match room.encryption_state() {
         matrix_sdk::EncryptionState::Encrypted => RoomEncryptionState::Encrypted,
         matrix_sdk::EncryptionState::NotEncrypted => RoomEncryptionState::Plain,
@@ -1737,22 +2739,22 @@ async fn read_slot(room: &Room) -> (bool, bool) {
         slot_events.extend(events.iter().filter_map(raw_state_json));
     }
 
-    let mut member_events = Vec::new();
+    let mut member_reads = Vec::new();
     for event_type in [EV_MEMBER_STICKY, EV_MEMBER_STABLE] {
-        let Ok(events) = room.get_state_events(StateEventType::from(event_type)).await
-        else {
-            continue;
-        };
-        for value in events.iter().filter_map(raw_state_json) {
-            member_events.push(value);
-            if member_events.len() >= MAX_RAW_MEMBER_EVENTS {
-                break;
-            }
-        }
-        if member_events.len() >= MAX_RAW_MEMBER_EVENTS {
-            break;
-        }
+        let read = room
+            .get_state_events(StateEventType::from(event_type))
+            .await
+            .map(|events| {
+                events
+                    .iter()
+                    .map(raw_state_json)
+                    .collect::<Vec<Option<serde_json::Value>>>()
+            })
+            .map_err(|_| ());
+        member_reads.push(read);
     }
+    let (member_events, stable_membership) =
+        collect_member_events(member_reads);
 
     let mut joined_senders = BTreeSet::new();
     for event in slot_events.iter().chain(member_events.iter()) {
@@ -1778,33 +2780,23 @@ async fn read_slot(room: &Room) -> (bool, bool) {
 
     // No SDK seam for sticky delivery yet, so state aliases cannot prove the
     // sender's device; an encrypted stable lane stays closed until they can.
-    let stable = stable_lane_members(&member_events, &sender_joined, |_| None);
-    let stable_slot = slot_state_from_events(
+    read_slots(
         &slot_events,
-        SlotLane::Stable,
+        &member_events,
+        stable_membership,
         room_encryption,
         &sender_joined,
-    );
-    if stable.present || stable_slot.present {
-        return (
-            stable_slot.present,
-            !stable_lane_joinable(stable_slot, stable, room_encryption),
-        );
-    }
-
-    let legacy = slot_state_from_events(
-        &slot_events,
-        SlotLane::Legacy,
-        room_encryption,
-        &sender_joined,
-    );
-    (legacy.present, legacy.closed)
+        |_| None,
+    )
 }
 
 fn status_category(status: u16) -> &'static str {
     match status {
-        400 | 404 | 405 => "unsupported",
-        401 | 403 => "forbidden",
+        300..=399 => "redirect",
+        400 => "bad_request",
+        401 => "unauthorized",
+        403 => "forbidden",
+        404 | 405 => "unsupported",
         429 => "rate_limited",
         500..=599 => "server_error",
         _ => "unknown",
@@ -1853,8 +2845,12 @@ fn session_payload(room_id: &str, session: &RtcSession) -> serde_json::Value {
         "member_count": session.members.len(),
         "slot_present": session.slot_present,
         "slot_closed": session.slot_closed,
+        "stable_slot_present": session.stable_slot_present,
+        "stable_slot_closed": session.stable_slot_closed,
+        "stable_membership_complete": session.stable_membership_complete,
         "source": session.source,
         "raw_count": session.raw_count,
+        "raw_capped": session.raw_capped,
         "incomplete": session.incomplete,
         "focus": focus.as_ref().map(LivekitTransport::to_json),
         "members": session.members.iter().map(RtcMember::to_json)
@@ -1926,14 +2922,13 @@ pub(crate) fn request_transports(
         let advertised = match transports_endpoint::get(&client, &store_path, DISCOVERY_TIMEOUT)
             .await
         {
-            Ok(answer) if (200..300).contains(&answer.status) => Ok(answer
+            Ok(answer) => Ok(answer
                 .transports
                 .iter()
                 .filter_map(parse_transport)
                 .take(MAX_TRANSPORTS)
                 .collect::<Vec<_>>()),
-            Ok(answer) => Err(status_category(answer.status).to_owned()),
-            Err(err) => Err(classify_room_error(&err).to_owned()),
+            Err(err) => Err(err.category().to_owned()),
         };
 
         let mut participant_focus = None;
@@ -1957,6 +2952,26 @@ pub(crate) fn request_transports(
             .unwrap_or_default();
         let plan = plan_foci(&session_members, &own_identity,
                              server_transports.first().cloned());
+        let account = client.user_id().zip(client.device_id())
+            .map(|(user, device)| (user.to_string(), device.to_string()));
+        let account = account.as_ref()
+            .map(|(user, device)| (user.as_str(), device.as_str()));
+        let connection_generation = ConnectionGeneration {
+            client: lifecycle,
+            call: current_call_generation(&store_path, &room_id),
+        };
+        for transport in &server_transports {
+            record_connection_transport(
+                &store_path, &room_id,
+                &RtcTransport::LegacyServiceUrl(transport.clone()),
+                account, connection_generation, None);
+        }
+        if let Some(focus) = participant_focus.as_ref() {
+            record_connection_transport(
+                &store_path, &room_id,
+                &RtcTransport::LegacyServiceUrl(focus.clone()),
+                account, connection_generation, None);
+        }
 
         enqueue(&events, json!({
             "type": "rtc_transports",
@@ -2144,8 +3159,9 @@ fn delayed_refusal_recorded_for_client(client: &Client) -> bool {
 
 /// Which (room, state key) memberships this process has published.
 ///
-/// Decides whether a publish is a join or a refresh (the FFI carries no
-/// flag). A refresh must inherit `created_ts`, which orders
+/// Decides whether an ordinary publish is a join or a refresh; an explicit
+/// fresh-session request overrides it. A refresh must inherit `created_ts`,
+/// which orders
 /// `oldest_membership` focus selection and anchors `expires_for_refresh`. A
 /// join must not: after an unclean exit on a server without MSC4140, our old
 /// membership lingers, and inheriting its `created_ts` makes peers see an
@@ -2159,23 +3175,263 @@ fn delayed_refusal_recorded_for_client(client: &Client) -> bool {
 static OWN_MEMBERSHIP_PUBLISHED: Mutex<BTreeSet<String>> =
     Mutex::new(BTreeSet::new());
 
-/// A bridge's membership writes share one lock. Operation tombstones survive
-/// a successful leave, so a queued old publish cannot recreate that call and
-/// a queued old leave cannot retract a newer join. Op ids come from C++'s
-/// monotonically increasing nextOpId, scoped by room + account/device key.
+/// A bridge's membership writes share one lock, serialising the state-key
+/// write against the delayed retraction that retracts it.
 #[derive(Default)]
 pub(crate) struct MembershipDelayRegistry {
     delays: BTreeMap<String, String>,
-    operations: BTreeMap<String, u64>,
 }
 
-impl MembershipDelayRegistry {
-    fn accept_operation(&mut self, key: &str, operation: u64) -> bool {
-        let latest = self.operations.entry(key.to_owned()).or_default();
-        if operation < *latest { return false; }
-        *latest = operation;
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MembershipWrite {
+    Join,
+    Refresh,
+    Fresh,
+    Leave,
+}
+
+#[derive(Default)]
+struct MembershipOperation {
+    latest: u64,
+    fresh_pending: bool,
+    /// The event id of the accepted fresh write and its exact server-assigned
+    /// origin timestamp. A refresh that still sees the pre-repair event uses
+    /// this identity, never a local clock reading.
+    fresh_event_id: Option<String>,
+    fresh_origin_ms: Option<u64>,
+    /// A fresh write whose result was indeterminate. It may have replaced the
+    /// identity, so a refresh must reconcile against the server before it can
+    /// decide which created_ts to write. Settlement does not clear this.
+    fresh_unresolved: bool,
+}
+
+/// The newest publish/retract operation per (room, state key).
+///
+/// Kept out of the async delay lock so a newer operation is admitted while an
+/// older one is still awaiting the network; the older one then abandons its
+/// completion instead of settling the current call. A normal refresh never
+/// supersedes an accepted fresh repair (it only refreshes the same instance);
+/// a join or leave does. Op ids come from C++'s monotonically increasing
+/// nextOpId, scoped by room + account/device key.
+#[derive(Default)]
+pub(crate) struct MembershipOperations {
+    latest: BTreeMap<String, MembershipOperation>,
+}
+
+impl MembershipOperations {
+    fn accept(&mut self, key: &str, operation: u64, write: MembershipWrite)
+        -> bool
+    {
+        let latest = self.latest.entry(key.to_owned()).or_default();
+        if operation < latest.latest { return false; }
+        if write == MembershipWrite::Refresh && latest.fresh_pending {
+            return false;
+        }
+        latest.latest = operation;
+        latest.fresh_pending = write == MembershipWrite::Fresh;
         true
     }
+
+    fn is_current(&self, key: &str, operation: u64) -> bool {
+        self.latest
+            .get(key)
+            .is_some_and(|latest| latest.latest == operation)
+    }
+
+    fn settle(&mut self, key: &str, operation: u64) -> bool {
+        let Some(latest) = self.latest.get_mut(key) else { return false };
+        if latest.latest != operation { return false; }
+        latest.fresh_pending = false;
+        true
+    }
+
+    #[cfg(test)]
+    fn fresh_pending(&self, key: &str) -> bool {
+        self.latest.get(key).is_some_and(|latest| latest.fresh_pending)
+    }
+
+    fn seen(&self, key: &str) -> bool {
+        self.latest.contains_key(key)
+    }
+
+    fn note_fresh_write(
+        &mut self, key: &str, operation: u64, event_id: &str,
+        origin_ms: Option<u64>,
+    ) -> bool {
+        let Some(latest) = self.latest.get_mut(key) else { return false };
+        if latest.latest != operation { return false; }
+        latest.fresh_event_id = Some(event_id.to_owned());
+        latest.fresh_origin_ms = origin_ms;
+        latest.fresh_unresolved = false;
+        true
+    }
+
+    fn note_fresh_unresolved(&mut self, key: &str, operation: u64) -> bool {
+        let Some(latest) = self.latest.get_mut(key) else { return false };
+        if latest.latest != operation { return false; }
+        latest.fresh_event_id = None;
+        latest.fresh_origin_ms = None;
+        latest.fresh_unresolved = true;
+        true
+    }
+
+    fn reconcile_fresh_identity(
+        &mut self, key: &str, operation: u64, event_id: &str,
+        origin_ms: Option<u64>,
+    ) -> bool {
+        let Some(latest) = self.latest.get_mut(key) else { return false };
+        if latest.latest != operation { return false; }
+        latest.fresh_event_id = Some(event_id.to_owned());
+        latest.fresh_origin_ms = origin_ms;
+        latest.fresh_unresolved = false;
+        true
+    }
+
+    fn note_fresh_origin(
+        &mut self, key: &str, operation: u64, origin_ms: u64,
+    ) -> bool {
+        let Some(latest) = self.latest.get_mut(key) else { return false };
+        if latest.latest != operation { return false; }
+        latest.fresh_origin_ms = Some(origin_ms);
+        latest.fresh_unresolved = false;
+        true
+    }
+
+    fn clear_fresh_identity(&mut self, key: &str, operation: u64) -> bool {
+        let Some(latest) = self.latest.get_mut(key) else { return false };
+        if latest.latest != operation { return false; }
+        latest.fresh_event_id = None;
+        latest.fresh_origin_ms = None;
+        latest.fresh_unresolved = false;
+        true
+    }
+
+    fn fresh_identity(&self, key: &str)
+        -> (Option<String>, Option<u64>, bool)
+    {
+        match self.latest.get(key) {
+            Some(latest) => (
+                latest.fresh_event_id.clone(),
+                latest.fresh_origin_ms,
+                latest.fresh_unresolved,
+            ),
+            None => (None, None, false),
+        }
+    }
+
+    #[cfg(test)]
+    fn fresh_instance_floor(&self, key: &str) -> Option<u64> {
+        self.latest.get(key).and_then(|latest| latest.fresh_origin_ms)
+    }
+}
+
+fn accept_membership_operation(
+    operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
+    write: MembershipWrite,
+) -> bool {
+    operations
+        .lock()
+        .map(|mut map| map.accept(key, operation, write))
+        .unwrap_or(false)
+}
+
+fn note_fresh_membership_write(
+    operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
+    event_id: &str, origin_ms: Option<u64>,
+) {
+    if let Ok(mut map) = operations.lock() {
+        map.note_fresh_write(key, operation, event_id, origin_ms);
+    }
+}
+
+fn note_fresh_membership_origin(
+    operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
+    origin_ms: u64,
+) {
+    if let Ok(mut map) = operations.lock() {
+        map.note_fresh_origin(key, operation, origin_ms);
+    }
+}
+
+fn note_fresh_membership_unresolved(
+    operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
+) {
+    if let Ok(mut map) = operations.lock() {
+        map.note_fresh_unresolved(key, operation);
+    }
+}
+
+fn clear_membership_fresh_identity(
+    operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
+) {
+    if let Ok(mut map) = operations.lock() {
+        map.clear_fresh_identity(key, operation);
+    }
+}
+
+fn membership_fresh_identity(
+    operations: &Mutex<MembershipOperations>, key: &str,
+) -> (Option<String>, Option<u64>, bool) {
+    operations
+        .lock()
+        .map(|map| map.fresh_identity(key))
+        .unwrap_or((None, None, false))
+}
+
+fn reconcile_indeterminate_fresh(
+    operations: &Mutex<MembershipOperations>,
+    key: &str,
+    operation: u64,
+    fetched: Option<(String, Option<u64>)>,
+) -> Result<Option<u64>, ()> {
+    let Some((event_id, origin)) = fetched else { return Err(()) };
+    let Ok(mut map) = operations.lock() else { return Err(()) };
+    if !map.reconcile_fresh_identity(key, operation, &event_id, origin) {
+        return Err(());
+    }
+    Ok(origin)
+}
+
+fn membership_operation_current(
+    operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
+) -> bool {
+    operations
+        .lock()
+        .map(|map| map.is_current(key, operation))
+        .unwrap_or(false)
+}
+
+fn enqueue_membership_result(
+    operations: &Mutex<MembershipOperations>,
+    events: &Arc<Mutex<VecDeque<String>>>,
+    key: &str,
+    operation: u64,
+    value: serde_json::Value,
+    cancelled: serde_json::Value,
+) {
+    let Ok(mut map) = operations.lock() else { return };
+    if map.settle(key, operation) {
+        enqueue(events, value);
+    } else {
+        enqueue(events, cancelled);
+    }
+}
+
+fn cancelled_publish_event(
+    lifecycle: u64, room_id: &str, op_id: u64,
+) -> serde_json::Value {
+    membership_published_event(
+        lifecycle, room_id, op_id, false, "cancelled", "", "", "", false)
+}
+
+fn cancelled_retract_event(
+    lifecycle: u64, room_id: &str, op_id: u64,
+) -> serde_json::Value {
+    json!({
+        "type": "rtc_membership_retracted", "op_id": op_id,
+        "lifecycle": lifecycle, "room_id": room_id, "ok": false,
+        "category": "cancelled",
+    })
 }
 
 fn membership_publish_key(room_id: &str, state_key: &str) -> String {
@@ -2198,6 +3454,7 @@ fn forget_membership_published(key: &str) {
 }
 
 fn forget_room_memberships_published(room_id: &str, account: Option<(&str, &str)>) {
+    forget_room_connection_transports(room_id, account);
     let prefix = format!("{room_id}\u{1f}");
     if let Ok(mut seen) = OWN_MEMBERSHIP_PUBLISHED.lock() {
         seen.retain(|key| {
@@ -2222,6 +3479,7 @@ fn state_key_belongs_to(state_key: &str, user_id: &str, device_id: &str) -> bool
 /// account, which in an A -> B overlap or with concurrent live accounts
 /// cleared a session that was still running.
 pub(crate) fn forget_account_memberships_published(user_id: &str, device_id: &str) {
+    forget_connection_transports_for_account(user_id, device_id);
     if let Ok(mut seen) = OWN_MEMBERSHIP_PUBLISHED.lock() {
         seen.retain(|key| {
             key.split_once('\u{1f}')
@@ -2339,16 +3597,111 @@ fn own_membership_content(
         FocusSelection::OldestMembership, intent, created_ts, expires_ms)
 }
 
+pub(crate) const RTC_PROTOCOL_LEGACY: &str = "legacy3401";
+pub(crate) const RTC_PROTOCOL_STABLE: &str = "stable4143";
+const UNSUPPORTED_PROTOCOL_CATEGORY: &str = "unsupported_protocol";
+
+fn parse_rtc_protocol(value: &str) -> Result<RtcProtocol, &'static str> {
+    match value {
+        "" | RTC_PROTOCOL_LEGACY => Ok(RtcProtocol::Legacy3401),
+        RTC_PROTOCOL_STABLE => Ok(RtcProtocol::Stable4143),
+        _ => Err(UNSUPPORTED_PROTOCOL_CATEGORY),
+    }
+}
+
+fn protocol_supports_publication(protocol: RtcProtocol) -> bool {
+    matches!(protocol, RtcProtocol::Legacy3401)
+}
+
+fn unsupported_protocol_category(value: &str) -> Option<&'static str> {
+    match parse_rtc_protocol(value) {
+        Ok(protocol) if protocol_supports_publication(protocol) => None,
+        _ => Some(UNSUPPORTED_PROTOCOL_CATEGORY),
+    }
+}
+
+fn publish_created_ts(
+    published_before: bool, fresh_session: bool, existing: Option<u64>,
+) -> Option<u64> {
+    if published_before && !fresh_session { existing } else { None }
+}
+
+fn refresh_created_ts(
+    published_before: bool,
+    fresh_session: bool,
+    existing: Option<u64>,
+    fresh_floor_ms: Option<u64>,
+) -> Option<u64> {
+    let inherited = publish_created_ts(published_before, fresh_session, existing);
+    if !published_before || fresh_session {
+        return inherited;
+    }
+    match (inherited, fresh_floor_ms) {
+        (Some(read), Some(floor)) => Some(read.max(floor)),
+        (None, Some(floor)) => Some(floor),
+        (read, None) => read,
+    }
+}
+
+fn publish_failure_is_indeterminate(category: &str) -> bool {
+    matches!(category, "network" | "rate_limited")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn membership_published_event(
+    lifecycle: u64,
+    room_id: &str,
+    op_id: u64,
+    ok: bool,
+    category: &str,
+    event_id: &str,
+    delay_id: &str,
+    delayed_category: &str,
+    indeterminate: bool,
+) -> serde_json::Value {
+    json!({
+        "type": "rtc_membership_published",
+        "op_id": op_id,
+        "lifecycle": lifecycle,
+        "room_id": room_id,
+        "ok": ok,
+        "category": category,
+        "event_id": event_id,
+        "delay_id": delay_id,
+        "delayed_category": delayed_category,
+        "indeterminate": indeterminate,
+    })
+}
+
 pub(crate) fn publish_membership(
     bridge: &RustClient,
     room_id: String,
     focus_url: String,
     intent: String,
     multi_sfu: bool,
+    fresh_session: bool,
+    protocol: &str,
     op_id: u64,
 ) -> Result<(), String> {
+    if let Some(category) = unsupported_protocol_category(protocol) {
+        let lifecycle = bridge.timelines.lifecycle();
+        enqueue(&bridge.events, membership_published_event(
+            lifecycle, &room_id, op_id, false, category,
+            "", "", "", false));
+        return Ok(());
+    }
+
     let client = require_client(bridge)?;
-    let room = joined_room(&client, &room_id)?;
+    let room = match joined_room(&client, &room_id) {
+        Ok(room) => room,
+        Err(_) => {
+            let lifecycle = bridge.timelines.lifecycle();
+            enqueue(&bridge.events, membership_published_event(
+                lifecycle, &room_id, op_id, false, "not_joined",
+                "", "", "", false));
+            return Ok(());
+        }
+    };
     let user_id = client
         .user_id()
         .ok_or_else(|| "no session".to_owned())?
@@ -2364,66 +3717,156 @@ pub(crate) fn publish_membership(
     let focus = if focus_url.trim().is_empty() {
         None
     } else {
-        sane_https_url(&focus_url).map(|service_url| LivekitTransport {
-            service_url,
-            alias: None,
-        })
+        sane_https_url(&focus_url).map(LivekitTransport::legacy)
     };
 
+    let room_version = room
+        .clone_info()
+        .room_version()
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    let state_key = membership_state_key(&user_id, &device_id, &room_version);
+    let publish_key =
+        membership_publish_key(room.room_id().as_str(), &state_key);
+
+    // Admission runs on the dispatching thread, before the worker exists, so
+    // op ids are ordered the way C++ submitted them even if the runtime starts
+    // the workers in a different order.
+    let lifecycle = bridge.timelines.lifecycle();
+    let published_before = membership_published_in_this_process(&publish_key);
+    let write_seen = bridge
+        .rtc_membership_operations
+        .lock()
+        .map(|map| map.seen(&publish_key))
+        .unwrap_or(false);
+    let write = if fresh_session {
+        MembershipWrite::Fresh
+    } else if published_before || write_seen {
+        MembershipWrite::Refresh
+    } else {
+        MembershipWrite::Join
+    };
+    if !accept_membership_operation(
+        &bridge.rtc_membership_operations, &publish_key, op_id, write)
+    {
+        enqueue(&bridge.events,
+                cancelled_publish_event(lifecycle, &room_id, op_id));
+        return Ok(());
+    }
+
     let delays = Arc::clone(&bridge.rtc_membership_delays);
+    let operations = Arc::clone(&bridge.rtc_membership_operations);
     let events = Arc::clone(&bridge.events);
     let timelines = Arc::clone(&bridge.timelines);
-    let lifecycle = timelines.lifecycle();
 
     bridge.spawn_room_action(async move {
-        let mut registry = delays.lock().await;
         if !timelines.lifecycle_current(lifecycle) { return; }
         let selection = if multi_sfu {
             FocusSelection::MultiSfu
         } else {
             FocusSelection::OldestMembership
         };
-        let room_version = room
-            .clone_info()
-            .room_version()
-            .map(|v| v.to_string())
-            .unwrap_or_default();
-        let state_key =
-            membership_state_key(&user_id, &device_id, &room_version);
 
-        let publish_key =
-            membership_publish_key(room.room_id().as_str(), &state_key);
-        if !registry.accept_operation(&publish_key, op_id) {
-            enqueue(&events, json!({
-                "type": "rtc_membership_published", "op_id": op_id,
-                "lifecycle": lifecycle, "room_id": room_id, "ok": false,
-                "category": "cancelled", "event_id": "", "delay_id": "",
-                "delayed_category": "",
-            }));
+        let mut registry = delays.lock().await;
+        if !timelines.lifecycle_current(lifecycle) { return; }
+        let is_refresh = membership_published_in_this_process(&publish_key);
+        if !membership_operation_current(&operations, &publish_key, op_id) {
+            enqueue(&events,
+                    cancelled_publish_event(lifecycle, &room_id, op_id));
             return;
         }
-        let delays = &mut registry.delays;
-        let previous_delay = delays.get(&publish_key).cloned().unwrap_or_default();
+        let previous_delay = registry
+            .delays
+            .get(&publish_key)
+            .cloned()
+            .unwrap_or_default();
         let reusable_delay = match reuse_membership_delay(&previous_delay, |id| {
             restart_membership_delay(&client, id)
         }).await {
             Ok(id) => id,
             Err(category) => {
-                enqueue(&events, json!({
-                    "type": "rtc_membership_published", "op_id": op_id,
-                    "lifecycle": lifecycle, "room_id": room_id, "ok": false,
-                    "category": category, "event_id": "", "delay_id": previous_delay,
-                    "delayed_category": "",
-                }));
+                let indeterminate = publish_failure_is_indeterminate(&category);
+                enqueue_membership_result(&operations, &events, &publish_key,
+                    op_id, membership_published_event(
+                        lifecycle, &room_id, op_id, false, &category,
+                        "", &previous_delay, "", indeterminate),
+                    cancelled_publish_event(lifecycle, &room_id, op_id));
                 return;
             }
         };
-        if reusable_delay.is_empty() { delays.remove(&publish_key); }
-        let is_refresh = membership_published_in_this_process(&publish_key);
-        let created_ts = if is_refresh {
-            read_own_created_ts(&room, &state_key).await
+        if reusable_delay.is_empty() { registry.delays.remove(&publish_key); }
+
+        let existing_state = if is_refresh && !fresh_session {
+            read_own_membership_state(&room, &state_key).await
         } else {
             None
+        };
+        let (fresh_event_id, mut fresh_origin, fresh_unresolved) =
+            if is_refresh && !fresh_session {
+                membership_fresh_identity(&operations, &publish_key)
+            } else {
+                (None, None, false)
+            };
+        let mut reconciled_identity: Option<Option<u64>> = None;
+        if fresh_unresolved {
+            let fetched =
+                fetch_server_membership_identity(&client, &room, &state_key)
+                    .await;
+            match reconcile_indeterminate_fresh(
+                &operations, &publish_key, op_id, fetched)
+            {
+                Ok(identity) => reconciled_identity = Some(identity),
+                Err(()) => {
+                    // The server state could not be established, so neither
+                    // the old local echo nor the fresh identity is safe to
+                    // write.
+                    if !timelines.lifecycle_current(lifecycle) { return; }
+                    enqueue_membership_result(
+                        &operations, &events, &publish_key, op_id,
+                        cancelled_publish_event(lifecycle, &room_id, op_id),
+                        cancelled_publish_event(lifecycle, &room_id, op_id));
+                    return;
+                }
+            }
+        } else if let Some(fresh_id) = fresh_event_id.as_deref() {
+            let caught_up = existing_state
+                .as_ref()
+                .and_then(|state| state.event_id.as_deref()) == Some(fresh_id);
+            if caught_up {
+                if fresh_origin.is_none() {
+                    fresh_origin = existing_state
+                        .as_ref()
+                        .and_then(|state| state.created_ts);
+                    if let Some(origin) = fresh_origin {
+                        note_fresh_membership_origin(
+                            &operations, &publish_key, op_id, origin);
+                    }
+                }
+            } else if fresh_origin.is_none() {
+                fresh_origin = fetch_event_origin_ts_ms(&room, fresh_id).await;
+                if let Some(origin) = fresh_origin {
+                    note_fresh_membership_origin(
+                        &operations, &publish_key, op_id, origin);
+                } else {
+                    // The accepted fresh event is not in the local state and
+                    // the server did not answer: writing the stale echo would
+                    // restore the identity the repair replaced.
+                    if !timelines.lifecycle_current(lifecycle) { return; }
+                    enqueue_membership_result(
+                        &operations, &events, &publish_key, op_id,
+                        cancelled_publish_event(lifecycle, &room_id, op_id),
+                        cancelled_publish_event(lifecycle, &room_id, op_id));
+                    return;
+                }
+            }
+        }
+        let existing_created_ts =
+            existing_state.as_ref().and_then(|state| state.created_ts);
+        let created_ts = if let Some(identity) = reconciled_identity {
+            identity
+        } else {
+            refresh_created_ts(
+                is_refresh, fresh_session, existing_created_ts, fresh_origin)
         };
         let focus = focus.map(|transport| LivekitTransport {
             service_url: transport.service_url.clone(),
@@ -2440,11 +3883,18 @@ pub(crate) fn publish_membership(
         } else {
             MEMBERSHIP_EXPIRY_MS
         };
-        let expires_ms = expires_for_refresh(period_ms, created_ts, now_ms());
+        let accepted_ms = now_ms();
+        let expires_ms = expires_for_refresh(period_ms, created_ts, accepted_ms);
         let content = own_membership_content_with_mode(
             &device_id, &user_id, focus.as_ref(), selection, intent, created_ts,
             expires_ms);
 
+        if !timelines.lifecycle_current(lifecycle) { return; }
+        if !membership_operation_current(&operations, &publish_key, op_id) {
+            enqueue(&events,
+                    cancelled_publish_event(lifecycle, &room_id, op_id));
+            return;
+        }
         let result = tokio::time::timeout(
             DISCOVERY_TIMEOUT,
             room.send_state_event_raw(EV_MEMBER_LEGACY, &state_key,
@@ -2465,9 +3915,36 @@ pub(crate) fn publish_membership(
             ),
             Err(_) => (false, "network".to_owned(), String::new()),
         };
+        let write_indeterminate =
+            !ok && publish_failure_is_indeterminate(&category);
+
+        let fresh_origin = if fresh_session {
+            if !event_id.is_empty() {
+                let origin = fetch_event_origin_ts_ms(&room, &event_id).await;
+                note_fresh_membership_write(
+                    &operations, &publish_key, op_id, &event_id, origin);
+                origin
+            } else {
+                if write_indeterminate {
+                    note_fresh_membership_unresolved(
+                        &operations, &publish_key, op_id);
+                }
+                None
+            }
+        } else {
+            None
+        };
 
         if ok {
             mark_membership_published(&user_id, &publish_key);
+        }
+        if !fresh_session && !is_refresh && !event_id.is_empty() {
+            clear_membership_fresh_identity(&operations, &publish_key, op_id);
+        }
+        if !membership_operation_current(&operations, &publish_key, op_id) {
+            enqueue(&events,
+                    cancelled_publish_event(lifecycle, &room_id, op_id));
+            return;
         }
 
         // The delayed retraction is a `{}` PUT to our own state key, marked delayed
@@ -2493,7 +3970,7 @@ pub(crate) fn publish_membership(
                     if !id.is_empty() {
                         mark_delayed_refusal_for_client(&client, false);
                     }
-                    delays.insert(publish_key.clone(), id.clone());
+                    registry.delays.insert(publish_key.clone(), id.clone());
                     delay_id = id;
                 }
                 Err(reason) if !reusable_delay.is_empty() => {
@@ -2526,23 +4003,28 @@ pub(crate) fn publish_membership(
                     delayed_category = "delayed_unsupported".to_owned();
                 }
             }
-            let short = own_membership_content_with_mode(
-                &device_id, &user_id, focus.as_ref(), selection, intent, created_ts,
-                fallback_expires_ms(created_ts, now_ms()));
-            let retry = tokio::time::timeout(
-                DISCOVERY_TIMEOUT,
-                room.send_state_event_raw(EV_MEMBER_LEGACY, &state_key, short),
-            )
-            .await;
-            match retry {
-                Ok(Ok(response)) => event_id = response.event_id.to_string(),
-                Ok(Err(err)) => {
-                    ok = false;
-                    category = classify_room_error(&err.to_string()).to_owned();
-                }
-                Err(_) => {
-                    ok = false;
-                    category = "network".to_owned();
+            let fallback_identity =
+                fallback_created_ts(fresh_session, fresh_origin, created_ts);
+            if !fresh_session || fallback_identity.is_some() {
+                let short = own_membership_content_with_mode(
+                    &device_id, &user_id, focus.as_ref(), selection, intent,
+                    fallback_identity,
+                    fallback_expires_ms(fallback_identity, now_ms()));
+                let retry = tokio::time::timeout(
+                    DISCOVERY_TIMEOUT,
+                    room.send_state_event_raw(EV_MEMBER_LEGACY, &state_key, short),
+                )
+                .await;
+                match retry {
+                    Ok(Ok(response)) => event_id = response.event_id.to_string(),
+                    Ok(Err(err)) => {
+                        ok = false;
+                        category = classify_room_error(&err.to_string()).to_owned();
+                    }
+                    Err(_) => {
+                        ok = false;
+                        category = "network".to_owned();
+                    }
                 }
             }
         }
@@ -2550,33 +4032,91 @@ pub(crate) fn publish_membership(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        enqueue(&events, json!({
-            "type": "rtc_membership_published",
-            "op_id": op_id,
-            "lifecycle": lifecycle,
-            "room_id": room_id,
-            "ok": ok,
-            "category": category,
-            "event_id": event_id,
-            "delay_id": delay_id,
-            "delayed_category": delayed_category,
-        }));
+        let indeterminate = !ok && publish_failure_is_indeterminate(&category);
+        enqueue_membership_result(&operations, &events, &publish_key, op_id,
+            membership_published_event(
+                lifecycle, &room_id, op_id, ok, &category, &event_id,
+                &delay_id, &delayed_category, indeterminate),
+            cancelled_publish_event(lifecycle, &room_id, op_id));
     });
     Ok(())
 }
 
-async fn read_own_created_ts(room: &Room, state_key: &str) -> Option<u64> {
+struct OwnMembershipState {
+    event_id: Option<String>,
+    created_ts: Option<u64>,
+}
+
+async fn read_own_membership_state(room: &Room, state_key: &str)
+    -> Option<OwnMembershipState>
+{
     let raw = room
         .get_state_event(StateEventType::from(EV_MEMBER_LEGACY), state_key)
         .await
         .ok()
         .flatten()?;
     let value = raw_state_json(&raw)?;
-    inheritable_created_ts(
+    Some(OwnMembershipState {
+        event_id: value
+            .get("event_id")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned),
+        created_ts: inheritable_created_ts(
+            value.get("content")?,
+            value.get("origin_server_ts").and_then(|v| v.as_u64()),
+            now_ms(),
+        ),
+    })
+}
+
+async fn fetch_server_membership_identity(
+    client: &Client, room: &Room, state_key: &str,
+) -> Option<(String, Option<u64>)> {
+    let mut request = get_state_event_for_key::v3::Request::new(
+        room.room_id().to_owned(),
+        StateEventType::from(EV_MEMBER_LEGACY),
+        state_key.to_owned(),
+    );
+    request.format = get_state_event_for_key::v3::StateEventFormat::Event;
+    let config = RequestConfig::new()
+        .disable_retry()
+        .timeout(DISCOVERY_TIMEOUT);
+    let response = client
+        .send(request)
+        .with_request_config(config)
+        .await
+        .ok()?;
+    let value: serde_json::Value =
+        serde_json::from_str(response.event_or_content.get()).ok()?;
+    let event_id = value.get("event_id")?.as_str()?.to_owned();
+    let origin = inheritable_created_ts(
         value.get("content")?,
         value.get("origin_server_ts").and_then(|v| v.as_u64()),
         now_ms(),
-    )
+    );
+    Some((event_id, origin))
+}
+
+async fn fetch_event_origin_ts_ms(room: &Room, event_id: &str) -> Option<u64> {
+    let event_id = EventId::parse(event_id).ok()?;
+    match tokio::time::timeout(DISCOVERY_TIMEOUT, room.event(&event_id, None)).await {
+        // Raw JSON, not TimelineEvent::timestamp: the SDK caps a malicious or
+        // skewed origin_server_ts to the local clock, which is not the identity
+        // the server assigned.
+        Ok(Ok(event)) => event
+            .raw()
+            .get_field::<MilliSecondsSinceUnixEpoch>("origin_server_ts")
+            .ok()
+            .flatten()
+            .map(|ts| u64::from(ts.get())),
+        _ => None,
+    }
+}
+
+fn fallback_created_ts(
+    fresh_session: bool, fresh_origin: Option<u64>, ordinary: Option<u64>,
+) -> Option<u64> {
+    if fresh_session { fresh_origin } else { ordinary }
 }
 
 fn inheritable_created_ts(
@@ -2761,34 +4301,40 @@ pub(crate) fn retract_membership(
         .ok_or_else(|| "no session".to_owned())?
         .to_string();
 
+    let room_version = room
+        .clone_info()
+        .room_version()
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    let state_key = membership_state_key(&user_id, &device_id, &room_version);
+    let publish_key =
+        membership_publish_key(room.room_id().as_str(), &state_key);
+
+    let lifecycle = bridge.timelines.lifecycle();
+    if !accept_membership_operation(
+        &bridge.rtc_membership_operations, &publish_key, op_id,
+        MembershipWrite::Leave)
+    {
+        enqueue(&bridge.events,
+                cancelled_retract_event(lifecycle, &room_id, op_id));
+        return Ok(());
+    }
+
     let delays = Arc::clone(&bridge.rtc_membership_delays);
+    let operations = Arc::clone(&bridge.rtc_membership_operations);
     let events = Arc::clone(&bridge.events);
     let timelines = Arc::clone(&bridge.timelines);
-    let lifecycle = timelines.lifecycle();
 
     bridge.spawn_room_action(async move {
         let mut registry = delays.lock().await;
-        let room_version = room
-            .clone_info()
-            .room_version()
-            .map(|v| v.to_string())
-            .unwrap_or_default();
-        let state_key =
-            membership_state_key(&user_id, &device_id, &room_version);
-
-        let publish_key = membership_publish_key(room.room_id().as_str(), &state_key);
-        if !registry.accept_operation(&publish_key, op_id) {
-            enqueue(&events, json!({
-                "type": "rtc_membership_retracted", "op_id": op_id,
-                "lifecycle": lifecycle, "room_id": room_id, "ok": false,
-                "category": "cancelled",
-            }));
+        if !membership_operation_current(&operations, &publish_key, op_id) {
+            enqueue(&events,
+                    cancelled_retract_event(lifecycle, &room_id, op_id));
             return;
         }
         let delays = &mut registry.delays;
 
-        forget_membership_published(&membership_publish_key(
-            room.room_id().as_str(), &state_key));
+        forget_membership_published(&publish_key);
 
         let result = tokio::time::timeout(
             DISCOVERY_TIMEOUT,
@@ -2814,14 +4360,20 @@ pub(crate) fn retract_membership(
             }
             Err(_) => (false, "network".to_owned()),
         };
-        enqueue(&events, json!({
-            "type": "rtc_membership_retracted",
-            "op_id": op_id,
-            "lifecycle": lifecycle,
-            "room_id": room_id,
-            "ok": ok,
-            "category": category,
-        }));
+        if ok {
+            clear_membership_fresh_identity(&operations, &publish_key, op_id);
+        }
+        enqueue_membership_result(
+            &operations, &events, &publish_key, op_id,
+            json!({
+                "type": "rtc_membership_retracted",
+                "op_id": op_id,
+                "lifecycle": lifecycle,
+                "room_id": room_id,
+                "ok": ok,
+                "category": category,
+            }),
+            cancelled_retract_event(lifecycle, &room_id, op_id));
     });
     Ok(())
 }
@@ -3211,24 +4763,63 @@ pub(crate) fn send_call_reaction(
 }
 
 pub(crate) const EV_CALL_KEYS: &str = "io.element.call.encryption_keys";
-/// Media keys we send are 16 raw bytes, the length matrix-js-sdk,
-/// element-call and sable-core mint; LiveKit's HKDF turns them into
-/// AES-128-GCM. HKDF takes any length, but sable-core drops a key that is not
-/// 16 bytes, so one of 32 left Sable unable to hear us.
-const MEDIA_KEY_BYTES: usize = 16;
+/// The media-key wire contract follows the call protocol: stable MSC4143
+/// sends one 32-byte key (matrix-js-sdk PR 5649); the legacy lane stays at 16
+/// until measured interoperability permits a migration, because sable-core
+/// drops any key that is not 16 bytes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum MediaKeyProtocol {
+    Legacy,
+    Stable,
+}
 
-pub(crate) fn outbound_media_key_ok(key_base64: &str) -> bool {
+const MEDIA_KEY_BYTES_LEGACY: usize = 16;
+const MEDIA_KEY_BYTES_STABLE: usize = 32;
+
+pub(crate) fn outbound_media_key_ok_for(
+    protocol: MediaKeyProtocol,
+    key_base64: &str,
+) -> bool {
     use base64::Engine as _;
+    let expected = match protocol {
+        MediaKeyProtocol::Legacy => MEDIA_KEY_BYTES_LEGACY,
+        MediaKeyProtocol::Stable => MEDIA_KEY_BYTES_STABLE,
+    };
     base64::engine::general_purpose::STANDARD
         .decode(key_base64)
-        .is_ok_and(|raw| raw.len() == MEDIA_KEY_BYTES)
+        .is_ok_and(|raw| raw.len() == expected)
 }
+
+#[allow(dead_code)]
+pub(crate) fn outbound_media_key_ok(key_base64: &str) -> bool {
+    outbound_media_key_ok_for(MediaKeyProtocol::Legacy, key_base64)
+}
+
 /// Highest key index our sender stamps (SfuCallController allocates
-/// `(index + 1) % 16`).
+/// `(index + 1) % 16` on the legacy lane).
 ///
 /// Received keys are not held to this: matrix-js-sdk rotates modulo 256 and
 /// element-call's ring holds 256, so the received index is a whole `u8`.
 const MAX_SEND_KEY_INDEX: u8 = 15;
+
+pub(crate) fn max_send_key_index(protocol: MediaKeyProtocol) -> u8 {
+    match protocol {
+        MediaKeyProtocol::Legacy => MAX_SEND_KEY_INDEX,
+        MediaKeyProtocol::Stable => u8::MAX,
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn next_send_key_index(
+    protocol: MediaKeyProtocol,
+    current: u8,
+) -> u8 {
+    if current >= max_send_key_index(protocol) {
+        0
+    } else {
+        current + 1
+    }
+}
 
 pub(crate) const DEVICE_REFRESH_TTL_SECS: u64 = 60;
 
@@ -3320,6 +4911,23 @@ pub(crate) fn undecryptable_key_report_due(
     is_media_key_peer && device_refresh_due(since_last_report_secs)
 }
 
+pub(crate) struct CallKeySendPlan {
+    pub client: Client,
+    pub own_user: String,
+    pub own_device: String,
+    pub targets: Vec<(String, String)>,
+    pub dropped: Vec<(String, String)>,
+    pub content: serde_json::Value,
+    pub strategy: CollectStrategy,
+}
+
+pub(crate) struct CallKeyDelivery {
+    pub sent: usize,
+    pub failures: Vec<(String, String)>,
+    pub unresolved: Vec<(String, String)>,
+    pub failed: Option<&'static str>,
+}
+
 pub(crate) fn send_media_key(
     bridge: &RustClient,
     room_id: String,
@@ -3328,12 +4936,172 @@ pub(crate) fn send_media_key(
     targets_json: String,
     op_id: u64,
 ) -> Result<(), String> {
+    send_media_key_with(
+        bridge,
+        room_id,
+        key_base64,
+        key_index,
+        targets_json,
+        op_id,
+        |plan| async move {
+            let CallKeySendPlan {
+                client,
+                own_user,
+                own_device,
+                targets,
+                dropped,
+                content,
+                strategy,
+            } = plan;
+            // Resolve target devices. An unresolvable device is skipped, never
+            // substituted: sending a key to the wrong device is worse. It is
+            // reported as undelivered, so the caller does not count it a holder.
+            let mut resolved = Vec::new();
+            let mut unresolved: Vec<(String, String)> = dropped;
+            for (user, device) in &targets {
+                if user == &own_user && device == &own_device {
+                    continue;
+                }
+                let Ok(user_id) = matrix_sdk::ruma::UserId::parse(user) else {
+                    unresolved.push((user.clone(), device.clone()));
+                    continue;
+                };
+                let device_id: matrix_sdk::ruma::OwnedDeviceId =
+                    device.as_str().into();
+                let refresh_due = {
+                    let marks = device_refresh_marks().lock().ok();
+                    match marks {
+                        Some(marks) => device_refresh_due(
+                            marks.get(user).map(|at| at.elapsed().as_secs()),
+                        ),
+                        None => true,
+                    }
+                };
+                if refresh_due {
+                    let _ = client.encryption().request_user_identity(&user_id).await;
+                    if let Ok(mut marks) = device_refresh_marks().lock() {
+                        marks.insert(user.clone(), std::time::Instant::now());
+                    }
+                }
+                let mut found =
+                    client.encryption().get_device(&user_id, &device_id).await;
+                // `get_device` only reads the store; a peer whose keys were never
+                // downloaded is absent, and the key would go to nobody.
+                // `request_user_identity` does a real `/keys/query`, so the second lookup
+                // succeeds. Only on a miss.
+                // A device the server keeps not having backs off (doubling, reset
+                // when found): see device_miss_refresh_due().
+                let miss_key = format!("{user}\u{1f}{device}");
+                let mut queried = false;
+                if !matches!(found, Ok(Some(_))) {
+                    let due = match device_miss_marks().lock() {
+                        Ok(marks) => match marks.get(&miss_key) {
+                            Some((at, misses)) => device_miss_refresh_due(
+                                Some(at.elapsed().as_secs()),
+                                *misses,
+                            ),
+                            None => true,
+                        },
+                        Err(_) => true,
+                    };
+                    if due {
+                        let _ = client.encryption().request_user_identity(&user_id).await;
+                        found =
+                            client.encryption().get_device(&user_id, &device_id).await;
+                        queried = true;
+                    }
+                }
+                let found_now = matches!(found, Ok(Some(_)));
+                if let Ok(mut marks) = device_miss_marks().lock() {
+                    note_device_lookup(
+                        &mut marks,
+                        &miss_key,
+                        found_now,
+                        queried,
+                        std::time::Instant::now(),
+                    );
+                }
+                if let Ok(Some(device)) = found {
+                    resolved.push(device);
+                } else {
+                    unresolved.push((user.clone(), device.clone()));
+                }
+            }
+
+            if resolved.is_empty() {
+                return CallKeyDelivery {
+                    sent: 0,
+                    failures: Vec::new(),
+                    unresolved,
+                    failed: Some("no_devices"),
+                };
+            }
+            let total = resolved.len();
+            let raw = matrix_sdk::ruma::serde::Raw::new(&content)
+                .map(|raw| raw.cast_unchecked())
+                .ok();
+            match raw {
+                Some(raw) => {
+                    let result = client
+                        .encryption()
+                        .encrypt_and_send_raw_to_device(
+                            resolved.iter().collect(),
+                            EV_CALL_KEYS,
+                            raw,
+                            strategy,
+                        )
+                        .await;
+                    match result {
+                        Ok(failures) => CallKeyDelivery {
+                            sent: total,
+                            failures: failures
+                                .into_iter()
+                                .map(|(user, device)| {
+                                    (user.to_string(), device.to_string())
+                                })
+                                .collect(),
+                            unresolved,
+                            failed: None,
+                        },
+                        Err(err) => CallKeyDelivery {
+                            sent: 0,
+                            failures: Vec::new(),
+                            unresolved,
+                            failed: Some(classify_room_error(&err.to_string())),
+                        },
+                    }
+                }
+                None => CallKeyDelivery {
+                    sent: 0,
+                    failures: Vec::new(),
+                    unresolved,
+                    failed: Some("invalid"),
+                },
+            }
+        },
+    )
+}
+
+pub(crate) fn send_media_key_with<F, Fut>(
+    bridge: &RustClient,
+    room_id: String,
+    key_base64: String,
+    key_index: u8,
+    targets_json: String,
+    op_id: u64,
+    deliver: F,
+) -> Result<(), String>
+where
+    F: FnOnce(CallKeySendPlan) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = CallKeyDelivery> + Send,
+{
     let client = require_client(bridge)?;
     let room = joined_room(&client, &room_id)?;
-    if key_index > MAX_SEND_KEY_INDEX {
+    let protocol = MediaKeyProtocol::Legacy;
+    if key_index > max_send_key_index(protocol) {
         return Err("key index out of range".to_owned());
     }
-    if !outbound_media_key_ok(&key_base64) {
+    if !outbound_media_key_ok_for(protocol, &key_base64) {
         return Err("media key must be 16 bytes".to_owned());
     }
     let rows = serde_json::from_str::<Vec<serde_json::Value>>(&targets_json)
@@ -3351,142 +5119,43 @@ pub(crate) fn send_media_key(
         .device_id()
         .ok_or_else(|| "no session".to_owned())?
         .to_string();
+    let content = json!({
+        "keys": { "index": key_index, "key": key_base64 },
+        "member": {
+            "id": format!("{own_user}:{own_device}"),
+            "claimed_device_id": own_device.clone(),
+        },
+        "room_id": room.room_id().to_string(),
+        "session": {
+            "application": APPLICATION_CALL,
+            "call_id": "",
+            "scope": "m.room",
+        },
+        "sent_ts": u64::from(MilliSecondsSinceUnixEpoch::now().get()),
+    });
+    let strategy = bridge.call_key_recipient_strategy();
+    let plan = CallKeySendPlan {
+        client,
+        own_user,
+        own_device,
+        targets,
+        dropped,
+        content,
+        strategy,
+    };
 
     let events = Arc::clone(&bridge.events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    let strategy = bridge.call_key_recipient_strategy();
 
     bridge.spawn_room_action(async move {
-        let content = json!({
-            "keys": { "index": key_index, "key": key_base64 },
-            "member": {
-                "id": format!("{own_user}:{own_device}"),
-                "claimed_device_id": own_device,
-            },
-            "room_id": room.room_id().to_string(),
-            "session": {
-                "application": APPLICATION_CALL,
-                "call_id": "",
-                "scope": "m.room",
-            },
-            "sent_ts": u64::from(MilliSecondsSinceUnixEpoch::now().get()),
-        });
-
-        // Resolve target devices. An unresolvable device is skipped, never
-        // substituted: sending a key to the wrong device is worse. It is
-        // reported as undelivered, so the caller does not count it a holder.
-        let mut resolved = Vec::new();
-        let mut unresolved: Vec<(String, String)> = dropped;
-        for (user, device) in &targets {
-            if user == &own_user && device == &own_device {
-                continue;
-            }
-            let Ok(user_id) = matrix_sdk::ruma::UserId::parse(user) else {
-                unresolved.push((user.clone(), device.clone()));
-                continue;
-            };
-            let device_id: matrix_sdk::ruma::OwnedDeviceId =
-                device.as_str().into();
-            let refresh_due = {
-                let marks = device_refresh_marks().lock().ok();
-                match marks {
-                    Some(marks) => device_refresh_due(
-                        marks.get(user).map(|at| at.elapsed().as_secs()),
-                    ),
-                    None => true,
-                }
-            };
-            if refresh_due {
-                let _ = client.encryption().request_user_identity(&user_id).await;
-                if let Ok(mut marks) = device_refresh_marks().lock() {
-                    marks.insert(user.clone(), std::time::Instant::now());
-                }
-            }
-            let mut found =
-                client.encryption().get_device(&user_id, &device_id).await;
-            // `get_device` only reads the store; a peer whose keys were never
-            // downloaded is absent, and the key would go to nobody.
-            // `request_user_identity` does a real `/keys/query`, so the second lookup
-            // succeeds. Only on a miss.
-            // A device the server keeps not having backs off (doubling, reset
-            // when found): see device_miss_refresh_due().
-            let miss_key = format!("{user}\u{1f}{device}");
-            let mut queried = false;
-            if !matches!(found, Ok(Some(_))) {
-                let due = match device_miss_marks().lock() {
-                    Ok(marks) => match marks.get(&miss_key) {
-                        Some((at, misses)) => device_miss_refresh_due(
-                            Some(at.elapsed().as_secs()),
-                            *misses,
-                        ),
-                        None => true,
-                    },
-                    Err(_) => true,
-                };
-                if due {
-                    let _ = client.encryption().request_user_identity(&user_id).await;
-                    found =
-                        client.encryption().get_device(&user_id, &device_id).await;
-                    queried = true;
-                }
-            }
-            let found_now = matches!(found, Ok(Some(_)));
-            if let Ok(mut marks) = device_miss_marks().lock() {
-                note_device_lookup(
-                    &mut marks,
-                    &miss_key,
-                    found_now,
-                    queried,
-                    std::time::Instant::now(),
-                );
-            }
-            if let Ok(Some(device)) = found {
-                resolved.push(device);
-            } else {
-                unresolved.push((user.clone(), device.clone()));
-            }
-        }
-
-        let report = if resolved.is_empty() {
-            key_send_report(0, &[], &unresolved, Some("no_devices"))
-        } else {
-            let total = resolved.len();
-            let raw = matrix_sdk::ruma::serde::Raw::new(&content)
-                .map(|raw| raw.cast_unchecked())
-                .ok();
-            match raw {
-                Some(raw) => {
-                    let result = client
-                        .encryption()
-                        .encrypt_and_send_raw_to_device(
-                            resolved.iter().collect(),
-                            EV_CALL_KEYS,
-                            raw,
-                            strategy,
-                        )
-                        .await;
-                    match result {
-                        Ok(failures) => {
-                            let failures: Vec<(String, String)> = failures
-                                .into_iter()
-                                .map(|(user, device)| {
-                                    (user.to_string(), device.to_string())
-                                })
-                                .collect();
-                            key_send_report(total, &failures, &unresolved, None)
-                        }
-                        Err(err) => key_send_report(
-                            0,
-                            &[],
-                            &unresolved,
-                            Some(classify_room_error(&err.to_string())),
-                        ),
-                    }
-                }
-                None => key_send_report(0, &[], &unresolved, Some("invalid")),
-            }
-        };
+        let delivery = deliver(plan).await;
+        let report = key_send_report(
+            delivery.sent,
+            &delivery.failures,
+            &delivery.unresolved,
+            delivery.failed,
+        );
         let KeySendReport {
             ok,
             category,
@@ -3802,6 +5471,24 @@ fn media_key_material_ok(value: &str, stable: bool) -> bool {
     }
 }
 
+/// Runs one inbound media-key envelope through the same parse gate the ingress
+/// handlers use, without a client. Returns only acceptance, protocol and
+/// index; key material never crosses back.
+pub(crate) fn media_key_envelope_policy(json: &str) -> serde_json::Value {
+    let value: serde_json::Value = match serde_json::from_str(json) {
+        Ok(value) => value,
+        Err(_) => return json!({ "ok": false, "error": "not json" }),
+    };
+    match MediaKeyEnvelope::parse(&value) {
+        Ok(envelope) => json!({
+            "ok": true,
+            "protocol": envelope.protocol(),
+            "index": envelope.index(),
+        }),
+        Err(reason) => json!({ "ok": false, "error": reason }),
+    }
+}
+
 /// Where a key came from. Content claims are not authentication; only the
 /// Olm decryption metadata fills `Olm`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4074,13 +5761,21 @@ impl MediaKeyAdmissionTable {
         let bound_lanes = current.clone();
         self.members.insert(room_id.to_owned(), current);
         if authoritative {
-            // A queued key from a member the authoritative snapshot removed is
-            // material for that member only and must not survive the departure.
+            // Only a member this table had already bound and the snapshot
+            // removed loses its queued keys; a sender never bound yet may be a
+            // key that simply predates its membership in the same store read.
             self.quarantine.retain(|key| {
-                key.room_id != room_id
-                    || bound_lanes
-                        .get(&(key.sender.clone(), key.device_id.clone()))
-                        .is_some_and(|member| member.lane == key.envelope.lane())
+                if key.room_id != room_id {
+                    return true;
+                }
+                let lane = key.envelope.lane();
+                let was_bound = previous
+                    .get(&(key.sender.clone(), key.device_id.clone()))
+                    .is_some_and(|member| member.lane == lane);
+                let still_bound = bound_lanes
+                    .get(&(key.sender.clone(), key.device_id.clone()))
+                    .is_some_and(|member| member.lane == lane);
+                !was_bound || still_bound
             });
         }
 
@@ -4787,23 +6482,395 @@ mod tests {
     #[test]
     fn membership_out_of_order_leave_cannot_cancel_a_new_join() {
         let mut registry = MembershipDelayRegistry::default();
+        let mut operations = MembershipOperations::default();
         let key = "room\u{1f}device";
-        assert!(registry.accept_operation(key, 20));
+        assert!(operations.accept(key, 20, MembershipWrite::Leave));
         registry.delays.insert(key.to_owned(), "current-timer".to_owned());
-        assert!(!registry.accept_operation(key, 19));
+        assert!(!operations.accept(key, 19, MembershipWrite::Join));
         assert_eq!(registry.delays.get(key).map(String::as_str), Some("current-timer"));
-        assert!(registry.accept_operation("other-room\u{1f}device", 18));
-        assert!(registry.accept_operation("room\u{1f}other-device", 17));
+        assert!(operations.accept(
+            "other-room\u{1f}device", 18, MembershipWrite::Join));
+        assert!(operations.accept(
+            "room\u{1f}other-device", 17, MembershipWrite::Join));
     }
 
     #[test]
     fn membership_out_of_order_publish_cannot_resurrect_a_left_call() {
         let mut registry = MembershipDelayRegistry::default();
+        let mut operations = MembershipOperations::default();
         let key = "room\u{1f}device";
-        assert!(registry.accept_operation(key, 30));
+        assert!(operations.accept(key, 30, MembershipWrite::Leave));
         registry.delays.remove(key);
-        assert!(!registry.accept_operation(key, 29));
-        assert!(registry.accept_operation(key, 31));
+        assert!(!operations.accept(key, 29, MembershipWrite::Leave));
+        assert!(operations.accept(key, 31, MembershipWrite::Join));
+    }
+
+    #[test]
+    fn a_delayed_previous_completion_cannot_settle_the_current_call() {
+        let mut operations = MembershipOperations::default();
+        let key = "room\u{1f}device";
+        assert!(operations.accept(key, 41, MembershipWrite::Refresh));
+        assert!(operations.is_current(key, 41));
+        assert!(operations.accept(key, 42, MembershipWrite::Fresh),
+                "a fresh repair could not be admitted while a refresh ran");
+        assert!(!operations.is_current(key, 41),
+                "the delayed refresh completion would settle the fresh repair");
+        assert!(operations.is_current(key, 42));
+        assert!(!operations.is_current("room\u{1f}other-device", 42));
+    }
+
+    #[test]
+    fn a_superseded_operation_settles_once_as_cancelled_with_its_id() {
+        let operations = Mutex::new(MembershipOperations::default());
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let key = "room\u{1f}device";
+        assert!(accept_membership_operation(
+            &operations, key, 51, MembershipWrite::Refresh));
+        assert!(accept_membership_operation(
+            &operations, key, 52, MembershipWrite::Fresh));
+
+        enqueue_membership_result(
+            &operations, &events, key, 51,
+            membership_published_event(
+                9, "!r:x", 51, true, "", "$old", "", "", false),
+            cancelled_publish_event(9, "!r:x", 51));
+        {
+            let queued = events.lock().unwrap();
+            assert_eq!(queued.len(), 1,
+                       "the superseded operation produced no terminal");
+            let event: serde_json::Value =
+                serde_json::from_str(queued.front().unwrap()).unwrap();
+            assert_eq!(event["op_id"], json!(51));
+            assert_eq!(event["category"], json!("cancelled"));
+            assert_eq!(event["ok"], json!(false));
+        }
+
+        enqueue_membership_result(
+            &operations, &events, key, 52,
+            membership_published_event(
+                9, "!r:x", 52, true, "", "$new", "", "", false),
+            cancelled_publish_event(9, "!r:x", 52));
+        {
+            let queued = events.lock().unwrap();
+            assert_eq!(queued.len(), 2);
+            let event: serde_json::Value =
+                serde_json::from_str(queued.back().unwrap()).unwrap();
+            assert_eq!(event["op_id"], json!(52));
+            assert_eq!(event["ok"], json!(true));
+            assert_eq!(event["event_id"], json!("$new"));
+        }
+    }
+
+    #[test]
+    fn a_superseded_retraction_settles_once_as_cancelled() {
+        let operations = Mutex::new(MembershipOperations::default());
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let key = "room\u{1f}device";
+        assert!(accept_membership_operation(
+            &operations, key, 95, MembershipWrite::Leave));
+        assert!(accept_membership_operation(
+            &operations, key, 96, MembershipWrite::Join));
+
+        enqueue_membership_result(
+            &operations, &events, key, 95,
+            json!({ "type": "rtc_membership_retracted", "op_id": 95,
+                    "ok": true, "category": "" }),
+            cancelled_retract_event(9, "!r:x", 95));
+        let queued = events.lock().unwrap();
+        assert_eq!(queued.len(), 1);
+        let event: serde_json::Value =
+            serde_json::from_str(queued.front().unwrap()).unwrap();
+        assert_eq!(event["op_id"], json!(95));
+        assert_eq!(event["category"], json!("cancelled"));
+    }
+
+    #[test]
+    fn a_refresh_during_fresh_repair_preparation_keeps_the_repair() {
+        let mut operations = MembershipOperations::default();
+        let key = "room\u{1f}device";
+        assert!(operations.accept(key, 61, MembershipWrite::Fresh));
+        assert!(
+            !operations.accept(key, 62, MembershipWrite::Refresh),
+            "a normal refresh took over from an accepted repair, so the \
+             repair's new instance was never written"
+        );
+        assert!(operations.is_current(key, 61));
+        assert!(operations.fresh_pending(key));
+
+        assert!(operations.settle(key, 61));
+        assert!(!operations.fresh_pending(key));
+        assert!(
+            operations.accept(key, 63, MembershipWrite::Refresh),
+            "a refresh was still refused after the repair had settled"
+        );
+        assert!(operations.is_current(key, 63));
+    }
+
+    #[test]
+    fn a_rejected_refresh_does_not_drop_the_repair_completion() {
+        let operations = Mutex::new(MembershipOperations::default());
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let key = "room\u{1f}device";
+        assert!(accept_membership_operation(
+            &operations, key, 66, MembershipWrite::Fresh));
+        assert!(!accept_membership_operation(
+            &operations, key, 67, MembershipWrite::Refresh));
+        enqueue_membership_result(
+            &operations, &events, key, 66,
+            json!({ "op_id": 66, "ok": true }),
+            cancelled_publish_event(9, "!r:x", 66));
+        assert_eq!(
+            events.lock().unwrap().len(), 1,
+            "the refused refresh swallowed the accepted repair's completion"
+        );
+    }
+
+    #[test]
+    fn a_leave_supersedes_an_accepted_fresh_repair() {
+        let mut operations = MembershipOperations::default();
+        let key = "room\u{1f}device";
+        assert!(operations.accept(key, 64, MembershipWrite::Fresh));
+        assert!(operations.accept(key, 65, MembershipWrite::Leave));
+        assert!(operations.is_current(key, 65));
+        assert!(!operations.fresh_pending(key));
+        assert!(!operations.is_current(key, 64));
+    }
+
+    #[test]
+    fn a_stale_sync_echo_cannot_restore_the_old_join_after_a_fresh_repair() {
+        let mut operations = MembershipOperations::default();
+        let key = "room\u{1f}device";
+        assert!(operations.accept(key, 71, MembershipWrite::Fresh));
+        assert!(operations.note_fresh_write(key, 71, "$fresh", Some(5_000)));
+        assert!(operations.settle(key, 71));
+
+        assert!(operations.accept(key, 72, MembershipWrite::Refresh));
+        let floor = operations.fresh_instance_floor(key);
+        assert_eq!(
+            refresh_created_ts(true, false, Some(111), floor),
+            Some(5_000),
+            "the refresh inherited the pre-repair SDK state, so the fresh \
+             instance lost its join timestamp before sync caught up"
+        );
+        assert_eq!(
+            refresh_created_ts(true, false, Some(6_000), floor),
+            Some(6_000),
+            "once the fresh event syncs, its own timestamp must be used"
+        );
+        assert_eq!(
+            refresh_created_ts(true, false, Some(111), None),
+            Some(111),
+            "a normal refresh without a repair still keeps the join time"
+        );
+    }
+
+    #[test]
+    fn a_server_assigned_identity_survives_stale_echo_fallback_and_skew() {
+        let key = "room\u{1f}device";
+        let server_identity = 190_000_u64;
+        let local_now = 90_000_u64;
+        assert!(server_identity > local_now, "the server clock is ahead");
+        let old_echo = Some(111_u64);
+        let mut operations = MembershipOperations::default();
+        assert!(operations.accept(key, 81, MembershipWrite::Fresh));
+        assert!(operations.note_fresh_write(
+            key, 81, "$fresh", Some(server_identity)));
+        assert!(operations.settle(key, 81));
+        assert!(operations.accept(key, 82, MembershipWrite::Refresh));
+
+        let created = refresh_created_ts(
+            true, false, old_echo, operations.fresh_instance_floor(key));
+        assert_eq!(
+            created,
+            Some(server_identity),
+            "a local clock reading replaced the server-assigned identity"
+        );
+
+        let fallback = fallback_created_ts(true, Some(server_identity), created);
+        assert_eq!(fallback, Some(server_identity));
+        assert_eq!(
+            fallback_created_ts(true, None, Some(111)),
+            None,
+            "a fresh fallback without the exact server identity must not \
+             rewrite the membership under a new instance"
+        );
+
+        let refreshes = [
+            own_membership_content_with_mode(
+                "DEVICE", "@a:x", None, FocusSelection::OldestMembership,
+                "audio", created,
+                expires_for_refresh(MEMBERSHIP_EXPIRY_MS, created, local_now)),
+            own_membership_content_with_mode(
+                "DEVICE", "@a:x", None, FocusSelection::OldestMembership,
+                "audio", fallback,
+                fallback_expires_ms(fallback, local_now)),
+            own_membership_content_with_mode(
+                "DEVICE", "@a:x", None, FocusSelection::OldestMembership,
+                "audio", refresh_created_ts(
+                    true, false, Some(server_identity), Some(server_identity)),
+                expires_for_refresh(MEMBERSHIP_EXPIRY_MS, Some(server_identity),
+                                    local_now)),
+        ];
+        for wire in refreshes {
+            let member = parse_session_membership(&wire, "@a:x", local_now)
+                .expect("valid");
+            assert_eq!(
+                member.created_ts, server_identity,
+                "the wire identity changed across fresh/fallback/refresh"
+            );
+        }
+    }
+
+    #[test]
+    fn an_indeterminate_fresh_write_reconciles_before_the_next_refresh() {
+        let operations = Mutex::new(MembershipOperations::default());
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let key = "room\u{1f}device";
+
+        assert!(accept_membership_operation(
+            &operations, key, 101, MembershipWrite::Fresh));
+        note_fresh_membership_unresolved(&operations, key, 101);
+        enqueue_membership_result(
+            &operations, &events, key, 101,
+            membership_published_event(
+                9, "!r:x", 101, false, "network", "", "", "", true),
+            cancelled_publish_event(9, "!r:x", 101));
+        {
+            let map = operations.lock().unwrap();
+            let (event_id, origin, unresolved) = map.fresh_identity(key);
+            assert!(unresolved, "the barrier died with the terminal");
+            assert_eq!(event_id, None);
+            assert_eq!(origin, None);
+        }
+        let first_raw = {
+            let queued = events.lock().unwrap();
+            assert_eq!(queued.len(), 1);
+            queued.front().cloned().unwrap()
+        };
+        let first: serde_json::Value =
+            serde_json::from_str(&first_raw).unwrap();
+        assert_eq!(first["op_id"], json!(101));
+        assert_eq!(first["indeterminate"], json!(true));
+
+        assert!(accept_membership_operation(
+            &operations, key, 102, MembershipWrite::Refresh));
+        assert_eq!(
+            reconcile_indeterminate_fresh(&operations, key, 102, None),
+            Err(()),
+            "a refresh proceeded without a server identity"
+        );
+        enqueue_membership_result(
+            &operations, &events, key, 102,
+            cancelled_publish_event(9, "!r:x", 102),
+            cancelled_publish_event(9, "!r:x", 102));
+        assert!(
+            operations.lock().unwrap().fresh_identity(key).2,
+            "a failed refresh cleared the reconciliation barrier"
+        );
+
+        assert!(accept_membership_operation(
+            &operations, key, 103, MembershipWrite::Refresh));
+        let origin = reconcile_indeterminate_fresh(
+            &operations, key, 103,
+            Some(("$server".to_owned(), Some(5_000))),
+        )
+        .expect("the server identity");
+        assert_eq!(origin, Some(5_000));
+        assert!(!operations.lock().unwrap().fresh_identity(key).2);
+        let reconciled_identity: Option<Option<u64>> = Some(origin);
+        let created = reconciled_identity.unwrap_or_else(|| {
+            refresh_created_ts(true, false, Some(111), origin)
+        });
+        assert_eq!(
+            created, Some(5_000),
+            "the old local echo was written after an indeterminate repair"
+        );
+        assert_ne!(created, Some(111));
+        let content = own_membership_content_with_mode(
+            "DEVICE", "@a:x", None, FocusSelection::OldestMembership,
+            "audio", created, MEMBERSHIP_EXPIRY_MS);
+        let member = parse_session_membership(&content, "@a:x", 90_000)
+            .expect("valid");
+        assert_eq!(member.created_ts, 5_000);
+        enqueue_membership_result(
+            &operations, &events, key, 103,
+            membership_published_event(
+                9, "!r:x", 103, true, "", "$server", "", "", false),
+            cancelled_publish_event(9, "!r:x", 103));
+
+        let queued = events.lock().unwrap();
+        assert_eq!(queued.len(), 3, "not one terminal per operation");
+        let ops: Vec<u64> = queued
+            .iter()
+            .map(|raw| {
+                let value: serde_json::Value =
+                    serde_json::from_str(raw).unwrap();
+                value["op_id"].as_u64().unwrap()
+            })
+            .collect();
+        assert_eq!(ops, vec![101, 102, 103]);
+    }
+
+    #[test]
+    fn fresh_then_refresh_dispatched_before_either_worker_polls_stays_fresh() {
+        let mut operations = MembershipOperations::default();
+        let key = "room\u{1f}device";
+        assert!(operations.accept(key, 91, MembershipWrite::Fresh));
+        assert!(
+            !operations.accept(key, 92, MembershipWrite::Refresh),
+            "the refresh was admitted only because the fresh worker had not \
+             polled yet, so the repair intent was lost"
+        );
+        assert!(operations.is_current(key, 91));
+        assert!(operations.fresh_pending(key));
+    }
+
+    #[test]
+    fn admission_happens_before_the_worker_is_spawned() {
+        let src = include_str!("rtc.rs");
+        for (name, next) in [
+            ("pub(crate) fn publish_membership(",
+             "\nasync fn read_own_membership_state("),
+            ("pub(crate) fn retract_membership(",
+             "\nfn update_delayed("),
+        ] {
+            let start = src.find(name).expect("the operation fn");
+            let body = &src[start..];
+            let end = body.find(next).expect("the next fn");
+            let body = &body[..end];
+            let accept = body
+                .find("accept_membership_operation(")
+                .expect("admission");
+            let spawn = body.find("spawn_room_action(").expect("worker spawn");
+            assert!(
+                accept < spawn,
+                "{name} defers admission into a worker, so a later op can \
+                 win the dispatch race"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stale_publish_generation_is_filtered_before_its_terminal() {
+        let src = include_str!("rtc.rs");
+        let start = src
+            .find("pub(crate) fn publish_membership(")
+            .expect("publish fn");
+        let body = &src[start..];
+        let end = body
+            .find("\nasync fn read_own_membership_state(")
+            .expect("next fn");
+        let body = &body[..end];
+        let terminal = body
+            .rfind("enqueue_membership_result(")
+            .expect("the final terminal");
+        let lifecycle = body[..terminal]
+            .rfind("lifecycle_current")
+            .expect("a stale-generation guard");
+        assert!(
+            lifecycle < terminal,
+            "a stale generation would settle the operation in a newer session"
+        );
     }
 
     #[test]
@@ -4912,6 +6979,73 @@ mod tests {
         assert!(!outbound_media_key_ok(&b64(15)));
         assert!(!outbound_media_key_ok(""));
         assert!(!outbound_media_key_ok("not base64!"));
+    }
+
+    #[test]
+    fn outbound_media_key_policy_is_explicit_per_protocol() {
+        use base64::Engine as _;
+        let b64 = |n: usize| {
+            base64::engine::general_purpose::STANDARD.encode(vec![7u8; n])
+        };
+        for size in [0usize, 15, 16, 17, 31, 32, 33, 64, 65] {
+            assert_eq!(
+                outbound_media_key_ok_for(MediaKeyProtocol::Legacy, &b64(size)),
+                size == 16,
+                "legacy sender accepted {size} bytes"
+            );
+            assert_eq!(
+                outbound_media_key_ok_for(MediaKeyProtocol::Stable, &b64(size)),
+                size == 32,
+                "stable sender accepted {size} bytes"
+            );
+        }
+        for bad in ["", "not base64!"] {
+            assert!(!outbound_media_key_ok_for(MediaKeyProtocol::Legacy, bad));
+            assert!(!outbound_media_key_ok_for(MediaKeyProtocol::Stable, bad));
+        }
+        assert!(
+            !outbound_media_key_ok_for(
+                MediaKeyProtocol::Stable,
+                &b64(16)
+            ),
+            "a stable sender must never put a 16-byte key on the wire"
+        );
+    }
+
+    #[test]
+    fn send_key_index_policy_wraps_in_its_own_ring() {
+        assert_eq!(max_send_key_index(MediaKeyProtocol::Legacy), 15);
+        assert_eq!(max_send_key_index(MediaKeyProtocol::Stable), u8::MAX);
+        assert_eq!(next_send_key_index(MediaKeyProtocol::Legacy, 15), 0);
+        assert_eq!(next_send_key_index(MediaKeyProtocol::Legacy, 0), 1);
+        assert_eq!(next_send_key_index(MediaKeyProtocol::Stable, 255), 0);
+        assert_eq!(next_send_key_index(MediaKeyProtocol::Stable, 0), 1);
+
+        let mut seen = std::collections::HashSet::new();
+        let mut index = 0u8;
+        for _ in 0..=u8::MAX {
+            assert!(index <= max_send_key_index(MediaKeyProtocol::Stable));
+            seen.insert(index);
+            index = next_send_key_index(MediaKeyProtocol::Stable, index);
+        }
+        assert_eq!(seen.len(), 256, "stable must address the whole index byte");
+        assert_eq!(index, 0);
+
+        let mut legacy = std::collections::HashSet::new();
+        let mut index = 0u8;
+        for _ in 0..16 {
+            assert!(index <= max_send_key_index(MediaKeyProtocol::Legacy));
+            legacy.insert(index);
+            index = next_send_key_index(MediaKeyProtocol::Legacy, index);
+        }
+        assert_eq!(legacy.len(), 16, "legacy keeps its existing index cycle");
+        assert_eq!(index, 0);
+        for index in 0u8..=u8::MAX {
+            assert_eq!(
+                index <= max_send_key_index(MediaKeyProtocol::Legacy),
+                index <= 15
+            );
+        }
     }
 
     #[test]
@@ -5103,6 +7237,29 @@ mod tests {
             "keys": { "index": 0, "key": media_key_b64(16) },
         });
         assert!(MediaKeyEnvelope::parse(&ambiguous).is_err());
+    }
+
+    #[test]
+    fn the_envelope_policy_seam_returns_only_acceptance_protocol_and_index() {
+        let stable = json!({
+            "room_id": "!r:x",
+            "member_id": "member-1",
+            "media_key": { "index": 255, "key": media_key_b64(64) },
+        });
+        let decision = media_key_envelope_policy(&stable.to_string());
+        assert_eq!(decision["ok"], json!(true));
+        assert_eq!(decision["protocol"], json!("stable4143"));
+        assert_eq!(decision["index"], json!(255));
+        assert!(decision.get("key").is_none());
+
+        let legacy = json!({
+            "room_id": "!r:x",
+            "keys": { "index": 0, "key": media_key_b64(33) },
+            "member": { "id": "@a:x:DEV", "claimed_device_id": "DEV" },
+        });
+        let decision = media_key_envelope_policy(&legacy.to_string());
+        assert_eq!(decision["ok"], json!(false));
+        assert!(decision.get("error").is_some());
     }
 
     #[test]
@@ -5349,11 +7506,72 @@ mod tests {
             MediaKeyAdmission::Install(_)
         ));
         table.sync_members(1, room, Vec::new(), true, 4_000);
+        assert_eq!(table.quarantined_len(4_000), 0);
         assert_eq!(
             match table.admit(
                 1,
                 legacy_media_key(room, None, "DEV", 6),
                 olm_origin("@a:x", "DEV", true),
+                5_000,
+            ) {
+                MediaKeyAdmission::Reject(reason) => reason,
+                other => panic!("expected rejection, got {other:?}"),
+            },
+            "member has left"
+        );
+    }
+
+    #[test]
+    fn an_early_key_survives_an_authoritative_snapshot_that_predates_the_join() {
+        let mut table = MediaKeyAdmissionTable::default();
+        let room = "!r:x";
+        assert!(matches!(
+            table.admit(
+                1,
+                legacy_media_key(room, None, "DEVB", 0),
+                olm_origin("@b:x", "DEVB", true),
+                1_000,
+            ),
+            MediaKeyAdmission::Quarantine
+        ));
+        let joined = table.sync_members(
+            1,
+            room,
+            vec![bound_media_member(room, "@a:x", "DEVA", None)],
+            true,
+            2_000,
+        );
+        assert!(joined.is_empty());
+        assert_eq!(table.quarantined_len(2_000), 1);
+
+        let released = table.sync_members(
+            1,
+            room,
+            vec![
+                bound_media_member(room, "@a:x", "DEVA", None),
+                bound_media_member(room, "@b:x", "DEVB", None),
+            ],
+            true,
+            3_000,
+        );
+        assert_eq!(released.len(), 1);
+        assert_eq!(released[0].sender, "@b:x");
+        assert_eq!(released[0].device_id, "DEVB");
+
+        let after = table.sync_members(
+            1,
+            room,
+            vec![bound_media_member(room, "@a:x", "DEVA", None)],
+            true,
+            4_000,
+        );
+        assert!(after.is_empty());
+        assert_eq!(table.quarantined_len(4_000), 0);
+        assert_eq!(
+            match table.admit(
+                1,
+                legacy_media_key(room, None, "DEVB", 1),
+                olm_origin("@b:x", "DEVB", true),
                 5_000,
             ) {
                 MediaKeyAdmission::Reject(reason) => reason,
@@ -5796,7 +8014,7 @@ mod tests {
 
     #[test]
     fn a_homeserver_without_matrixrtc_counts_as_having_answered() {
-        for status in [400u16, 404, 405] {
+        for status in [404u16, 405] {
             assert_eq!(status_category(status), "unsupported");
             assert!(
                 discovery_answer_is_definitive(status_category(status)),
@@ -5805,6 +8023,10 @@ mod tests {
             );
         }
         assert!(discovery_answer_is_definitive(""));
+        assert_eq!(status_category(400), "bad_request");
+        assert!(!discovery_answer_is_definitive("bad_request"));
+        assert_eq!(status_category(401), "unauthorized");
+        assert!(!discovery_answer_is_definitive("unauthorized"));
 
         for category in [
             "forbidden",
@@ -5814,6 +8036,9 @@ mod tests {
             "network",
             "not_found",
             "unrecognized",
+            "bad_request",
+            "unauthorized",
+            "redirect",
         ] {
             assert!(
                 !discovery_answer_is_definitive(category),
@@ -5821,7 +8046,7 @@ mod tests {
                  settled answer"
             );
         }
-        for status in [401u16, 403, 429, 500, 503, 418] {
+        for status in [400u16, 401, 403, 429, 500, 503, 418] {
             assert!(!discovery_answer_is_definitive(status_category(status)));
         }
     }
@@ -5844,6 +8069,318 @@ mod tests {
         }))
         .expect("valid");
         assert_eq!(transport.alias.as_deref(), Some("!room:x"));
+    }
+
+    #[test]
+    fn cs_livekit_transport_is_parsed_from_the_stable_shape() {
+        let transport = parse_rtc_transport(&json!({
+            "type": "m.livekit",
+            "url": "wss://cs-transport.example.org",
+            "server_name": "example.org",
+        }))
+        .expect("known type")
+        .expect("stable transport");
+        match &transport {
+            RtcTransport::Livekit { url, server_name } => {
+                assert_eq!(url, "wss://cs-transport.example.org");
+                assert_eq!(server_name.as_deref(), Some("example.org"));
+            }
+            RtcTransport::LegacyServiceUrl(_) => {
+                panic!("m.livekit must use the homeserver path")
+            }
+        }
+        let generation = ConnectionGeneration { client: 1, call: 1 };
+        record_connection_transport(
+            std::path::Path::new("/acct-parse"), "!parse:example",
+            &transport, None, generation, None);
+        assert_eq!(
+            cs_livekit_connection(
+                std::path::Path::new("/acct-parse"), "!parse:example",
+                "wss://cs-transport.example.org", generation),
+            Err("stable_context_missing"));
+
+        let mixed = parse_rtc_transport(&json!({
+            "type": "livekit",
+            "livekit_service_url": "https://legacy.example.org",
+            "url": "wss://cs-ignored.example.org",
+            "server_name": "example.org",
+        }))
+        .expect("known type")
+        .expect("legacy transport");
+        match mixed {
+            RtcTransport::LegacyServiceUrl(transport) => {
+                assert_eq!(transport.service_url, "https://legacy.example.org");
+            }
+            RtcTransport::Livekit { .. } => {
+                panic!("a livekit service URL must stay legacy")
+            }
+        }
+    }
+
+    #[test]
+    fn cs_livekit_the_legacy_transport_shape_is_unchanged() {
+        let transport = parse_transport(&json!({
+            "type": "livekit",
+            "livekit_service_url": "https://sfu.example.org",
+        }))
+        .expect("legacy transport");
+        let wire = transport.to_json();
+        assert!(wire.get("url").is_none());
+        assert!(wire.get("server_name").is_none());
+        let generation = ConnectionGeneration { client: 1, call: 1 };
+        record_connection_transport(
+            std::path::Path::new("/acct-legacy"), "!legacy:example",
+            &RtcTransport::LegacyServiceUrl(transport), None, generation, None);
+        assert_eq!(
+            cs_livekit_connection(
+                std::path::Path::new("/acct-legacy"), "!legacy:example",
+                "https://sfu.example.org", generation),
+            Ok(None));
+        assert_eq!(
+            cs_livekit_connection(
+                std::path::Path::new("/acct-legacy"), "!legacy:example",
+                "wss://unknown.example.org", generation),
+            Err("stable_context_missing"));
+        assert!(parse_rtc_transport(&json!({
+            "type": "m.livekit",
+            "livekit_service_url": "https://sfu.example.org",
+        }))
+        .is_err());
+    }
+
+    #[test]
+    fn cs_livekit_connection_metadata_is_room_and_account_scoped() {
+        let url = "wss://shared-transport.example.org";
+        let transport = |server: &str| RtcTransport::Livekit {
+            url: url.to_owned(),
+            server_name: Some(server.to_owned()),
+        };
+        let generation = ConnectionGeneration { client: 7, call: 3 };
+        record_connection_transport(
+            std::path::Path::new("/acct-a"), "!room:a",
+            &transport("a.example.org"), Some(("@a:x", "A")), generation,
+            Some(("m.call#room", "member-a")));
+        record_connection_transport(
+            std::path::Path::new("/acct-a"), "!room:b",
+            &transport("b.example.org"), Some(("@a:x", "A")), generation,
+            Some(("m.call#room", "member-b")));
+        record_connection_transport(
+            std::path::Path::new("/acct-b"), "!room:a",
+            &transport("c.example.org"), Some(("@b:x", "B")), generation,
+            Some(("m.call#room", "member-c")));
+
+        let a = cs_livekit_connection(
+            std::path::Path::new("/acct-a"), "!room:a", url, generation)
+            .expect("a has a tuple").expect("CS connection");
+        let b = cs_livekit_connection(
+            std::path::Path::new("/acct-a"), "!room:b", url, generation)
+            .expect("b has a tuple").expect("CS connection");
+        let c = cs_livekit_connection(
+            std::path::Path::new("/acct-b"), "!room:a", url, generation)
+            .expect("c has a tuple").expect("CS connection");
+        assert_eq!(a.server_name.as_deref(), Some("a.example.org"));
+        assert_eq!(a.member_id, "member-a");
+        assert_eq!(b.server_name.as_deref(), Some("b.example.org"));
+        assert_eq!(b.member_id, "member-b");
+        assert_eq!(c.server_name.as_deref(), Some("c.example.org"));
+        assert_eq!(c.member_id, "member-c");
+
+        // A later discovery pass keeps the tuple published earlier.
+        record_connection_transport(
+            std::path::Path::new("/acct-a"), "!room:a",
+            &transport("a.example.org"), Some(("@a:x", "A")), generation,
+            None);
+        assert_eq!(
+            cs_livekit_connection(
+                std::path::Path::new("/acct-a"), "!room:a", url, generation)
+                .expect("still present").expect("CS connection").member_id,
+            "member-a");
+    }
+
+    #[test]
+    fn cs_livekit_requires_a_published_stable_tuple() {
+        let url = "wss://missing-context.example.org";
+        let transport = RtcTransport::Livekit {
+            url: url.to_owned(),
+            server_name: None,
+        };
+        let generation = ConnectionGeneration { client: 1, call: 1 };
+        record_connection_transport(
+            std::path::Path::new("/acct-missing"), "!room:missing",
+            &transport, None, generation, None);
+        assert_eq!(
+            cs_livekit_connection(
+                std::path::Path::new("/acct-missing"), "!room:missing", url,
+                generation),
+            Err("stable_context_missing"));
+    }
+
+    #[test]
+    fn cs_livekit_tuple_generation_must_match_the_current_join() {
+        let store = std::path::Path::new("/acct-generation");
+        let room = "!room:generation";
+        let url = "wss://generation.example.org";
+        let transport = RtcTransport::Livekit {
+            url: url.to_owned(),
+            server_name: None,
+        };
+        let first = ConnectionGeneration {
+            client: 4,
+            call: begin_call_generation(store, room),
+        };
+        record_connection_transport(
+            store, room, &transport, Some(("@a:x", "A")), first,
+            Some(("m.call#room", "member-a")));
+        assert_eq!(
+            cs_livekit_connection(store, room, url, first)
+                .expect("current tuple").expect("CS connection").member_id,
+            "member-a");
+        assert_eq!(
+            cs_livekit_connection(
+                store, room, url,
+                ConnectionGeneration { client: 5, call: first.call }),
+            Err("stale_stable_context"));
+        assert_eq!(
+            cs_livekit_connection(
+                store, room, url,
+                ConnectionGeneration { client: 4, call: first.call + 1 }),
+            Err("stale_stable_context"));
+
+        let second = ConnectionGeneration {
+            client: 4,
+            call: begin_call_generation(store, room),
+        };
+        assert_eq!(
+            cs_livekit_connection(store, room, url, second),
+            Err("stable_context_missing"));
+        record_connection_transport(
+            store, room, &transport, Some(("@a:x", "A")), second,
+            Some(("m.call#room", "member-b")));
+        let selected = cs_livekit_connection(store, room, url, second)
+            .expect("new tuple").expect("CS connection");
+        assert_eq!(selected.member_id, "member-b");
+        assert_eq!(
+            cs_livekit_connection(store, room, url, first),
+            Err("stale_stable_context"));
+    }
+
+    #[test]
+    fn cs_livekit_connection_forgets_on_account_retirement() {
+        let store = std::path::Path::new("/acct-retire");
+        let room = "!room:retire";
+        let url = "wss://retire.example.org";
+        let transport = RtcTransport::Livekit {
+            url: url.to_owned(),
+            server_name: None,
+        };
+        let generation = ConnectionGeneration { client: 2, call: 1 };
+        record_connection_transport(
+            store, room, &transport, Some(("@retire:x", "R")), generation,
+            Some(("m.call#room", "member-r")));
+        assert!(cs_livekit_connection(store, room, url, generation).is_ok());
+        forget_account_memberships_published("@retire:x", "R");
+        assert_eq!(
+            cs_livekit_connection(store, room, url, generation),
+            Err("stable_context_missing"));
+    }
+
+    #[test]
+    fn cs_livekit_rejects_invalid_urls_and_server_names() {
+        for bad in [
+            "http://sfu.example.org",
+            "https://sfu.example.org",
+            "wss://sfu.example.org/?token=x",
+            "wss://sfu.example.org/#fragment",
+            "wss://user@sfu.example.org",
+            "wss://",
+            "not a url",
+        ] {
+            assert!(parse_rtc_transport(&json!({
+                "type": "m.livekit", "url": bad
+            }))
+            .is_err(), "{bad}");
+        }
+        for bad in ["bad name", "bad/server", "bad@example.org"] {
+            assert!(parse_rtc_transport(&json!({
+                "type": "m.livekit",
+                "url": "wss://sfu.example.org",
+                "server_name": bad
+            }))
+            .is_err(), "{bad}");
+        }
+        assert!(parse_transport(&json!({
+            "type": "m.livekit", "url": "wss://sfu.example.org"
+        }))
+        .is_none());
+    }
+
+    #[test]
+    fn cs_livekit_token_endpoint_is_built_from_the_homeserver_only() {
+        let base = url::Url::parse("https://matrix.example.org/base/").unwrap();
+        let endpoint = token_endpoint(&base, &["_matrix", "client", "v1"])
+            .expect("endpoint");
+        assert_eq!(endpoint.as_str(),
+                   "https://matrix.example.org/base/_matrix/client/v1");
+
+        for bad in [
+            "http://matrix.example.org/",
+            "https://user@matrix.example.org/",
+            "https://matrix.example.org/?x=1",
+            "https://matrix.example.org/#fragment",
+        ] {
+            let base = url::Url::parse(bad).unwrap();
+            assert!(token_endpoint(&base, &["_matrix"]).is_err(), "{bad}");
+        }
+        assert!(token_endpoint(&base, &[]).is_err());
+        assert!(token_endpoint(&base, &["bad/segment"]).is_err());
+    }
+
+    #[test]
+    fn cs_livekit_identity_hash_matches_the_pinned_official_vector() {
+        assert_eq!(rtc_identity_hash("@alice:example.com", "memberABC"),
+                   "M3VnsLXrkbxIDINXO64u8PZzFyD9ZYFiQULR2dshWYs");
+        assert_ne!(rtc_identity_hash("@mallory:example.com", "memberABC"),
+                   rtc_identity_hash("@alice:example.com", "memberABC"));
+    }
+
+    #[test]
+    fn cs_livekit_stable_membership_transport_is_parsed() {
+        let mut content = stable_membership_content();
+        content["transports"]["published"] = json!([{
+            "type": "m.livekit",
+            "url": "wss://cs-membership.example.org",
+            "server_name": "example.org",
+        }]);
+        let member = parse_stable_call_membership(&content, "@a:x", None)
+            .expect("membership");
+        assert_eq!(member.transports.len(), 1);
+        match &member.transports[0] {
+            RtcTransport::Livekit { url, server_name } => {
+                assert_eq!(url, "wss://cs-membership.example.org");
+                assert_eq!(server_name.as_deref(), Some("example.org"));
+            }
+            RtcTransport::LegacyServiceUrl(_) => {
+                panic!("m.livekit must use the homeserver path")
+            }
+        }
+
+        let mut legacy = stable_membership_content();
+        legacy["transports"]["published"] = json!([{
+            "type": "livekit",
+            "livekit_service_url": "https://legacy.example.org",
+            "url": "wss://cs-ignored.example.org",
+            "server_name": "example.org",
+        }]);
+        let member = parse_stable_call_membership(&legacy, "@a:x", None)
+            .expect("membership");
+        match &member.transports[0] {
+            RtcTransport::LegacyServiceUrl(transport) => {
+                assert_eq!(transport.service_url, "https://legacy.example.org");
+            }
+            RtcTransport::Livekit { .. } => {
+                panic!("a livekit service URL must stay legacy")
+            }
+        }
     }
 
     fn member_at(user: &str, device: &str, created: u64, expires: u64) -> RtcMember {
@@ -6180,7 +8717,8 @@ mod tests {
             membership_event("@a:x", "D1", 30_000, 300_000),
             membership_event("@b:x", "D2", 30_000, 300_000),
         ];
-        let merged = merge_membership_events(store, server, 60_000);
+        let (merged, capped) = merge_membership_events(store, server, 60_000);
+        assert!(!capped);
         assert_eq!(merged.len(), 2);
         let ours = merged
             .iter()
@@ -6193,7 +8731,7 @@ mod tests {
     fn a_newer_retraction_wins_over_an_older_join() {
         let store = vec![membership_event("@b:x", "D2", 30_000, 300_000)];
         let server = vec![retraction_event("@b:x", "D2", 90_000)];
-        let merged = merge_membership_events(store, server, 60_000);
+        let (merged, _) = merge_membership_events(store, server, 60_000);
         assert_eq!(merged.len(), 1);
         assert!(merged[0]["content"].as_object().unwrap().is_empty());
         assert!(!store_view_is_usable(&merged, 91_000));
@@ -6201,12 +8739,22 @@ mod tests {
 
     #[test]
     fn merging_does_not_collapse_two_devices_of_one_user() {
-        let merged = merge_membership_events(
+        let (merged, _) = merge_membership_events(
             vec![membership_event("@a:x", "D1", 10_000, 300_000)],
             vec![membership_event("@a:x", "D2", 10_000, 300_000)],
             60_000,
         );
         assert_eq!(merged.len(), 2);
+    }
+
+    #[test]
+    fn merging_preserves_a_read_cap_after_deduplication() {
+        let duplicate = membership_event("@a:x", "D1", 10_000, 300_000);
+        let (merged, capped) = merge_membership_events(
+            Vec::new(), vec![duplicate; MAX_RAW_MEMBER_EVENTS], 60_000,
+        );
+        assert_eq!(merged.len(), 1);
+        assert!(capped);
     }
 
     #[test]
@@ -6239,9 +8787,7 @@ mod tests {
 
     #[test]
     fn expired_or_different_call_membership_cannot_select_remote_focus() {
-        let focus = |host: &str| LivekitTransport {
-            service_url: format!("https://{host}/"), alias: None,
-        };
+        let focus = |host: &str| LivekitTransport::legacy(format!("https://{host}/"));
         let mut expired = member_at("@expired:x", "D1", 10, 100);
         expired.focus_selection = FocusSelection::MultiSfu;
         expired.foci = vec![focus("expired.example")];
@@ -6250,7 +8796,7 @@ mod tests {
         other_call.focus_selection = FocusSelection::MultiSfu;
         other_call.foci = vec![focus("other-call.example")];
         let members =
-            project_mixed_members("!r:x", vec![expired, other_call], None, 1_000).0;
+            project_mixed_members("!r:x", vec![expired, other_call], vec![], None, 1_000).0;
         assert!(members.is_empty(), "neither is a participant in this call");
         let own = focus("own.example");
         let plan = plan_foci(&members, "@me:x:ME", Some(own.clone()));
@@ -6312,6 +8858,7 @@ mod tests {
         store.apply(
             StickyEventInput {
                 account_generation: generation,
+                room_generation: 0,
                 room_id: room,
                 event_type: "m.rtc.member",
                 event_id,
@@ -6355,7 +8902,7 @@ mod tests {
             .expect("legacy membership");
 
         let (members, incomplete) = project_mixed_members(
-            "!r:x", vec![legacy], Some(store.view(1_000)), 1_000);
+            "!r:x", vec![legacy], vec![], Some(store.view(1_000)), 1_000);
         assert!(!incomplete);
         assert_eq!(members.len(), 1);
         assert_eq!(members[0].device_id, "DEVICE");
@@ -6375,7 +8922,7 @@ mod tests {
             .expect("legacy membership");
 
         let (members, _) = project_mixed_members(
-            "!r:x", vec![legacy], Some(store.view(1_000)), 1_000);
+            "!r:x", vec![legacy], vec![], Some(store.view(1_000)), 1_000);
         assert_eq!(members.len(), 2);
         let devices: Vec<&str> = members.iter()
             .map(|member| member.device_id.as_str()).collect();
@@ -6392,7 +8939,7 @@ mod tests {
                      &content, None, 1_000, Some(60_000));
 
         let (members, _) = project_mixed_members(
-            "!r:x", vec![], Some(store.view(1_000)), 1_000);
+            "!r:x", vec![], vec![], Some(store.view(1_000)), 1_000);
         assert_eq!(members.len(), 1);
         assert_eq!(members[0].device_id, "",
                    "content device is not authentication");
@@ -6401,8 +8948,49 @@ mod tests {
         let legacy = parse_session_membership(&session_content(), "@a:x", 1_000)
             .expect("legacy membership");
         let (both, _) = project_mixed_members(
-            "!r:x", vec![legacy], Some(store.view(1_000)), 1_000);
+            "!r:x", vec![legacy], vec![], Some(store.view(1_000)), 1_000);
         assert_eq!(both.len(), 2, "unproven stable row must stay separate");
+    }
+
+    #[test]
+    fn stable_state_members_without_a_device_stay_unknown_and_distinct() {
+        let mut first = stable_membership_content();
+        first["member"]["id"] = json!("member-1");
+        first["sticky_key"] = json!("member-1");
+        let mut second = first.clone();
+        second["member"]["id"] = json!("member-2");
+        second["sticky_key"] = json!("member-2");
+        let first = parse_stable_call_membership(&first, "@a:x", None)
+            .expect("first state membership");
+        let second = parse_stable_call_membership(&second, "@a:x", None)
+            .expect("second state membership");
+
+        let (members, incomplete) = project_mixed_members(
+            "!r:x", vec![], vec![first, second], None, 1_000);
+        assert!(!incomplete);
+        assert_eq!(members.len(), 2);
+        assert!(members.iter().all(|member| member.device_id.is_empty()));
+        assert!(members
+            .iter()
+            .all(|member| member.authenticated_device.is_none()));
+    }
+
+    #[test]
+    fn an_authenticated_sticky_row_replaces_its_state_copy() {
+        let mut store = StickyStore::new(1);
+        let content = sticky_content("member-1");
+        apply_sticky(&mut store, 1, "!r:x", "@a:x", "$sticky-1",
+                     &content, Some("DEVICE"), 1_000, Some(60_000));
+        let state = parse_stable_call_membership(
+            &stable_membership_content(), "@a:x", None)
+            .expect("state membership");
+
+        let (members, _) = project_mixed_members(
+            "!r:x", vec![], vec![state], Some(store.view(1_000)), 1_000);
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0].device_id, "DEVICE");
+        assert_eq!(members[0].protocol, RtcProtocol::Stable4143);
+        assert_eq!(members[0].member_instance, "member-1");
     }
 
     #[test]
@@ -6420,7 +9008,7 @@ mod tests {
             StickyIngest::Duplicate
         );
         let (members, _) = project_mixed_members(
-            "!r:x", vec![], Some(store.view(1_000)), 1_000);
+            "!r:x", vec![], vec![], Some(store.view(1_000)), 1_000);
         assert_eq!(members.len(), 1);
     }
 
@@ -6431,10 +9019,10 @@ mod tests {
         apply_sticky(&mut expiring, 1, "!r:x", "@a:x", "$sticky-1",
                      &content, Some("D1"), 1_000, Some(1_000));
         let (live, _) = project_mixed_members(
-            "!r:x", vec![], Some(expiring.view(1_999)), 1_999);
+            "!r:x", vec![], vec![], Some(expiring.view(1_999)), 1_999);
         assert_eq!(live.len(), 1);
         let (expired, _) = project_mixed_members(
-            "!r:x", vec![], Some(expiring.view(2_000)), 2_000);
+            "!r:x", vec![], vec![], Some(expiring.view(2_000)), 2_000);
         assert!(expired.is_empty());
 
         let mut redacted = StickyStore::new(1);
@@ -6443,7 +9031,7 @@ mod tests {
         assert_eq!(redacted.redact(1, "!r:x", "$sticky-1", 1_500),
                    StickyIngest::Applied);
         let (gone, _) = project_mixed_members(
-            "!r:x", vec![], Some(redacted.view(1_500)), 1_500);
+            "!r:x", vec![], vec![], Some(redacted.view(1_500)), 1_500);
         assert!(gone.is_empty());
     }
 
@@ -6462,7 +9050,7 @@ mod tests {
             }
         }
         let (members, incomplete) = project_mixed_members(
-            "!r:x", vec![], Some(store.view(1_000)), 1_000);
+            "!r:x", vec![], vec![], Some(store.view(1_000)), 1_000);
         assert!(incomplete, "an overflowed view is not authoritative");
         assert_eq!(members.len(), crate::sticky::MAX_STICKY_MEMBERS);
     }
@@ -6474,13 +9062,13 @@ mod tests {
         apply_sticky(&mut store, 1, "!other:x", "@a:x", "$sticky-1",
                      &content, Some("D1"), 1_000, Some(60_000));
         let (members, _) = project_mixed_members(
-            "!r:x", vec![], Some(store.view(1_000)), 1_000);
+            "!r:x", vec![], vec![], Some(store.view(1_000)), 1_000);
         assert!(members.is_empty());
 
         let mut other_call = member_at("@b:x", "D2", 10, 9_000);
         other_call.slot_id = "m.call#another-call".to_owned();
         let (legacy, _) = project_mixed_members(
-            "!r:x", vec![other_call], None, 1_000);
+            "!r:x", vec![other_call], vec![], None, 1_000);
         assert!(legacy.is_empty());
     }
 
@@ -6512,15 +9100,11 @@ mod tests {
     #[test]
     fn focus_comes_from_the_oldest_membership() {
         let mut newer = member_at("@b:x", "D2", 100, 9_000);
-        newer.foci = vec![LivekitTransport {
-            service_url: "https://newer.example.org/".to_owned(),
-            alias: None,
-        }];
+        newer.foci = vec![LivekitTransport::legacy(
+            "https://newer.example.org/".to_owned())];
         let mut older = member_at("@a:x", "D1", 10, 9_000);
-        older.foci = vec![LivekitTransport {
-            service_url: "https://older.example.org/".to_owned(),
-            alias: None,
-        }];
+        older.foci = vec![LivekitTransport::legacy(
+            "https://older.example.org/".to_owned())];
 
         let ordered = aggregate_session(vec![newer, older], 1_000);
         let focus = select_focus(&ordered).expect("a focus");
@@ -6529,9 +9113,7 @@ mod tests {
 
     #[test]
     fn report_shaped_multi_sfu_plan_publishes_locally_and_reuses_subscribers() {
-        let focus = |host: &str| LivekitTransport {
-            service_url: format!("https://{host}/"), alias: None,
-        };
+        let focus = |host: &str| LivekitTransport::legacy(format!("https://{host}/"));
         let mut c = member_at("@c:server-c", "C", 10, 9_000);
         c.focus_selection = FocusSelection::MultiSfu;
         c.foci = vec![focus("c.example")];
@@ -6551,9 +9133,7 @@ mod tests {
 
     #[test]
     fn no_own_focus_uses_oldest_publisher_and_subscribes_to_each_peer() {
-        let focus = |host: &str| LivekitTransport {
-            service_url: format!("https://{host}/"), alias: None,
-        };
+        let focus = |host: &str| LivekitTransport::legacy(format!("https://{host}/"));
         let mut older = member_at("@a:x", "A", 10, 9_000);
         older.focus_selection = FocusSelection::MultiSfu;
         older.foci = vec![focus("old.example")];
@@ -6573,9 +9153,7 @@ mod tests {
 
     #[test]
     fn mixed_focus_modes_keep_oldest_publisher_and_subscribe_to_both() {
-        let focus = |host: &str| LivekitTransport {
-            service_url: format!("https://{host}/"), alias: None,
-        };
+        let focus = |host: &str| LivekitTransport::legacy(format!("https://{host}/"));
         let mut oldest = member_at("@c:server-c", "C", 10, 9_000);
         oldest.foci = vec![focus("c.example")];
         let mut modern = member_at("@b:server-a", "B", 20, 9_000);
@@ -6590,9 +9168,7 @@ mod tests {
 
     #[test]
     fn first_member_advertises_multi_sfu_on_own_focus() {
-        let own = LivekitTransport {
-            service_url: "https://own.example/".to_owned(), alias: None,
-        };
+        let own = LivekitTransport::legacy("https://own.example/".to_owned());
         let plan = plan_foci(&[], "@me:x:DEV", Some(own.clone()));
         assert_eq!(plan.mode, FocusSelection::MultiSfu);
         assert_eq!(plan.publisher, Some(own.clone()));
@@ -6608,14 +9184,11 @@ mod tests {
             let mut member = member_at("@peer:x", &format!("D{n}"),
                                        n + 1, 9_000);
             member.focus_selection = FocusSelection::MultiSfu;
-            member.foci = vec![LivekitTransport {
-                service_url: format!("https://focus{n}.example/"), alias: None,
-            }];
+            member.foci = vec![LivekitTransport::legacy(
+                format!("https://focus{n}.example/"))];
             member
         }).collect();
-        let own = LivekitTransport {
-            service_url: "https://own.example/".to_owned(), alias: None,
-        };
+        let own = LivekitTransport::legacy("https://own.example/".to_owned());
         let plan = plan_foci(&members, "@me:x:DEV", Some(own));
         assert!(plan.subscribers.len() <= 7);
     }
@@ -6638,9 +9211,7 @@ mod tests {
 
     #[test]
     fn remote_tracks_route_by_membership_across_two_connections() {
-        let focus = |host: &str| LivekitTransport {
-            service_url: format!("https://{host}/"), alias: None,
-        };
+        let focus = |host: &str| LivekitTransport::legacy(format!("https://{host}/"));
         let mut b = member_at("@b:server-a", "B", 20, 9_000);
         b.focus_selection = FocusSelection::MultiSfu;
         b.foci = vec![focus("a.example")];
@@ -6658,10 +9229,8 @@ mod tests {
     fn focus_does_not_walk_past_a_silent_oldest_member() {
         let silent = member_at("@a:x", "D1", 10, 9_000);
         let mut advertiser = member_at("@b:x", "D2", 20, 9_000);
-        advertiser.foci = vec![LivekitTransport {
-            service_url: "https://sfu.example.org/".to_owned(),
-            alias: None,
-        }];
+        advertiser.foci = vec![LivekitTransport::legacy(
+            "https://sfu.example.org/".to_owned())];
         let ordered = aggregate_session(vec![silent, advertiser], 1_000);
         assert!(
             select_focus(&ordered).is_none(),
@@ -6731,9 +9300,10 @@ mod tests {
             "application": { "type": "m.call", "intent": "m.video" },
             "transports": {
                 "published": [
-                    { "type": "livekit", "livekit_service_url": "https://sfu.example.org" }
+                    { "type": "m.livekit", "url": "wss://livekit.example.com",
+                      "server_name": "example.com" }
                 ],
-                "can_subscribe": ["livekit"]
+                "can_subscribe": ["m.livekit"]
             },
             "sticky_key": "member-1"
         })
@@ -6761,13 +9331,52 @@ mod tests {
         assert_eq!(member.action, MembershipAction::Join);
         assert_eq!(member.intent, Some(CallIntent::Video));
         assert_eq!(member.sticky_key, "member-1");
-        assert_eq!(member.transports.len(), 1);
-        assert_eq!(member.transports[0].service_url, "https://sfu.example.org");
+        assert_eq!(
+            member.transports,
+            vec![RtcTransport::Livekit {
+                url: "wss://livekit.example.com".to_owned(),
+                server_name: Some("example.com".to_owned()),
+            }]
+        );
         assert_eq!(
             member.authenticated.as_ref().map(|auth| auth.device_id.as_str()),
             Some("DEVICE")
         );
         assert!(member.eligible_for_key_distribution());
+    }
+
+    #[test]
+    fn stable_livekit_transport_keeps_its_schema_fields() {
+        let mut content = stable_membership_content();
+        content["transports"]["published"] = json!([
+            { "type": "m.livekit", "url": "wss://livekit.example.com/rtc" }
+        ]);
+        let member = parse_stable_call_membership(&content, "@a:x", None)
+            .expect("a livekit transport without server_name parses");
+        assert_eq!(
+            member.transports,
+            vec![RtcTransport::Livekit {
+                url: "wss://livekit.example.com/rtc".to_owned(),
+                server_name: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn legacy_service_url_is_the_compatibility_transport_variant() {
+        let mut content = stable_membership_content();
+        content["transports"]["published"] = json!([
+            { "type": "livekit", "livekit_service_url": "https://sfu.example.org" }
+        ]);
+        let member = parse_stable_call_membership(&content, "@a:x", None)
+            .expect("the legacy service URL still parses");
+        assert_eq!(
+            member.transports,
+            vec![RtcTransport::LegacyServiceUrl(LivekitTransport {
+                service_url: "https://sfu.example.org".to_owned(),
+                alias: None,
+            })]
+        );
     }
 
     #[test]
@@ -6823,6 +9432,16 @@ mod tests {
     }
 
     #[test]
+    fn conflicting_sticky_key_aliases_are_refused() {
+        let mut conflict = stable_membership_content();
+        conflict["msc4354_sticky_key"] = json!("member-2");
+        assert!(parse_stable_call_membership(&conflict, "@a:x", None).is_none());
+        let mut agreeing = stable_membership_content();
+        agreeing["msc4354_sticky_key"] = json!("member-1");
+        assert!(parse_stable_call_membership(&agreeing, "@a:x", None).is_some());
+    }
+
+    #[test]
     fn sticky_membership_needs_no_draft_fields() {
         let mut content = json!({
             "slot_id": "m.call#room",
@@ -6832,7 +9451,7 @@ mod tests {
         });
         let member = parse_stable_call_membership(&content, "@a:x", None)
             .expect("a minimal join parses");
-        assert_eq!(member.intent, Some(CallIntent::Audio));
+        assert_eq!(member.intent, None);
         assert!(member.transports.is_empty());
         content["member"]["user_id"] = json!("@a:x");
         content["member"]["device_id"] = json!("DRAFTDEV");
@@ -6888,14 +9507,434 @@ mod tests {
             parse_stable_call_membership(&audio, "@a:x", None).map(|member| member.intent),
             Some(Some(CallIntent::Audio))
         );
-        for bad in ["audio", "video", "m.screen"] {
+        let mut video = stable_membership_content();
+        video["application"]["intent"] = json!("m.video");
+        assert_eq!(
+            parse_stable_call_membership(&video, "@a:x", None).map(|member| member.intent),
+            Some(Some(CallIntent::Video))
+        );
+        let mut missing = stable_membership_content();
+        missing["application"].as_object_mut().unwrap().remove("intent");
+        assert_eq!(
+            parse_stable_call_membership(&missing, "@a:x", None).map(|member| member.intent),
+            Some(None)
+        );
+        for bad in [json!("audio"), json!("video"), json!("m.screen"), json!(null),
+                    json!(true), json!({ "type": "m.audio" })] {
             let mut content = stable_membership_content();
-            content["application"]["intent"] = json!(bad);
+            content["application"]["intent"] = bad.clone();
             assert!(
                 parse_stable_call_membership(&content, "@a:x", None).is_none(),
                 "intent {bad} must be refused"
             );
         }
+    }
+
+    fn call_key_profile(strict: bool) -> crate::labs::Profile {
+        crate::labs::parse_profile(
+            &json!({
+                "v": 1, "slot": "t1",
+                "require_account": {"user_id": "@example:localhost", "device_id": "DEVICEID"},
+                "strict_trust": strict, "receipt_privacy": 2,
+                "index_all_hold": 4294967295u64,
+                "floor_ms": 0, "local_rule_rooms": [], "max_blocking_threads": 2,
+                "sqlite": "default", "retry_limit": 1, "max_retry_time_ms": 5000,
+                "watch_cap": 200
+            })
+            .to_string(),
+        )
+        .expect("call-key test profile")
+    }
+
+    async fn call_key_bridge(strict: bool) -> crate::RustClient {
+        use matrix_sdk::ruma::room_id;
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        server
+            .sync_joined_room(&client, room_id!("!call:localhost"))
+            .await;
+        let bridge = crate::RustClient::new_with(
+            std::path::PathBuf::new(),
+            Some(&call_key_profile(strict)),
+        )
+        .expect("call-key bridge");
+        *bridge.client.lock().unwrap() = Some(client);
+        bridge
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_membership_publish_to_an_unjoined_room_is_refused_with_its_op() {
+        let bridge = call_key_bridge(false).await;
+        let lifecycle = bridge.timelines.lifecycle();
+        publish_membership(
+            &bridge,
+            "!absent:localhost".to_owned(),
+            String::new(),
+            "audio".to_owned(),
+            false,
+            false,
+            "",
+            77,
+        )
+        .expect("a known-session refusal is queued, not returned");
+        let events = bridge.events.lock().unwrap();
+        let event = events
+            .iter()
+            .filter_map(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+            .find(|event| {
+                event["type"] == "rtc_membership_published"
+                    && event["op_id"] == json!(77)
+            })
+            .expect("the unjoined-room refusal");
+        assert_eq!(event["lifecycle"], json!(lifecycle));
+        assert_eq!(event["ok"], json!(false));
+        assert_eq!(event["category"], json!("not_joined"));
+        assert_eq!(event["indeterminate"], json!(false));
+        drop(events);
+        // RustClient::drop blocks on its own runtime; do it outside the test runtime.
+        std::thread::spawn(move || drop(bridge))
+            .join()
+            .expect("bridge drop");
+    }
+
+    async fn rtc_key_sent(bridge: &crate::RustClient) -> serde_json::Value {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let found = bridge.events.lock().unwrap().iter().find_map(|raw| {
+                let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+                (value["type"] == "rtc_key_sent").then_some(value)
+            });
+            if let Some(value) = found {
+                return value;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the call-key send never reported"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn call_key_sends_follow_the_handles_captured_trust_strategy() {
+        // The strict handle differs from the process default (strict off), so a
+        // send that reads the pending setting would pick AllDevices here.
+        assert!(!crate::STRICT_DEVICE_TRUST.load(std::sync::atomic::Ordering::SeqCst));
+        for (strict, expected) in [
+            (true, CollectStrategy::IdentityBasedStrategy),
+            (false, CollectStrategy::AllDevices),
+        ] {
+            let bridge = call_key_bridge(strict).await;
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let recorder = Arc::clone(&seen);
+            send_media_key_with(
+                &bridge,
+                "!call:localhost".to_owned(),
+                "AAAAAAAAAAAAAAAAAAAAAA==".to_owned(),
+                0,
+                json!([{ "user_id": "@bob:localhost", "device_id": "BOB" }]).to_string(),
+                7,
+                move |plan| {
+                    recorder.lock().unwrap().push(plan.strategy);
+                    async move {
+                        CallKeyDelivery {
+                            sent: 1,
+                            failures: vec![(
+                                "@bob:localhost".to_owned(),
+                                "BOB".to_owned(),
+                            )],
+                            unresolved: Vec::new(),
+                            failed: None,
+                        }
+                    }
+                },
+            )
+            .expect("call-key send accepted");
+            let sent = rtc_key_sent(&bridge).await;
+            // RustClient::drop blocks on its own runtime; do it outside the test runtime.
+            std::thread::spawn(move || drop(bridge))
+                .join()
+                .expect("call-key bridge drop");
+            assert_eq!(seen.lock().unwrap().clone(), vec![expected]);
+            assert_eq!(sent["ok"], false);
+            assert_eq!(sent["category"], "partial");
+            assert_eq!(sent["delivered"], 0);
+            assert_eq!(
+                sent["undelivered"],
+                json!([{ "user_id": "@bob:localhost", "device_id": "BOB" }])
+            );
+            let wire = sent.to_string();
+            assert!(!wire.contains("AAAAAAAAAAAAAAAAAAAAAA=="));
+            assert!(!wire.contains("error"));
+        }
+    }
+
+    fn keys_query_from_json(
+        raw: serde_json::Value,
+    ) -> matrix_sdk::ruma::api::client::keys::get_keys::v3::Response {
+        use matrix_sdk::ruma::encryption::{CrossSigningKey, DeviceKeys};
+        use matrix_sdk::ruma::serde::Raw;
+        use matrix_sdk::ruma::{OwnedDeviceId, UserId};
+
+        let object = raw.as_object().expect("keys query object");
+        let mut query =
+            matrix_sdk::ruma::api::client::keys::get_keys::v3::Response::new();
+        if let Some(by_user) = object.get("device_keys").and_then(|v| v.as_object()) {
+            for (user, devices) in by_user {
+                let user = UserId::parse(user).expect("user id").to_owned();
+                let mut map = std::collections::BTreeMap::new();
+                for (device, keys) in devices.as_object().expect("device map") {
+                    let keys: Raw<DeviceKeys> =
+                        Raw::from_json_string(keys.to_string()).expect("device keys");
+                    map.insert(OwnedDeviceId::from(device.as_str()), keys);
+                }
+                query.device_keys.insert(user, map);
+            }
+        }
+        for field in ["master_keys", "self_signing_keys", "user_signing_keys"] {
+            let Some(entries) = object.get(field).and_then(|v| v.as_object()) else {
+                continue;
+            };
+            for (user, key) in entries {
+                let user = UserId::parse(user).expect("user id").to_owned();
+                let key: Raw<CrossSigningKey> =
+                    Raw::from_json_string(key.to_string()).expect("cross-signing key");
+                match field {
+                    "master_keys" => {
+                        query.master_keys.insert(user, key);
+                    }
+                    "self_signing_keys" => {
+                        query.self_signing_keys.insert(user, key);
+                    }
+                    _ => {
+                        query.user_signing_keys.insert(user, key);
+                    }
+                }
+            }
+        }
+        query
+    }
+
+    #[tokio::test]
+    async fn identity_based_selection_withholds_unverified_call_key_recipients() {
+        use matrix_sdk::deserialized_responses::WithheldCode;
+        use matrix_sdk::ruma::{device_id, user_id, TransactionId};
+        use matrix_sdk_base::crypto::OlmMachine;
+        use std::ops::Deref;
+
+        let machine =
+            OlmMachine::new(user_id!("@me:localhost"), device_id!("ABCDEFGH")).await;
+        let me: serde_json::Value = serde_json::from_str(r#"{
+  "master_keys": {
+    "@me:localhost": {
+      "keys": {
+        "ed25519:KOS8zz9SJnMOxpfPOx9LO2+abuEcnZP/lxDo5RsXao4": "KOS8zz9SJnMOxpfPOx9LO2+abuEcnZP/lxDo5RsXao4"
+      },
+      "signatures": {
+        "@me:localhost": {
+          "ed25519:KOS8zz9SJnMOxpfPOx9LO2+abuEcnZP/lxDo5RsXao4": "5G9+Ns28rzNd+2DvP73Y0orr8sxduRQcrJj0YB7ZygH7oeXshvGLeQn6mcNs7q7ZrMR5bYlXxopufKSWWoKpCg"
+        }
+      },
+      "usage": ["master"],
+      "user_id": "@me:localhost"
+    }
+  },
+  "self_signing_keys": {
+    "@me:localhost": {
+      "keys": {
+        "ed25519:9gXJQzvqZ+KQunfBTd0g9AkrulwEeFfspyWTSQFqqrw": "9gXJQzvqZ+KQunfBTd0g9AkrulwEeFfspyWTSQFqqrw"
+      },
+      "signatures": {
+        "@me:localhost": {
+          "ed25519:KOS8zz9SJnMOxpfPOx9LO2+abuEcnZP/lxDo5RsXao4": "amiKDLpWIwUQPzq+eov6KJsoskkWA1YzrGNb7HF3OcGV0nm4t7df0tUdZB/OpREtT5D78BKtzOPUipde2DxUAw"
+        }
+      },
+      "usage": ["self_signing"],
+      "user_id": "@me:localhost"
+    }
+  },
+  "user_signing_keys": {
+    "@me:localhost": {
+      "keys": {
+        "ed25519:mvzOc2EuHoVfZTk1hX3y0hyjUs4MrfPv2V/PUFzMQJY": "mvzOc2EuHoVfZTk1hX3y0hyjUs4MrfPv2V/PUFzMQJY"
+      },
+      "signatures": {
+        "@me:localhost": {
+          "ed25519:KOS8zz9SJnMOxpfPOx9LO2+abuEcnZP/lxDo5RsXao4": "Cv56vTHAzRkvdcELleOlhECZQP0pXcikCdEZrnXbkjXQ/k0ZvVOJ1beG/SiH8xc6zh1bCIMYv96C9p8o+7VZCQ"
+        }
+      },
+      "usage": ["user_signing"],
+      "user_id": "@me:localhost"
+    }
+  }
+}"#).expect("own keys query fixture");
+        machine
+            .mark_request_as_sent(&TransactionId::new(), &keys_query_from_json(me))
+            .await
+            .expect("own keys query accepted");
+        machine
+            .import_cross_signing_keys(matrix_sdk_base::crypto::CrossSigningKeyExport {
+                master_key: Some(
+                    "9kquJqAtEUoTXljh5W2QSsCm4FH9WvWzIkDkIMUsM2k".to_owned(),
+                ),
+                self_signing_key: Some(
+                    "QifnGfudByh/GpBgJYEMzq7/DGbp6fZjp58faQj3n1M".to_owned(),
+                ),
+                user_signing_key: Some(
+                    "zQSosK46giUFs2ACsaf32bA7drcIXbmViyEt+TLfloI".to_owned(),
+                ),
+            })
+            .await
+            .expect("own cross-signing keys imported");
+        let raw: serde_json::Value =
+            serde_json::from_str(r#"            {
+                        "device_keys": {
+                            "@good:localhost": {
+                                "JAXGBVZYLA": {
+                                    "algorithms": [
+                                        "m.olm.v1.curve25519-aes-sha2",
+                                        "m.megolm.v1.aes-sha2"
+                                    ],
+                                    "device_id": "JAXGBVZYLA",
+                                    "keys": {
+                                        "curve25519:JAXGBVZYLA": "a4vWxnHUKvELfB7WYLCW07vEbwybZReyKReWHxQhgW0",
+                                        "ed25519:JAXGBVZYLA": "m22nVxqJK72iph+FhOMqX/MDd7AoF9BJ033MlMLnDCg"
+                                    },
+                                    "signatures": {
+                                        "@good:localhost": {
+                                            "ed25519:JAXGBVZYLA": "EXKQiXNKjWSE76WxF8TUvxjCyw/qsV27gcbsgpSN1zzHzGzVdY1Qr4EB8t/76SL5rZP/9hqcAvqPSJW/N7iKCg",
+                                            "ed25519:YwQVBWn2sA5lLqp/dQsNk7fiYOuQuQhujefOPjejc+U": "sXJUXKE7hqXnsNbqlzS/1MGlGmeJU54v6/UMWAs+6bCzOFUC1+uqU1KlzfmpsVG3MKxR4r/ZLZdxoKVfUuQMAA"
+                                        }
+                                    },
+                                    "user_id": "@good:localhost"
+                                },
+                                "ZGLCFWEPCY": {
+                                    "algorithms": [
+                                        "m.olm.v1.curve25519-aes-sha2",
+                                        "m.megolm.v1.aes-sha2"
+                                    ],
+                                    "device_id": "ZGLCFWEPCY",
+                                    "keys": {
+                                        "curve25519:ZGLCFWEPCY": "kfcIEf6ZRgTP184yuIJYabfsBFsGXiVQE/cyW9qYnQA",
+                                        "ed25519:ZGLCFWEPCY": "WLSA1tSe0eOZCeESH5WMb9cp3AgRZzm4ooSud+NwcEw"
+                                    },
+                                    "signatures": {
+                                        "@good:localhost": {
+                                            "ed25519:ZGLCFWEPCY": "AVXFgHk/QcAbOVBF5Xu4OW+03CZKBs2qAYh0fjIA49r+X+aX7QIKrbRyXU/ictPBLMpj1yXF+2J5vwR/KQYVCA"}
+                                    },
+                                    "user_id": "@good:localhost"
+                                }
+                            }
+                        },
+                        "failures": {},
+                        "master_keys": {
+                            "@good:localhost": {
+                                "keys": {
+                                    "ed25519:5vTK2S2wVXo4xGT4BhcwpINVjRLjorkkJgCjnrHgtl8": "5vTK2S2wVXo4xGT4BhcwpINVjRLjorkkJgCjnrHgtl8"
+                                },
+                                "signatures": {
+                                    "@good:localhost": {
+                                        "ed25519:5vTK2S2wVXo4xGT4BhcwpINVjRLjorkkJgCjnrHgtl8": "imAhrTIlPuf6hNqlbcSUnC2ndZPk5NwQLzbi9kZ8nmnPGjmv39f4U4Vh/KiweqQnI4ActGpcYyM7k9S2Ef8/CQ",
+                                        "ed25519:HPNYOQGUEE": "6w3egsvd+oVPCclef+hF1CfFMZrGTf/plFvPU5iP69WNw4w0UPAKSV1jOzh7Wv4LVGX5O3afjA9DG+O7aHZmBw"
+                                    }
+                                },
+                                "usage": [
+                                    "master"
+                                ],
+                                "user_id": "@good:localhost"
+                            }
+                        },
+                        "self_signing_keys": {
+                            "@good:localhost": {
+                                "keys": {
+                                    "ed25519:YwQVBWn2sA5lLqp/dQsNk7fiYOuQuQhujefOPjejc+U": "YwQVBWn2sA5lLqp/dQsNk7fiYOuQuQhujefOPjejc+U"
+                                },
+                                "signatures": {
+                                    "@good:localhost": {
+                                        "ed25519:5vTK2S2wVXo4xGT4BhcwpINVjRLjorkkJgCjnrHgtl8": "2AyR8lovFv8J1DwPwdCsAM9Tw877QhaVHmVkPopsmSokS2fst8LDQtsg/PiftVc+74NGz5tnYIMDxn4BjAisAg"
+                                    }
+                                },
+                                "usage": [
+                                    "self_signing"
+                                ],
+                                "user_id": "@good:localhost"
+                            }
+                        },
+                        "user_signing_keys": {
+                            "@good:localhost": {
+                                "keys": {
+                                    "ed25519:u1PwO3/a/HTnN9IF7BVa2dJQ7bc00J22eNS0vM4FjTA": "u1PwO3/a/HTnN9IF7BVa2dJQ7bc00J22eNS0vM4FjTA"
+                                },
+                                "signatures": {
+                                    "@good:localhost": {
+                                        "ed25519:5vTK2S2wVXo4xGT4BhcwpINVjRLjorkkJgCjnrHgtl8": "88v9/Z3TJeY2lsu3cFQaEuhHH5ixjJs22ALQRKY+O6VPGCT/BAzH6kUb7teinFfpvQjoXN3t5fVJxbP9mVlxDg"
+                                    }
+                                },
+                                "usage": [
+                                    "user_signing"
+                                ],
+                                "user_id": "@good:localhost"
+                            }
+                        }
+                    }"#).expect("keys query fixture");
+        let query = keys_query_from_json(raw);
+
+        machine
+            .mark_request_as_sent(&TransactionId::new(), &query)
+            .await
+            .expect("keys query accepted");
+        let user = user_id!("@good:localhost");
+        let signed = machine
+            .get_device(user, device_id!("JAXGBVZYLA"), None)
+            .await
+            .unwrap()
+            .expect("cross-signed device");
+        let unsigned = machine
+            .get_device(user, device_id!("ZGLCFWEPCY"), None)
+            .await
+            .unwrap()
+            .expect("unsigned device");
+        let content = json!({ "keys": { "index": 0, "key": "AAAAAAAAAAAAAAAAAAAAAA==" } });
+
+        let (_, withheld) = machine
+            .encrypt_content_for_devices(
+                vec![signed.deref().clone(), unsigned.deref().clone()],
+                "io.element.call.encryption_keys",
+                &content,
+                CollectStrategy::IdentityBasedStrategy,
+            )
+            .await
+            .expect("identity-based selection");
+        let code = |withheld: &[(matrix_sdk_base::crypto::DeviceData, WithheldCode)],
+                    device: &str| {
+            withheld
+                .iter()
+                .find(|(d, _)| d.device_id().as_str() == device)
+                .map(|(_, code)| code.clone())
+        };
+        assert_eq!(
+            code(&withheld, "ZGLCFWEPCY"),
+            Some(WithheldCode::Unverified)
+        );
+        assert_ne!(
+            code(&withheld, "JAXGBVZYLA"),
+            Some(WithheldCode::Unverified)
+        );
+
+        let (_, withheld) = machine
+            .encrypt_content_for_devices(
+                vec![unsigned.deref().clone()],
+                "io.element.call.encryption_keys",
+                &content,
+                CollectStrategy::AllDevices,
+            )
+            .await
+            .expect("all-devices selection");
+        assert_ne!(
+            code(&withheld, "ZGLCFWEPCY"),
+            Some(WithheldCode::Unverified)
+        );
     }
 
     #[test]
@@ -6918,6 +9957,21 @@ mod tests {
         let mut too_large = stable_membership_content();
         too_large["padding"] = json!("x".repeat(MAX_STABLE_CONTENT_BYTES));
         assert!(parse_stable_call_membership(&too_large, "@a:x", None).is_none());
+
+        let base = stable_membership_content();
+        let base_len = serde_json::to_vec(&base).expect("fixture serializes").len();
+        let padding_len = MAX_STABLE_CONTENT_BYTES
+            .checked_sub(base_len + 13)
+            .expect("fixture leaves room for the boundary padding");
+        let mut exact = base.clone();
+        exact["padding"] = json!("x".repeat(padding_len));
+        assert_eq!(
+            serde_json::to_vec(&exact).expect("boundary serializes").len(),
+            MAX_STABLE_CONTENT_BYTES
+        );
+        assert!(parse_stable_call_membership(&exact, "@a:x", None).is_some());
+        exact["padding"] = json!("x".repeat(padding_len + 1));
+        assert!(parse_stable_call_membership(&exact, "@a:x", None).is_none());
     }
 
     #[test]
@@ -6925,6 +9979,22 @@ mod tests {
         let mut malformed = stable_membership_content();
         malformed["transports"]["published"] = json!({ "not": "an array" });
         assert!(parse_stable_call_membership(&malformed, "@a:x", None).is_none());
+        for published in [
+            json!([{ "type": "m.livekit", "url": "ws://livekit.example.com" }]),
+            json!([{ "type": "m.livekit", "url": "https://livekit.example.com" }]),
+            json!([{ "type": "m.livekit",
+                     "url": "wss://user:pw@livekit.example.com" }]),
+            json!([{ "type": "m.livekit" }]),
+            json!([{ "type": "m.livekit", "url": "wss://livekit.example.com",
+                     "server_name": "bad name" }]),
+        ] {
+            let mut content = stable_membership_content();
+            content["transports"]["published"] = published.clone();
+            assert!(
+                parse_stable_call_membership(&content, "@a:x", None).is_none(),
+                "invalid livekit transport {published} must be refused"
+            );
+        }
         let mut bad_url = stable_membership_content();
         bad_url["transports"]["published"] = json!([
             { "type": "livekit", "livekit_service_url": "http://sfu.example.org" }
@@ -7003,6 +10073,18 @@ mod tests {
         content
     }
 
+    fn legacy_slot_event(
+        key: &str,
+        content: serde_json::Value,
+    ) -> serde_json::Value {
+        json!({
+            "type": EV_SLOT,
+            "state_key": key,
+            "sender": "@creator:x",
+            "content": content
+        })
+    }
+
     fn stable_member_event(
         slot_id: &str,
         action: &str,
@@ -7019,7 +10101,7 @@ mod tests {
 
     #[test]
     fn slot_lanes_never_alias_each_other_keys() {
-        let legacy = vec![slot_event(SLOT_KEY_LEGACY, open_slot(None))];
+        let legacy = vec![legacy_slot_event(SLOT_KEY_LEGACY, open_slot(None))];
         let stable = slot_state_from_events(
             &legacy,
             SlotLane::Stable,
@@ -7154,6 +10236,183 @@ mod tests {
         let leave = vec![stable_member_event(SLOT_ID_STABLE_ROOM, "leave")];
         let left = stable_lane_members(&leave, |_| true, |_| None);
         assert_eq!(left, StableLaneMembers { present: false, all_authenticated: true });
+    }
+
+    #[test]
+    fn a_stable_type_uppercase_key_is_not_a_legacy_slot() {
+        let collision = json!({
+            "type": EV_SLOT_STABLE,
+            "state_key": SLOT_KEY_LEGACY,
+            "sender": "@creator:x",
+            "content": {
+                "status": "closed",
+                "application": { "type": "m.call" }
+            }
+        });
+        let with_valid = vec![
+            collision.clone(),
+            legacy_slot_event(SLOT_KEY_LEGACY, open_slot(None)),
+        ];
+        assert_eq!(
+            slot_state_from_events(
+                &with_valid,
+                SlotLane::Legacy,
+                RoomEncryptionState::Plain,
+                |_| true,
+            ),
+            SlotState { present: true, closed: false }
+        );
+        assert_eq!(
+            slot_state_from_events(
+                &[collision],
+                SlotLane::Legacy,
+                RoomEncryptionState::Plain,
+                |_| true,
+            ),
+            SlotState { present: false, closed: false }
+        );
+    }
+
+    #[test]
+    fn membership_read_separates_empty_from_unavailable_and_truncated() {
+        let (events, state) = collect_member_events(vec![
+            Ok(Vec::new()),
+            Ok(Vec::new()),
+        ]);
+        assert!(events.is_empty());
+        assert_eq!(state, MembershipRead::Complete);
+
+        let (events, state) =
+            collect_member_events(vec![Err(()), Ok(Vec::new())]);
+        assert!(events.is_empty());
+        assert_eq!(state, MembershipRead::Incomplete);
+
+        let (events, state) = collect_member_events(vec![Ok(vec![None])]);
+        assert!(events.is_empty());
+        assert_eq!(state, MembershipRead::Incomplete);
+
+        let raw: Vec<Option<serde_json::Value>> =
+            (0..=MAX_RAW_MEMBER_EVENTS)
+                .map(|index| Some(json!({ "index": index })))
+                .collect();
+        let (events, state) = collect_member_events(vec![Ok(raw)]);
+        assert_eq!(events.len(), MAX_RAW_MEMBER_EVENTS);
+        assert_eq!(state, MembershipRead::Incomplete);
+    }
+
+    #[test]
+    fn encrypted_stable_readiness_needs_a_complete_membership_view() {
+        let encrypted_slot = vec![slot_event(
+            SLOT_ID_STABLE_ROOM,
+            open_slot(Some(json!({ "type": "m.per_member" }))),
+        )];
+        let plain_slot =
+            vec![slot_event(SLOT_ID_STABLE_ROOM, open_slot(None))];
+        let member =
+            stable_member_event(SLOT_ID_STABLE_ROOM, "join");
+        let authenticate =
+            |sender: &str| authenticated_device(sender, "DEVICE");
+
+        let complete = read_slots(
+            &encrypted_slot,
+            &[member.clone()],
+            MembershipRead::Complete,
+            RoomEncryptionState::Encrypted,
+            |_| true,
+            &authenticate,
+        );
+        assert_eq!(complete.stable, SlotState { present: true, closed: false });
+        assert_eq!(complete.stable_membership, MembershipRead::Complete);
+        let incomplete = read_slots(
+            &encrypted_slot,
+            &[member],
+            MembershipRead::Incomplete,
+            RoomEncryptionState::Encrypted,
+            |_| true,
+            &authenticate,
+        );
+        assert_eq!(incomplete.stable, SlotState { present: true, closed: true });
+        assert_eq!(incomplete.stable_membership, MembershipRead::Incomplete);
+
+        let empty_complete = read_slots(
+            &encrypted_slot,
+            &[],
+            MembershipRead::Complete,
+            RoomEncryptionState::Encrypted,
+            |_| true,
+            |_| None,
+        );
+        assert_eq!(
+            empty_complete.stable,
+            SlotState { present: true, closed: false }
+        );
+        let empty_incomplete = read_slots(
+            &encrypted_slot,
+            &[],
+            MembershipRead::Incomplete,
+            RoomEncryptionState::Encrypted,
+            |_| true,
+            |_| None,
+        );
+        assert_eq!(
+            empty_incomplete.stable,
+            SlotState { present: true, closed: true }
+        );
+        let plain_incomplete = read_slots(
+            &plain_slot,
+            &[],
+            MembershipRead::Incomplete,
+            RoomEncryptionState::Plain,
+            |_| true,
+            |_| None,
+        );
+        assert_eq!(
+            plain_incomplete.stable,
+            SlotState { present: true, closed: false }
+        );
+    }
+
+    #[test]
+    fn mixed_legacy_and_stable_slots_keep_each_lane_decision_separate() {
+        let closed = json!({
+            "status": "closed",
+            "application": { "type": "m.call" }
+        });
+        let stable_open_legacy_closed = vec![
+            legacy_slot_event(SLOT_KEY_LEGACY, closed.clone()),
+            slot_event(SLOT_ID_STABLE_ROOM, open_slot(None)),
+        ];
+        let read = read_slots(
+            &stable_open_legacy_closed,
+            &[],
+            MembershipRead::Complete,
+            RoomEncryptionState::Plain,
+            |_| true,
+            |_| None,
+        );
+        assert_eq!(read.legacy, SlotState { present: true, closed: true });
+        assert_eq!(read.stable, SlotState { present: true, closed: false });
+        assert!(read.stable_requested);
+        assert_eq!(read.active(false), read.legacy);
+        assert_eq!(read.active(true), read.stable);
+
+        let stable_closed_legacy_open = vec![
+            legacy_slot_event(SLOT_KEY_LEGACY, open_slot(None)),
+            slot_event(SLOT_ID_STABLE_ROOM, closed),
+        ];
+        let read = read_slots(
+            &stable_closed_legacy_open,
+            &[],
+            MembershipRead::Complete,
+            RoomEncryptionState::Plain,
+            |_| true,
+            |_| None,
+        );
+        assert_eq!(read.legacy, SlotState { present: true, closed: false });
+        assert_eq!(read.stable, SlotState { present: true, closed: true });
+        assert!(read.stable_requested);
+        assert_eq!(read.active(false), read.legacy);
+        assert_eq!(read.active(true), read.stable);
     }
 
     #[test]
@@ -7296,10 +10555,8 @@ mod tests {
 
     #[test]
     fn published_membership_round_trips_through_our_own_parser() {
-        let focus = LivekitTransport {
-            service_url: "https://sfu.example.org/".to_owned(),
-            alias: None,
-        };
+        let focus = LivekitTransport::legacy(
+            "https://sfu.example.org/".to_owned());
         let content = own_membership_content(
             "DEVICE", "@a:x", Some(&focus), "video", None,
             MEMBERSHIP_EXPIRY_MS);
@@ -7323,6 +10580,109 @@ mod tests {
             .expect("valid");
         assert_eq!(member.created_ts, 111);
         assert_eq!(member.expires_at_ms, 111 + MEMBERSHIP_EXPIRY_MS);
+    }
+
+    #[test]
+    fn a_fresh_publish_replaces_the_legacy_join_time() {
+        let existing = Some(111_u64);
+        assert_eq!(
+            publish_created_ts(true, false, existing),
+            Some(111),
+            "an ordinary refresh must keep the instance peers already keyed"
+        );
+        let refresh = own_membership_content(
+            "DEVICE", "@a:x", None, "audio",
+            publish_created_ts(true, false, existing), MEMBERSHIP_EXPIRY_MS);
+        assert_eq!(
+            parse_session_membership(&refresh, "@a:x", 999_000)
+                .expect("valid")
+                .created_ts,
+            111
+        );
+
+        assert_eq!(
+            publish_created_ts(true, true, existing),
+            None,
+            "an explicit fresh request must not inherit the old instance"
+        );
+        let fresh = own_membership_content(
+            "DEVICE", "@a:x", None, "audio",
+            publish_created_ts(true, true, existing), MEMBERSHIP_EXPIRY_MS);
+        let member = parse_session_membership(&fresh, "@a:x", 999_000)
+            .expect("valid");
+        assert_eq!(
+            member.created_ts, 999_000,
+            "the fresh membership kept the old created_ts, so peers see the \
+             same instance and send no new media key"
+        );
+        assert_ne!(member.created_ts, 111);
+    }
+
+    #[test]
+    fn a_first_publish_is_never_a_refresh() {
+        assert_eq!(publish_created_ts(false, false, Some(111)), None);
+        assert_eq!(publish_created_ts(false, true, Some(111)), None);
+    }
+
+    #[test]
+    fn a_transport_failure_is_indeterminate_but_a_refusal_is_not() {
+        assert!(publish_failure_is_indeterminate("network"));
+        assert!(publish_failure_is_indeterminate("rate_limited"));
+        assert!(!publish_failure_is_indeterminate("forbidden"));
+        assert!(!publish_failure_is_indeterminate("not_joined"));
+    }
+
+    #[test]
+    fn the_membership_outcome_carries_its_correlation_and_determinacy() {
+        let event = membership_published_event(
+            9, "!r:x", 17, false, "network", "", "", "", true);
+        assert_eq!(event["type"], json!("rtc_membership_published"));
+        assert_eq!(event["op_id"], json!(17));
+        assert_eq!(event["lifecycle"], json!(9));
+        assert_eq!(event["room_id"], json!("!r:x"));
+        assert_eq!(event["ok"], json!(false));
+        assert_eq!(event["category"], json!("network"));
+        assert_eq!(event["indeterminate"], json!(true));
+
+        let refused = membership_published_event(
+            9, "!r:x", 18, false, UNSUPPORTED_PROTOCOL_CATEGORY,
+            "", "", "", false);
+        assert_eq!(refused["indeterminate"], json!(false));
+        assert_eq!(refused["category"], json!("unsupported_protocol"));
+    }
+
+    #[test]
+    fn a_stable_membership_request_is_refused_clearly() {
+        assert_eq!(parse_rtc_protocol(""), Ok(RtcProtocol::Legacy3401));
+        assert_eq!(
+            parse_rtc_protocol(RTC_PROTOCOL_LEGACY),
+            Ok(RtcProtocol::Legacy3401)
+        );
+        assert_eq!(
+            parse_rtc_protocol(RTC_PROTOCOL_STABLE),
+            Ok(RtcProtocol::Stable4143)
+        );
+        assert!(protocol_supports_publication(RtcProtocol::Legacy3401));
+        assert!(
+            !protocol_supports_publication(RtcProtocol::Stable4143),
+            "the stable writer does not exist yet, so it must refuse instead \
+             of publishing a legacy-shaped event under the stable name"
+        );
+        assert_eq!(
+            parse_rtc_protocol("nonsense"),
+            Err(UNSUPPORTED_PROTOCOL_CATEGORY)
+        );
+        assert_eq!(unsupported_protocol_category(""), None);
+        assert_eq!(unsupported_protocol_category(RTC_PROTOCOL_LEGACY), None);
+        assert_eq!(
+            unsupported_protocol_category(RTC_PROTOCOL_STABLE),
+            Some(UNSUPPORTED_PROTOCOL_CATEGORY),
+            "a stable request would fall through to the legacy writer"
+        );
+        assert_eq!(
+            unsupported_protocol_category("nonsense"),
+            Some(UNSUPPORTED_PROTOCOL_CATEGORY)
+        );
     }
 
     #[test]
@@ -7871,6 +11231,852 @@ mod tests {
         let accepted = tokio::time::timeout(
             std::time::Duration::from_millis(200), listener.accept()).await;
         assert!(accepted.is_err(), "nothing may connect over plain http");
+    }
+
+    const VERSIONS_PATH: &str = "/_matrix/client/versions";
+    const STABLE_PATH: &str = "/_matrix/client/v1/rtc/transports";
+    const UNSTABLE_PATH: &str =
+        "/_matrix/client/unstable/org.matrix.msc4143/rtc/transports";
+    const WELL_KNOWN_PATH: &str = "/.well-known/matrix/client";
+    const WELL_KNOWN_FALLBACK_PATH: &str = "/.well-known/matrix/client-bare";
+
+    const STABLE_TRANSPORT: &str = r#"{"transports":[
+        {"type":"livekit","livekit_service_url":"https://sfu.example.org"}]}"#;
+    const UNSTABLE_TRANSPORT: &str = r#"{"rtc_transports":[
+        {"type":"livekit","livekit_service_url":"https://sfu.example.org"}]}"#;
+    const WELL_KNOWN_TRANSPORT: &str = r#"{"m.rtc_foci":[
+        {"type":"livekit","livekit_service_url":"https://legacy.example.org"}]}"#;
+
+    fn versions_body(features: &str) -> String {
+        format!(r#"{{"versions":["v1.11"],"unstable_features":{features}}}"#)
+    }
+
+    #[derive(Clone)]
+    struct RequestReply {
+        status: u16,
+        body: String,
+        location: Option<String>,
+        close: bool,
+    }
+
+    impl RequestReply {
+        fn ok(body: &str) -> Self {
+            Self {
+                status: 200,
+                body: body.to_owned(),
+                location: None,
+                close: false,
+            }
+        }
+
+        fn status(status: u16, body: &str) -> Self {
+            Self {
+                status,
+                body: body.to_owned(),
+                location: None,
+                close: false,
+            }
+        }
+
+        fn redirect(location: &str) -> Self {
+            Self {
+                status: 302,
+                body: String::new(),
+                location: Some(location.to_owned()),
+                close: false,
+            }
+        }
+
+        fn close() -> Self {
+            Self {
+                status: 0,
+                body: String::new(),
+                location: None,
+                close: true,
+            }
+        }
+    }
+
+    struct DiscoveryServer {
+        base: String,
+        seen: Arc<Mutex<Vec<String>>>,
+    }
+
+    fn discovery_server(routes: Vec<(&str, RequestReply)>) -> DiscoveryServer {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&seen);
+        let routes: Vec<(String, RequestReply)> = routes
+            .into_iter()
+            .map(|(path, reply)| (path.to_owned(), reply))
+            .collect();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let routes = routes.clone();
+                let recorded = Arc::clone(&recorded);
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    while !buf.windows(4).any(|window| window == b"\r\n\r\n") {
+                        match stream.read(&mut chunk) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&buf).into_owned();
+                    recorded.lock().unwrap().push(head.clone());
+                    let path = head
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("");
+                    let reply = routes
+                        .iter()
+                        .find(|(route, _)| route.as_str() == path)
+                        .map(|(_, reply)| reply.clone())
+                        .unwrap_or_else(|| {
+                            RequestReply::status(
+                                404,
+                                r#"{"errcode":"M_UNRECOGNIZED"}"#,
+                            )
+                        });
+                    if reply.close {
+                        return;
+                    }
+                    let mut response = format!(
+                        "HTTP/1.1 {} X\r\nContent-Type: application/json\r\n\
+                         Connection: close\r\nContent-Length: {}\r\n",
+                        reply.status,
+                        reply.body.len()
+                    );
+                    if let Some(location) = reply.location {
+                        response.push_str(&format!("Location: {location}\r\n"));
+                    }
+                    response.push_str("\r\n");
+                    response.push_str(&reply.body);
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.flush();
+                });
+            }
+        });
+        DiscoveryServer { base: format!("http://{addr}"), seen }
+    }
+
+    async fn discovery_client(server: &DiscoveryServer) -> Client {
+        use matrix_sdk::{
+            authentication::matrix::MatrixSession,
+            ruma::{OwnedDeviceId, OwnedUserId},
+            store::RoomLoadSettings,
+            SessionMeta, SessionTokens,
+        };
+        let client = Client::builder()
+            .homeserver_url(&server.base)
+            .build()
+            .await
+            .expect("client");
+        client
+            .matrix_auth()
+            .restore_session(
+                MatrixSession {
+                    meta: SessionMeta {
+                        user_id: OwnedUserId::try_from("@alice:example.invalid")
+                            .unwrap(),
+                        device_id: OwnedDeviceId::from("DEVICE"),
+                    },
+                    tokens: SessionTokens {
+                        access_token: "test-token".to_owned(),
+                        refresh_token: None,
+                    },
+                },
+                RoomLoadSettings::default(),
+            )
+            .await
+            .expect("session");
+        client
+    }
+
+    fn service_urls(answer: &super::transports_endpoint::Answer) -> Vec<String> {
+        answer
+            .transports
+            .iter()
+            .filter_map(parse_transport)
+            .map(|transport| transport.service_url)
+            .collect()
+    }
+
+    fn request_path(head: &str) -> &str {
+        head.lines()
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .nth(1)
+            .unwrap_or("")
+    }
+
+    fn requested(server: &DiscoveryServer, path: &str) -> bool {
+        server
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|head| request_path(head) == path)
+    }
+
+    fn head_for(server: &DiscoveryServer, path: &str) -> String {
+        server
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|head| request_path(head) == path)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn a_stable_transports_endpoint_is_requested_when_advertised() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(STABLE_TRANSPORT)),
+            (UNSTABLE_PATH, RequestReply::ok(UNSTABLE_TRANSPORT)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the advertised stable endpoint must answer");
+        assert_eq!(service_urls(&answer), vec!["https://sfu.example.org"]);
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            !requested(&server, UNSTABLE_PATH),
+            "only the capability-supported endpoint may be requested"
+        );
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+        assert!(head_for(&server, STABLE_PATH)
+            .to_ascii_lowercase()
+            .contains("authorization: bearer test-token"));
+    }
+
+    #[tokio::test]
+    async fn an_unstable_transports_endpoint_is_requested_when_advertised() {
+        let versions = versions_body(r#"{"org.matrix.msc4143":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(STABLE_TRANSPORT)),
+            (UNSTABLE_PATH, RequestReply::ok(UNSTABLE_TRANSPORT)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the advertised unstable endpoint must answer");
+        assert_eq!(service_urls(&answer), vec!["https://sfu.example.org"]);
+        assert!(!requested(&server, STABLE_PATH));
+        assert!(requested(&server, UNSTABLE_PATH));
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+    }
+
+    #[tokio::test]
+    async fn both_capabilities_use_stable_then_unstable_on_unsupported() {
+        let versions = versions_body(
+            r#"{"org.matrix.msc4143.stable":true,"org.matrix.msc4143":true}"#,
+        );
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (
+                STABLE_PATH,
+                RequestReply::status(400, r#"{"errcode":"M_UNRECOGNIZED"}"#),
+            ),
+            (UNSTABLE_PATH, RequestReply::ok(UNSTABLE_TRANSPORT)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+            (
+                WELL_KNOWN_FALLBACK_PATH,
+                RequestReply::ok(WELL_KNOWN_TRANSPORT),
+            ),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the advertised unstable endpoint must answer");
+        assert_eq!(service_urls(&answer), vec!["https://sfu.example.org"]);
+        assert!(requested(&server, STABLE_PATH));
+        assert!(requested(&server, UNSTABLE_PATH));
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+        assert!(!requested(&server, WELL_KNOWN_FALLBACK_PATH));
+        for path in [STABLE_PATH, UNSTABLE_PATH] {
+            assert!(head_for(&server, path)
+                .to_ascii_lowercase()
+                .contains("authorization: bearer test-token"));
+        }
+    }
+
+    #[tokio::test]
+    async fn both_capabilities_fall_through_to_the_well_known_when_both_endpoints_are_unsupported() {
+        let versions = versions_body(
+            r#"{"org.matrix.msc4143.stable":true,"org.matrix.msc4143":true}"#,
+        );
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (
+                STABLE_PATH,
+                RequestReply::status(400, r#"{"errcode":"M_UNRECOGNIZED"}"#),
+            ),
+            (
+                UNSTABLE_PATH,
+                RequestReply::status(404, r#"{"errcode":"M_UNRECOGNIZED"}"#),
+            ),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+            (
+                WELL_KNOWN_FALLBACK_PATH,
+                RequestReply::ok(WELL_KNOWN_TRANSPORT),
+            ),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the well-known must answer after both endpoints are unsupported");
+        assert_eq!(service_urls(&answer), vec!["https://legacy.example.org"]);
+        assert!(requested(&server, STABLE_PATH));
+        assert!(requested(&server, UNSTABLE_PATH));
+        assert!(requested(&server, WELL_KNOWN_PATH));
+        assert!(!requested(&server, WELL_KNOWN_FALLBACK_PATH));
+    }
+
+    #[tokio::test]
+    async fn both_capabilities_keep_terminal_failures_from_reaching_unstable() {
+        for (label, primary) in [
+            (
+                "unauthorized",
+                RequestReply::status(401, r#"{"errcode":"M_UNKNOWN_TOKEN"}"#),
+            ),
+            (
+                "forbidden",
+                RequestReply::status(403, r#"{"errcode":"M_FORBIDDEN"}"#),
+            ),
+            (
+                "rate_limited",
+                RequestReply::status(429, r#"{"errcode":"M_LIMIT_EXCEEDED"}"#),
+            ),
+            ("malformed", RequestReply::ok("not json")),
+            ("network", RequestReply::close()),
+        ] {
+            let versions = versions_body(
+                r#"{"org.matrix.msc4143.stable":true,"org.matrix.msc4143":true}"#,
+            );
+            let server = discovery_server(vec![
+                (VERSIONS_PATH, RequestReply::ok(&versions)),
+                (STABLE_PATH, primary),
+                (UNSTABLE_PATH, RequestReply::ok(UNSTABLE_TRANSPORT)),
+                (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+                (
+                    WELL_KNOWN_FALLBACK_PATH,
+                    RequestReply::ok(WELL_KNOWN_TRANSPORT),
+                ),
+            ]);
+            let client = discovery_client(&server).await;
+            let result = super::transports_endpoint::get(
+                &client,
+                std::path::Path::new(""),
+                std::time::Duration::from_secs(2),
+            )
+            .await;
+            assert!(requested(&server, STABLE_PATH));
+            assert!(
+                !requested(&server, UNSTABLE_PATH),
+                "{label} reached the unstable endpoint"
+            );
+            assert!(
+                !requested(&server, WELL_KNOWN_PATH),
+                "{label} reached the well-known"
+            );
+            assert!(
+                !requested(&server, WELL_KNOWN_FALLBACK_PATH),
+                "{label} reached the secondary well-known"
+            );
+            assert!(result.is_err(), "{label} is terminal");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unsupported_capability_uses_the_well_known_without_probing_the_endpoint() {
+        let versions = versions_body("{}");
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(STABLE_TRANSPORT)),
+            (UNSTABLE_PATH, RequestReply::ok(UNSTABLE_TRANSPORT)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the well-known must answer");
+        assert_eq!(service_urls(&answer), vec!["https://legacy.example.org"]);
+        assert!(!requested(&server, STABLE_PATH));
+        assert!(!requested(&server, UNSTABLE_PATH));
+        assert!(requested(&server, WELL_KNOWN_PATH));
+    }
+
+    #[tokio::test]
+    async fn an_unrecognized_endpoint_falls_back_to_the_well_known() {
+        let versions = versions_body(r#"{"org.matrix.msc4143":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (
+                UNSTABLE_PATH,
+                RequestReply::status(400, r#"{"errcode":"M_UNRECOGNIZED"}"#),
+            ),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the well-known must answer");
+        assert_eq!(service_urls(&answer), vec!["https://legacy.example.org"]);
+        assert!(requested(&server, UNSTABLE_PATH));
+        assert!(!requested(&server, STABLE_PATH));
+        assert!(requested(&server, WELL_KNOWN_PATH));
+    }
+
+    #[tokio::test]
+    async fn an_empty_transports_endpoint_falls_back_to_the_well_known() {
+        let versions = versions_body(
+            r#"{"org.matrix.msc4143.stable":true,"org.matrix.msc4143":true}"#,
+        );
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(r#"{"transports":[]}"#)),
+            (UNSTABLE_PATH, RequestReply::ok(UNSTABLE_TRANSPORT)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the well-known must answer");
+        assert_eq!(service_urls(&answer), vec!["https://legacy.example.org"]);
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            !requested(&server, UNSTABLE_PATH),
+            "the stable capability's answer settles the endpoint stage"
+        );
+        assert!(
+            requested(&server, WELL_KNOWN_PATH),
+            "an empty endpoint answer must not hide a dual deployment's focus"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unusable_transport_in_the_endpoint_falls_back_to_the_well_known() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let unusable = r#"{"transports":[
+            {"type":"m.livekit","url":"wss://livekit.example.org/sfu"}]}"#;
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(unusable)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the well-known must answer");
+        assert_eq!(service_urls(&answer), vec!["https://legacy.example.org"]);
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            requested(&server, WELL_KNOWN_PATH),
+            "a transport with no JWT service cannot configure a call"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_livekit_jwt_entry_in_the_endpoint_wins_over_the_well_known() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let dual = r#"{"transports":[
+            {"type":"m.livekit","url":"wss://livekit.example.org/sfu"},
+            {"type":"livekit","url":"wss://livekit.example.org/sfu",
+             "livekit_service_url":"https://livekit.example.org/jwt"}]}"#;
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(dual)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the endpoint must answer");
+        assert_eq!(
+            service_urls(&answer),
+            vec!["https://livekit.example.org/jwt"],
+            "only the livekit entry with a JWT service is usable"
+        );
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            !requested(&server, WELL_KNOWN_PATH),
+            "a usable endpoint transport must not be overridden"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unusable_endpoint_without_a_well_known_is_still_a_server_answer() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let unusable = r#"{"transports":[
+            {"type":"m.livekit","url":"wss://livekit.example.org/sfu"}]}"#;
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(unusable)),
+            (
+                WELL_KNOWN_PATH,
+                RequestReply::status(404, r#"{"errcode":"M_UNRECOGNIZED"}"#),
+            ),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("a 200 with no usable transport is still an answer");
+        assert!(
+            service_urls(&answer).is_empty(),
+            "an unusable endpoint entry must never be advertised"
+        );
+        assert!(requested(&server, STABLE_PATH));
+        assert!(requested(&server, WELL_KNOWN_PATH));
+    }
+
+    #[tokio::test]
+    async fn a_forbidden_transports_endpoint_does_not_fall_back() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (
+                STABLE_PATH,
+                RequestReply::status(403, r#"{"errcode":"M_FORBIDDEN"}"#),
+            ),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let result = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        assert!(result.is_err(), "a forbidden endpoint is not a fallback cue");
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            format!("{:?}", result.err().expect("a forbidden endpoint must fail"))
+                .contains("forbidden")
+        );
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+    }
+
+    #[tokio::test]
+    async fn a_rate_limited_transports_endpoint_does_not_fall_back() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (
+                STABLE_PATH,
+                RequestReply::status(429, r#"{"errcode":"M_LIMIT_EXCEEDED"}"#),
+            ),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let result = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        assert!(result.is_err(), "a rate limit is not a fallback cue");
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            format!("{:?}", result.err().expect("a rate limit must fail"))
+                .contains("rate_limited")
+        );
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+    }
+
+    #[tokio::test]
+    async fn an_invalid_transports_endpoint_body_does_not_fall_back() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok("not json")),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let result = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        assert!(result.is_err(), "invalid JSON is not a fallback cue");
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            format!("{:?}", result.err().expect("invalid JSON must fail"))
+                .contains("invalid")
+        );
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+    }
+
+    #[tokio::test]
+    async fn an_oversized_transports_endpoint_body_is_refused_without_falling_back() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let oversized = format!(
+            r#"{{"transports":["{}"]}}"#,
+            "x".repeat(super::MAX_DISCOVERY_BODY + 1)
+        );
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(&oversized)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let result = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        assert!(result.is_err(), "an oversized body is not a fallback cue");
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            format!("{:?}", result.err().expect("an oversized body must fail"))
+                .contains("invalid")
+        );
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+    }
+
+    #[tokio::test]
+    async fn an_unauthorized_transports_endpoint_does_not_fall_back() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (
+                STABLE_PATH,
+                RequestReply::status(401, r#"{"errcode":"M_UNKNOWN_TOKEN"}"#),
+            ),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+            (
+                WELL_KNOWN_FALLBACK_PATH,
+                RequestReply::ok(WELL_KNOWN_TRANSPORT),
+            ),
+        ]);
+        let client = discovery_client(&server).await;
+        let result = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        assert!(result.is_err(), "an expired session is not a fallback cue");
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            format!("{:?}", result.err().expect("an unauthorized endpoint must fail"))
+                .contains("unauthorized")
+        );
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+        assert!(!requested(&server, WELL_KNOWN_FALLBACK_PATH));
+    }
+
+    #[tokio::test]
+    async fn a_generic_bad_request_transports_endpoint_does_not_fall_back() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (
+                STABLE_PATH,
+                RequestReply::status(400, r#"{"errcode":"M_INVALID_PARAM"}"#),
+            ),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+            (
+                WELL_KNOWN_FALLBACK_PATH,
+                RequestReply::ok(WELL_KNOWN_TRANSPORT),
+            ),
+        ]);
+        let client = discovery_client(&server).await;
+        let result = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        assert!(result.is_err(), "a generic 400 is not an unsupported endpoint");
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            format!("{:?}", result.err().expect("a generic 400 must fail"))
+                .contains("bad_request")
+        );
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+        assert!(!requested(&server, WELL_KNOWN_FALLBACK_PATH));
+    }
+
+    #[tokio::test]
+    async fn the_secondary_well_known_is_only_for_an_unsupported_answer() {
+        for (label, primary) in [
+            ("empty", RequestReply::ok(r#"{"m.rtc_foci":[]}"#)),
+            ("forbidden", RequestReply::status(403, r#"{"errcode":"M_FORBIDDEN"}"#)),
+            (
+                "rate_limited",
+                RequestReply::status(429, r#"{"errcode":"M_LIMIT_EXCEEDED"}"#),
+            ),
+            ("malformed", RequestReply::ok("not json")),
+            ("network", RequestReply::close()),
+        ] {
+            let versions = versions_body("{}");
+            let server = discovery_server(vec![
+                (VERSIONS_PATH, RequestReply::ok(&versions)),
+                (WELL_KNOWN_PATH, primary),
+                (
+                    WELL_KNOWN_FALLBACK_PATH,
+                    RequestReply::ok(WELL_KNOWN_TRANSPORT),
+                ),
+            ]);
+            let client = discovery_client(&server).await;
+            let result = super::transports_endpoint::get(
+                &client,
+                std::path::Path::new(""),
+                std::time::Duration::from_secs(2),
+            )
+            .await;
+            assert!(
+                !requested(&server, WELL_KNOWN_FALLBACK_PATH),
+                "{label} touched the secondary well-known"
+            );
+            if label == "empty" {
+                assert!(result.is_ok(), "an empty well-known is still an answer");
+                assert!(result.unwrap().transports.is_empty());
+            } else {
+                assert!(result.is_err(), "{label} is not a fallback cue");
+            }
+        }
+
+        let versions = versions_body("{}");
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (
+                WELL_KNOWN_PATH,
+                RequestReply::status(404, r#"{"errcode":"M_UNRECOGNIZED"}"#),
+            ),
+            (
+                WELL_KNOWN_FALLBACK_PATH,
+                RequestReply::ok(WELL_KNOWN_TRANSPORT),
+            ),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("an unsupported primary well-known uses the secondary");
+        assert_eq!(service_urls(&answer), vec!["https://legacy.example.org"]);
+        assert!(requested(&server, WELL_KNOWN_PATH));
+        assert!(requested(&server, WELL_KNOWN_FALLBACK_PATH));
+    }
+
+    #[tokio::test]
+    async fn a_transports_endpoint_redirect_is_not_followed() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::redirect("/redirected")),
+            ("/redirected", RequestReply::ok(STABLE_TRANSPORT)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let result = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        assert!(
+            result.is_err(),
+            "a redirect on the token-bearing endpoint must not be followed"
+        );
+        assert!(requested(&server, STABLE_PATH));
+        assert!(
+            !requested(&server, "/redirected"),
+            "a discovery redirect must never be followed"
+        );
+        assert!(!requested(&server, WELL_KNOWN_PATH));
+        assert!(head_for(&server, STABLE_PATH)
+            .to_ascii_lowercase()
+            .contains("authorization: bearer test-token"));
+    }
+
+    #[tokio::test]
+    async fn a_private_address_transport_from_the_endpoint_is_not_advertised() {
+        let versions = versions_body(r#"{"org.matrix.msc4143.stable":true}"#);
+        let private = r#"{"transports":[
+            {"type":"livekit","livekit_service_url":"https://10.0.0.5"},
+            {"type":"livekit","livekit_service_url":"https://127.0.0.1"}]}"#;
+        let server = discovery_server(vec![
+            (VERSIONS_PATH, RequestReply::ok(&versions)),
+            (STABLE_PATH, RequestReply::ok(private)),
+            (WELL_KNOWN_PATH, RequestReply::ok(WELL_KNOWN_TRANSPORT)),
+        ]);
+        let client = discovery_client(&server).await;
+        let answer = super::transports_endpoint::get(
+            &client,
+            std::path::Path::new(""),
+            std::time::Duration::from_secs(2),
+        )
+        .await
+        .expect("the well-known answer is accepted");
+        assert!(requested(&server, STABLE_PATH));
+        assert_eq!(service_urls(&answer), vec!["https://legacy.example.org"]);
+        assert!(
+            requested(&server, WELL_KNOWN_PATH),
+            "private literals are unusable and fall back to the well-known"
+        );
     }
 
     #[test]
