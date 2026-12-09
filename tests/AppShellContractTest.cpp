@@ -85,9 +85,9 @@ private slots:
         QVERIFY2(!bar.isEmpty(), "RoomTabBar.qml is missing");
         QVERIFY(bar.contains(QStringLiteral("objectName: \"roomTabList\"")));
         QVERIFY(bar.contains(QStringLiteral("app.settings.roomTabsEnabled")));
-        QVERIFY(bar.contains(QStringLiteral("app.workspace.tabs")));
-        QVERIFY(bar.contains(QStringLiteral("app.workspace.activateTab")));
-        QVERIFY(bar.contains(QStringLiteral("app.workspace.closeTab")));
+        QVERIFY(bar.contains(QStringLiteral("app.roomTabs.tabs")));
+        QVERIFY(bar.contains(QStringLiteral("app.roomTabs.activateTab")));
+        QVERIFY(bar.contains(QStringLiteral("app.roomTabs.closeTab")));
         QVERIFY(bar.contains(QStringLiteral("Keys.onLeftPressed")));
         QVERIFY(bar.contains(QStringLiteral("Keys.onRightPressed")));
         QVERIFY(bar.contains(QStringLiteral("Accessible.role: Accessible.PageTab")));

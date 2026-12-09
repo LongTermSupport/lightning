@@ -1,102 +1,85 @@
 #pragma once
 
-#include "WorkspaceState.h"
+#include "app/WorkspaceSet.h"
 
 #include <QObject>
+#include <QString>
 #include <QTimer>
 #include <QVariantList>
-#include <QVariantMap>
+#include <QtQmlIntegration/qqmlintegration.h>
 
 #include <functional>
 
+using lightning::WorkspaceSet;
+
+class PaneManager;
 class SettingsManager;
 
-// Owns one account's room-tab layout, its debounced workspace write and the
-// view data the tab strip shows. QML presents; AppController performs the
-// navigation the controller asks for.
+// The active account's persistent pane layout plus the actions that edit it.
+// Every edit is applied to PaneManager and saved once, debounced.
 class WorkspaceController : public QObject
 {
     Q_OBJECT
-    Q_PROPERTY(QVariantList tabs READ tabs NOTIFY tabsChanged)
-    Q_PROPERTY(int activeIndex READ activeIndex NOTIFY tabsChanged)
-    Q_PROPERTY(int count READ count NOTIFY tabsChanged)
-    Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY enabledChanged)
-    Q_PROPERTY(int anchorRestoresForTest READ anchorRestoresForTest
-                   NOTIFY tabsChanged)
-    Q_PROPERTY(bool writeAllowedForTest READ writeAllowedForTest
-                   NOTIFY tabsChanged)
-    Q_PROPERTY(bool dirtyForTest READ dirtyForTest NOTIFY tabsChanged)
+    QML_ELEMENT
+    QML_UNCREATABLE("WorkspaceController is exposed via app.workspaces")
+    Q_PROPERTY(QVariantList workspaces READ workspaces NOTIFY workspacesChanged)
+    Q_PROPERTY(QString activeWorkspaceId READ activeWorkspaceId
+                   NOTIFY workspacesChanged)
+    Q_PROPERTY(bool canOpenPane READ canOpenPane NOTIFY canOpenPaneChanged)
+    Q_PROPERTY(QString paneLimitReason READ paneLimitReason
+                   NOTIFY canOpenPaneChanged)
 
 public:
-    explicit WorkspaceController(QObject *parent = nullptr);
+    explicit WorkspaceController(PaneManager *panes, SettingsManager *settings,
+                                 QObject *parent = nullptr);
 
-    void setSettings(SettingsManager *settings)
-    { m_settings = settings; }
-    void setRoomSummaryProvider(
-        std::function<QVariantMap(const QString &roomId)> provider)
-    { m_summary = std::move(provider); }
+    void setLifecycleGenerationProvider(std::function<quint64()> provider);
+    void loadForAccount(const QString &userId);
+    void clearForAccountSwitch();
+    void flushNow();
 
-    bool enabled() const { return m_enabled; }
-    void setEnabled(bool on);
+    QVariantList workspaces() const;
+    QString activeWorkspaceId() const;
+    bool canOpenPane() const;
+    QString paneLimitReason() const;
+    QString focusedRoom() const;
+    bool isWritable() const { return m_writable; }
 
-    QVariantList tabs() const;
-    int activeIndex() const { return m_state.activeIndex(); }
-    int count() const { return m_state.count(); }
-    const lightning::WorkspaceState &state() const { return m_state; }
-    lightning::WorkspaceState::Tab tabAt(int index) const
-    { return m_state.tabAt(index); }
-    lightning::WorkspaceState::Tab activeTab() const
-    { return m_state.activeTab(); }
+    Q_INVOKABLE QString createWorkspace(const QString &name = {});
+    Q_INVOKABLE bool renameWorkspace(const QString &id, const QString &name);
+    Q_INVOKABLE QString duplicateWorkspace(const QString &id);
+    Q_INVOKABLE bool deleteWorkspace(const QString &id);
+    Q_INVOKABLE bool switchWorkspace(const QString &id);
+    Q_INVOKABLE void openInNewPane(const QString &room, const QString &threadRoot = {});
+    Q_INVOKABLE bool closePane(const QString &paneId);
+    Q_INVOKABLE bool movePane(const QString &paneId, int delta);
+    Q_INVOKABLE void setPaneSizes(const QVariantList &sizes);
+    Q_INVOKABLE bool replacePaneTarget(const QString &paneId, const QString &room,
+                                       const QString &threadRoot = {});
+    Q_INVOKABLE bool setThreadPanel(const QString &paneId, const QString &root,
+                                    bool open);
 
-    void startAccount(const QString &userId, const QString &lastOpenedRoom);
-    void endAccount();
-    void saveNow();
-    void refreshSummaries();
-
-    // Navigation-facing mutations. A normal room open activates an existing
-    // tab or replaces the active tab; only openInNewTab appends.
-    bool noteRoomOpened(const QString &roomId, bool newTab,
-                        bool userAction = true);
-    bool canOpenInNewTab(const QString &roomId) const;
-    bool setThread(const QString &roomId, const QString &thread,
-                   bool threadPanel);
-    void captureAnchor(const QString &roomId);
-    void pruneUnjoined(const std::function<bool(const QString &roomId)> &joined);
-
-    Q_INVOKABLE void activateTab(int index);
-    Q_INVOKABLE void closeTab(int index);
-    Q_INVOKABLE void activateNext();
-    Q_INVOKABLE void activatePrevious();
-    Q_INVOKABLE void closeActiveTab();
-    Q_INVOKABLE void noteAnchorCandidate(const QString &eventId);
-
-    int anchorRestoresForTest() const { return m_anchorRestores; }
-    bool writeAllowedForTest() const { return m_writeAllowed; }
-    bool dirtyForTest() const { return m_dirty; }
-    void noteAnchorRestoreForTest() { ++m_anchorRestores; }
+    void retargetFocused(const QString &room);
 
 Q_SIGNALS:
-    void tabsChanged();
-    void enabledChanged();
-    void activationRequested(int index, const QString &roomId,
-                             const QString &thread, const QString &anchor,
-                             bool threadPanel);
-    void tabLimitReached();
+    void workspacesChanged();
+    void canOpenPaneChanged();
 
 private:
-    void setState(lightning::WorkspaceState state, bool userChange);
-    void scheduleSave();
-    void emitActivation(int index);
+    void applyActive();
+    void scheduleApply();
+    void afterMutation(bool defer);
+    void markDirty();
+    void saveNow();
+    quint64 generation() const;
 
+    PaneManager *m_panes = nullptr;
     SettingsManager *m_settings = nullptr;
-    std::function<QVariantMap(const QString &roomId)> m_summary;
-    lightning::WorkspaceState m_state;
-    QString m_account;
-    QString m_currentRoom;
-    QString m_anchorCandidate;
-    bool m_enabled = false;
-    bool m_writeAllowed = false;
-    bool m_dirty = false;
-    int m_anchorRestores = 0;
+    std::function<quint64()> m_generationProvider;
+    WorkspaceSet m_set;
+    QString m_userId;
+    bool m_writable = false;
+    bool m_applying = false;
+    bool m_canOpen = false;
     QTimer m_saveTimer;
 };

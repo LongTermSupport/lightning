@@ -5,7 +5,7 @@ import MatrixClient
 Rectangle {
     id: root
 
-    readonly property var tabs: app.workspace ? app.workspace.tabs : []
+    readonly property var tabs: app.roomTabs ? app.roomTabs.tabs : []
     visible: app.settings.roomTabsEnabled && tabs.length > 0
              && app.currentScreen === 1
     implicitHeight: visible ? AppTheme.scaled(36) : 0
@@ -52,26 +52,26 @@ Rectangle {
             Accessible.name: label
             Accessible.selected: current
 
-            Keys.onReturnPressed: app.workspace.activateTab(index)
-            Keys.onEnterPressed: app.workspace.activateTab(index)
-            Keys.onSpacePressed: app.workspace.activateTab(index)
+            Keys.onReturnPressed: app.roomTabs.activateTab(index)
+            Keys.onEnterPressed: app.roomTabs.activateTab(index)
+            Keys.onSpacePressed: app.roomTabs.activateTab(index)
             Keys.onLeftPressed: (event) => {
                 if (index > 0) {
                     tabList.currentIndex = index - 1
-                    app.workspace.activateTab(index - 1)
+                    app.roomTabs.activateTab(index - 1)
                 }
                 event.accepted = true
             }
             Keys.onRightPressed: (event) => {
                 if (index + 1 < tabList.count) {
                     tabList.currentIndex = index + 1
-                    app.workspace.activateTab(index + 1)
+                    app.roomTabs.activateTab(index + 1)
                 }
                 event.accepted = true
             }
             Keys.onPressed: (event) => {
                 if (event.key === Qt.Key_Delete) {
-                    app.workspace.closeTab(index)
+                    app.roomTabs.closeTab(index)
                     event.accepted = true
                 }
             }
@@ -97,9 +97,9 @@ Rectangle {
                 onTapped: (eventPoint, button) => {
                     tabItem.forceActiveFocus(Qt.MouseFocusReason)
                     if (button === Qt.MiddleButton)
-                        app.workspace.closeTab(tabItem.index)
+                        app.roomTabs.closeTab(tabItem.index)
                     else
-                        app.workspace.activateTab(tabItem.index)
+                        app.roomTabs.activateTab(tabItem.index)
                 }
             }
 
@@ -182,7 +182,7 @@ Rectangle {
                 Accessible.name: qsTr("Close tab")
                 ToolTip.text: Accessible.name
                 ToolTip.visible: hovered
-                onClicked: app.workspace.closeTab(tabItem.index)
+                onClicked: app.roomTabs.closeTab(tabItem.index)
             }
         }
     }

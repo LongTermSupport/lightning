@@ -1,273 +1,315 @@
-#include "WorkspaceController.h"
+#include "app/WorkspaceController.h"
 
-#include "SettingsManager.h"
+#include "app/ConversationPane.h"
+#include "app/PaneManager.h"
+#include "app/SettingsManager.h"
 
-namespace {
-constexpr int kSaveDebounceMs = 1000;
-}
+#include <QLoggingCategory>
+#include <QVariantMap>
 
-WorkspaceController::WorkspaceController(QObject *parent)
+#include <utility>
+
+Q_LOGGING_CATEGORY(lcWorkspaces, "lightning.workspaces")
+
+WorkspaceController::WorkspaceController(PaneManager *panes,
+                                         SettingsManager *settings,
+                                         QObject *parent)
     : QObject(parent)
+    , m_panes(panes)
+    , m_settings(settings)
 {
+    m_set = WorkspaceSet::defaultFor(QString());
     m_saveTimer.setSingleShot(true);
-    m_saveTimer.setInterval(kSaveDebounceMs);
+    m_saveTimer.setInterval(1000);
     connect(&m_saveTimer, &QTimer::timeout, this, &WorkspaceController::saveNow);
-}
-
-void WorkspaceController::setEnabled(bool on)
-{
-    if (m_enabled == on)
-        return;
-    if (!on) {
-        m_saveTimer.stop();
-        m_dirty = false;
-        m_state.clear();
-        m_account.clear();
-        m_currentRoom.clear();
-        m_anchorCandidate.clear();
-        Q_EMIT tabsChanged();
+    if (m_panes) {
+        connect(m_panes, &PaneManager::focusedPaneChanged, this, [this] {
+            if (m_applying)
+                return;
+            const QString paneId = m_panes->focusedPaneId();
+            if (!paneId.isEmpty() && m_set.setFocus(paneId)) {
+                markDirty();
+                Q_EMIT workspacesChanged();
+            }
+        });
     }
-    m_enabled = on;
-    Q_EMIT enabledChanged();
 }
 
-QVariantList WorkspaceController::tabs() const
+void WorkspaceController::setLifecycleGenerationProvider(
+    std::function<quint64()> provider)
 {
-    QVariantList out;
-    if (!m_enabled)
-        return out;
-    out.reserve(m_state.count());
-    for (int i = 0; i < m_state.count(); ++i) {
-        const lightning::WorkspaceState::Tab tab = m_state.tabAt(i);
-        QVariantMap entry{
-            { QStringLiteral("roomId"), tab.room },
-            { QStringLiteral("thread"), tab.thread },
-            { QStringLiteral("anchor"), tab.anchor },
-            { QStringLiteral("threadPanel"), tab.threadPanel },
-            { QStringLiteral("active"), i == m_state.activeIndex() },
-        };
-        if (m_summary) {
-            const QVariantMap room = m_summary(tab.room);
-            entry.insert(QStringLiteral("name"),
-                         room.value(QStringLiteral("name")));
-            entry.insert(QStringLiteral("avatarUrl"),
-                         room.value(QStringLiteral("avatarUrl")));
-            entry.insert(QStringLiteral("unreadCount"),
-                         room.value(QStringLiteral("unreadCount")));
-            entry.insert(QStringLiteral("highlightCount"),
-                         room.value(QStringLiteral("highlightCount")));
-            entry.insert(QStringLiteral("hasUnread"),
-                         room.value(QStringLiteral("hasUnread")));
-            entry.insert(QStringLiteral("isDirect"),
-                         room.value(QStringLiteral("isDirect")));
-        }
-        out.append(entry);
-    }
-    return out;
+    m_generationProvider = std::move(provider);
 }
 
-void WorkspaceController::startAccount(const QString &userId,
-                                       const QString &lastOpenedRoom)
+quint64 WorkspaceController::generation() const
+{
+    return m_generationProvider ? m_generationProvider() : 0;
+}
+
+void WorkspaceController::loadForAccount(const QString &userId)
 {
     m_saveTimer.stop();
-    m_dirty = false;
-    m_account = userId;
-    m_currentRoom.clear();
-    m_anchorCandidate.clear();
-    if (!m_enabled || userId.isEmpty() || !m_settings) {
-        m_state.clear();
-        m_writeAllowed = false;
-        Q_EMIT tabsChanged();
-        return;
-    }
-    const lightning::WorkspaceState::LoadResult loaded =
-        lightning::WorkspaceState::fromJson(
-            m_settings->workspaceJson(userId).toUtf8(), lastOpenedRoom);
-    m_state = loaded.state;
-    m_writeAllowed = loaded.usable;
-    Q_EMIT tabsChanged();
+    m_userId = userId;
+    const WorkspaceSet::LoadResult result = WorkspaceSet::fromJson(
+        m_settings ? m_settings->workspacesJson(userId) : QByteArray(),
+        m_settings ? m_settings->lastOpenedRoom(userId) : QString());
+    m_set = result.set;
+    m_writable = result.usable;
+    m_applying = true;
+    applyActive();
+    m_applying = false;
+    Q_EMIT workspacesChanged();
+    Q_EMIT canOpenPaneChanged();
 }
 
-void WorkspaceController::endAccount()
+void WorkspaceController::clearForAccountSwitch()
 {
+    m_saveTimer.stop();
+    m_userId.clear();
+    m_writable = false;
+    m_applying = true;
+    if (m_panes)
+        m_panes->clearForAccountSwitch();
+    m_set = WorkspaceSet::defaultFor(QString());
+    m_applying = false;
+    Q_EMIT workspacesChanged();
+    Q_EMIT canOpenPaneChanged();
+}
+
+void WorkspaceController::flushNow()
+{
+    m_saveTimer.stop();
     saveNow();
-    m_saveTimer.stop();
-    m_dirty = false;
-    m_state.clear();
-    m_account.clear();
-    m_currentRoom.clear();
-    m_anchorCandidate.clear();
-    m_writeAllowed = false;
-    Q_EMIT tabsChanged();
 }
 
 void WorkspaceController::saveNow()
 {
-    m_saveTimer.stop();
-    if (!m_dirty || !m_writeAllowed || !m_enabled || !m_settings
-        || m_account.isEmpty()) {
+    if (!m_writable || !m_settings || m_userId.isEmpty())
         return;
-    }
-    const QByteArray json = m_state.toJson();
-    if (json.isEmpty())
-        return;
-    m_settings->setWorkspaceJson(m_account, QString::fromUtf8(json));
-    m_dirty = false;
+    m_settings->setWorkspacesJson(m_userId, m_set.toJson());
 }
 
-void WorkspaceController::scheduleSave()
+void WorkspaceController::markDirty()
 {
-    if (!m_writeAllowed || !m_enabled || m_account.isEmpty())
-        return;
-    m_dirty = true;
+    if (!m_writable) {
+        m_writable = true;
+    }
     m_saveTimer.start();
 }
 
-void WorkspaceController::refreshSummaries()
+void WorkspaceController::applyActive()
 {
-    if (m_enabled)
-        Q_EMIT tabsChanged();
+    if (!m_panes)
+        return;
+    const bool old = m_canOpen;
+    m_panes->applyWorkspace(m_set.activeWorkspace());
+    m_canOpen = m_panes->canOpenPane();
+    if (old != m_canOpen)
+        Q_EMIT canOpenPaneChanged();
 }
 
-bool WorkspaceController::noteRoomOpened(const QString &roomId, bool newTab,
-                                         bool userAction)
+void WorkspaceController::scheduleApply()
 {
-    if (!m_enabled || roomId.isEmpty())
-        return false;
-    const lightning::WorkspaceState before = m_state;
-    int index = -1;
-    if (newTab) {
-        index = m_state.openInNewTab(roomId);
-        if (index < 0) {
-            if (!m_state.tabs().isEmpty()
-                && m_state.count() >= lightning::WorkspaceState::kMaxTabs)
-                Q_EMIT tabLimitReached();
-            return false;
-        }
+    const quint64 epoch = generation();
+    QTimer::singleShot(0, this, [this, epoch] {
+        if (epoch != generation())
+            return;
+        m_applying = true;
+        applyActive();
+        m_applying = false;
+        Q_EMIT workspacesChanged();
+    });
+}
+
+void WorkspaceController::afterMutation(bool defer)
+{
+    if (defer) {
+        scheduleApply();
     } else {
-        index = m_state.activateRoom(roomId);
-        if (index < 0)
-            return false;
+        m_applying = true;
+        applyActive();
+        m_applying = false;
     }
-    m_currentRoom = roomId;
-    const bool changed = m_state != before;
-    if (userAction)
-        m_writeAllowed = true;
-    if (changed)
-        scheduleSave();
-    if (changed || index != before.activeIndex())
-        Q_EMIT tabsChanged();
+    markDirty();
+    Q_EMIT workspacesChanged();
+    Q_EMIT canOpenPaneChanged();
+}
+
+QVariantList WorkspaceController::workspaces() const
+{
+    QVariantList out;
+    for (const WorkspaceSet::Workspace &workspace : m_set.workspaces()) {
+        QVariantMap row;
+        row.insert(QStringLiteral("id"), workspace.id);
+        row.insert(QStringLiteral("name"), workspace.name);
+        row.insert(QStringLiteral("active"), workspace.id == m_set.activeId());
+        row.insert(QStringLiteral("paneCount"), int(workspace.panes.size()));
+        out.append(row);
+    }
+    return out;
+}
+
+QString WorkspaceController::activeWorkspaceId() const
+{
+    return m_set.activeId();
+}
+
+bool WorkspaceController::canOpenPane() const
+{
+    return m_panes && m_panes->canOpenPane();
+}
+
+QString WorkspaceController::paneLimitReason() const
+{
+    return m_panes ? m_panes->paneLimitReason() : QString();
+}
+
+QString WorkspaceController::focusedRoom() const
+{
+    return m_panes && m_panes->focusedPane()
+        ? m_panes->focusedPane()->roomId() : QString();
+}
+
+QString WorkspaceController::createWorkspace(const QString &name)
+{
+    const QString id = m_set.create(name);
+    if (id.isEmpty())
+        return {};
+    afterMutation(false);
+    return id;
+}
+
+bool WorkspaceController::renameWorkspace(const QString &id,
+                                          const QString &name)
+{
+    if (!m_set.rename(id, name))
+        return false;
+    afterMutation(false);
     return true;
 }
 
-bool WorkspaceController::canOpenInNewTab(const QString &roomId) const
+QString WorkspaceController::duplicateWorkspace(const QString &id)
 {
-    if (!m_enabled
-        || !lightning::WorkspaceState::validRoomId(roomId))
+    const QString copy = m_set.duplicate(id);
+    if (copy.isEmpty())
+        return {};
+    afterMutation(false);
+    return copy;
+}
+
+bool WorkspaceController::deleteWorkspace(const QString &id)
+{
+    if (!m_set.remove(id))
         return false;
-    for (int i = 0; i < m_state.count(); ++i) {
-        if (m_state.tabAt(i).room == roomId)
-            return true;
-    }
-    return m_state.count() < lightning::WorkspaceState::kMaxTabs;
+    afterMutation(false);
+    return true;
 }
 
-bool WorkspaceController::setThread(const QString &roomId,
-                                    const QString &thread,
-                                    bool threadPanel)
+bool WorkspaceController::switchWorkspace(const QString &id)
 {
-    if (!m_enabled || roomId.isEmpty())
+    if (m_set.indexOfWorkspace(id) < 0)
         return false;
-    const bool changed = m_state.setThread(roomId, thread, threadPanel);
-    if (changed) {
-        m_writeAllowed = true;
-        scheduleSave();
-        Q_EMIT tabsChanged();
+    const quint64 epoch = generation();
+    const QString user = m_userId;
+    QTimer::singleShot(0, this, [this, epoch, user, id] {
+        if (epoch != generation() || user != m_userId)
+            return;
+        if (!m_set.activate(id))
+            return;
+        m_applying = true;
+        applyActive();
+        m_applying = false;
+        markDirty();
+        Q_EMIT workspacesChanged();
+        Q_EMIT canOpenPaneChanged();
+    });
+    return true;
+}
+
+void WorkspaceController::openInNewPane(const QString &room,
+                                        const QString &threadRoot)
+{
+    if (!canOpenPane())
+        return;
+    const quint64 epoch = generation();
+    const QString user = m_userId;
+    QTimer::singleShot(0, this, [this, epoch, user, room, threadRoot] {
+        if (epoch != generation() || user != m_userId)
+            return;
+        if (m_set.openInNewPane(room, threadRoot).isEmpty())
+            return;
+        m_applying = true;
+        applyActive();
+        m_applying = false;
+        markDirty();
+        Q_EMIT workspacesChanged();
+        Q_EMIT canOpenPaneChanged();
+    });
+}
+
+bool WorkspaceController::closePane(const QString &paneId)
+{
+    if (!m_set.closePane(paneId))
+        return false;
+    afterMutation(false);
+    return true;
+}
+
+bool WorkspaceController::movePane(const QString &paneId, int delta)
+{
+    if (!m_set.movePane(paneId, delta))
+        return false;
+    afterMutation(false);
+    return true;
+}
+
+void WorkspaceController::setPaneSizes(const QVariantList &sizes)
+{
+    QList<double> values;
+    values.reserve(sizes.size());
+    for (const QVariant &size : sizes)
+        values.append(size.toDouble());
+    if (!m_set.setSizes(values))
+        return;
+    if (m_panes)
+        m_panes->setPaneSizes(m_set.activeWorkspace().panes);
+    markDirty();
+    Q_EMIT workspacesChanged();
+}
+
+bool WorkspaceController::replacePaneTarget(const QString &paneId,
+                                            const QString &room,
+                                            const QString &threadRoot)
+{
+    if (m_set.retarget(paneId, room, threadRoot).isEmpty())
+        return false;
+    afterMutation(false);
+    return true;
+}
+
+bool WorkspaceController::setThreadPanel(const QString &paneId,
+                                         const QString &root, bool open)
+{
+    if (!m_set.setThreadPanel(paneId, root, open))
+        return false;
+    if (m_panes)
+        m_panes->setThreadPanel(paneId, root, open);
+    markDirty();
+    Q_EMIT workspacesChanged();
+    return true;
+}
+
+void WorkspaceController::retargetFocused(const QString &room)
+{
+    const QString paneId = m_set.activeWorkspace().focus;
+    const QString target = m_set.retarget(paneId, room, QString());
+    if (target.isEmpty())
+        return;
+    if (target != paneId && m_panes) {
+        m_panes->focusPane(target);
+    } else if (m_panes) {
+        m_panes->setPaneTarget(paneId, room, QString());
     }
-    return changed;
-}
-
-void WorkspaceController::captureAnchor(const QString &roomId)
-{
-    if (!m_enabled || roomId.isEmpty())
-        return;
-    if (m_state.setAnchor(roomId, m_anchorCandidate)) {
-        scheduleSave();
-        Q_EMIT tabsChanged();
-    }
-}
-
-void WorkspaceController::noteAnchorCandidate(const QString &eventId)
-{
-    m_anchorCandidate =
-        eventId.isEmpty() || lightning::WorkspaceState::validEventId(eventId)
-            ? eventId : QString();
-}
-
-void WorkspaceController::pruneUnjoined(
-    const std::function<bool(const QString &)> &joined)
-{
-    if (!m_enabled || !joined)
-        return;
-    const lightning::WorkspaceState before = m_state;
-    m_state.prune(joined);
-    if (m_state != before) {
-        scheduleSave();
-        Q_EMIT tabsChanged();
-    }
-}
-
-void WorkspaceController::activateTab(int index)
-{
-    if (!m_enabled || index < 0 || index >= m_state.count())
-        return;
-    m_writeAllowed = true;
-    m_state.select(index);
-    m_currentRoom = m_state.activeTab().room;
-    scheduleSave();
-    Q_EMIT tabsChanged();
-    emitActivation(index);
-}
-
-void WorkspaceController::closeTab(int index)
-{
-    if (!m_enabled || index < 0 || index >= m_state.count())
-        return;
-    const bool wasActive = index == m_state.activeIndex();
-    m_writeAllowed = true;
-    m_state.close(index);
-    scheduleSave();
-    Q_EMIT tabsChanged();
-    if (wasActive && m_state.activeIndex() >= 0)
-        emitActivation(m_state.activeIndex());
-}
-
-void WorkspaceController::activateNext()
-{
-    if (!m_enabled || m_state.count() < 2)
-        return;
-    activateTab((m_state.activeIndex() + 1) % m_state.count());
-}
-
-void WorkspaceController::activatePrevious()
-{
-    if (!m_enabled || m_state.count() < 2)
-        return;
-    activateTab((m_state.activeIndex() - 1 + m_state.count())
-                % m_state.count());
-}
-
-void WorkspaceController::closeActiveTab()
-{
-    if (m_enabled && m_state.activeIndex() >= 0)
-        closeTab(m_state.activeIndex());
-}
-
-void WorkspaceController::emitActivation(int index)
-{
-    const lightning::WorkspaceState::Tab tab = m_state.tabAt(index);
-    if (tab.room.isEmpty())
-        return;
-    Q_EMIT activationRequested(index, tab.room, tab.thread, tab.anchor,
-                               tab.threadPanel);
+    markDirty();
+    Q_EMIT workspacesChanged();
 }
