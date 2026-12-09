@@ -68,7 +68,8 @@ public:
     Q_INVOKABLE void activateNext();
     Q_INVOKABLE void activatePrevious();
     Q_INVOKABLE void closeActiveTab();
-    Q_INVOKABLE void noteAnchorCandidate(const QString &eventId);
+    Q_INVOKABLE void noteAnchorCandidate(const QString &eventId,
+                                        const QString &roomId = QString());
 
     int anchorRestoresForTest() const { return m_anchorRestores; }
     bool writeAllowedForTest() const { return m_writeAllowed; }
@@ -94,6 +95,7 @@ private:
     QString m_account;
     QString m_currentRoom;
     QString m_anchorCandidate;
+    QString m_anchorCandidateRoom;
     bool m_enabled = false;
     bool m_writeAllowed = false;
     bool m_dirty = false;

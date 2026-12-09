@@ -4739,6 +4739,10 @@ void AppController::showThread(const QString &roomId,
 {
     if (roomId.isEmpty() || rootEventId.isEmpty())
         return;
+    if (m_roomTabs && m_roomTabs->enabled()) {
+        m_lastThreadRoom = roomId;
+        m_roomTabs->setThread(roomId, rootEventId, true);
+    }
     ConversationPane *pane = nullptr;
     if (m_panes) {
         for (ConversationPane *candidate : m_panes->panes()) {
@@ -7239,6 +7243,10 @@ void AppController::setCurrentRoomId(const QString &roomId)
     ConversationPane *pane = focusedPane();
     if (m_currentRoomId == roomId && pane && pane->roomId() == roomId)
         return;
+    if (m_roomTabs && m_roomTabs->enabled() && !m_currentRoomId.isEmpty()
+        && m_currentRoomId != roomId) {
+        m_roomTabs->captureAnchor(m_currentRoomId);
+    }
     if (roomId.isEmpty()) {
         if (m_panes && pane)
             m_panes->setPaneTarget(pane->paneId(), QString(), QString());

@@ -25,6 +25,7 @@ void RoomTabsController::setEnabled(bool on)
         m_account.clear();
         m_currentRoom.clear();
         m_anchorCandidate.clear();
+        m_anchorCandidateRoom.clear();
         Q_EMIT tabsChanged();
     }
     m_enabled = on;
@@ -74,6 +75,7 @@ void RoomTabsController::startAccount(const QString &userId,
     m_account = userId;
     m_currentRoom.clear();
     m_anchorCandidate.clear();
+        m_anchorCandidateRoom.clear();
     if (!m_enabled || userId.isEmpty() || !m_settings) {
         m_state.clear();
         m_writeAllowed = false;
@@ -97,6 +99,7 @@ void RoomTabsController::endAccount()
     m_account.clear();
     m_currentRoom.clear();
     m_anchorCandidate.clear();
+        m_anchorCandidateRoom.clear();
     m_writeAllowed = false;
     Q_EMIT tabsChanged();
 }
@@ -191,17 +194,23 @@ void RoomTabsController::captureAnchor(const QString &roomId)
 {
     if (!m_enabled || roomId.isEmpty())
         return;
+    if (!m_anchorCandidateRoom.isEmpty()
+        && m_anchorCandidateRoom != roomId) {
+        return;
+    }
     if (m_state.setAnchor(roomId, m_anchorCandidate)) {
         scheduleSave();
         Q_EMIT tabsChanged();
     }
 }
 
-void RoomTabsController::noteAnchorCandidate(const QString &eventId)
+void RoomTabsController::noteAnchorCandidate(const QString &eventId,
+                                             const QString &roomId)
 {
     m_anchorCandidate =
         eventId.isEmpty() || lightning::WorkspaceState::validEventId(eventId)
             ? eventId : QString();
+    m_anchorCandidateRoom = roomId;
 }
 
 void RoomTabsController::pruneUnjoined(

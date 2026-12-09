@@ -1908,7 +1908,7 @@ Rectangle {
                             visible: app.panes.count > 1
                             iconName: "close"
                             text: qsTr("Close pane")
-                            onTriggered: app.roomTabss.closePane(pane.paneId)
+                            onTriggered: app.workspaces.closePane(pane.paneId)
                         }
                         AppMenuItem {
                             objectName: "overflowMovePaneLeft"
@@ -1920,7 +1920,7 @@ Rectangle {
                                      : paneIndex > 0
                             iconName: "arrow_back"
                             text: qsTr("Move pane left")
-                            onTriggered: app.roomTabss.movePane(
+                            onTriggered: app.workspaces.movePane(
                                 pane.paneId,
                                 app.localization.rightToLeft ? 1 : -1)
                         }
@@ -1934,7 +1934,7 @@ Rectangle {
                                      : paneIndex < app.panes.count - 1
                             iconName: "arrow_forward"
                             text: qsTr("Move pane right")
-                            onTriggered: app.roomTabss.movePane(
+                            onTriggered: app.workspaces.movePane(
                                 pane.paneId,
                                 app.localization.rightToLeft ? -1 : 1)
                         }
@@ -2923,7 +2923,7 @@ Rectangle {
                     if (app.roomTabs) {
                         var anchorId = atBottomEdge() ? ""
                             : eventIdAtViewRow(viewportOldestRow)
-                        app.roomTabs.noteAnchorCandidate(anchorId)
+                        app.roomTabs.noteAnchorCandidate(anchorId, pane.roomId)
                     }
                 }
                 function scheduleVisibleRowRange() {

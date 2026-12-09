@@ -389,16 +389,16 @@ Item {
         }
         enabled: !app.appLock.locked && app.loggedIn
                  && app.panes.count > 1 && !quickSwitcher.visible
-        onActivated: app.roomTabss.closePane(app.panes.focusedPaneId)
+        onActivated: app.workspaces.closePane(app.panes.focusedPaneId)
     }
     Shortcut {
         sequences: {
             var _rev = app.shortcuts.bindingRevision
             return [app.shortcuts.sequenceFor("pane.openInNew")]
         }
-        enabled: !app.appLock.locked && app.loggedIn && app.roomTabss.canOpenPane
+        enabled: !app.appLock.locked && app.loggedIn && app.workspaces.canOpenPane
                  && app.currentRoomId !== "" && !quickSwitcher.visible
-        onActivated: app.roomTabss.openInNewPane(app.currentRoomId, "")
+        onActivated: app.workspaces.openInNewPane(app.currentRoomId, "")
     }
     Shortcut {
         sequences: {
