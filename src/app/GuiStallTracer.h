@@ -19,6 +19,9 @@ int dumpCount();
 bool running();
 // True from the interrupt until the hooks are released again.
 bool interrupting();
+// True when the current interrupt is for a stall: the hook may release it on the GUI thread's first event-loop turn.
+// The memory trigger keeps its hold, because a loop that returns to the event loop each pass must stay aborted.
+bool releaseOnGuiTurn();
 // Hooks run on the watchdog thread with its mutex held; remove a hook before
 // what it points at is destroyed.
 void addInterruptHook(const void *key, std::function<void(bool)> hook);

@@ -328,6 +328,9 @@ class SettingsManager : public QObject
                    NOTIFY threadStyleChanged)
     Q_PROPERTY(int threadPlacement READ threadPlacement
                    WRITE setThreadPlacement NOTIFY threadPlacementChanged)
+    Q_PROPERTY(int replyButtonAction READ replyButtonAction
+                   WRITE setReplyButtonAction
+                   NOTIFY replyButtonActionChanged)
     Q_PROPERTY(QString callFormat READ callFormat WRITE setCallFormat
                    NOTIFY callFormatChanged)
     Q_PROPERTY(bool hideThreadReplies READ hideThreadReplies
@@ -341,12 +344,22 @@ class SettingsManager : public QObject
     Q_PROPERTY(int conversationReturnMode READ conversationReturnMode
                    WRITE setConversationReturnMode
                    NOTIFY conversationReturnModeChanged)
+    Q_PROPERTY(bool forwardWithSenderByDefault READ forwardWithSenderByDefault
+               WRITE setForwardWithSenderByDefault NOTIFY forwardWithSenderByDefaultChanged)
+    Q_PROPERTY(bool autoCloseSuccessfulForward READ autoCloseSuccessfulForward
+               WRITE setAutoCloseSuccessfulForward NOTIFY autoCloseSuccessfulForwardChanged)
+    Q_PROPERTY(bool selectReplyJumpTarget READ selectReplyJumpTarget
+               WRITE setSelectReplyJumpTarget NOTIFY selectReplyJumpTargetChanged)
+    Q_PROPERTY(bool skipSingleReplyPicker READ skipSingleReplyPicker
+               WRITE setSkipSingleReplyPicker NOTIFY skipSingleReplyPickerChanged)
     Q_PROPERTY(bool showSelectionOnReturn READ showSelectionOnReturn
                    WRITE setShowSelectionOnReturn
                    NOTIFY showSelectionOnReturnChanged)
 
     Q_PROPERTY(bool smoothScrolling READ smoothScrolling WRITE setSmoothScrolling
                    NOTIFY smoothScrollingChanged)
+    Q_PROPERTY(bool alwaysShowScrollbars READ alwaysShowScrollbars
+                   WRITE setAlwaysShowScrollbars NOTIFY alwaysShowScrollbarsChanged)
     Q_PROPERTY(bool showBridgeBadges READ showBridgeBadges
                    WRITE setShowBridgeBadges NOTIFY showBridgeBadgesChanged)
     Q_PROPERTY(bool compactRoomList READ compactRoomList
@@ -896,6 +909,10 @@ public:
     static constexpr int kThreadStyleInline = 1;
     int threadStyle() const;
     void setThreadStyle(int style);
+    static constexpr int kReplyButtonThread = 0;
+    static constexpr int kReplyButtonRoom = 1;
+    int replyButtonAction() const;
+    void setReplyButtonAction(int action);
     static constexpr int kThreadPlacementSide = 0;
     static constexpr int kThreadPlacementMain = 1;
     int threadPlacement() const;
@@ -918,11 +935,21 @@ public:
     }
     bool smoothScrolling() const;
     void setSmoothScrolling(bool v);
+    bool alwaysShowScrollbars() const;
+    void setAlwaysShowScrollbars(bool v);
     static constexpr int kReturnPrevious = 0;
     static constexpr int kReturnLatest = 1;
     static constexpr int kReturnSelected = 2;
     int conversationReturnMode() const;
     void setConversationReturnMode(int mode);
+    bool forwardWithSenderByDefault() const;
+    void setForwardWithSenderByDefault(bool v);
+    bool autoCloseSuccessfulForward() const;
+    void setAutoCloseSuccessfulForward(bool v);
+    bool selectReplyJumpTarget() const;
+    void setSelectReplyJumpTarget(bool v);
+    bool skipSingleReplyPicker() const;
+    void setSkipSingleReplyPicker(bool v);
     bool showSelectionOnReturn() const;
     void setShowSelectionOnReturn(bool v);
     bool showBridgeBadges() const;
@@ -1309,13 +1336,19 @@ Q_SIGNALS:
     void messageSpacingChanged();
     void threadStyleChanged();
     void threadPlacementChanged();
+    void replyButtonActionChanged();
     void layoutPresetChanged();
     void callFormatChanged();
     void hideThreadRepliesChanged();
     void threadRootCollapsedChanged();
     void threadRootBodyHeightChanged();
     void smoothScrollingChanged();
+    void alwaysShowScrollbarsChanged();
     void conversationReturnModeChanged();
+    void forwardWithSenderByDefaultChanged();
+    void autoCloseSuccessfulForwardChanged();
+    void selectReplyJumpTargetChanged();
+    void skipSingleReplyPickerChanged();
     void showSelectionOnReturnChanged();
     void showBridgeBadgesChanged();
     void compactRoomListChanged();
@@ -1364,6 +1397,7 @@ private:
     void migrateLegacySessionRecord();
     void migratePrefetchFromAnimation();
     void migrateComposerModeToMarkdown();
+    void applyPresetDefaults();
     void applyLowBandwidthProfile();
     void restoreLowBandwidthSnapshot();
     void noteLowBandwidthChoice(const QString &key, const QVariant &value);

@@ -73,10 +73,22 @@ public:
     struct DesktopIdentity {
         QString desktopEntry;
         QString appIcon;
+        QString appName = QStringLiteral("Lightning");
     };
+    // The two overrides name one session: GNOME keeps one notification group
+    // per desktop entry, so windows sharing a package id share one group.
     static DesktopIdentity desktopIdentityFor(const QString &flatpakId,
                                               const QString &snapDir,
-                                              const QString &snapName);
+                                              const QString &snapName,
+                                              const QString &entryOverride = {},
+                                              const QString &appNameOverride = {});
+    // The icon comes from the package's own entry (themed name, else the materialized file, else the entry
+    // name); the session overrides only rename the group. Pure: the lookups are passed in.
+    static DesktopIdentity completeIdentity(DesktopIdentity packageIdentity,
+                                            const std::function<bool(const QString &)> &hasThemeIcon,
+                                            const std::function<QString()> &materializedIconFile,
+                                            const QString &entryOverride,
+                                            const QString &appNameOverride);
 
     struct Context {
         QString selfUserId;

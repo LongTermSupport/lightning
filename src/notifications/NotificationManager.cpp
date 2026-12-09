@@ -238,22 +238,15 @@ QString materializedIconPath()
 NotificationManager::DesktopIdentity notificationIdentity()
 {
     static const NotificationManager::DesktopIdentity identity = [] {
-        NotificationManager::DesktopIdentity result =
+        return NotificationManager::completeIdentity(
             NotificationManager::desktopIdentityFor(
                 qEnvironmentVariable("FLATPAK_ID"),
                 qEnvironmentVariable("SNAP"),
-                qEnvironmentVariable("SNAP_NAME"));
-        if (!result.appIcon.isEmpty())
-            return result;
-        if (QIcon::hasThemeIcon(result.desktopEntry)) {
-            result.appIcon = result.desktopEntry;
-            return result;
-        }
-        const QString path = materializedIconPath();
-        result.appIcon = path.isEmpty()
-            ? result.desktopEntry
-            : QUrl::fromLocalFile(path).toString();
-        return result;
+                qEnvironmentVariable("SNAP_NAME")),
+            [](const QString &name) { return QIcon::hasThemeIcon(name); },
+            [] { return materializedIconPath(); },
+            qEnvironmentVariable("LIGHTNING_NOTIFICATION_DESKTOP_ENTRY"),
+            qEnvironmentVariable("LIGHTNING_NOTIFICATION_APP_NAME"));
     }();
     return identity;
 }
@@ -266,20 +259,44 @@ NotificationManager::DesktopIdentity notificationIdentity()
 // name looked up inside the snap, so the icon is the file the snap ships in
 // meta/gui (build-snap.sh), a path the host can read.
 NotificationManager::DesktopIdentity NotificationManager::desktopIdentityFor(
-    const QString &flatpakId, const QString &snapDir, const QString &snapName)
+    const QString &flatpakId, const QString &snapDir, const QString &snapName,
+    const QString &entryOverride, const QString &appNameOverride)
 {
     DesktopIdentity identity;
     if (!flatpakId.isEmpty()) {
         identity.desktopEntry = flatpakId;
-        return identity;
-    }
-    if (!snapDir.isEmpty() && !snapName.isEmpty()) {
+    } else if (!snapDir.isEmpty() && !snapName.isEmpty()) {
         identity.desktopEntry = snapName + QStringLiteral("_lightning");
         identity.appIcon = QUrl::fromLocalFile(
             snapDir + QStringLiteral("/meta/gui/lightning.png")).toString();
-        return identity;
+    } else {
+        identity.desktopEntry = QStringLiteral("lightning");
     }
-    identity.desktopEntry = QStringLiteral("lightning");
+    if (!entryOverride.isEmpty())
+        identity.desktopEntry = entryOverride;
+    if (!appNameOverride.isEmpty())
+        identity.appName = appNameOverride;
+    return identity;
+}
+
+NotificationManager::DesktopIdentity NotificationManager::completeIdentity(
+    DesktopIdentity identity, const std::function<bool(const QString &)> &hasThemeIcon,
+    const std::function<QString()> &materializedIconFile, const QString &entryOverride,
+    const QString &appNameOverride)
+{
+    if (identity.appIcon.isEmpty()) {
+        if (hasThemeIcon(identity.desktopEntry)) {
+            identity.appIcon = identity.desktopEntry;
+        } else {
+            const QString path = materializedIconFile();
+            identity.appIcon = path.isEmpty() ? identity.desktopEntry
+                                              : QUrl::fromLocalFile(path).toString();
+        }
+    }
+    if (!entryOverride.isEmpty())
+        identity.desktopEntry = entryOverride;
+    if (!appNameOverride.isEmpty())
+        identity.appName = appNameOverride;
     return identity;
 }
 
@@ -2530,7 +2547,7 @@ mention || roomId.isEmpty()))
     const QString safeBody = bodyForServer(card.body);
 
     QDBusMessage call = notificationsCall(QStringLiteral("Notify"));
-    call << QStringLiteral("Lightning") << replacesId << identity.appIcon
+    call << identity.appName << replacesId << identity.appIcon
          << card.title << safeBody << shape.actions << hints << int(-1);
     auto *watcher = new QDBusPendingCallWatcher(
         bus.asyncCall(call, kNotifyTimeoutMs), this);
@@ -3354,7 +3371,7 @@ void NotificationManager::deliverCallNotification()
     for (auto it = soundHintMap.cbegin(); it != soundHintMap.cend(); ++it)
         hints.insert(it.key(), it.value());
     QDBusMessage call = notificationsCall(QStringLiteral("Notify"));
-    call << QStringLiteral("Lightning") << m_activeCallNotificationId
+    call << identity.appName << m_activeCallNotificationId
          << identity.appIcon << title << bodyForServer(body) << actions
          << hints << int(-1);
     m_callNotifyInFlight = true;

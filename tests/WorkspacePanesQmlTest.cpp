@@ -17,6 +17,7 @@
 #include "app/AppController.h"
 #include "app/ConversationPane.h"
 #include "app/PaneManager.h"
+#include <QScopeGuard>
 #include "app/SettingsManager.h"
 #include "app/WorkspaceController.h"
 #include "models/MessageComposer.h"
@@ -356,6 +357,12 @@ private Q_SLOTS:
 
     void clickingAMessageActionInAnUnfocusedPaneFocusesItAndStillRunsTheAction()
     {
+        m_controller->settings()->setReplyButtonAction(
+            SettingsManager::kReplyButtonRoom);
+        const auto restoreReply = qScopeGuard([&] {
+            m_controller->settings()->setReplyButtonAction(
+                SettingsManager::kReplyButtonThread);
+        });
         openTwoPanes();
         ConversationPane *p1 = m_controller->panes()->paneForId(
             QStringLiteral("p1"));

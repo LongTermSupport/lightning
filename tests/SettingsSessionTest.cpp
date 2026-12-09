@@ -146,6 +146,7 @@ private Q_SLOTS:
     void oneAccountsAppearanceNeverRestylesAnother();
     void switchingAccountsReAnnouncesTheRoomListFilter();
     void uiFontPersistsPerAccountAndValidates();
+    void forwardingPreferencesPersistWithoutChangingAnotherAccountsDefaults();
     void loginHomeserverPrefillIsAccountIndependent();
     void hiddenImagesPersistPerAccountAndSurviveSigningOut();
     void pickerSizeIsWhitelistedBoundedAndForgettable();
@@ -162,6 +163,7 @@ private Q_SLOTS:
     void strictDeviceTrustDefaultsOffAndPersists();
     void noiseSuppressionDefaultsToOffPersistsAndFallsBack();
     void keepMediaOnDeviceDefaultsOnAndPersists();
+    void replyButtonActionDefaultsToThreadPersistsAndFallsBack();
     void developerToolsDefaultOffAndPersist();
     void theKeepMediaCheckboxSaysWhereEncryptedMediaIsKept();
     void switchingAccountsReAnnouncesEveryAccountScopedAppearanceValue();
@@ -184,6 +186,12 @@ private Q_SLOTS:
     void aFirstSignInWhoseCredentialsWereNotKeptIsNotSaved();
     void aSettingsFileThatCannotBeWrittenLeavesThePreviousSignIn();
     void aFailedSaveKeepsAPendingSignOut();
+    void aTeamPresetFillsOnlyTheKeysTheUserNeverSet();
+    void aOnceDefaultOverwritesAStoredValueExactlyOnce();
+    void aPresetNeverLeaksItsControlKeysIntoTheStore();
+    void aRaisedOnceVersionAppliesAgainAndALowerOneDoesNot();
+    void aPresetWithoutAVersionNeverOverwritesAStoredValue();
+    void noPresetVariableLeavesTheStoreUntouched();
 
 private:
     static void seedAccountRecord(const QString &userId,
@@ -1767,6 +1775,34 @@ void SettingsSessionTest::uiFontPersistsPerAccountAndValidates()
     QCOMPARE(reopened.uiFont(), QStringLiteral("IBM Plex Sans"));
 }
 
+void SettingsSessionTest::forwardingPreferencesPersistWithoutChangingAnotherAccountsDefaults()
+{
+    FakeSecretStore secrets;
+    SettingsManager settings;
+    settings.setSecretStore(&secrets);
+    const QString alice = QStringLiteral("@alice:matrix.example");
+    const QString bob = QStringLiteral("@bob:matrix.example");
+    const QString homeserver = QStringLiteral("https://matrix.example");
+    settings.saveSession(homeserver, alice, QStringLiteral("ALICEDEVICE"),
+                         QStringLiteral("alice-token-fixture"));
+    settings.saveSession(homeserver, bob, QStringLiteral("BOBDEVICE"),
+                         QStringLiteral("bob-token-fixture"));
+    settings.setActiveAccountUserId(alice);
+    QVERIFY(!settings.forwardWithSenderByDefault());
+    QVERIFY(!settings.autoCloseSuccessfulForward());
+    settings.setForwardWithSenderByDefault(true);
+    settings.setAutoCloseSuccessfulForward(true);
+
+    settings.setActiveAccountUserId(bob);
+    QVERIFY(!settings.forwardWithSenderByDefault());
+    QVERIFY(!settings.autoCloseSuccessfulForward());
+    settings.setActiveAccountUserId(alice);
+    SettingsManager reopened;
+    reopened.setSecretStore(&secrets);
+    QVERIFY(reopened.forwardWithSenderByDefault());
+    QVERIFY(reopened.autoCloseSuccessfulForward());
+}
+
 void SettingsSessionTest::loginHomeserverPrefillIsAccountIndependent()
 {
     FakeSecretStore secrets;
@@ -2055,6 +2091,35 @@ void SettingsSessionTest::developerToolsDefaultOffAndPersist()
     }
     SettingsManager reopened;
     QVERIFY(reopened.developerTools());
+}
+
+void SettingsSessionTest::replyButtonActionDefaultsToThreadPersistsAndFallsBack()
+{
+    {
+        SettingsManager settings;
+        QCOMPARE(settings.replyButtonAction(),
+                 SettingsManager::kReplyButtonThread);
+
+        QSignalSpy spy(&settings, &SettingsManager::replyButtonActionChanged);
+        settings.setReplyButtonAction(SettingsManager::kReplyButtonRoom);
+        QCOMPARE(settings.replyButtonAction(),
+                 SettingsManager::kReplyButtonRoom);
+        QCOMPARE(spy.count(), 1);
+        settings.setReplyButtonAction(SettingsManager::kReplyButtonRoom);
+        QCOMPARE(spy.count(), 1);
+        settings.flushPendingWrites();
+    }
+    {
+        SettingsManager reopened;
+        QCOMPARE(reopened.replyButtonAction(),
+                 SettingsManager::kReplyButtonRoom);
+        reopened.setReplyButtonAction(7);
+        QCOMPARE(reopened.replyButtonAction(),
+                 SettingsManager::kReplyButtonThread);
+        reopened.flushPendingWrites();
+    }
+    SettingsManager again;
+    QCOMPARE(again.replyButtonAction(), SettingsManager::kReplyButtonThread);
 }
 
 void SettingsSessionTest::keepMediaOnDeviceDefaultsOnAndPersists()
@@ -3318,6 +3383,142 @@ void SettingsSessionTest::aSettingsFileThatCannotBeWrittenLeavesThePreviousSignI
     QCOMPARE(restarted.deviceId(), QStringLiteral("OLDDEVICE"));
     QCOMPARE(restarted.accessTokenFor(user), QStringLiteral("old-access-fixture"));
     QCOMPARE(restarted.refreshTokenFor(user), QStringLiteral("old-refresh-fixture"));
+}
+
+void SettingsSessionTest::aTeamPresetFillsOnlyTheKeysTheUserNeverSet()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString presetPath = dir.filePath(QStringLiteral("team.ini"));
+    {
+        QSettings preset(presetPath, QSettings::IniFormat);
+        preset.setValue(QStringLiteral("composer/enterInsertsNewline"), true);
+        preset.setValue(QStringLiteral("shell/closeToTray"), true);
+        preset.sync();
+    }
+    qputenv("LIGHTNING_SETTINGS_PRESET", presetPath.toUtf8());
+    const auto unset = qScopeGuard([] { qunsetenv("LIGHTNING_SETTINGS_PRESET"); });
+    {
+        QSettings seed;
+        seed.setValue(QStringLiteral("shell/closeToTray"), false);
+        seed.sync();
+    }
+    SettingsManager settings;
+    QVERIFY(settings.enterInsertsNewline());
+    QVERIFY2(!settings.closeToTray(), "a value the user stored must win over the preset");
+}
+
+void SettingsSessionTest::aOnceDefaultOverwritesAStoredValueExactlyOnce()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString presetPath = dir.filePath(QStringLiteral("team.ini"));
+    {
+        QSettings preset(presetPath, QSettings::IniFormat);
+        preset.setValue(QStringLiteral("preset/onceVersion"), 1);
+        preset.setValue(QStringLiteral("once/composer/enterInsertsNewline"), true);
+        preset.setValue(QStringLiteral("once/shell/closeToTray"), true);
+        preset.sync();
+    }
+    qputenv("LIGHTNING_SETTINGS_PRESET", presetPath.toUtf8());
+    const auto unset = qScopeGuard([] { qunsetenv("LIGHTNING_SETTINGS_PRESET"); });
+    {
+        QSettings seed;
+        seed.setValue(QStringLiteral("shell/closeToTray"), false);
+        seed.setValue(QStringLiteral("composer/enterInsertsNewline"), false);
+        seed.sync();
+    }
+    {
+        SettingsManager first;
+        QVERIFY2(first.closeToTray(), "the once default must replace the stored old value");
+        QVERIFY(first.enterInsertsNewline());
+        first.setCloseToTray(false);
+    }
+    SettingsManager second;
+    QVERIFY2(!second.closeToTray(), "a later choice must survive the next start");
+}
+
+namespace {
+QString writePreset(const QTemporaryDir &dir, int version, bool includeOnce)
+{
+    const QString path = dir.filePath(QStringLiteral("team.ini"));
+    QSettings preset(path, QSettings::IniFormat);
+    preset.clear();
+    preset.setValue(QStringLiteral("shell/closeToTray"), true);
+    if (version > 0)
+        preset.setValue(QStringLiteral("preset/onceVersion"), version);
+    if (includeOnce)
+        preset.setValue(QStringLiteral("once/shell/closeToTray"), true);
+    preset.sync();
+    return path;
+}
+}
+
+void SettingsSessionTest::aPresetNeverLeaksItsControlKeysIntoTheStore()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    qputenv("LIGHTNING_SETTINGS_PRESET", writePreset(dir, 1, true).toUtf8());
+    const auto unset = qScopeGuard([] { qunsetenv("LIGHTNING_SETTINGS_PRESET"); });
+    {
+        SettingsManager settings;
+    }
+    QSettings store;
+    QVERIFY2(!store.contains(QStringLiteral("once/shell/closeToTray")),
+             "a [once] key must be written under its own name, not as a literal once/ key");
+    QCOMPARE(store.value(QStringLiteral("preset/onceVersion")).toInt(), 1);
+}
+
+void SettingsSessionTest::aRaisedOnceVersionAppliesAgainAndALowerOneDoesNot()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto unset = qScopeGuard([] { qunsetenv("LIGHTNING_SETTINGS_PRESET"); });
+    qputenv("LIGHTNING_SETTINGS_PRESET", writePreset(dir, 2, true).toUtf8());
+    { SettingsManager settings; }
+    {
+        QSettings store;
+        store.setValue(QStringLiteral("shell/closeToTray"), false);
+        store.sync();
+    }
+    qputenv("LIGHTNING_SETTINGS_PRESET", writePreset(dir, 1, true).toUtf8());
+    {
+        SettingsManager settings;
+        QVERIFY2(!settings.closeToTray(), "a preset with a lower onceVersion must not apply");
+    }
+    qputenv("LIGHTNING_SETTINGS_PRESET", writePreset(dir, 3, true).toUtf8());
+    SettingsManager settings;
+    QVERIFY2(settings.closeToTray(), "a raised onceVersion must apply once more");
+    QCOMPARE(QSettings().value(QStringLiteral("preset/onceVersion")).toInt(), 3);
+}
+
+void SettingsSessionTest::aPresetWithoutAVersionNeverOverwritesAStoredValue()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    qputenv("LIGHTNING_SETTINGS_PRESET", writePreset(dir, 0, true).toUtf8());
+    const auto unset = qScopeGuard([] { qunsetenv("LIGHTNING_SETTINGS_PRESET"); });
+    {
+        QSettings seed;
+        seed.setValue(QStringLiteral("shell/closeToTray"), false);
+        seed.sync();
+    }
+    SettingsManager settings;
+    QVERIFY2(!settings.closeToTray(), "[once] without onceVersion must not apply");
+    QVERIFY(!QSettings().contains(QStringLiteral("preset/onceVersion")));
+}
+
+void SettingsSessionTest::noPresetVariableLeavesTheStoreUntouched()
+{
+    qunsetenv("LIGHTNING_SETTINGS_PRESET");
+    {
+        QSettings seed;
+        seed.setValue(QStringLiteral("shell/closeToTray"), false);
+        seed.sync();
+    }
+    SettingsManager settings;
+    QVERIFY(!settings.closeToTray());
+    QVERIFY(!QSettings().contains(QStringLiteral("preset/onceVersion")));
 }
 
 void SettingsSessionTest::aFailedSaveKeepsAPendingSignOut()

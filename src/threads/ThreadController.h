@@ -3,6 +3,7 @@
 #include <functional>
 #include <QHash>
 #include <QList>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -194,6 +195,7 @@ public:
     int replyCount() const;
     int exactReplyCount() const;
     void notifyReplyCountIfChanged();
+    void traceOpen(const char *phase);
 
     Q_INVOKABLE void navigateToEvent(const QString &eventId);
     Q_INVOKABLE void openThreadAt(const QString &roomId,
@@ -272,6 +274,9 @@ private:
     State m_state = Closed;
     bool m_traceEnabled = false;
     quint64 m_traceGeneration = 0;
+    QElapsedTimer m_openTrace;
+    qint64 m_openTraceLastMs = 0;
+    int m_openTraceLines = 0;
     QString m_roomId;
     QString m_rootEventId;
     quint64 m_dropGeneration = 0;
@@ -305,6 +310,9 @@ private:
     void setNavigationHighlight(const QString &eventId);
     bool navigationStale() const;
     bool threadUnreadHint(const QString &rootEventId) const;
+    static QString threadReadKey(const QString &roomId, const QString &rootEventId);
+    void noteThreadReadThrough(const QString &roomId, const QString &rootEventId,
+                               qint64 timestampMs);
     void refreshListUnread(const TimelineEvent &root);
     void refreshRoomThreadUnread();
     QString m_currentRoomId;
@@ -314,6 +322,7 @@ private:
     bool m_followAutomatic = false;
     bool m_followBusy = false;
     QString m_lastMarkedReadEventId;
+    QHash<QString, qint64> m_threadReadThroughMs;
     bool m_viewerAtLatest = false;
     bool m_viewerAtLatestAnnounced = false;
     QString m_pendingNavigationEventId;

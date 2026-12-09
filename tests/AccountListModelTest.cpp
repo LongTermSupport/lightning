@@ -375,7 +375,7 @@ private Q_SLOTS:
                                  "needsSignIn", "sessionRevoked" }));
     }
 
-private:
+private Q_SLOTS:
     void aProbedLostSignInShowsNeedsSignIn()
     {
         saveFive();
@@ -415,6 +415,7 @@ private:
         QVERIFY(asked.count(kB) >= 2);
     }
 
+private:
     void saveFive()
     {
         for (const QString &uid : { kA, kB, kC, kD, kE }) {

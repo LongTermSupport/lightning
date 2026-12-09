@@ -1165,6 +1165,125 @@ private Q_SLOTS:
         QCOMPARE(controller.state(), ThreadController::Ready);
     }
 
+    void openingAThreadClearsItsUnreadDotInTheListWithoutANewRootSummary()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        ThreadController controller;
+        controller.setClient(&client);
+        controller.openList(kGeneral);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.listLoading(), false,
+                                  kSignalTimeoutMs);
+
+        const QString rootId = firstThreadRootId(client, kGeneral);
+        QVERIFY(!rootId.isEmpty());
+        const auto events = client.timeline(kGeneral);
+        int rootRow = -1;
+        for (int i = 0; i < events.size(); ++i) {
+            if (events.at(i).eventId == rootId)
+                rootRow = i;
+        }
+        QVERIFY(rootRow >= 0);
+        TimelineEvent root = events.at(rootRow);
+        root.isThreadRoot = true;
+        root.threadUnread = true;
+        root.threadLatestTimestamp = QDateTime::currentDateTimeUtc().addSecs(-3600);
+        client.changeEventAtForTest(kGeneral, rootRow, root);
+        QVariantMap entry;
+        entry.insert(QStringLiteral("rootEventId"), rootId);
+        entry.insert(QStringLiteral("rootTimestamp"), root.timestamp);
+        entry.insert(QStringLiteral("latestTimestamp"), root.threadLatestTimestamp);
+        Q_EMIT client.threadListUpdated(kGeneral, {entry}, true, false);
+        const auto unread = [&controller, &rootId] {
+            for (const QVariant &e : controller.threadList()) {
+                const QVariantMap map = e.toMap();
+                if (map.value(QStringLiteral("rootEventId")).toString() == rootId)
+                    return map.value(QStringLiteral("unread")).toBool();
+            }
+            return false;
+        };
+        QVERIFY(unread());
+
+        // The backend acknowledges the thread receipt but does not re-emit the root
+        // with a fresh summary: the dot must still go.
+        controller.openThread(kGeneral, rootId);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), ThreadController::Ready,
+                                  kSignalTimeoutMs);
+        controller.setViewerAtLatest(true);
+        controller.markRead();
+        QTRY_VERIFY_WITH_TIMEOUT(client.markThreadReadCallsForTest() >= 1,
+                                 kSignalTimeoutMs);
+        QTRY_VERIFY_WITH_TIMEOUT(!unread(), kSignalTimeoutMs);
+    }
+
+    void aReplyNewerThanTheReadReceiptBringsTheDotBack()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        ThreadController controller;
+        controller.setClient(&client);
+        controller.openList(kGeneral);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.listLoading(), false, kSignalTimeoutMs);
+
+        const QString rootId = firstThreadRootId(client, kGeneral);
+        QVERIFY(!rootId.isEmpty());
+        const auto events = client.timeline(kGeneral);
+        int rootRow = -1;
+        for (int i = 0; i < events.size(); ++i) {
+            if (events.at(i).eventId == rootId)
+                rootRow = i;
+        }
+        QVERIFY(rootRow >= 0);
+        TimelineEvent root = events.at(rootRow);
+        root.isThreadRoot = true;
+        root.threadUnread = true;
+        root.threadLatestTimestamp = QDateTime::currentDateTimeUtc().addSecs(-3600);
+        client.changeEventAtForTest(kGeneral, rootRow, root);
+        QVariantMap entry;
+        entry.insert(QStringLiteral("rootEventId"), rootId);
+        entry.insert(QStringLiteral("rootTimestamp"), root.timestamp);
+        entry.insert(QStringLiteral("latestTimestamp"), root.threadLatestTimestamp);
+        Q_EMIT client.threadListUpdated(kGeneral, {entry}, true, false);
+        const auto unread = [&controller, &rootId] {
+            for (const QVariant &e : controller.threadList()) {
+                const QVariantMap map = e.toMap();
+                if (map.value(QStringLiteral("rootEventId")).toString() == rootId)
+                    return map.value(QStringLiteral("unread")).toBool();
+            }
+            return false;
+        };
+        QVERIFY(unread());
+        controller.openThread(kGeneral, rootId);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), ThreadController::Ready, kSignalTimeoutMs);
+        controller.setViewerAtLatest(true);
+        controller.markRead();
+        QTRY_VERIFY_WITH_TIMEOUT(!unread(), kSignalTimeoutMs);
+
+        // A reply that arrives after our receipt is unread again: the remembered receipt time must not
+        // keep the dot cleared for ever.
+        TimelineEvent newer = client.timeline(kGeneral).at(rootRow);
+        newer.threadUnread = true;
+        newer.threadLatestTimestamp = QDateTime::currentDateTimeUtc().addDays(1);
+        client.changeEventAtForTest(kGeneral, rootRow, newer);
+        QTRY_VERIFY_WITH_TIMEOUT(unread(), kSignalTimeoutMs);
+    }
+
+    void anOpenLogsItsPhasesWithCountsOnly()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        ThreadController controller;
+        controller.setClient(&client);
+        const QString rootId = firstThreadRootId(client, kGeneral);
+        QVERIFY(!rootId.isEmpty());
+        QTest::ignoreMessage(QtInfoMsg, QRegularExpression(
+            QStringLiteral("^thread-open phase= called sinceOpenMs= \\d+ gapMs= \\d+ rows= \\d+ rssMiB= -?\\d+$")));
+        QTest::ignoreMessage(QtInfoMsg, QRegularExpression(
+            QStringLiteral("^thread-open phase= ready sinceOpenMs= \\d+ gapMs= \\d+ rows= \\d+ rssMiB= -?\\d+$")));
+        controller.openThread(kGeneral, rootId);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), ThreadController::Ready, kSignalTimeoutMs);
+    }
+
     void markReadNowSendsTheThreadReceiptOnRequest()
     {
         MockMatrixClient client;

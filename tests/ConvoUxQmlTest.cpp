@@ -35,6 +35,7 @@
 #include <memory>
 
 #include "app/AppController.h"
+#include <QScopeGuard>
 #include "app/SettingsManager.h"
 #include "auth/AuthManager.h"
 #include "matrix/MockMatrixClient.h"
@@ -448,6 +449,12 @@ ApplicationWindow {
         QVERIFY(controller.thread());
         QVERIFY2(controller.thread()->property("supported").toBool(),
                  "threads are unsupported on mock, so this case is vacuous");
+        controller.settings()->setReplyButtonAction(
+            SettingsManager::kReplyButtonRoom);
+        const auto restore = qScopeGuard([&] {
+            controller.settings()->setReplyButtonAction(
+                SettingsManager::kReplyButtonThread);
+        });
 
         QVariantMap f = baseFixture();
         f.insert(QStringLiteral("readReceipts"), receipts(4));
@@ -474,6 +481,38 @@ ApplicationWindow {
         const QRectF barRect = sceneRect(bar);
         const QRectF threadRect = sceneRect(thread);
         QVERIFY(barRect.adjusted(-0.5, -0.5, 0.5, 0.5).contains(threadRect));
+    }
+
+    void theReplyButtonFollowsItsSetting()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(controller.thread());
+        QVERIFY2(controller.thread()->property("supported").toBool(),
+                 "threads are unsupported on mock, so this case is vacuous");
+        const auto restore = qScopeGuard([&] {
+            controller.settings()->setReplyButtonAction(
+                SettingsManager::kReplyButtonThread);
+        });
+        Delegate d;
+        QVERIFY(buildDelegate(controller, baseFixture(), d));
+        QQuickItem *bar = forceActionBar(d.root);
+        QVERIFY(bar);
+        auto *reply = findItem(bar, QStringLiteral("messageReplyButton"));
+        auto *thread = findItem(bar, QStringLiteral("messageThreadReplyButton"));
+        QVERIFY(reply && thread);
+
+        QCOMPARE(controller.settings()->replyButtonAction(),
+                 SettingsManager::kReplyButtonThread);
+        QVERIFY(d.root->property("replyOpensThread").toBool());
+        QVERIFY(reply->isVisible());
+        QVERIFY2(!thread->isVisible(),
+                 "the Reply button already opens threads, so the second one is redundant");
+
+        controller.settings()->setReplyButtonAction(
+            SettingsManager::kReplyButtonRoom);
+        QVERIFY(!d.root->property("replyOpensThread").toBool());
+        QVERIFY(reply->isVisible());
+        QVERIFY(thread->isVisible());
     }
 
     void anUndecryptableThreadReplyRendersAsAThreadNotice()

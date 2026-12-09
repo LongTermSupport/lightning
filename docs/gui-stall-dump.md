@@ -29,7 +29,7 @@ At most 3 dumps per `install()` (the app installs once); one per stall; the memo
 
 - `STALL DUMP (<trigger>)`: seconds silent, the active `stalltrace::Scope` category, `RssAnon` and its growth in the last minute.
 - The watchdog then calls `QJSEngine::setInterrupted(true)` on the watched engines (the one documented cross-thread engine
-  call; it stores a flag) and releases it when beats resume, and always after 5 s, so JS is never left disabled. For a
+  call; it stores a flag) and releases it when beats resume, and always after 5 s, so JS is never left disabled. For the stall trigger the hook also queues the release on the engine's own thread, so the flag clears at that thread's first event-loop turn and not at the watchdog's next 50 ms poll (until then every JS evaluation aborts, which emptied the timeline and left bindings undefined). The memory trigger keeps its 1 s hold. For a
   diagnostic run, ending a runaway JS loop is a feature.
 - For a stall, a second line says what the interrupt showed: `the GUI thread resumed N ms after the interrupt, so JavaScript was
   running` (N up to 250: the interpreter polls the flag at every instruction), `... so it ended on its own and was not

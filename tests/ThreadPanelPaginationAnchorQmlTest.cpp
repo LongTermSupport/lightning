@@ -449,6 +449,193 @@ private Q_SLOTS:
         QCOMPARE(warnings, QStringList{});
     }
 
+    void aLongThreadWithUnevenRowsStaysWhereTheReaderScrolledItUpTo()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller));
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        const QString rootId = firstThreadRootId(*mock, kGeneral);
+        QVERIFY(!rootId.isEmpty());
+        controller.thread()->openThread(kGeneral, rootId);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.thread()->state(),
+                                  ThreadController::Ready, kSignalTimeoutMs);
+        const QString timelineId = MatrixClient::threadTimelineId(kGeneral, rootId);
+        constexpr int kRows = 300;
+        QList<TimelineEvent> events;
+        for (int i = 0; i < kRows; ++i) {
+            TimelineEvent e;
+            e.eventId = QStringLiteral("$long%1:mock.local").arg(i);
+            e.sender = QStringLiteral("@alice:mock.local");
+            e.senderDisplayName = QStringLiteral("Alice");
+            QString body = QStringLiteral("reply %1").arg(i);
+            if (i % 7 == 0)
+                body += QStringLiteral(" ") + QString(240, QLatin1Char('x'));
+            if (i % 11 == 0)
+                body += QStringLiteral("\nsecond line\nthird line\nfourth line");
+            if (i % 13 == 0)
+                body += QStringLiteral(" lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod "
+                                       "tempor incididunt ut labore et dolore magna aliqua ut enim ad minim");
+            e.body = body;
+            e.timestamp = QDateTime::currentDateTimeUtc().addSecs(-(kRows - i) * 60);
+            e.type = TimelineEvent::TextMessage;
+            e.status = TimelineEvent::Sent;
+            events.append(e);
+        }
+        mock->resetTimelineForTest(timelineId, events, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.thread()->model()->rowCount() >= kRows, kSignalTimeoutMs);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QSignalSpy createdSpy(&engine, &QQmlApplicationEngine::objectCreated);
+        engine.loadFromModule(QStringLiteral("MatrixClient"), QStringLiteral("ThreadPanel"));
+        if (createdSpy.isEmpty())
+            QVERIFY(createdSpy.wait(kSignalTimeoutMs));
+        auto *root = qobject_cast<QQuickItem *>(createdSpy.at(0).at(0).value<QObject *>());
+        QVERIFY(root != nullptr);
+        QQuickWindow window;
+        window.resize(400, 700);
+        root->setParentItem(window.contentItem());
+        root->setSize(QSizeF(window.width(), window.height()));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window, kSignalTimeoutMs));
+        auto *replyList = root->findChild<QQuickItem *>(QStringLiteral("threadReplyList"));
+        QVERIFY(replyList != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(replyList->property("count").toInt() >= kRows, kSignalTimeoutMs);
+
+        const auto bound = [replyList](const char *fn) {
+            QVariant v;
+            QMetaObject::invokeMethod(replyList, fn, Q_RETURN_ARG(QVariant, v));
+            return v.toReal();
+        };
+        const auto contentY = [replyList] { return replyList->property("contentY").toReal(); };
+        QTRY_VERIFY_WITH_TIMEOUT(replyList->property("followLatest").toBool()
+                                     && bound("wheelMaxY") - contentY() <= 8.5, kSignalTimeoutMs);
+        QTest::qWait(300);
+
+        QVariant editorVar;
+        QVERIFY(QMetaObject::invokeMethod(root, "activeThreadEditor", Q_RETURN_ARG(QVariant, editorVar)));
+        auto *editor = qobject_cast<QQuickItem *>(editorVar.value<QObject *>());
+        QVERIFY(editor != nullptr);
+        editor->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(editor->hasActiveFocus(), kSignalTimeoutMs);
+
+        // Page Up, one page at a time, with no reply arriving: each press must move the view up and leave it
+        // there, however long the rows are and whatever the list estimates for the ones it has not built.
+        qreal previous = contentY();
+        for (int press = 0; press < 12; ++press) {
+            QTest::keyClick(&window, Qt::Key_PageUp);
+            QTRY_VERIFY2_WITH_TIMEOUT(contentY() < previous - 50,
+                                      qPrintable(QStringLiteral("press %1: contentY %2, was %3, follow=%4")
+                                                     .arg(press).arg(contentY()).arg(previous)
+                                                     .arg(replyList->property("followLatest").toBool())),
+                                      kSignalTimeoutMs);
+            QTest::qWait(250);
+            QVERIFY2(contentY() < previous - 50,
+                     qPrintable(QStringLiteral("press %1: the view went back to %2 from %3 after settling")
+                                    .arg(press).arg(contentY()).arg(previous)));
+            QVERIFY2(!replyList->property("followLatest").toBool(),
+                     qPrintable(QStringLiteral("press %1: following the newest reply again").arg(press)));
+            previous = contentY();
+        }
+        QVERIFY2(bound("wheelMaxY") - contentY() > 12 * 50,
+                 "twelve pages up must be far from the newest reply");
+    }
+
+    void aReplyAndALateRowResizeDuringPageUpDoNotPullTheReaderBack()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller));
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        const QString rootId = firstThreadRootId(*mock, kGeneral);
+        QVERIFY(!rootId.isEmpty());
+        controller.thread()->openThread(kGeneral, rootId);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.thread()->state(),
+                                  ThreadController::Ready, kSignalTimeoutMs);
+        const QString timelineId = MatrixClient::threadTimelineId(kGeneral, rootId);
+        constexpr int kRows = 300;
+        const auto makeReply = [](int i, const QString &body) {
+            TimelineEvent e;
+            e.eventId = QStringLiteral("$late%1:mock.local").arg(i);
+            e.sender = QStringLiteral("@alice:mock.local");
+            e.senderDisplayName = QStringLiteral("Alice");
+            e.body = body;
+            e.timestamp = QDateTime::currentDateTimeUtc().addSecs(-(kRows + 5 - i) * 60);
+            e.type = TimelineEvent::TextMessage;
+            e.status = TimelineEvent::Sent;
+            return e;
+        };
+        QList<TimelineEvent> events;
+        for (int i = 0; i < kRows; ++i)
+            events.append(makeReply(i, QStringLiteral("reply %1 ").arg(i) + QString(i % 5 * 40, QLatin1Char('y'))));
+        mock->resetTimelineForTest(timelineId, events, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.thread()->model()->rowCount() >= kRows, kSignalTimeoutMs);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QSignalSpy createdSpy(&engine, &QQmlApplicationEngine::objectCreated);
+        engine.loadFromModule(QStringLiteral("MatrixClient"), QStringLiteral("ThreadPanel"));
+        if (createdSpy.isEmpty())
+            QVERIFY(createdSpy.wait(kSignalTimeoutMs));
+        auto *root = qobject_cast<QQuickItem *>(createdSpy.at(0).at(0).value<QObject *>());
+        QVERIFY(root != nullptr);
+        QQuickWindow window;
+        window.resize(400, 700);
+        root->setParentItem(window.contentItem());
+        root->setSize(QSizeF(window.width(), window.height()));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window, kSignalTimeoutMs));
+        auto *replyList = root->findChild<QQuickItem *>(QStringLiteral("threadReplyList"));
+        QVERIFY(replyList != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(replyList->property("count").toInt() >= kRows, kSignalTimeoutMs);
+        const auto bound = [replyList](const char *fn) {
+            QVariant v;
+            QMetaObject::invokeMethod(replyList, fn, Q_RETURN_ARG(QVariant, v));
+            return v.toReal();
+        };
+        const auto contentY = [replyList] { return replyList->property("contentY").toReal(); };
+        const auto fromEnd = [&] { return bound("wheelMaxY") - contentY(); };
+        QTRY_VERIFY_WITH_TIMEOUT(replyList->property("followLatest").toBool() && fromEnd() <= 8.5,
+                                 kSignalTimeoutMs);
+        QTest::qWait(300);
+        QVariant editorVar;
+        QVERIFY(QMetaObject::invokeMethod(root, "activeThreadEditor", Q_RETURN_ARG(QVariant, editorVar)));
+        auto *editor = qobject_cast<QQuickItem *>(editorVar.value<QObject *>());
+        QVERIFY(editor != nullptr);
+        editor->forceActiveFocus();
+        QTRY_VERIFY_WITH_TIMEOUT(editor->hasActiveFocus(), kSignalTimeoutMs);
+
+        qreal farthest = 0;
+        for (int press = 0; press < 12; ++press) {
+            if (press == 4) {
+                // A sync delivers a new reply while the reader is part-way up.
+                mock->appendEventForTest(timelineId, makeReply(kRows, QStringLiteral("a reply that arrived mid-scroll")));
+            }
+            if (press == 7) {
+                // Rows around the viewport grow after they were measured, as an image or embed resolving would.
+                for (int i = 150; i < 175; ++i)
+                    mock->changeEventAtForTest(timelineId, i,
+                        makeReply(i, QStringLiteral("grown %1 ").arg(i) + QString(520, QLatin1Char('z'))));
+            }
+            const qreal before = fromEnd();
+            QTest::keyClick(&window, Qt::Key_PageUp);
+            // The presses must reach the list and move it, or this case proves nothing.
+            QTRY_VERIFY2_WITH_TIMEOUT(fromEnd() > before + 50,
+                                      qPrintable(QStringLiteral("press %1: the view did not move up (%2 -> %3)")
+                                                     .arg(press).arg(before).arg(fromEnd())),
+                                      kSignalTimeoutMs);
+            QTest::qWait(350);
+            QVERIFY2(!replyList->property("followLatest").toBool(),
+                     qPrintable(QStringLiteral("press %1: following the newest reply again").arg(press)));
+            QVERIFY2(fromEnd() > 300,
+                     qPrintable(QStringLiteral("press %1: only %2 px from the newest reply").arg(press).arg(fromEnd())));
+            farthest = qMax(farthest, fromEnd());
+        }
+        QVERIFY2(fromEnd() > farthest - 2500 && fromEnd() > 12 * 100,
+                 qPrintable(QStringLiteral("ended %1 px from the end after reaching %2").arg(fromEnd()).arg(farthest)));
+    }
+
     void theThreadRootCardNeverDrawsWiderThanItsColumn()
     {
         AppController controller(AppController::MockBackend);
@@ -1394,6 +1581,44 @@ private Q_SLOTS:
                      qPrintable(name.evaluate().toString()));
         QVERIFY2(!name.evaluate().toString().contains(QStringLiteral("butler")),
                  qPrintable(name.evaluate().toString()));
+    }
+
+    void theDelegateChurnTraceFiresAtSixtyEventsInAWindowAndNeverEarlier()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller));
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        const QString rootId = firstThreadRootId(*mock, kGeneral);
+        QVERIFY(!rootId.isEmpty());
+        controller.thread()->openThread(kGeneral, rootId);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.thread()->state(),
+                                  ThreadController::Ready, kSignalTimeoutMs);
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QSignalSpy createdSpy(&engine, &QQmlApplicationEngine::objectCreated);
+        engine.loadFromModule(QStringLiteral("MatrixClient"), QStringLiteral("ThreadPanel"));
+        if (createdSpy.isEmpty())
+            QVERIFY(createdSpy.wait(kSignalTimeoutMs));
+        auto *root = qobject_cast<QQuickItem *>(createdSpy.at(0).at(0).value<QObject *>());
+        QVERIFY(root != nullptr);
+        QQuickWindow window;
+        window.resize(400, 700);
+        root->setParentItem(window.contentItem());
+        root->setSize(QSizeF(window.width(), window.height()));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window, kSignalTimeoutMs));
+
+        // Let the real delegates' own window expire so the counts below are ours alone.
+        QTest::qWait(1100);
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression(QStringLiteral("thread-churn built=40 destroyed=20 .*")));
+        for (int i = 0; i < 59; ++i) {
+            QVERIFY(QMetaObject::invokeMethod(root, "noteDelegate", Q_ARG(QVariant, i < 40 ? 1 : -1),
+                                              Q_ARG(QVariant, i)));
+        }
+        // The sixtieth event is the one that reports, with the counts of its own window.
+        QVERIFY(QMetaObject::invokeMethod(root, "noteDelegate", Q_ARG(QVariant, -1), Q_ARG(QVariant, -1)));
     }
 
     void theThreadRootCollapsesToOneLineAndRemembersIt()

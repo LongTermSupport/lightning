@@ -52,6 +52,7 @@ constexpr qint64 kJsEndedMs = 250;
 constexpr qint64 kDefaultDumpRssMb = 1024;
 std::atomic<int> g_dumpCount{0};
 std::atomic<bool> g_interrupting{false};
+std::atomic<bool> g_releaseOnGuiTurn{false};
 std::vector<std::pair<const void *, std::function<void(bool)>>> g_hooks;
 
 class BeatHost;
@@ -176,6 +177,7 @@ void watchdogLoop(qint64 thresholdNs, bool traceStalls, qint64 dumpNs,
                 if (rss < 0)
                     rss = anonRssKb();
                 g_interrupting.store(true);
+                g_releaseOnGuiTurn.store(true);
                 dump("gui thread silent", silent / 1000000,
                      g_category.load(std::memory_order_relaxed), rss,
                      rss >= 0 ? growthFor(rss) : 0);
@@ -189,6 +191,7 @@ void watchdogLoop(qint64 thresholdNs, bool traceStalls, qint64 dumpNs,
                        && now - lastMemoryDumpNs > 60000000000) {
                 lastMemoryDumpNs = now;
                 g_interrupting.store(true);
+                g_releaseOnGuiTurn.store(false);
                 dump("anonymous memory growth", silent / 1000000,
                      g_category.load(std::memory_order_relaxed), rss, growth);
                 interruptEngines(true);
@@ -287,6 +290,11 @@ int dumpCount()
 bool running()
 {
     return g_installed.load(std::memory_order_relaxed);
+}
+
+bool releaseOnGuiTurn()
+{
+    return g_releaseOnGuiTurn.load(std::memory_order_relaxed);
 }
 
 bool interrupting()

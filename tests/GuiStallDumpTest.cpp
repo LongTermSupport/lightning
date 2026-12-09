@@ -7,6 +7,7 @@
 #include <QQmlEngine>
 #include <QScopeGuard>
 #include <QThread>
+#include <QTimer>
 
 #include <memory>
 #include <mutex>
@@ -109,6 +110,36 @@ private Q_SLOTS:
         QVERIFY2(text.contains(QLatin1String("anon rss")), qPrintable(text));
         QVERIFY2(text.contains(QLatin1String("so JavaScript was running")), qPrintable(text));
         QCOMPARE(engine.evaluate(QStringLiteral("1 + 1")).toInt(), 2);
+    }
+
+    void theFirstTurnAfterAnInterruptedLoopEvaluatesNormally()
+    {
+        qputenv("LIGHTNING_GUI_STALL_DUMP", "1");
+        stalltrace::install();
+        QTest::qWait(100);
+        QQmlEngine engine;
+        stalltrace::watchEngine(&engine);
+        const auto unwatch = qScopeGuard([&engine] { stalltrace::unwatchEngine(&engine); });
+
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral("import QtQml\n"
+                                            "QtObject {\n"
+                                            "    function loop() {\n"
+                                            "        var t = Date.now();\n"
+                                            "        while (Date.now() - t < 8000) { }\n"
+                                            "    }\n"
+                                            "    Component.onCompleted: loop()\n"
+                                            "}\n"),
+                          QUrl(QStringLiteral("file:///dump-probe2.qml")));
+        std::unique_ptr<QObject> object(component.create());
+        int firstTurn = 0;
+        QTimer::singleShot(0, &engine, [&engine, &firstTurn] {
+            firstTurn = engine.evaluate(QStringLiteral("1 + 1")).toInt();
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(firstTurn != 0 || stalltrace::dumpCount() == 1, 3000);
+        QTest::qWait(20);
+        QCOMPARE(firstTurn, 2);
+        QTRY_VERIFY_WITH_TIMEOUT(!stalltrace::interrupting(), 8000);
     }
 
     void aCppStallIsNotBlamedOnJavaScriptAndTheEngineSurvives()

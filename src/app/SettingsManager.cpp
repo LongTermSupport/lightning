@@ -157,13 +157,19 @@ constexpr auto kNameColorCorrection = "ui/nameColorCorrection";
 constexpr auto kMessageSpacing      = "ui/messageSpacing";
 constexpr auto kThreadStyle         = "ui/threadStyle";
 constexpr auto kThreadPlacement     = "ui/threadPlacement";
+constexpr auto kReplyButtonAction   = "ui/replyButtonAction";
 constexpr auto kLayoutPreset        = "ui/layoutPreset";
 constexpr auto kNhekoMessageLayout  = "ui/nhekoCompact/messageLayout";
 constexpr auto kNhekoMessageSpacing = "ui/nhekoCompact/messageSpacing";
 constexpr auto kNhekoThreadPlacement = "ui/nhekoCompact/threadPlacement";
 constexpr auto kSmoothScrolling     = "ui/smoothScrolling";
+constexpr auto kAlwaysShowScrollbars = "ui/alwaysShowScrollbars";
 constexpr auto kConversationReturn  = "ui/conversationReturnMode";
+constexpr auto kForwardWithSender = "ui/forwardWithSenderByDefault";
+constexpr auto kAutoCloseSuccessfulForward = "ui/autoCloseSuccessfulForward";
 constexpr auto kShowSelectionReturn = "ui/showSelectionOnReturn";
+constexpr auto kSelectReplyJumpTarget = "ui/selectReplyJumpTarget";
+constexpr auto kSkipSingleReplyPicker = "ui/skipSingleReplyPicker";
 constexpr auto kDisableCursorBlink  = "ui/disableCursorBlink";
 constexpr auto kShowProfileColors   = "ui/showProfileColors";
 constexpr auto kShowBridgeBadges    = "ui/showBridgeBadges";
@@ -493,6 +499,38 @@ private:
 };
 #endif
 
+// A launcher can ship defaults for a whole group of sessions (a team preset) as an INI file.
+// Only keys the session has never stored are filled in, so a choice the user made always wins.
+// The [once] group is written a single time per `preset/onceVersion`, for a default the owner asked
+// to reach profiles that already stored the old value; later choices in Settings win again.
+void SettingsManager::applyPresetDefaults()
+{
+    const QString path = qEnvironmentVariable("LIGHTNING_SETTINGS_PRESET");
+    if (path.isEmpty() || !QFileInfo::exists(path))
+        return;
+    const QSettings preset(path, QSettings::IniFormat);
+    int applied = 0;
+    for (const QString &key : preset.allKeys()) {
+        if (key.startsWith(QStringLiteral("once/")) || key.startsWith(QStringLiteral("preset/"))
+            || m_store->contains(key))
+            continue;
+        m_store->setValue(key, preset.value(key));
+        ++applied;
+    }
+    int once = 0;
+    const int version = preset.value(QStringLiteral("preset/onceVersion"), 0).toInt();
+    if (version > m_store->value(QStringLiteral("preset/onceVersion"), 0).toInt()) {
+        for (const QString &key : preset.allKeys()) {
+            if (!key.startsWith(QStringLiteral("once/")))
+                continue;
+            m_store->setValue(key.mid(5), preset.value(key));
+            ++once;
+        }
+        m_store->setValue(QStringLiteral("preset/onceVersion"), version);
+    }
+    qCInfo(lcSettings) << "settings preset applied keys=" << applied << "once=" << once;
+}
+
 SettingsManager::SettingsManager(QObject *parent)
     : QObject(parent)
     , m_store(std::make_unique<QSettings>())
@@ -519,6 +557,7 @@ SettingsManager::SettingsManager(QObject *parent)
     if (!m_store->contains(kHomeserver)) {
         m_store->setValue(kHomeserver, QStringLiteral("https://matrix.org"));
     }
+    applyPresetDefaults();
     m_store->sync();
     if (QFileInfo::exists(m_store->fileName())) {
         QFile::setPermissions(m_store->fileName(),
@@ -1129,13 +1168,19 @@ void SettingsManager::setActiveAccountUserId(const QString &userId)
     Q_EMIT messageSpacingChanged();
     Q_EMIT threadStyleChanged();
     Q_EMIT threadPlacementChanged();
+    Q_EMIT replyButtonActionChanged();
     Q_EMIT layoutPresetChanged();
     Q_EMIT roomListWidthChanged();
     Q_EMIT spacesRailWidthChanged();
     Q_EMIT sidePanelWidthChanged();
     Q_EMIT smoothScrollingChanged();
+    Q_EMIT alwaysShowScrollbarsChanged();
     Q_EMIT conversationReturnModeChanged();
+    Q_EMIT forwardWithSenderByDefaultChanged();
+    Q_EMIT autoCloseSuccessfulForwardChanged();
     Q_EMIT showSelectionOnReturnChanged();
+    Q_EMIT selectReplyJumpTargetChanged();
+    Q_EMIT skipSingleReplyPickerChanged();
     Q_EMIT collapseEmbedsChanged();
     Q_EMIT bubbleScopeChanged();
     Q_EMIT timelineAvatarsChanged();
@@ -5604,6 +5649,24 @@ void SettingsManager::setMessageSpacing(int mode)
     Q_EMIT messageSpacingChanged();
 }
 
+int SettingsManager::replyButtonAction() const
+{
+    const int stored =
+        appearanceValue(kReplyButtonAction, kReplyButtonThread).toInt();
+    return (stored == kReplyButtonRoom) ? kReplyButtonRoom
+                                        : kReplyButtonThread;
+}
+
+void SettingsManager::setReplyButtonAction(int action)
+{
+    if (action != kReplyButtonRoom)
+        action = kReplyButtonThread;
+    if (replyButtonAction() == action)
+        return;
+    setAppearanceValue(kReplyButtonAction, action);
+    Q_EMIT replyButtonActionChanged();
+}
+
 int SettingsManager::threadStyle() const
 {
     const int stored =
@@ -5691,6 +5754,19 @@ void SettingsManager::setSmoothScrolling(bool v)
     Q_EMIT smoothScrollingChanged();
 }
 
+bool SettingsManager::alwaysShowScrollbars() const
+{
+    return appearanceValue(kAlwaysShowScrollbars, false).toBool();
+}
+
+void SettingsManager::setAlwaysShowScrollbars(bool v)
+{
+    if (alwaysShowScrollbars() == v)
+        return;
+    setAppearanceValue(kAlwaysShowScrollbars, v);
+    Q_EMIT alwaysShowScrollbarsChanged();
+}
+
 int SettingsManager::conversationReturnMode() const
 {
     const int stored =
@@ -5707,6 +5783,58 @@ void SettingsManager::setConversationReturnMode(int mode)
         return;
     setAppearanceValue(kConversationReturn, mode);
     Q_EMIT conversationReturnModeChanged();
+}
+
+bool SettingsManager::forwardWithSenderByDefault() const
+{
+    return appearanceValue(kForwardWithSender, false).toBool();
+}
+
+void SettingsManager::setForwardWithSenderByDefault(bool v)
+{
+    if (forwardWithSenderByDefault() == v)
+        return;
+    setAppearanceValue(kForwardWithSender, v);
+    Q_EMIT forwardWithSenderByDefaultChanged();
+}
+
+bool SettingsManager::autoCloseSuccessfulForward() const
+{
+    return appearanceValue(kAutoCloseSuccessfulForward, false).toBool();
+}
+
+void SettingsManager::setAutoCloseSuccessfulForward(bool v)
+{
+    if (autoCloseSuccessfulForward() == v)
+        return;
+    setAppearanceValue(kAutoCloseSuccessfulForward, v);
+    Q_EMIT autoCloseSuccessfulForwardChanged();
+}
+
+bool SettingsManager::selectReplyJumpTarget() const
+{
+    return appearanceValue(kSelectReplyJumpTarget, false).toBool();
+}
+
+void SettingsManager::setSelectReplyJumpTarget(bool v)
+{
+    if (selectReplyJumpTarget() == v)
+        return;
+    setAppearanceValue(kSelectReplyJumpTarget, v);
+    Q_EMIT selectReplyJumpTargetChanged();
+}
+
+bool SettingsManager::skipSingleReplyPicker() const
+{
+    return appearanceValue(kSkipSingleReplyPicker, false).toBool();
+}
+
+void SettingsManager::setSkipSingleReplyPicker(bool v)
+{
+    if (skipSingleReplyPicker() == v)
+        return;
+    setAppearanceValue(kSkipSingleReplyPicker, v);
+    Q_EMIT skipSingleReplyPickerChanged();
 }
 
 bool SettingsManager::showSelectionOnReturn() const

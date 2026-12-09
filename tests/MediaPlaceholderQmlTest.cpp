@@ -1393,6 +1393,14 @@ QtObject {
     void doubleClickOnTheEmptyPartOfABubbleStartsAReply()
     {
         AppController controller(AppController::MockBackend);
+        // The bar's centre must land on a button; the Thread setting hides one
+        // and can leave the centre on the gap between two.
+        controller.settings()->setReplyButtonAction(
+            SettingsManager::kReplyButtonRoom);
+        const auto restoreReply = qScopeGuard([&] {
+            controller.settings()->setReplyButtonAction(
+                SettingsManager::kReplyButtonThread);
+        });
         QSignalSpy loginSpy(controller.auth(), &AuthManager::loginSucceeded);
         controller.auth()->login(QStringLiteral("https://mock.local"),
                                  QStringLiteral("alice"),
@@ -1635,9 +1643,13 @@ QtObject {
         const QString room = QStringLiteral("!general:mock.local");
         const auto restore = qScopeGuard([&] {
             controller.settings()->setMessageLayout(previousLayout);
+            controller.settings()->setReplyButtonAction(
+                SettingsManager::kReplyButtonThread);
             mock->setOwnPermissionsForTest(room, {});
         });
         controller.settings()->setMessageLayout(layout);
+        controller.settings()->setReplyButtonAction(
+            SettingsManager::kReplyButtonRoom);
         QVariantMap fixture = baseFixture(controller);
         fixture.insert(QStringLiteral("eventId"), id);
         fixture.insert(QStringLiteral("body"), QStringLiteral("hi there"));

@@ -28,6 +28,7 @@
 
 #include "app/AppController.h"
 #include "app/ConversationController.h"
+#include "app/DownloadsController.h"
 #include "app/RoomInfoController.h"
 #include "app/SettingsManager.h"
 #include "auth/AuthManager.h"
@@ -176,19 +177,6 @@ private:
         return findItem(m_window->contentItem(), QLatin1String(name));
     }
 
-    void selectUser(const QString &userId, const QString &displayName)
-    {
-        auto *picker = m_window->findChild<QObject *>(
-            QStringLiteral("invitePeoplePicker"));
-        QVERIFY(picker);
-        QVERIFY(QMetaObject::invokeMethod(
-            picker, "userSelected",
-            Q_ARG(QString, userId),
-            Q_ARG(QString, displayName),
-            Q_ARG(QString, QString())));
-        QCoreApplication::processEvents();
-    }
-
     ConversationController *conversations() const
     {
         return m_controller->conversations();
@@ -285,6 +273,8 @@ private slots:
             QStringLiteral("member-profile-copy-qml-test"));
         QSettings().clear();
         m_controller = new AppController(AppController::MockBackend);
+        // A run inside a Flatpak sandbox would otherwise ask the host portal where to save.
+        m_controller->downloads()->setSandboxForTest({});
         m_engine = new QQmlEngine(this);
         m_engine->rootContext()->setContextProperty(QStringLiteral("app"),
                                                     m_controller);

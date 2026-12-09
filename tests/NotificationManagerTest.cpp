@@ -123,6 +123,8 @@ private Q_SLOTS:
     void namesAreIsolatedInTheSentence();
     void aRoomsSecondMessageUpdatesItsCard();
     void theSnapIdentityIsOneTheHostCanResolve();
+    void theIconComesFromThePackageEntryNotTheSessionOverride();
+    void aSessionOverrideNamesItsOwnDesktopEntryAndApp();
     void aClickHandsTheActivationTokenToTheWindow();
     void markAsReadNeverAsksForActivationOrOpensTheApp();
     void aClickWithoutATokenSaysSo();
@@ -2567,6 +2569,64 @@ void NotificationManagerTest::theSnapIdentityIsOneTheHostCanResolve()
         M::desktopIdentityFor(QString(), QString(), QString());
     QCOMPARE(plain.desktopEntry, QStringLiteral("lightning"));
     QVERIFY(plain.appIcon.isEmpty());
+}
+
+void NotificationManagerTest::aSessionOverrideNamesItsOwnDesktopEntryAndApp()
+{
+    using M = NotificationManager;
+    const M::DesktopIdentity plain =
+        M::desktopIdentityFor(QStringLiteral("org.example.Lightning"), QString(), QString());
+    QCOMPARE(plain.appName, QStringLiteral("Lightning"));
+    const M::DesktopIdentity session = M::desktopIdentityFor(
+        QStringLiteral("org.example.Lightning"), QString(), QString(),
+        QStringLiteral("agent-bus-hooks-daemon-lightning"),
+        QStringLiteral("Hooks daemon"));
+    QCOMPARE(session.desktopEntry, QStringLiteral("agent-bus-hooks-daemon-lightning"));
+    QCOMPARE(session.appName, QStringLiteral("Hooks daemon"));
+    const M::DesktopIdentity entryOnly = M::desktopIdentityFor(
+        QString(), QString(), QString(), QStringLiteral("team-a-lightning"), QString());
+    QCOMPARE(entryOnly.desktopEntry, QStringLiteral("team-a-lightning"));
+    QCOMPARE(entryOnly.appName, QStringLiteral("Lightning"));
+    const M::DesktopIdentity snap = M::desktopIdentityFor(
+        QString(), QStringLiteral("/snap/lightning/x1"), QStringLiteral("lightning"),
+        QStringLiteral("team-a-lightning"), QString());
+    QCOMPARE(snap.desktopEntry, QStringLiteral("team-a-lightning"));
+    QVERIFY(!snap.appIcon.isEmpty());
+}
+
+void NotificationManagerTest::theIconComesFromThePackageEntryNotTheSessionOverride()
+{
+    using M = NotificationManager;
+    const auto themed = [](const QString &name) { return name == QLatin1String("org.example.Lightning"); };
+    const auto none = [](const QString &) { return false; };
+    const auto noFile = [] { return QString(); };
+    const auto file = [] { return QStringLiteral("/cache/notification-icon.png"); };
+    const M::DesktopIdentity flatpak = M::desktopIdentityFor(
+        QStringLiteral("org.example.Lightning"), QString(), QString());
+
+    const M::DesktopIdentity plainThemed = M::completeIdentity(flatpak, themed, noFile, {}, {});
+    QCOMPARE(plainThemed.appIcon, QStringLiteral("org.example.Lightning"));
+
+    const M::DesktopIdentity session = M::completeIdentity(
+        flatpak, themed, noFile, QStringLiteral("team-a-lightning"), QStringLiteral("Team A"));
+    QCOMPARE(session.desktopEntry, QStringLiteral("team-a-lightning"));
+    QCOMPARE(session.appName, QStringLiteral("Team A"));
+    QCOMPARE(session.appIcon, QStringLiteral("org.example.Lightning"));
+
+    const M::DesktopIdentity fromFile = M::completeIdentity(
+        M::desktopIdentityFor(QString(), QString(), QString()), none, file,
+        QStringLiteral("team-a-lightning"), {});
+    QCOMPARE(fromFile.appIcon, QStringLiteral("file:///cache/notification-icon.png"));
+
+    const M::DesktopIdentity fallback = M::completeIdentity(
+        M::desktopIdentityFor(QString(), QString(), QString()), none, noFile,
+        QStringLiteral("team-a-lightning"), {});
+    QCOMPARE(fallback.appIcon, QStringLiteral("lightning"));
+
+    const M::DesktopIdentity snap = M::completeIdentity(
+        M::desktopIdentityFor(QString(), QStringLiteral("/snap/lightning/x1"), QStringLiteral("lightning")),
+        themed, file, QStringLiteral("team-a-lightning"), {});
+    QCOMPARE(snap.appIcon, QStringLiteral("file:///snap/lightning/x1/meta/gui/lightning.png"));
 }
 
 void NotificationManagerTest::aClickHandsTheActivationTokenToTheWindow()
