@@ -7169,7 +7169,7 @@ void AppController::pruneWorkspaceAfterInitialSync()
 
 void AppController::syncRoomTabThread()
 {
-    if (!m_roomTabs || !m_roomTabs->enabled())
+    if (!m_roomTabs || !m_roomTabs->enabled() || m_accountSwitching)
         return;
     ConversationPane *pane = focusedPane();
     if (!pane)
