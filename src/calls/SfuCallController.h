@@ -910,6 +910,8 @@ private:
     QStringList m_connectionFocusUrls;
     quint64 m_sfuGeneration = 0;
     quint64 m_callGeneration = 0;
+    // A teardown before the first call must not make early keys look stale.
+    bool m_callGenerationArmed = false;
     bool m_publishFallbackTried = false;
     // Media keys by authenticated sending member, replayed into each new
     // subscriber engine. A stable member's ring is scoped to its member
@@ -1155,6 +1157,7 @@ private:
         QString keyBase64;
         qint64 arrivedMs = 0;
         quint64 callGeneration = 0;
+        bool callGenerationArmed = false;
     };
     static constexpr int kMaxParkedKeys = 8;
     static constexpr int kMaxParkedKeysPerDevice = 2;

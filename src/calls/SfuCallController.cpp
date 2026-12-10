@@ -1937,6 +1937,7 @@ bool SfuCallController::join(const QString &roomId, bool withVideo)
     m_engine->clearKeys();
 
     ++m_callGeneration;
+    m_callGenerationArmed = true;
     m_publishFallbackTried = false;
     m_sfuGeneration = 0;
     m_connectionFocusUrls.clear();
@@ -3570,6 +3571,7 @@ void SfuCallController::parkMediaKey(const ParkedKey &key)
             k.keyBase64 = key.keyBase64;
             k.arrivedMs = now;
             k.callGeneration = key.callGeneration;
+            k.callGenerationArmed = key.callGenerationArmed;
             return;
         }
     }
@@ -3618,9 +3620,10 @@ void SfuCallController::applyParkedKeys()
     qCInfo(lcSfuCall) << "replaying media keys that arrived before the call"
                       << "was active count=" << pending.size();
     for (const ParkedKey &k : pending) {
-        // Generation 0 arrived before any call; a later generation names the
-        // call it was parked in, so only the same call may replay it.
-        if (k.callGeneration != 0 && k.callGeneration != m_callGeneration)
+        // A key parked during a call may only replay into that same call; one
+        // parked before the first call belongs to whichever call starts next.
+        if (k.callGenerationArmed
+            && k.callGeneration != m_callGeneration)
             continue;
         onMediaKeyReceived(k.roomId.isEmpty() ? m_roomId : k.roomId, k.sender,
                            k.deviceId, k.index, k.keyBase64, k.protocol,
@@ -3683,7 +3686,7 @@ void SfuCallController::onMediaKeyReceived(const QString &roomId,
     if (!active() || roomId != m_roomId) {
         // After a call ended its generation is spent: a key that arrives while
         // no call is starting must not be replayed into the next one.
-        if (!active() && m_callGeneration != 0 && m_roomId.isEmpty()) {
+        if (!active() && m_callGenerationArmed && m_roomId.isEmpty()) {
             qCInfo(lcSfuCall) << "media key from a previous call generation "
                                  "refused";
             return;
@@ -3698,6 +3701,7 @@ void SfuCallController::onMediaKeyReceived(const QString &roomId,
         parked.index = keyIndex;
         parked.keyBase64 = keyBase64;
         parked.callGeneration = m_callGeneration;
+        parked.callGenerationArmed = m_callGenerationArmed;
         parkMediaKey(parked);
         return;
     }
@@ -7417,6 +7421,7 @@ void SfuCallController::setMembershipForTest(const QString &roomId,
     m_delayId = delayId;
     m_membershipPublished = true;
     m_lastPublishMs = 0;
+    m_callGenerationArmed = true;
 }
 
 int SfuCallController::inboundKeyInstallsForTest() const
