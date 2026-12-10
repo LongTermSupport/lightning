@@ -8259,7 +8259,6 @@ Item {
                 !pollEnded && !root.readOnlyView && pane.composer.pollsSupported()
             readonly property string pollThreadRoot:
                 root.inThreadPanel ? (pane.thread.rootEventId || "") : ""
-                root.inThreadPanel ? (app.thread.rootEventId || "") : ""
             readonly property int voterCount: model.pollTotalVoters || 0
             readonly property int totalVotes: {
                 var sum = 0
