@@ -2604,6 +2604,13 @@ async fn read_membership_events(
     (merged, "server", capped)
 }
 
+fn session_incomplete(
+    sticky_incomplete: bool,
+    stable_membership: MembershipRead,
+) -> bool {
+    sticky_incomplete || !stable_membership.authoritative()
+}
+
 async fn read_session(
     room: &Room,
     now_ms: u64,
@@ -2659,13 +2666,15 @@ async fn read_session(
     let slots = read_slot(room).await;
     let active_slot = slots.active(STABLE_LANE_SUPPORTED);
 
-    let (mut members, incomplete) = project_mixed_members(
+    let (mut members, sticky_incomplete) = project_mixed_members(
         room.room_id().as_str(),
         members,
         slots.stable_members.clone(),
         None,
         now_ms,
     );
+    let incomplete =
+        session_incomplete(sticky_incomplete, slots.stable_membership);
     for member in &mut members {
         let Ok(user_id) = matrix_sdk::ruma::UserId::parse(&member.user_id)
         else {
@@ -9095,6 +9104,21 @@ mod tests {
                          &content, Some("D1"), 1_000, Some(60_000)),
             StickyIngest::Retired
         );
+    }
+
+    #[test]
+    fn an_incomplete_stable_read_marks_the_session_incomplete() {
+        assert!(!session_incomplete(false, MembershipRead::Complete));
+        assert!(session_incomplete(true, MembershipRead::Complete));
+        assert!(session_incomplete(false, MembershipRead::Incomplete));
+
+        let session = RtcSession {
+            source: "server",
+            incomplete: session_incomplete(false, MembershipRead::Incomplete),
+            ..Default::default()
+        };
+        let payload = session_payload("!r:x", &session);
+        assert_eq!(payload["incomplete"], json!(true));
     }
 
     #[test]

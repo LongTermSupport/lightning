@@ -204,6 +204,8 @@ private Q_SLOTS:
     void anUnknownCurrentDeviceIdHasNoCandidates();
     void oneFacePerPersonAcrossDevices();
     void stableAliasResolvesThroughItsMemberInstance();
+    void aLegacyMembershipInstanceResolvesByItsId();
+    void aSaltedHashMatchWinsOverAnUnresolvedContentClaim();
     void unknownMembersWithoutDeviceStayDistinct();
     void incompleteMembershipIsNotAuthoritative();
     void aProtocolChangeAnnouncesAChange();
@@ -951,6 +953,59 @@ void RtcSessionTest::stableAliasResolvesThroughItsMemberInstance()
              QStringLiteral("D1"));
 }
 
+void RtcSessionTest::aLegacyMembershipInstanceResolvesByItsId()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.refresh(kRoom);
+
+    RtcParticipant legacy = person(QStringLiteral("@a:example.org"),
+                                   QStringLiteral("D1"));
+    legacy.rtcIdentity = QStringLiteral("@a:example.org:D1");
+    legacy.memberInstance = QStringLiteral("legacy-membership-id");
+    legacy.wireFormat = QStringLiteral("session");
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp,
+                                     sessionFor(kRoom, {legacy}));
+
+    const QVariantMap row = controller.participantForIdentity(
+        kRoom, QStringLiteral("legacy-membership-id"));
+    QCOMPARE(row.value(QStringLiteral("userId")).toString(),
+             QStringLiteral("@a:example.org"));
+    QCOMPARE(row.value(QStringLiteral("deviceId")).toString(),
+             QStringLiteral("D1"));
+}
+
+void RtcSessionTest::aSaltedHashMatchWinsOverAnUnresolvedContentClaim()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.refresh(kRoom);
+
+    const QString hash = QStringLiteral("salted-hash-of-member");
+    RtcParticipant proven = person(QStringLiteral("@a:example.org"),
+                                   QStringLiteral("D1"),
+                                   1000, false, false, true, true);
+    proven.hashedRtcIdentity = hash;
+    proven.authenticatedDevice = QStringLiteral("D1");
+    proven.memberInstance = QStringLiteral("proven-instance");
+    RtcParticipant unresolved = person(QStringLiteral("@a:example.org"),
+                                       QString());
+    unresolved.protocol = QStringLiteral("stable4143");
+    unresolved.wireFormat = QStringLiteral("rtc");
+    unresolved.rtcIdentity = hash;
+    unresolved.memberInstance = hash;
+    Q_EMIT client.rtcSessionReceived(
+        client.lastSessionOp, sessionFor(kRoom, {proven, unresolved}));
+
+    const QVariantMap row = controller.participantForIdentity(kRoom, hash);
+    QCOMPARE(row.value(QStringLiteral("userId")).toString(),
+             QStringLiteral("@a:example.org"));
+    QCOMPARE(row.value(QStringLiteral("deviceId")).toString(),
+             QStringLiteral("D1"));
+}
+
 void RtcSessionTest::unknownMembersWithoutDeviceStayDistinct()
 {
     FakeClient client;
@@ -1000,6 +1055,12 @@ void RtcSessionTest::incompleteMembershipIsNotAuthoritative()
     Q_EMIT client.rtcSessionReceived(client.lastSessionOp, data);
     QVERIFY(!controller.membershipIncomplete(kRoom));
     QCOMPARE(controller.authoritativeParticipantCount(kRoom), 1);
+
+    controller.refresh(kRoom);
+    data.rawMembershipCapped = true;
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp, data);
+    QVERIFY(controller.membershipIncomplete(kRoom));
+    QCOMPARE(controller.authoritativeParticipantCount(kRoom), -1);
 }
 
 void RtcSessionTest::aProtocolChangeAnnouncesAChange()

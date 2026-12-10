@@ -675,7 +675,7 @@ int RtcController::authoritativeParticipantCount(const QString &roomId) const
         && it->source != QLatin1String("server")
         && it->source != QLatin1String("server-none"))
         return -1;
-    if (it->incompleteMembership)
+    if (it->rawMembershipCapped || it->incompleteMembership)
         return -1;
     return it->slotClosed ? 0 : int(it->participants.size());
 }
@@ -861,7 +861,6 @@ QVariantMap RtcController::participantForIdentity(
         noteUnresolvedIdentity(identity, QStringLiteral("no live session"));
         return out;
     }
-    const RtcParticipant *matched = nullptr;
     int plainTried = 0;
     int sessionHashTried = 0;
     int stickyHashTried = 0;
@@ -872,19 +871,53 @@ QVariantMap RtcController::participantForIdentity(
             ++plainTried;
         if (!participant.hashedRtcIdentity.isEmpty())
             ++sessionHashTried;
-        if (participant.rtcIdentity != identity
-            && participant.hashedRtcIdentity != identity
-            && (participant.memberInstance.isEmpty()
-                || participant.memberInstance != identity))
-            continue;
+    }
+
+    // A salted hash is bound to the sender, so it outranks an event-content
+    // rtcIdentity/memberInstance claim. Within the winning class an unresolved
+    // row cannot make a resolved row ambiguous.
+    const auto unresolved = [](const RtcParticipant &participant) {
+        return participant.authenticatedDevice.isEmpty()
+            && participant.deviceId.isEmpty();
+    };
+    const auto consider = [&unresolved](const RtcParticipant *&matched,
+                                        const RtcParticipant &candidate) {
+        if (!matched) {
+            matched = &candidate;
+            return true;
+        }
+        if (unresolved(*matched) != unresolved(candidate)) {
+            if (unresolved(*matched))
+                matched = &candidate;
+            return true;
+        }
         // A duplicate member id under two devices can produce the same hash.
         // Do not bind a key ring to whichever membership happened to sort first.
-        if (matched && (matched->userId != participant.userId
-                        || matched->deviceId != participant.deviceId)) {
-            noteUnresolvedIdentity(identity, QStringLiteral("ambiguous membership match"));
-            return {};
+        return matched->userId == candidate.userId
+            && matched->deviceId == candidate.deviceId;
+    };
+    const auto ambiguous = [&]() {
+        noteUnresolvedIdentity(identity,
+                               QStringLiteral("ambiguous membership match"));
+        return QVariantMap{};
+    };
+
+    const RtcParticipant *matched = nullptr;
+    for (const RtcParticipant &participant : it->participants) {
+        if (participant.hashedRtcIdentity != identity)
+            continue;
+        if (!consider(matched, participant))
+            return ambiguous();
+    }
+    if (!matched) {
+        for (const RtcParticipant &participant : it->participants) {
+            if (participant.rtcIdentity != identity
+                && (participant.memberInstance.isEmpty()
+                    || participant.memberInstance != identity))
+                continue;
+            if (!consider(matched, participant))
+                return ambiguous();
         }
-        matched = &participant;
     }
     if (matched) {
         out.insert(QStringLiteral("userId"), matched->userId);
