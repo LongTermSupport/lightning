@@ -173,6 +173,7 @@ lto = true
 codegen-units = 1
 strip = "symbols"
 
-# matrix-sdk 0.20.0 plus the local pagination change; see rust/patched/README.md.
+# matrix-sdk and matrix-sdk-crypto 0.20.0 plus local changes; see rust/patched/README.md.
 [patch.crates-io]
 matrix-sdk = { path = "patched/matrix-sdk-0.20.0-lightning" }
+matrix-sdk-crypto = { path = "patched/matrix-sdk-crypto-0.20.0-lightning" }
