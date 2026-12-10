@@ -33237,6 +33237,103 @@ mod utd_recovery_tests {
         encrypted_to_device_event(&sender.user_id, &encrypted)
     }
 
+    use matrix_sdk_base::crypto::{
+        CallKeyReceipt, CallKeyReceiptHook, CallKeyReceive,
+    };
+
+    struct RecordingHook {
+        finished: Arc<Mutex<Vec<(CallKeyReceive, CallKeyReceipt)>>>,
+    }
+
+    impl CallKeyReceiptHook for RecordingHook {
+        fn begin(&self) -> Option<CallKeyReceive> {
+            Some(CallKeyReceive {
+                room_id: "!call:example.org".to_owned(),
+                call_generation: 7,
+                lifecycle: 3,
+            })
+        }
+
+        fn finish(&self, receive: CallKeyReceive, receipt: CallKeyReceipt) {
+            self.finished.lock().expect("hook record").push((receive, receipt));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_trust_refused_call_key_fires_the_receipt_hook() {
+        use matrix_sdk_base::crypto::{
+            register_call_key_receipt_hook, CallKeyOutcome,
+        };
+        let me = ForwardingMachine::new("@me:example.org", "MYDEVICE").await;
+        let alice = ForwardingMachine::new("@alice:example.org", "ALICEDEV").await;
+        me.learn(&alice, false).await;
+        alice.learn(&me, false).await;
+        link_olm(&alice, &me).await;
+        let finished = Arc::new(Mutex::new(Vec::new()));
+        let _registration = register_call_key_receipt_hook(
+            &me.user_id,
+            &me.device_id,
+            Arc::new(RecordingHook { finished: Arc::clone(&finished) }),
+        );
+        async fn deliver_strict(
+            machine: &ForwardingMachine,
+            events: Vec<Raw<AnyToDeviceEvent>>,
+        ) -> Vec<ProcessedToDeviceEvent> {
+            let changed = DeviceLists::default();
+            let counts: BTreeMap<matrix_sdk::ruma::OneTimeKeyAlgorithm, matrix_sdk::ruma::UInt> =
+                BTreeMap::new();
+            machine
+                .machine
+                .receive_sync_changes(
+                    EncryptionSyncChanges {
+                        to_device_events: events,
+                        changed_devices: &changed,
+                        one_time_keys_counts: &counts,
+                        unused_fallback_keys: None,
+                        next_batch_token: None,
+                    },
+                    &DecryptionSettings {
+                        sender_device_trust_requirement: TrustRequirement::CrossSigned,
+                    },
+                )
+                .await
+                .expect("sync changes")
+                .0
+        }
+        let content = json!({
+            "room_id": "!call:example.org",
+            "member": { "claimed_device_id": "ALICEDEV" },
+            "keys": { "0": { "key": "DISTINCTIVEKEYMATERIAL0" } },
+        });
+        let refused = forward_raw(&alice, &me, "io.element.call.encryption_keys", &content).await;
+        let processed = deliver_strict(&me, vec![refused]).await;
+        assert!(
+            matches!(processed.as_slice(), [ProcessedToDeviceEvent::UnableToDecrypt { .. }]),
+            "a refused key must not be delivered: {processed:?}",
+        );
+        let finished = finished.lock().expect("hook record");
+        assert_eq!(finished.len(), 1, "the receipt hook fires exactly once");
+        let (receive, receipt) = &finished[0];
+        assert_eq!(receive.room_id, "!call:example.org");
+        assert_eq!(receive.call_generation, 7);
+        assert_eq!(receipt.outcome, CallKeyOutcome::TrustRefused);
+        assert_eq!(receipt.room_id, "!call:example.org");
+        assert_eq!(receipt.sender.as_str(), "@alice:example.org");
+        assert_eq!(receipt.device_id.as_str(), "ALICEDEV");
+        assert!(
+            !format!("{receipt:?}").contains("DISTINCTIVEKEYMATERIAL0"),
+            "a receipt never carries key material",
+        );
+        drop(finished);
+        me.learn(&alice, true).await;
+        let accepted = forward_raw(&alice, &me, "io.element.call.encryption_keys", &content).await;
+        let processed = deliver_strict(&me, vec![accepted]).await;
+        assert!(
+            matches!(processed.as_slice(), [ProcessedToDeviceEvent::Decrypted { .. }]),
+            "a trusted sender's key is delivered: {processed:?}",
+        );
+    }
+
     const FORWARD_ROOM: &str = "!forwarding:example.org";
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
