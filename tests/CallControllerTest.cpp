@@ -924,15 +924,18 @@ struct StableKeyCall {
     static RtcParticipant member(const QString &device,
                                  const QString &instance,
                                  const QString &wireFormat =
-                                     QStringLiteral("rtc"))
+                                     QStringLiteral("rtc"),
+                                 const QString &protocol = QString())
     {
         RtcParticipant member;
         member.userId = QStringLiteral("@keypeer:example.org");
         member.deviceId = device;
         member.wireFormat = wireFormat;
-        member.protocol = wireFormat == QLatin1String("rtc")
-            ? QStringLiteral("stable4143")
-            : QStringLiteral("legacy3401");
+        member.protocol = protocol.isEmpty()
+            ? (wireFormat == QLatin1String("rtc")
+                   ? QStringLiteral("stable4143")
+                   : QStringLiteral("legacy3401"))
+            : protocol;
         member.memberInstance = instance;
         member.protocolMemberId = instance;
         member.rtcIdentity = instance;
@@ -2353,6 +2356,23 @@ private Q_SLOTS:
               QStringLiteral("legacy-instance"));
         QCOMPARE(f.call.inboundKeyInstallsForTest(), 0);
         QCOMPARE(f.call.inboundRingCountForTest(), 0);
+    }
+
+    void aStableKeyUsesTheNormalizedProtocolNotTheWireFormat()
+    {
+        StableKeyCall f;
+        f.session({StableKeyCall::member(
+            QStringLiteral("BOBDEV"), QStringLiteral("member-1"),
+            QStringLiteral("session"), QStringLiteral("stable4143"))});
+        f.enter();
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+              QStringLiteral("member-1"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 1);
+        QCOMPARE(f.call.inboundRingCountForTest(), 1);
+        const QString ring = f.call.inboundRingNamesForTest().constFirst();
+        QVERIFY2(ring.contains(QStringLiteral("member-1")), qPrintable(ring));
+        QCOMPARE(f.call.inboundRingSlotForTest(ring),
+                 QStringLiteral("m.call#room"));
     }
 
     void aStableKeyLengthFollowsItsProtocol()

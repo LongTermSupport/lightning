@@ -896,6 +896,8 @@ QVariantMap RtcController::participantForIdentity(
         out.insert(QStringLiteral("focusServiceUrl"), matched->focusServiceUrl);
         out.insert(QStringLiteral("joinedAtMs"), matched->joinedAtMs);
         out.insert(QStringLiteral("wireFormat"), matched->wireFormat);
+        out.insert(QStringLiteral("protocol"), matched->protocol);
+        out.insert(QStringLiteral("memberInstance"), matched->memberInstance);
         out.insert(QStringLiteral("rtcIdentity"), matched->rtcIdentity);
         out.insert(QStringLiteral("hashedRtcIdentity"),
                    matched->hashedRtcIdentity);

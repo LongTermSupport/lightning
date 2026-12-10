@@ -3756,8 +3756,10 @@ bool SfuCallController::currentMemberConfirmsKey(const InboundRing &ring) const
         if (person.value(QStringLiteral("userId")).toString() != ring.userId
             || person.value(QStringLiteral("deviceId")).toString()
                    != ring.deviceId
-            || person.value(QStringLiteral("wireFormat")).toString()
-                   != QLatin1String("rtc"))
+            || person.value(QStringLiteral("protocol")).toString()
+                   != QLatin1String("stable4143")
+            || person.value(QStringLiteral("memberInstance")).toString()
+                   != ring.memberInstance)
             return false;
         return true;
     }
