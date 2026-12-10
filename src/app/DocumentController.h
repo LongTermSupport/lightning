@@ -75,6 +75,9 @@ private:
     QString m_roomId;
     QString m_docUuid;
     QString m_actorNonce;
+    QString m_rootTitle;
+    QString m_rootInit;
+    bool m_rootRefused = false;
     QString m_documentId;
     QString m_status = QStringLiteral("unavailable");
     QString m_error;

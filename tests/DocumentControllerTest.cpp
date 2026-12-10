@@ -266,6 +266,57 @@ private Q_SLOTS:
         QCOMPARE(client.sendCalls, 1);
     }
 
+    void refusedRootCanBeRetriedAfterRegain()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        QVERIFY(controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                          change("init")));
+        const QString firstUuid = client.lastDocUuid;
+        const QString firstNonce = client.createNonce;
+        const quint64 firstOp = client.createOp;
+
+        client.finish(firstOp, MatrixClient::ProductEventKind::Document,
+                      false, false, QStringLiteral("refused"), QString(),
+                      QStringLiteral("forbidden"));
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QVERIFY(!controller.canEdit());
+        QVERIFY(controller.documentId().isEmpty());
+
+        QVERIFY(controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                          change("init")));
+        QCOMPARE(client.createCalls, 2);
+        QCOMPARE(client.lastDocUuid, firstUuid);
+        QCOMPARE(client.createNonce, firstNonce);
+        QCOMPARE(client.lastTitle, QStringLiteral("Notes"));
+        QCOMPARE(client.lastInit, change("init"));
+        QCOMPARE(controller.status(), QStringLiteral("creating"));
+
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+        QVERIFY(controller.canEdit());
+        QCOMPARE(controller.documentId(), kRoot);
+        QCOMPARE(controller.status(), QStringLiteral("shared"));
+    }
+
+    void blockedCreateSendsNothing()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        QVERIFY(controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                          change("init")));
+        client.loseMembership(kRoom);
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+
+        QVERIFY(!controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                           change("init")));
+        QCOMPARE(client.createCalls, 1);
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QVERIFY(controller.documentId().isEmpty());
+    }
+
     void splitBatchesHonoursEventLimits()
     {
         QVector<QStringList> batches;

@@ -63,20 +63,31 @@ bool DocumentController::createDocument(const QString &roomId,
                   QStringLiteral("unsupported"));
         return false;
     }
+    const bool retryRoot = m_rootRefused && roomId == m_roomId;
+    if (m_blocked && !retryRoot) {
+        setStatus(QStringLiteral("blocked"), m_error);
+        return false;
+    }
     if (m_rootOp != 0 || !m_documentId.isEmpty()) {
         setStatus(QStringLiteral("failed"), QStringLiteral("already_open"));
         return false;
     }
+    m_blocked = false;
     m_roomId = roomId;
-    m_docUuid = QUuid::createUuid().toString(QUuid::Id128);
-    m_actorNonce = QUuid::createUuid().toString(QUuid::Id128);
-    m_rootOp = m_client->createDocument(roomId, m_docUuid, title,
-                                        m_actorNonce, initChangeBase64, 0);
+    if (!retryRoot) {
+        m_docUuid = QUuid::createUuid().toString(QUuid::Id128);
+        m_actorNonce = QUuid::createUuid().toString(QUuid::Id128);
+        m_rootTitle = title;
+        m_rootInit = initChangeBase64;
+    }
+    m_rootOp = m_client->createDocument(roomId, m_docUuid, m_rootTitle,
+                                        m_actorNonce, m_rootInit, 0);
     if (m_rootOp == 0) {
         setStatus(QStringLiteral("unavailable"),
                   QStringLiteral("unsupported"));
         return false;
     }
+    m_rootRefused = false;
     m_batches.insert(m_rootOp, Batch{ BatchKind::Root, BatchState::Saving });
     setStatus(QStringLiteral("creating"));
     return true;
@@ -129,6 +140,9 @@ void DocumentController::close()
     m_roomId.clear();
     m_docUuid.clear();
     m_actorNonce.clear();
+    m_rootTitle.clear();
+    m_rootInit.clear();
+    m_rootRefused = false;
     m_documentId.clear();
     m_status = QStringLiteral("unavailable");
     m_error.clear();
@@ -225,6 +239,9 @@ void DocumentController::onProductEventFinished(
         if (kind == BatchKind::Root) {
             m_documentId = eventId;
             m_rootOp = 0;
+            m_rootTitle.clear();
+            m_rootInit.clear();
+            m_rootRefused = false;
         }
         m_batches.erase(it);
         updateStatus();
@@ -249,8 +266,10 @@ void DocumentController::onProductEventFinished(
         const QStringList deniedChanges = it->changes;
         const BatchKind kind = it->kind;
         m_batches.erase(it);
-        if (kind == BatchKind::Root)
+        if (kind == BatchKind::Root) {
             m_rootOp = 0;
+            m_rootRefused = true;
+        }
         m_buffer = deniedChanges + m_buffer;
         setBlocked(category);
         return;
