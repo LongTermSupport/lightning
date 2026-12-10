@@ -318,7 +318,6 @@ void MessageComposer::setClient(MatrixClient *client)
                 m_pendingPollTransactionId.clear();
                 Q_EMIT pollCreateFinished(false, QString());
             }
-            m_imagePrep.releaseAll();
             discardAllAttachments();
             // Unresolved voice recordings must not outlive the session on disk.
             for (const VoiceOp &op : std::as_const(m_voiceOps))
