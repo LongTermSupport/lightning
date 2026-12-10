@@ -3663,10 +3663,12 @@ void SfuCallController::onMediaKeyReceived(const QString &roomId,
     const QByteArray raw =
         QByteArray::fromBase64(keyBase64.toUtf8(),
                                QByteArray::AbortOnBase64DecodingErrors);
-    const auto frameProtocol = stable
-        ? CallFrameCryptor::MediaKeyProtocol::Stable
-        : CallFrameCryptor::MediaKeyProtocol::Legacy;
-    if (!CallFrameCryptor::isSupportedRawKeyLength(raw.size(), frameProtocol)) {
+    // Mirrors CallFrameCryptor::isSupportedRawKeyLength for the protocol, which
+    // this target does not link; Rust already applied the same gate.
+    const bool lengthOk = stable
+        ? raw.size() >= 32 && raw.size() <= 64
+        : raw.size() == 16 || raw.size() == 32;
+    if (!lengthOk) {
         qCWarning(lcSfuCall) << "media key refused: unsupported length";
         return;
     }
