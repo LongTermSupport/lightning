@@ -3502,7 +3502,7 @@ pub(crate) fn receipt_target_past_relations(
 async fn newest_cached_event_id(room: &Room) -> Option<OwnedEventId> {
     match sdk_room_cache(room).await {
         Ok((cache, _drop_handles)) => cache.events().await.ok().and_then(|events| {
-            events.iter().rev().find_map(|event| event.event_id())
+            events.iter().rev().find_map(|event| event.event_id()).map(ToOwned::to_owned)
         }),
         Err(_) => None,
     }
