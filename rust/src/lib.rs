@@ -703,6 +703,60 @@ mod sticky_adapter {
             assert!(store.lock().unwrap().room_view(ROOM, now).members.is_empty());
         }
 
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_redaction_handler_removes_the_member() {
+            use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id,
+                                   serde::Raw};
+            use matrix_sdk::test_utils::mocks::MatrixMockServer;
+            use matrix_sdk_base::RequestedRequiredStates;
+
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            let room_id = room_id!("!redaction:example.org");
+            let mut response = v5::Response::new("pos-0".to_owned());
+            response.rooms.insert(room_id.to_owned(), v5::response::Room::default());
+            client
+                .process_sliding_sync_test_helper(
+                    &response, &RequestedRequiredStates::default())
+                .await
+                .unwrap();
+
+            let store = Arc::new(Mutex::new(StickyStore::new(1)));
+            let events: crate::EventQueueRef =
+                Arc::new(Mutex::new(std::collections::VecDeque::new()));
+            let _guard =
+                register_redaction(&client, Arc::clone(&store), 1, Arc::clone(&events));
+
+            let now = 20_000u64;
+            let join = event("@alice:x", "$sticky:x", "ALICE1", join_content("ALICE1"),
+                             now + 600_000, None);
+            assert_eq!(
+                ingest_locked(&mut store.lock().unwrap(), 1, 0, room_id.as_str(), &join, now),
+                StickyIngest::Applied,
+            );
+
+            let mut response = v5::Response::new("pos-1".to_owned());
+            let mut entry = v5::response::Room::default();
+            entry.timeline = vec![Raw::from_json_string(json!({
+                "type": "m.room.redaction",
+                "sender": "@alice:x",
+                "event_id": "$redact:x",
+                "origin_server_ts": 21,
+                "redacts": "$sticky:x",
+                "content": { "redacts": "$sticky:x" }
+            }).to_string()).unwrap()];
+            response.rooms.insert(room_id.to_owned(), entry);
+            client
+                .process_sliding_sync_test_helper(
+                    &response, &RequestedRequiredStates::default())
+                .await
+                .unwrap();
+
+            assert!(store.lock().unwrap().room_view(room_id.as_str(), now).members.is_empty(),
+                    "the redaction handler did not remove the sticky member");
+        }
+
         #[test]
         fn a_late_update_from_a_retired_generation_is_ignored() {
             let now = 6_000u64;
@@ -31440,7 +31494,6 @@ mod sync_probe_selection_tests {
         Absent,
         TransientThenAbsent { transient: usize },
         Sticky,
-        StickyRedaction,
     }
 
     #[derive(Default)]
@@ -31479,20 +31532,6 @@ mod sync_probe_selection_tests {
         }}"#)
     }
 
-    fn redaction_sync_response() -> String {
-        r#"{
-          "pos":"2",
-          "rooms":{"!sticky:example.org":{
-            "timeline":[
-              {"type":"m.room.redaction","sender":"@alice:example.org","event_id":"$redact:example.org","origin_server_ts":4,
-               "redacts":"$sticky:example.org","content":{"redacts":"$sticky:example.org"}}
-            ],
-            "initial":false,
-            "limited":false
-          }}
-        }"#.to_owned()
-    }
-
     fn serve(versions: Versions, refuse_sliding: bool, seen: Arc<Seen>) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
         let addr = listener.local_addr().expect("addr");
@@ -31513,7 +31552,7 @@ mod sync_probe_selection_tests {
                         match versions {
                             Versions::Supported => respond(&mut stream, "200 OK",
                                                            SUPPORTED_VERSIONS),
-                            Versions::Sticky | Versions::StickyRedaction =>
+                            Versions::Sticky =>
                                 respond(&mut stream, "200 OK", STICKY_VERSIONS),
                             Versions::Absent => respond(&mut stream, "200 OK",
                                 r#"{"versions":["v1.1","v1.11"],"unstable_features":{}}"#),
@@ -31541,18 +31580,10 @@ mod sync_probe_selection_tests {
                                 serde_json::from_str(&body).unwrap_or_default();
                             let conn_id = request.get("conn_id").and_then(|v| v.as_str());
                             let initial = request.get("pos").is_none();
-                            let pos_token = request.get("pos").and_then(|v| v.as_str());
                             let fixture = match versions {
                                 Versions::Sticky
                                     if conn_id == Some("room-list") && initial =>
                                     Some(sticky_sync_response()),
-                                Versions::StickyRedaction
-                                    if conn_id == Some("room-list") && initial =>
-                                    Some(sticky_sync_response()),
-                                Versions::StickyRedaction
-                                    if conn_id == Some("room-list")
-                                        && pos_token == Some("1") =>
-                                    Some(redaction_sync_response()),
                                 _ => None,
                             };
                             let payload = fixture.unwrap_or_else(|| {
@@ -31825,82 +31856,6 @@ mod sync_probe_selection_tests {
                 "sticky support was not reported: {events:?}");
     }
 
-    #[test]
-    fn a_room_redaction_removes_the_sticky_member() {
-        use crate::sticky::StickyStore;
-
-        let seen = Arc::new(Seen::default());
-        let addr = serve(Versions::StickyRedaction, false, Arc::clone(&seen));
-        let events: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
-        let sync_mode = Arc::new(Mutex::new(SyncMode::Probing));
-        let store = Arc::new(Mutex::new(StickyStore::new(8)));
-        let saw_member = Arc::new(AtomicBool::new(false));
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("runtime");
-        runtime.block_on(async {
-            let client = restored_client(&addr).await;
-            let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
-            let watched_store = Arc::clone(&store);
-            let watched_member = Arc::clone(&saw_member);
-            let watcher = async move {
-                let end = tokio::time::Instant::now() + Duration::from_secs(60);
-                let mut seen_member = false;
-                while tokio::time::Instant::now() < end {
-                    let members = watched_store
-                        .lock()
-                        .map(|mut store| {
-                            store.view(super::push_verdict::now_ms()).members.len()
-                        })
-                        .unwrap_or(0);
-                    if members > 0 {
-                        seen_member = true;
-                        watched_member.store(true, Ordering::SeqCst);
-                    } else if seen_member {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(25)).await;
-                }
-                let _ = cancel_tx.send(());
-            };
-            let verification_live: VerificationLive = Arc::new(|| false);
-            let timelines = Arc::new(timeline::TimelineRegistry::new(Arc::clone(&events)));
-            tokio::join!(
-                run_authoritative_sync(
-                    client,
-                    Arc::clone(&events),
-                    Arc::new(Mutex::new(None)),
-                    Arc::new(indexall::Control::new(Path::new(""))),
-                    Arc::new(AtomicBool::new(false)),
-                    Arc::clone(&sync_mode),
-                    Arc::new(Mutex::new(None)),
-                    Arc::new(Mutex::new(None)),
-                    Arc::new(Mutex::new(Default::default())),
-                    timelines,
-                    Arc::new(AtomicBool::new(false)),
-                    verification_live,
-                    Arc::new(syncnotify::SyncNotify::default()),
-                    Arc::clone(&store),
-                    8,
-                    0,
-                    crate::labs::TrustPolicy::default(),
-                    cancel_rx,
-                ),
-                watcher
-            );
-        });
-        assert!(seen.sliding_syncs.load(Ordering::SeqCst) >= 2,
-                "the redaction response was never requested");
-        assert!(saw_member.load(Ordering::SeqCst),
-                "the sticky member was never visible before the redaction");
-        let view = store
-            .lock()
-            .unwrap()
-            .room_view("!sticky:example.org", super::push_verdict::now_ms());
-        assert!(view.members.is_empty(),
-                "the room redaction handler did not remove the sticky member");
-    }
 }
 
 #[cfg(test)]
