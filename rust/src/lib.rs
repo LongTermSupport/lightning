@@ -3500,7 +3500,7 @@ pub(crate) fn receipt_target_past_relations(
 }
 
 async fn newest_cached_event_id(room: &Room) -> Option<OwnedEventId> {
-    match room.event_cache().await {
+    match sdk_room_cache(room).await {
         Ok((cache, _drop_handles)) => cache.events().await.ok().and_then(|events| {
             events.iter().rev().find_map(|event| event.event_id())
         }),
@@ -31968,7 +31968,6 @@ mod utd_recovery_tests {
     async fn a_gap_fetched_encrypted_event_keeps_one_utd_row_for_activity() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -32019,7 +32018,6 @@ mod utd_recovery_tests {
     async fn a_gap_fetched_utd_row_is_replaced_once_after_the_key_import() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -32114,7 +32112,6 @@ mod utd_recovery_tests {
     async fn a_stale_key_import_cannot_replace_a_gap_row() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -32182,7 +32179,6 @@ mod utd_recovery_tests {
     async fn a_stale_gap_response_adds_no_utd_row() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -32197,9 +32193,9 @@ mod utd_recovery_tests {
             sealed(&alice, gap_message("$stale-utd", "a stale line", 1_700_000_000_000)).await;
         server
             .mock_room_messages()
+            .with_delay(Duration::from_millis(200))
             .ok(RoomMessagesResponseTemplate::default()
-                .events(vec![timeline_raw(encrypted)])
-                .with_delay(Duration::from_millis(200)))
+                .events(vec![timeline_raw(encrypted)]))
             .mount()
             .await;
 
@@ -32356,7 +32352,6 @@ mod utd_recovery_tests {
     async fn a_key_import_during_the_gap_fetch_keeps_one_decrypted_delivery() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -32382,9 +32377,9 @@ mod utd_recovery_tests {
             .mock_room_messages()
             .match_from("page-2")
             .match_limit(85)
+            .with_delay(Duration::from_millis(2000))
             .ok(RoomMessagesResponseTemplate::default()
-                .events(Vec::<Raw<matrix_sdk::ruma::events::AnyTimelineEvent>>::new())
-                .with_delay(Duration::from_millis(2000)))
+                .events(Vec::<Raw<matrix_sdk::ruma::events::AnyTimelineEvent>>::new()))
             .mount()
             .await;
 
@@ -32406,7 +32401,7 @@ mod utd_recovery_tests {
         let cache_id = event_id!("$race-utd");
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let (cache, _handles) = room.event_cache().await.expect("cache");
+            let (cache, _handles) = crate::sdk_room_cache(&room).await.expect("cache");
             match cache.find_event(cache_id).await.expect("lookup") {
                 Some(event) if event.encryption_info().is_none() => break,
                 _ if Instant::now() < deadline => {
@@ -32472,7 +32467,6 @@ mod utd_recovery_tests {
     async fn a_key_report_before_publication_keeps_the_placeholder_then_one_replacement() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -32580,7 +32574,6 @@ mod utd_recovery_tests {
     async fn a_stale_same_room_fetch_publishes_nothing_before_the_next_fetch() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -32653,7 +32646,6 @@ mod utd_recovery_tests {
     async fn a_queued_gap_result_is_dropped_once_its_lifecycle_is_stale() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let bridge = gap_bridge(&client);
         let room = client.get_room(gap_room()).expect("room");
