@@ -242,6 +242,7 @@ private Q_SLOTS:
 private:
     void traceState(const char *reason) const;
     void setState(State state, const QString &failureCategory = QString());
+    void onEventRedacted(const QString &roomId, const QString &eventId);
     void syncViewerAtLatest();
     QString timelineId() const;
     bool dispatchAttachments();
@@ -309,6 +310,9 @@ private:
     void setNavigationHighlight(const QString &eventId);
     bool navigationStale() const;
     bool threadUnreadHint(const QString &rootEventId) const;
+    static QString threadReadKey(const QString &roomId, const QString &rootEventId);
+    void noteThreadReadThrough(const QString &roomId, const QString &rootEventId,
+                               qint64 timestampMs);
     void refreshListUnread(const TimelineEvent &root);
     void refreshRoomThreadUnread();
     QString m_currentRoomId;
@@ -318,6 +322,7 @@ private:
     bool m_followAutomatic = false;
     bool m_followBusy = false;
     QString m_lastMarkedReadEventId;
+    QHash<QString, qint64> m_threadReadThroughMs;
     bool m_viewerAtLatest = false;
     bool m_viewerAtLatestAnnounced = false;
     QString m_pendingNavigationEventId;

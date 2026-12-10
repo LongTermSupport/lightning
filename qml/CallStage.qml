@@ -24,12 +24,20 @@ Rectangle {
         visible: app.groupCall.streamInfoVisible && !root.fullScreenActive
         controller: app.groupCall
         stats: app.groupCall.streamInfo
+        health: app.groupCall.callHealth
     }
 
     signal participantsRequested()
 
     property bool collapsed: false
     signal collapseToggled()
+
+    // The meeting-notes panel (local agenda and follow-ups for this room).
+    // Below this width the 320 px panel would cover most of the stage, so the
+    // affordance stays out of the header too (the row is already crowded
+    // there).
+    readonly property bool agendaAvailable: root.width >= 700
+    property bool agendaOpen: false
 
     // ── Data layer ──
     // Models are bound directly, never copied into a JS array: reassigning an
@@ -38,11 +46,35 @@ Rectangle {
     readonly property var participantModel: app.groupCall.participantModel
     readonly property var shareModel: app.groupCall.shareModel
     readonly property var stageState: app.groupCall.stageState
+    readonly property var captions: (typeof app !== "undefined" && app
+                                     && typeof app.callCaptions !== "undefined")
+                                    ? app.callCaptions : null
 
     readonly property int peopleCount:
         root.participantModel ? root.participantModel.count : 0
     readonly property int shareCount:
         root.shareModel ? root.shareModel.count : 0
+
+    readonly property bool hasUnidentifiedMediaBlock:
+        app.groupCall.unidentifiedMediaBlockCount > 0
+    readonly property string unidentifiedMediaBlockNotice: {
+        var reason = app.groupCall.unidentifiedMediaBlockReason
+        if (reason === "missing_key") {
+            return qsTr("Media from an unidentified participant is being "
+                        + "dropped because their call key hasn't reached "
+                        + "this device.")
+        }
+        if (reason === "authentication_failure") {
+            return qsTr("Media from an unidentified participant can't be "
+                        + "decrypted with the key this device has.")
+        }
+        if (reason === "device_trust_refused") {
+            return qsTr("Media from an unidentified participant is blocked "
+                        + "because their device isn't trusted for this call.")
+        }
+        return qsTr("Media from an unidentified participant can't be "
+                    + "decrypted and is being dropped.")
+    }
 
     // Number of live cameras. A JS scan isn't a binding, so the model's change
     // signals drive an explicit recount. dataChanged also fires for speaker
@@ -69,6 +101,11 @@ Rectangle {
         // The host's Loader rebuilds the stage on every room change while the
         // call outlives it, so full screen may already be on at creation.
         root.syncFullScreenWindow();
+    }
+
+    Connections {
+        target: app.appLock
+        function onLockedChanged() { root.syncFullScreenWindow() }
     }
 
     readonly property bool voiceOnly:
@@ -177,7 +214,9 @@ Rectangle {
     function syncFullScreenWindow() {
         if (!fullScreenWindow)
             return;
-        if (root.fullScreenActive) {
+        const locked = typeof app !== "undefined" && app.appLock
+            && app.appLock.locked;
+        if (root.fullScreenActive && !locked) {
             root.placeOnThisApplicationsScreen();
             fullScreenWindow.showFullScreen();
             fullScreenSurface.forceActiveFocus();
@@ -293,6 +332,7 @@ Rectangle {
                     required property bool handRaised
                     required property string reactionEmoji
                     required property string connectionQuality
+                    required property string mediaBlockReason
 
                     anchors.fill: parent
                     active: root.stageState
@@ -319,6 +359,7 @@ Rectangle {
                         handRaised: spotPerson.handRaised
                         reactionEmoji: spotPerson.reactionEmoji
                         connectionQuality: spotPerson.connectionQuality
+                        mediaBlockReason: spotPerson.mediaBlockReason
                         focused: true
                         onActivated: root.focusedSurfaceActivated()
                     }
@@ -332,7 +373,7 @@ Rectangle {
                 sourceComponent: Text {
                     text: qsTr("Nobody to show here yet")
                     color: AppTheme.stormTextSecondary
-                    font.pixelSize: 13
+                    font.pixelSize: AppTheme.scaled(13)
                 }
             }
         }
@@ -367,7 +408,7 @@ Rectangle {
                                    : qsTr("%1 people in call").arg(n);
                 }
                 color: AppTheme.stormText
-                font.pixelSize: 14
+                font.pixelSize: AppTheme.scaled(14)
                 font.weight: Font.Medium
                 elide: Text.ElideRight
             }
@@ -388,26 +429,35 @@ Rectangle {
                 sourceComponent: Text {
                     text: qsTr("Reconnecting…")
                     color: AppTheme.warning
-                    font.pixelSize: 12
+                    font.pixelSize: AppTheme.scaled(12)
                 }
             }
             Loader {
-                active: app.groupCall.mediaEncrypted
+                objectName: "callStageUnidentifiedMediaBlock"
+                active: root.hasUnidentifiedMediaBlock
                 visible: active
                 sourceComponent: Icon {
-                    name: app.groupCall.remoteMediaBlocked
-                          ? "warning" : "lock"
+                    name: "warning"
                     size: 14
-                    color: app.groupCall.remoteMediaBlocked
-                           ? AppTheme.warning : AppTheme.success
+                    color: AppTheme.warning
+                    ToolTip.visible: warningHover.hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: root.unidentifiedMediaBlockNotice
+                    HoverHandler { id: warningHover }
+                }
+            }
+            Loader {
+                objectName: "callStageEncryptionBadge"
+                active: app.groupCall.mediaEncrypted
+                        && !root.hasUnidentifiedMediaBlock
+                visible: active
+                sourceComponent: Icon {
+                    name: "lock"
+                    size: 14
+                    color: AppTheme.success
                     ToolTip.visible: lockHover.hovered
                     ToolTip.delay: 400
-                    ToolTip.text: app.groupCall.remoteMediaBlocked
-                        ? qsTr("This call is encrypted, but media from "
-                               + "someone here cannot be decrypted and is "
-                               + "being dropped. You will not hear or see "
-                               + "them.")
-                        : qsTr("This call is end-to-end encrypted.")
+                    ToolTip.text: qsTr("This call is end-to-end encrypted.")
                     HoverHandler { id: lockHover }
                 }
             }
@@ -519,6 +569,18 @@ Rectangle {
             }
 
             CallControlButton {
+                objectName: "callAgendaToggle"
+                iconName: "format_list_bulleted"
+                diameter: 30
+                glyphSize: 16
+                visible: root.agendaAvailable
+                role: root.agendaOpen ? "active" : "neutral"
+                tooltip: root.agendaOpen ? qsTr("Hide meeting notes")
+                                         : qsTr("Meeting notes")
+                onClicked: root.agendaOpen = !root.agendaOpen
+            }
+
+            CallControlButton {
                 objectName: "callCollapseButton"
                 iconName: root.collapsed ? "expand_more" : "expand_less"
                 diameter: 30
@@ -561,7 +623,7 @@ Rectangle {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     color: AppTheme.stormText
-                    font.pixelSize: 12
+                    font.pixelSize: AppTheme.scaled(12)
                     // One string literal: lupdate cannot extract qsTr("a" +
                     // "b").
                     text: qsTr("Video can't be shown on this computer — there is no working graphics acceleration, so cameras and shared screens won't appear. Audio is unaffected.")
@@ -574,6 +636,22 @@ Rectangle {
             Layout.fillHeight: true
             visible: !root.collapsed
             clip: true
+
+            // Local-first meeting notes for this room's call. Over the tiles,
+            // docked right; never in the full-screen window, whose surface is
+            // for the focused share only.
+            CallAgendaPanel {
+                objectName: "callAgendaPanel"
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                anchors.margins: AppTheme.spacing8
+                width: 320
+                visible: root.agendaOpen && !root.fullScreenActive
+                         && root.agendaAvailable
+                roomId: app.groupCall.roomId
+                onCloseRequested: root.agendaOpen = false
+            }
 
             // Grid: every surface the same size, shares first. Stood down in
             // full screen so two tiles never compete for one routing key.
@@ -658,6 +736,7 @@ Rectangle {
 
                             CallControlButton {
                                 objectName: "callStreamInfoButton"
+                                toggle: true
                                 iconName: "speed"
                                 diameter: 30
                                 glyphSize: 16
@@ -765,6 +844,7 @@ Rectangle {
                                     required property bool handRaised
                                     required property string reactionEmoji
                                     required property string connectionQuality
+                                    required property string mediaBlockReason
 
                                     height: spotlightColumn.stripTileHeight
                                     width: active
@@ -795,6 +875,7 @@ Rectangle {
                                         handRaised: stripPerson.handRaised
                                         reactionEmoji: stripPerson.reactionEmoji
                                         connectionQuality: stripPerson.connectionQuality
+                                        mediaBlockReason: stripPerson.mediaBlockReason
                                         onActivated: {
                                             if (root.stageState)
                                                 root.stageState.pin(
@@ -844,7 +925,7 @@ Rectangle {
                             Layout.alignment: Qt.AlignHCenter
                             text: qsTr("Playing full screen")
                             color: AppTheme.stormTextSecondary
-                            font.pixelSize: 13
+                            font.pixelSize: AppTheme.scaled(13)
                         }
                         AppButton {
                             objectName: "callExitFullScreenFromStageButton"
@@ -857,6 +938,18 @@ Rectangle {
                     }
                 }
             }
+        }
+
+        Loader {
+            objectName: "callCaptionsHost"
+            Layout.fillWidth: true
+            Layout.preferredHeight: active && item ? item.implicitHeight : 0
+            active: !root.collapsed && !!root.captions
+                    && (root.captions.active
+                        || root.captions.state === "failed"
+                        || root.captions.state === "unsupported_language")
+            visible: active
+            sourceComponent: CallCaptions {}
         }
     }
 
@@ -955,6 +1048,7 @@ Rectangle {
                 visible: app.groupCall.streamInfoVisible && root.fullScreenActive
                 controller: app.groupCall
                 stats: app.groupCall.streamInfo
+                health: app.groupCall.callHealth
             }
 
             RowLayout {
@@ -971,6 +1065,7 @@ Rectangle {
 
                 CallControlButton {
                     objectName: "callFullScreenStreamInfoButton"
+                    toggle: true
                     iconName: "speed"
                     diameter: 36
                     glyphSize: 18

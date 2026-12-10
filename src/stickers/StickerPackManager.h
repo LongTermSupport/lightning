@@ -121,6 +121,18 @@ public:
     Q_INVOKABLE void createRoomPack(const QString &roomId, const QString &name,
                                     const QString &usage);
     Q_INVOKABLE bool canCreateRoomPack(const QString &roomId) const;
+    Q_INVOKABLE void createUserPack(const QString &name, const QString &usage);
+    Q_INVOKABLE bool canCreateUserPack() const;
+    Q_INVOKABLE bool stageRoomPackEdit(const QString &packId,
+                                       const QString &action,
+                                       const QString &argA,
+                                       const QString &argB);
+    Q_INVOKABLE void stageRoomPackUploads(const QString &packId,
+                                          const QVariantList &fileUrls);
+    Q_INVOKABLE void saveRoomPackEdits(const QString &packId);
+    Q_INVOKABLE void discardRoomPackEdits(const QString &packId);
+    Q_INVOKABLE bool hasRoomPackEdits(const QString &packId) const;
+    Q_INVOKABLE int roomPackEditCount(const QString &packId) const;
     Q_INVOKABLE QVariantMap userPackMigrationPreview() const;
     Q_INVOKABLE void migrateUserPack(bool startNew = false);
     bool migrating() const { return m_migrateOp != 0; }
@@ -309,8 +321,21 @@ private:
         QString stateKey;
         QString ns;
     };
+    struct PendingRoomEdits {
+        QVariantList edits;
+        QVariantList uploads;
+        QHash<QString, QString> rowKeys;
+        QString name;
+        QString usage;
+        bool hasName = false;
+        bool hasUsage = false;
+    };
+    QHash<QString, PendingRoomEdits> m_pendingRoomEdits;
+    QString m_savingRoomPackId;
     RoomPackTarget roomSaveTarget(const QString &roomId) const;
-    QString freshStateKey(const QString &roomId) const;
+    QString freshStateKey(const QString &roomId,
+                          const QSet<QString> &alsoTaken = {}) const;
+    void dispatchRoomPackCreate();
     void onLoggedOut();
     void applySnapshot(const QString &roomId, bool roomCanManage,
                        const QVariantList &packs,
@@ -341,6 +366,11 @@ private:
     quint64 m_fetchOp = 0;
     quint64 m_saveOp = 0;
     quint64 m_editOp = 0;
+    quint64 m_createOp = 0;
+    QString m_createRoomId;
+    QString m_createName;
+    QString m_createUsage;
+    QSet<QString> m_createTried;
     QString m_saveScope;
     quint64 m_roomsOp = 0;
     quint64 m_migrateOp = 0;

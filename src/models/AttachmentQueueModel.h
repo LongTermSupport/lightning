@@ -27,6 +27,7 @@ struct Result;
 class MatrixClient;
 class StagedImageStore;
 class VideoPosterExtractor;
+class AttachmentArtifactStore;
 
 class AttachmentQueueModel : public QAbstractListModel
 {
@@ -47,6 +48,7 @@ public:
         RetryableRole,
         SpoilerRole,
         SpoilerAllowedRole,
+        AltDescriptionRole,
     };
 
     struct Entry {
@@ -69,6 +71,10 @@ public:
         QString error;
         bool retryable = true;
         quint64 opId = 0;
+        // The backend handle this send was dispatched under.
+        quint64 sessionGeneration = 0;
+        // The SDK send queue's job id once it owns the payload; not delivery.
+        QString sdkTransactionId;
         bool committed = false;
         bool isVideo = false;
         bool isAudio = false;
@@ -81,6 +87,9 @@ public:
         int posterHeight = 0;
         qint64 durationMs = 0;
         QString caption;
+        // The screen-reader description the author wrote for this image; sent
+        // as the caption when the composer has no text of its own.
+        QString altDescription;
         QString replyToEventId;
         QString threadRootId;
         bool spoiler = false;
@@ -96,6 +105,23 @@ public:
         QByteArray reviewedData;
         std::shared_ptr<QTemporaryDir> reviewedFolder;
         QString reviewedPath;
+        // Owned immutable copy of the reviewed bytes; every preparation reads
+        // this, never the user's path again.
+        QString artifactId;
+        quint64 artifactRevision = 0;
+        QString artifactPath;
+        bool artifactPending = false;
+        // Bumped for each accepted transformed output so stale results are
+        // distinguishable from the current one.
+        quint64 preparedRevision = 0;
+        QString stripSourceId;
+        quint64 stripSourceRevision = 0;
+        QString posterSourceId;
+        quint64 posterSourceRevision = 0;
+        QString inspectionSourceId;
+        quint64 inspectionSourceRevision = 0;
+        QString editSourceId;
+        quint64 editSourceRevision = 0;
     };
 
     explicit AttachmentQueueModel(QObject *parent = nullptr);
@@ -113,6 +139,11 @@ public:
     Q_INVOKABLE void reviewFolder(const QUrl &folder);
     Q_INVOKABLE void cancelFolderReview();
     Q_INVOKABLE void createFolderArchive(const QStringList &selected);
+    // Edits the name the room sees, keeping the entry's extension and the
+    // source file untouched; "" on success, else the refusal.
+    Q_INVOKABLE QString renameAt(int row, const QString &baseName);
+    // The base name the entry was attached under, for the rename's reset.
+    Q_INVOKABLE QString originalBaseNameAt(int row) const;
     static QString detectMime(const QString &path);
 
     // --- Dropped and pasted files -------------------------------------------
@@ -143,6 +174,8 @@ public:
     Q_INVOKABLE void clearAll();
     Q_INVOKABLE void retryAt(int row);
     Q_INVOKABLE void setSpoilerAt(int row, bool spoiler);
+    Q_INVOKABLE QString altDescriptionAt(int row) const;
+    Q_INVOKABLE void setAltDescriptionAt(int row, const QString &text);
     bool spoilerAllowed(const Entry &entry) const;
     // A large image renders on a worker: the result is {pending, request} and
     // imageEditRendered delivers the real one.
@@ -160,8 +193,15 @@ public:
     QList<Entry> takeAll();
     void restoreEntries(const QList<Entry> &entries);
     void discardEntries(const QList<Entry> &entries);
+    void retainDispatchSource(const Entry &entry, const QString &path,
+                              ImageSendPrep &prep, const QString &strippedSub);
+    int detachInFlight(quint64 generation);
+    void detachEntry(Entry &entry);
 
     static QString humanSize(qint64 bytes);
+    // The name a path send goes out under: the edited entry name, else the
+    // sent file's own (the SDK derives it from the path when none is given).
+    static QString outgoingName(const Entry &entry, const QString &sendPath);
 
     enum class SendImage { Ready, Deferred, Refused };
     // What to send for an image under `mode`. A large one is stripped on a
@@ -187,6 +227,9 @@ public:
     // Where a poster or conversion lands for an entry taken out by takeAll().
     using TakenEntryLookup = std::function<Entry *(const QString &tag)>;
     void setTakenEntryLookup(TakenEntryLookup lookup) { m_takenLookup = std::move(lookup); }
+    using TakenArtifactLookup = std::function<Entry *(const QString &id)>;
+    void setTakenArtifactLookup(TakenArtifactLookup lookup) { m_takenArtifactLookup = std::move(lookup); }
+    AttachmentArtifactStore *artifactStoreForTest() { return m_artifacts.get(); }
 
 Q_SIGNALS:
     void photoInspected(quint64 request, const QVariantMap &summary);
@@ -199,6 +242,14 @@ Q_SIGNALS:
 
 private:
     void startPosterJob(int row);
+    void startPosterJob(Entry &entry);
+    void startArtifactCapture(int row);
+    void classifyFromArtifact(Entry &entry);
+    void onArtifactReady(const QString &id, quint64 revision, qint64 byteLength,
+                         const QByteArray &sha256);
+    void onArtifactFailed(const QString &id, const QString &category);
+    Entry *entryForArtifactId(const QString &id, int *row);
+    QString preparedSourcePath(const Entry &entry) const;
     void cancelPosterJob(const Entry &entry);
     void startStripJob(const Entry &entry);
     void finishStrip(const QString &tag, const ImageSendPrep::Prepared &result);
@@ -209,6 +260,7 @@ private:
                                 const QString &path, const QSize &size,
                                 bool animated);
     void startSvgConversion(int row);
+    void startSvgConversion(const Entry &entry);
     void finishSvgConversion(const QString &tag,
                              const lightning::svgraster::Result &result);
     QString convertedDirectory();
@@ -225,10 +277,12 @@ private:
     PosterRequestHook m_posterHook;
     PosterCancelHook m_posterCancelHook;
     TakenEntryLookup m_takenLookup;
+    TakenArtifactLookup m_takenArtifactLookup;
+    std::shared_ptr<AttachmentArtifactStore> m_artifacts;
     Entry *entryForTag(const QString &tag, int *row);
     void notifyPrepared(int row);
     quint64 m_nextPosterTag = 1;
-    std::unique_ptr<QTemporaryDir> m_convertedDir;
+    std::shared_ptr<QTemporaryDir> m_convertedDir;
     quint64 m_nextConverted = 1;
     QHash<QString, std::shared_ptr<std::atomic<bool>>> m_stripJobs;
     folderarchive::Review m_folderReview;
