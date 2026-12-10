@@ -424,14 +424,13 @@ fn settle_report<S: DocumentSink>(
     let settled = input.with_scope(|scope| {
         if !coverage.is_complete() {
             scope.reducer.mark_incomplete();
+            scope.reducer.history = coverage;
+        } else if !matches!(scope.reducer.history, Coverage::Incomplete(_)) {
+            scope.reducer.history = coverage;
         }
-        scope.reducer.history = coverage;
+        scope.reducer.history
     });
-    report.coverage = if settled.is_some() {
-        coverage
-    } else {
-        Coverage::Incomplete(Stop::StaleGeneration)
-    };
+    report.coverage = settled.unwrap_or(Coverage::Incomplete(Stop::StaleGeneration));
     report.clone()
 }
 
@@ -1109,6 +1108,46 @@ mod tests {
         assert_eq!(
             warm_input.with_scope(|scope| scope.reducer.sink.applies),
             Some(3)
+        );
+    }
+
+    #[tokio::test]
+    async fn document_history_redacted_change_in_pages_settles_incomplete() {
+        let (_server, _room_id, room) = plain_room().await;
+        let (root_content, creator, init) = root_payload();
+        let root_event = sdk_event(ROOT_ID, DOCUMENT, ALICE, &root_content);
+        let changes = chained_changes(&init, &creator, &["a", "b"]);
+        let redacted_b = TimelineEvent::from_plaintext(Raw::from_json(
+            serde_json::value::to_raw_value(&json!({
+                "event_id": "$b:localhost", "type": CHANGE, "sender": BOB,
+                "room_id": ROOM, "origin_server_ts": 2, "content": {},
+                "unsigned": {
+                    "redacted_because": {
+                        "type": "m.room.redaction", "sender": BOB, "content": {},
+                    },
+                },
+            }))
+            .unwrap(),
+        ));
+        let scopes = DocumentEvents::default();
+        let input = scopes.activate(&room, EventId::parse(ROOT_ID).unwrap(), 4, RealSink::default());
+        let mut source = FakeSource::new(vec![page(
+            vec![
+                sdk_event("$a:localhost", CHANGE, BOB, &change_content(BOB_NONCE, ROOT_ID, &changes[0])),
+                redacted_b,
+            ],
+            None,
+        )]);
+        let report = run(&input, &room, &root_event, &mut source, None, fast()).await;
+        assert_eq!(report.coverage, Coverage::Incomplete(Stop::Unavailable));
+        assert_eq!(report.redacted, 1);
+        assert_eq!(
+            input.with_scope(|scope| scope.reducer.root_state(ROOT_ID)),
+            Some(Some(super::super::RootState::HistoryIncomplete))
+        );
+        assert_eq!(
+            input.with_scope(|scope| scope.reducer.editable(ROOT_ID)),
+            Some(false)
         );
     }
 

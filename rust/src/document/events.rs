@@ -54,6 +54,7 @@ struct IncomingEvent<'a> {
     pub room_encrypted: bool,
     pub event_encrypted: bool,
     pub redacted: bool,
+    pub fetched: bool,
     pub content: &'a Value,
     #[cfg(test)]
     pub path: DeliveryPath,
@@ -217,7 +218,7 @@ impl<S: DocumentSink> DocumentEventReducer<S> {
             room_id: room_id.into(),
             generation,
             retired: false,
-            can_send: true,
+            can_send: false,
             root_id: root_id.into(),
             root: None,
             changes: HashSet::new(),
@@ -516,7 +517,10 @@ impl<S: DocumentSink> DocumentEventReducer<S> {
             self.root = Some(Root::redacted());
         } else if event.event_type == ProductEventKind::Document.event_type() {
             return Delivery::Rejected(Refusal::UnknownRoot);
-        } else if self.changes.contains(event.event_id) {
+        } else if self.changes.contains(event.event_id)
+            || event.fetched
+            || event.event_type == ProductEventKind::DocumentChange.event_type()
+        {
             self.mark_incomplete();
         }
         self.redacted.insert(event.event_id.to_owned());
@@ -608,15 +612,17 @@ impl<S: DocumentSink> DocumentEvents<S> {
         sink: S,
     ) -> DocumentInput<S> {
         let identity = Arc::new(ScopeIdentity { root_id });
+        let mut reducer = DocumentEventReducer::new(
+            sink,
+            room.own_user_id().as_str(),
+            room.room_id().as_str(),
+            generation,
+            identity.root_id.as_str(),
+        );
+        reducer.set_can_send(room.state() == matrix_sdk::RoomState::Joined);
         let replacement = ActiveScope {
             identity: identity.clone(),
-            reducer: DocumentEventReducer::new(
-                sink,
-                room.own_user_id().as_str(),
-                room.room_id().as_str(),
-                generation,
-                identity.root_id.as_str(),
-            ),
+            reducer,
             watch: None,
         };
         let previous = self
@@ -712,6 +718,7 @@ impl<S: DocumentSink> DocumentInput<S> {
                 room_encrypted: encryption.is_encrypted() || encryption.is_unknown(),
                 event_encrypted: event.encryption_info().is_some(),
                 redacted,
+                fetched: matches!(source, SdkSource::Fetched(_)),
                 content: &content,
                 #[cfg(test)]
                 path: match source {
@@ -755,11 +762,7 @@ impl<S: DocumentSink + Send + 'static> DocumentInput<S> {
         id: OwnedEventId,
         redaction_only: bool,
     ) {
-        if redaction_only
-            && !self.with_scope(|scope| {
-                id.as_str() == scope.reducer.root_id || scope.reducer.seen.contains(id.as_str())
-            }).unwrap_or(false)
-        {
+        if redaction_only && !self.with_scope(|_| true).unwrap_or(false) {
             return;
         }
         let Ok(Some(event)) = cache.find_event(&id).await else { return };
@@ -789,6 +792,7 @@ impl<S: DocumentSink + Send + 'static> DocumentInput<S> {
         };
         let mut redecryption = Box::pin(client.event_cache().subscribe_to_decryption_reports());
         let _ = room.request_encryption_state().await;
+        self.set_can_send(document_can_send(&room).await);
         let root = self.identity.root_id.clone();
         if let Ok(event) = room.load_or_fetch_event(&root, None).await {
             let input = self.clone();
@@ -890,9 +894,7 @@ impl<S: DocumentSink + Send + 'static> DocumentInput<S> {
                 })
                 .await;
                 if permission_stale {
-                    if let Some(can_send) = document_can_send(&room).await {
-                        self.set_can_send(can_send);
-                    }
+                    self.set_can_send(document_can_send(&room).await);
                 }
                 for id in redactions {
                     self.admit_cached_event(&room, &cache, id, true).await;
@@ -902,11 +904,11 @@ impl<S: DocumentSink + Send + 'static> DocumentInput<S> {
     }
 }
 
-async fn document_can_send(room: &Room) -> Option<bool> {
+async fn document_can_send(room: &Room) -> bool {
     if room.state() != matrix_sdk::RoomState::Joined {
-        return Some(false);
+        return false;
     }
-    room.power_levels().await.ok().map(|levels| {
+    room.power_levels().await.is_ok_and(|levels| {
         levels.user_can_send_message(
             room.own_user_id(),
             matrix_sdk::ruma::events::MessageLikeEventType::from(
@@ -1195,6 +1197,7 @@ mod tests {
             room_encrypted: true,
             event_encrypted: true,
             redacted: false,
+            fetched: false,
             content,
             path: DeliveryPath::Live,
         }
@@ -1336,7 +1339,10 @@ mod tests {
     }
 
     fn reducer() -> DocumentEventReducer<TestSink> {
-        DocumentEventReducer::new(TestSink::default(), "@me:localhost", ROOM, 7, ROOT_ID)
+        let mut reducer =
+            DocumentEventReducer::new(TestSink::default(), "@me:localhost", ROOM, 7, ROOT_ID);
+        reducer.set_can_send(true);
+        reducer
     }
 
     fn current_text(reducer: &DocumentEventReducer<TestSink>) -> Option<String> {
@@ -1858,6 +1864,42 @@ mod tests {
             Delivery::Unavailable(Refusal::Redacted)
         );
         assert_eq!(reducer.sink().opens, 1);
+    }
+
+    #[test]
+    fn document_events_unseen_identified_redacted_change_marks_incomplete() {
+        for (event_type, fetched) in [(CHANGE, false), ("m.room.encrypted", true)] {
+            let mut reducer = reducer();
+            let (_root, creator, init) = open_root(&mut reducer);
+            let change = bob_change(&init, &creator, "hello");
+            let content = change_content(BOB_NONCE, DOC_UUID, ROOT_ID, &[change]);
+            assert_eq!(
+                reducer.ingest(&event("$c:localhost", CHANGE, BOB, &content)),
+                Delivery::Accepted(Accepted::Change(ApplyOutcome::Applied))
+            );
+            let empty = json!({});
+            let mut redaction = event("$unseen:localhost", event_type, BOB, &empty);
+            redaction.redacted = true;
+            redaction.fetched = fetched;
+            assert_eq!(
+                reducer.ingest(&redaction),
+                Delivery::Accepted(Accepted::Redacted)
+            );
+            assert_eq!(
+                reducer.root_state(ROOT_ID),
+                Some(RootState::HistoryIncomplete)
+            );
+            assert!(!reducer.editable(ROOT_ID));
+            assert_eq!(reducer.sink().invalidations, 1);
+
+            let ghost = bob_change(&init, &creator, "ghost");
+            let ghost_content = change_content(BOB_NONCE, DOC_UUID, ROOT_ID, &[ghost]);
+            assert_eq!(
+                reducer.ingest(&event("$unseen:localhost", CHANGE, BOB, &ghost_content)),
+                Delivery::Unavailable(Refusal::Redacted)
+            );
+            assert_eq!(reducer.sink().applies, 1);
+        }
     }
 
     #[test]
@@ -2406,6 +2448,35 @@ mod tests {
         assert_eq!(applies.load(Ordering::SeqCst), 0);
     }
 
+    async fn attach_permitted_power_levels(room: &Room) {
+        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, serde::Raw};
+
+        let own = room.own_user_id().to_string();
+        let mut response = v5::Response::new("permitted-pos".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.required_state = vec![
+            Raw::from_json_string(json!({
+                "type": "m.room.power_levels", "state_key": "",
+                "event_id": "$levels:localhost", "sender": own.clone(),
+                "origin_server_ts": 3,
+                "content": {
+                    "users": { own.clone(): 100 }, "users_default": 0,
+                    "events": {}, "events_default": 0, "state_default": 50,
+                    "ban": 50, "kick": 50, "redact": 50, "invite": 0,
+                    "notifications": { "room": 50 },
+                },
+            }).to_string()).unwrap(),
+        ];
+        response.rooms.insert(room.room_id().to_owned(), entry);
+        room.client()
+            .process_sliding_sync_test_helper(
+                &response,
+                &matrix_sdk_base::RequestedRequiredStates::default(),
+            )
+            .await
+            .unwrap();
+    }
+
     #[tokio::test]
     async fn document_events_watcher_fetches_and_receives_sdk_sync_events() {
         use matrix_sdk::{
@@ -2420,6 +2491,7 @@ mod tests {
         let client = server.client_builder().build().await;
         let room_id = RoomId::parse(ROOM).unwrap();
         let room = server.sync_joined_room(&client, &room_id).await;
+        attach_permitted_power_levels(&room).await;
         let root_id = EventId::parse(ROOT_ID).unwrap();
         let (root, creator, init) = root_payload();
         server
@@ -2488,6 +2560,193 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn document_events_cached_unseen_redaction_tombstones_before_late_decrypt() {
+        use matrix_sdk::{
+            ruma::{api::client::sync::sync_events::v5, serde::Raw},
+            test_utils::mocks::MatrixMockServer,
+        };
+        use std::time::Duration;
+
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().plain().mount().await;
+        let client = server.client_builder().build().await;
+        client.event_cache().subscribe().unwrap();
+        let room_id = RoomId::parse(ROOM).unwrap();
+        let room = server.sync_joined_room(&client, &room_id).await;
+        let scopes = DocumentEvents::default();
+        let input = scopes.activate(
+            &room,
+            EventId::parse(ROOT_ID).unwrap(),
+            8,
+            TestSink::default(),
+        );
+        let (root, creator, init) = root_payload();
+        assert_eq!(
+            input.admit(
+                &room,
+                SdkSource::Live,
+                &sdk_event(ROOT_ID, DOCUMENT, ALICE, &root, false),
+            ),
+            Delivery::Accepted(Accepted::Root)
+        );
+
+        let change_id = EventId::parse("$unseen:localhost").unwrap();
+        let redacted_raw = json!({
+            "event_id": "$unseen:localhost", "type": CHANGE, "sender": BOB,
+            "room_id": ROOM, "origin_server_ts": 2, "content": {},
+            "unsigned": {
+                "redacted_because": {
+                    "type": "m.room.redaction", "sender": BOB, "content": {},
+                },
+            },
+        });
+        let mut response = v5::Response::new("cached-redaction".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.timeline = vec![Raw::from_json(
+            serde_json::value::to_raw_value(&redacted_raw).unwrap(),
+        )];
+        response.rooms.insert(room_id.clone(), entry);
+        client
+            .process_sliding_sync_test_helper(
+                &response,
+                &matrix_sdk_base::RequestedRequiredStates::default(),
+            )
+            .await
+            .unwrap();
+        let (cache, _handles) = room.event_cache().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while cache.find_event(&change_id).await.unwrap().is_none() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the redacted change must reach the SDK cache");
+
+        input
+            .admit_cached_event(&room, &cache, change_id.clone(), true)
+            .await;
+        assert_eq!(
+            input.with_scope(|s| s.reducer.root_state(ROOT_ID)),
+            Some(Some(RootState::HistoryIncomplete))
+        );
+
+        let ghost = bob_change(&init, &creator, "ghost");
+        let ghost_content = change_content(BOB_NONCE, DOC_UUID, ROOT_ID, &[ghost]);
+        assert_eq!(
+            input.admit(
+                &room,
+                SdkSource::LateDecrypt,
+                &sdk_event("$unseen:localhost", CHANGE, BOB, &ghost_content, false),
+            ),
+            Delivery::Unavailable(Refusal::Redacted)
+        );
+        assert_eq!(input.with_scope(|s| s.reducer.sink().applies), Some(0));
+        assert_eq!(
+            input
+                .with_scope(|s| s.reducer.sink().engine.as_ref().unwrap().current_text().unwrap()),
+            Some(String::new())
+        );
+    }
+
+    #[tokio::test]
+    async fn document_events_activation_seeds_and_scans_permission() {
+        use matrix_sdk::{
+            ruma::serde::Raw,
+            test_utils::mocks::MatrixMockServer,
+        };
+
+        async fn room_with_levels(
+            joined: bool,
+            denied: bool,
+        ) -> (MatrixMockServer, Room) {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            let client = server.client_builder().build().await;
+            let own = client.user_id().expect("mock user").to_string();
+            let room_id = RoomId::parse(ROOM).unwrap();
+            let mut required_state = vec![
+                Raw::from_json_string(json!({
+                    "type": "m.room.create", "state_key": "",
+                    "event_id": "$create:localhost", "sender": own.clone(),
+                    "origin_server_ts": 1, "content": { "room_version": "11" },
+                }).to_string()).unwrap(),
+            ];
+            if joined {
+                required_state.push(
+                    Raw::from_json_string(json!({
+                        "type": "m.room.member", "state_key": own.clone(),
+                        "event_id": "$join:localhost", "sender": own.clone(),
+                        "origin_server_ts": 2, "content": { "membership": "join" },
+                    }).to_string()).unwrap(),
+                );
+            }
+            let events = if denied {
+                json!({ "org.lightning.document.change": 50 })
+            } else {
+                json!({})
+            };
+            required_state.push(
+                Raw::from_json_string(json!({
+                    "type": "m.room.power_levels", "state_key": "",
+                    "event_id": "$levels:localhost", "sender": own.clone(),
+                    "origin_server_ts": 3,
+                    "content": {
+                        "users": { own.clone(): 0 },
+                        "users_default": 0, "events": events,
+                        "events_default": 0, "state_default": 50,
+                        "ban": 50, "kick": 50, "redact": 50, "invite": 0,
+                        "notifications": { "room": 50 },
+                    },
+                }).to_string()).unwrap(),
+            );
+            let mut response = v5::Response::new("levels-pos".to_owned());
+            let mut entry = v5::response::Room::default();
+            entry.required_state = required_state;
+            response.rooms.insert(room_id.clone(), entry);
+            client
+                .process_sliding_sync_test_helper(
+                    &response,
+                    &matrix_sdk_base::RequestedRequiredStates::default(),
+                )
+                .await
+                .unwrap();
+            let room = client.get_room(&room_id).expect("synced room");
+            (server, room)
+        }
+
+        for (joined, denied, expected) in [(false, false, false), (true, true, false), (true, false, true)] {
+            let (_server, room) = room_with_levels(joined, denied).await;
+            let scopes = DocumentEvents::default();
+            let input = scopes.activate(
+                &room,
+                EventId::parse(ROOT_ID).unwrap(),
+                8,
+                TestSink::default(),
+            );
+            let (root, _creator, _init) = root_payload();
+            assert_eq!(
+                input.admit(
+                    &room,
+                    SdkSource::Live,
+                    &sdk_event(ROOT_ID, DOCUMENT, ALICE, &root, true),
+                ),
+                Delivery::Accepted(Accepted::Root)
+            );
+            input.set_can_send(document_can_send(&room).await);
+            assert_eq!(
+                input.with_scope(|s| s.reducer.editable(ROOT_ID)),
+                Some(expected),
+                "joined={joined} denied={denied}"
+            );
+            assert_eq!(
+                input.with_scope(|s| s.reducer.can_send()),
+                Some(expected),
+                "joined={joined} denied={denied}"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn document_events_late_megolm_key_opens_fetched_root_once() {
         use matrix_sdk::{
             ruma::{device_id, serde::Raw},
@@ -2503,6 +2762,7 @@ mod tests {
         client.event_cache().subscribe().unwrap();
         let room_id = RoomId::parse(ROOM).unwrap();
         let room = server.sync_joined_room(&client, &room_id).await;
+        attach_permitted_power_levels(&room).await;
         let root_id = EventId::parse(ROOT_ID).unwrap();
         let (root, _creator, _init) = root_payload();
 
