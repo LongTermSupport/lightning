@@ -2776,12 +2776,10 @@ impl TimelineRegistry {
         thread_root_id: &str,
         poll_id: &str,
     ) -> Result<String, String> {
-        if !thread_root_id.is_empty() {
-            let thread = self.active_thread.lock().map_err(|_| "thread lock".to_owned())?;
-            let Some(thread) = thread.as_ref() else { return Ok("{}".to_owned()) };
-            if thread.room_id != room_id || thread.root_event_id != thread_root_id {
-                return Ok("{}".to_owned());
-            }
+        if !thread_root_id.is_empty()
+            && self.thread_timeline_for(room_id, thread_root_id).is_none()
+        {
+            return Ok("{}".to_owned());
         }
         if let Ok(map) = self.stable_poll_tallies.lock() {
             if let Some(tally) = map.get(poll_id) {
@@ -2790,19 +2788,10 @@ impl TimelineRegistry {
             }
         }
         let timeline = if thread_root_id.is_empty() {
-            let active = self.active.lock().map_err(|_| "timeline lock".to_owned())?;
-            let Some(active) = active.as_ref() else { return Ok("{}".to_owned()) };
-            if active.room_id != room_id {
-                return Ok("{}".to_owned());
-            }
-            active.timeline.clone()
+            self.timeline_for(room_id).map(|(timeline, _, _)| timeline)
         } else {
-            let thread = self.active_thread.lock().map_err(|_| "thread lock".to_owned())?;
-            let Some(thread) = thread.as_ref() else { return Ok("{}".to_owned()) };
-            if thread.room_id != room_id || thread.root_event_id != thread_root_id {
-                return Ok("{}".to_owned());
-            }
-            thread.timeline.clone()
+            self.thread_timeline_for(room_id, thread_root_id)
+                .map(|(timeline, _, _)| timeline)
         };
         let Some(timeline) = timeline else {
             return Ok("{}".to_owned());
@@ -14169,16 +14158,19 @@ mod hidden_event_tests {
             timeline
         });
         let registry = Arc::new(TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new()))));
-        *registry.active_thread.lock().unwrap() = Some(super::ActiveThread {
-            room_id: "!threadpoll:localhost".to_owned(),
-            root_event_id: ROOT.to_owned(),
-            thread_gen: 0,
-            timeline: Some(Arc::new(timeline)),
-            task: None,
-            pagination_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            reached_start: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            clear_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-        });
+        registry.thread_views.lock().unwrap().insert(
+            ("!threadpoll:localhost".to_owned(), ROOT.to_owned()),
+            super::ActiveThread {
+                room_id: "!threadpoll:localhost".to_owned(),
+                root_event_id: ROOT.to_owned(),
+                thread_gen: 0,
+                timeline: Some(Arc::new(timeline)),
+                task: None,
+                pagination_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                reached_start: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                clear_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            },
+        );
         if let Ok(mut map) = registry.stable_poll_tallies.lock() {
             let mut votes = HashMap::new();
             votes.insert("a".to_owned(), vec!["@bob:hidden.example".to_owned()]);
