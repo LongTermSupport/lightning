@@ -13678,6 +13678,8 @@ mod poll_queue_tests {
             .poll_voters(&runtime, ROOM, "", "$missing:localhost")
             .expect("unknown");
         assert_eq!(unknown, "{}");
+    }
+
     #[test]
     fn a_poll_response_is_answered_with_its_request_id() {
         let runtime = tokio::runtime::Builder::new_multi_thread()
