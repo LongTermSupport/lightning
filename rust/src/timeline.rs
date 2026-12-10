@@ -11823,18 +11823,18 @@ mod gallery_tests {
         let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
         let uri = "mxc://sable.example/shared";
         for key in ["$a", "$a#item1", "$a#edit:$edit", "$ab", "$b"] {
-            registry.remember_media(key.to_owned(), media_at(uri));
+            registry.remember_media("!media:sable.example", key.to_owned(), media_at(uri));
             registry.mark_media_from_encrypted_room(key);
         }
         assert_eq!(registry.release_event_media("$a").unwrap(), 3);
         assert_eq!(registry.release_event_media("$a").unwrap(), 0);
         for key in ["$a", "$a#item1", "$a#edit:$edit"] {
             assert!(registry.media_source(key, false).is_none());
-            assert!(!registry.encrypted_room_media.lock().unwrap().keys.contains(key));
+            assert!(!registry.encrypted_room_media.lock().unwrap().private.contains(key));
         }
         for key in ["$ab", "$b"] {
             assert!(registry.media_source(key, false).is_some());
-            assert!(registry.encrypted_room_media.lock().unwrap().keys.contains(key));
+            assert!(registry.encrypted_room_media.lock().unwrap().private.contains(key));
         }
     }
 
@@ -11842,7 +11842,7 @@ mod gallery_tests {
     fn event_media_release_keeps_export_lookup_keys() {
         let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
         let uri = "mxc://sable.example/exported";
-        registry.remember_media("$a".to_owned(), media_at(uri));
+        registry.remember_media("!media:sable.example", "$a".to_owned(), media_at(uri));
         assert!(registry.remember_export_media("export:1".to_owned(), media_at(uri), false));
         assert_eq!(registry.release_event_media("$a").unwrap(), 1);
         assert!(registry.export_media.lock().unwrap().contains_key("export:1"));
@@ -11922,14 +11922,14 @@ mod gallery_tests {
 
     #[test]
     fn event_media_unprojected_live_owner_keeps_sdk_bytes() {
-        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, event_id, room_id, serde::Raw};
+        use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, event_id, room_id, serde::Raw};
         use matrix_sdk_base::RequestedRequiredStates;
 
         with_event_media_store("unprojected", |bridge, client| {
             let uri = "mxc://sable.example/shared";
             seed_media(bridge, client, uri, false);
             bridge.runtime.block_on(async {
-                client.event_cache().subscribe().unwrap();
+                client.event_cache().expect("event cache").subscribe().unwrap();
                 let room = room_id!("!media:sable.example");
                 let mut response = v5::Response::new("pos-1".to_owned());
                 let mut entry = v5::response::Room::default();
@@ -11942,10 +11942,11 @@ mod gallery_tests {
                 client.process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
                     .await.unwrap();
                 let room = client.get_room(room).unwrap();
-                let (cache, _handles) = room.event_cache().await.unwrap();
+                let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
                 assert!(cache.find_event(event_id!("$outside")).await.unwrap().is_some());
             });
-            bridge.timelines.remember_media("$a".to_owned(), media_at(uri));
+            bridge.timelines.remember_media(
+                "!media:sable.example", "$a".to_owned(), media_at(uri));
             assert!(bridge.timelines.media_source("$outside", false).is_none());
             let report = release_via_ffi(bridge, "$a");
             assert_eq!(report, json!({ "keys": 1, "queued": 0 }));
@@ -11960,8 +11961,10 @@ mod gallery_tests {
             let uri = "mxc://sable.example/aged";
             seed_media(bridge, client, uri, false);
             *bridge.timelines.media_sources.lock().unwrap() = MediaRegistry::with_cap(1);
-            bridge.timelines.remember_media("$outside".to_owned(), media_at(uri));
-            bridge.timelines.remember_media("$a".to_owned(), media_at(uri));
+            bridge.timelines.remember_media(
+                "!media:sable.example", "$outside".to_owned(), media_at(uri));
+            bridge.timelines.remember_media(
+                "!media:sable.example", "$a".to_owned(), media_at(uri));
             assert!(bridge.timelines.media_source("$outside", false).is_none());
             assert_eq!(release_via_ffi(bridge, "$a"), json!({ "keys": 1, "queued": 0 }));
             assert_media_retained(bridge, client, uri);
@@ -11974,7 +11977,8 @@ mod gallery_tests {
             for (event, uri) in [("$remote", "mxc://sable.example/pinned"),
                                  ("$local", "mxc://send-queue.localhost/txn1")] {
                 seed_media(bridge, client, uri, true);
-                bridge.timelines.remember_media(event.to_owned(), media_at(uri));
+                bridge.timelines.remember_media(
+                    "!media:sable.example", event.to_owned(), media_at(uri));
                 assert_eq!(release_via_ffi(bridge, event), json!({ "keys": 1, "queued": 0 }));
                 assert!(bridge.timelines.media_source(event, false).is_none());
                 assert_media_retained(bridge, client, uri);
@@ -11987,9 +11991,11 @@ mod gallery_tests {
         with_event_media_store("retry", |bridge, client| {
             let uri = "mxc://sable.example/retry";
             seed_media(bridge, client, uri, false);
-            bridge.timelines.remember_media("$a".to_owned(), media_at(uri));
+            bridge.timelines.remember_media(
+                "!media:sable.example", "$a".to_owned(), media_at(uri));
             let first = release_via_ffi(bridge, "$a");
-            bridge.timelines.remember_media("$b".to_owned(), media_at(uri));
+            bridge.timelines.remember_media(
+                "!media:sable.example", "$b".to_owned(), media_at(uri));
             let retried = release_via_ffi(bridge, "$a");
             assert_eq!(first, json!({ "keys": 1, "queued": 0 }));
             assert_eq!(retried, json!({ "keys": 0, "queued": 0 }));
