@@ -4343,7 +4343,7 @@ mod tests {
 
     #[test]
     fn canonical_ancestry_is_bounded_cycle_safe_and_membership_scoped() {
-        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id, serde::Raw};
+        use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id, serde::Raw};
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use matrix_sdk_base::RequestedRequiredStates;
 
@@ -4620,7 +4620,7 @@ mod tests {
 
     #[tokio::test]
     async fn pack_and_space_changes_in_sync_poke_cpp_with_their_room() {
-        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id, serde::Raw};
+        use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id, serde::Raw};
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use matrix_sdk_base::RequestedRequiredStates;
         use std::collections::VecDeque;

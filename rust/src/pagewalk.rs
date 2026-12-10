@@ -31,7 +31,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use matrix_sdk::deserialized_responses::TimelineEvent;
-use matrix_sdk::event_cache::{RoomEventCacheSubscriber, RoomEventCacheUpdate};
+use matrix_sdk::event_cache::{EventsOrigin, RoomEventCacheUpdate, Subscriber};
 use matrix_sdk::config::RequestConfig;
 use matrix_sdk::ruma::api::client::context::get_context;
 use matrix_sdk::ruma::api::client::message::get_message_events;
@@ -67,6 +67,112 @@ pub(crate) const FILTERED_RUN_WALK: WalkBudget = WalkBudget {
 pub(crate) struct WalkOutcome {
     pub(crate) hit_start: bool,
     pub(crate) pages: u32,
+}
+
+pub(crate) fn pagination_trace_enabled() -> bool {
+    std::env::var_os("LIGHTNING_PAGINATION_TRACE").is_some()
+}
+
+/// Where a pagination trace line goes, and which room open it belongs to.
+#[derive(Clone)]
+pub(crate) struct PageTrace {
+    pub(crate) events: crate::EventQueueRef,
+    pub(crate) room_gen: u64,
+}
+
+#[derive(Default)]
+struct PageUpdate {
+    shown: bool,
+    store_events: usize,
+    network_events: usize,
+    saw_store: bool,
+    saw_network: bool,
+    unknown: bool,
+}
+
+fn inserted_count<T>(diffs: &[VectorDiff<T>]) -> usize {
+    diffs
+        .iter()
+        .map(|diff| match diff {
+            VectorDiff::Append { values } | VectorDiff::Reset { values } => values.len(),
+            VectorDiff::PushFront { .. }
+            | VectorDiff::PushBack { .. }
+            | VectorDiff::Insert { .. } => 1,
+            _ => 0,
+        })
+        .sum()
+}
+
+fn page_source(page: &PageUpdate, hit_start: bool, network_calls: u64) -> &'static str {
+    if page.unknown {
+        "unknown"
+    } else if page.saw_store && (page.saw_network || network_calls > 0) {
+        "mixed"
+    } else if page.saw_network || network_calls > 0 {
+        "network"
+    } else if page.saw_store {
+        "store"
+    } else if hit_start {
+        "start"
+    } else {
+        "empty"
+    }
+}
+
+fn page_result(page: &PageUpdate, hit_start: bool, network_calls: u64) -> &'static str {
+    let inserted = page.store_events + page.network_events;
+    if page.unknown {
+        "unknown"
+    } else if inserted > 0 {
+        "ok"
+    } else if network_calls > 0 {
+        if hit_start { "duplicate" } else { "empty" }
+    } else if page.saw_store {
+        "empty"
+    } else if hit_start {
+        "start"
+    } else {
+        "empty"
+    }
+}
+
+fn trace_page(
+    trace: &PageTrace,
+    room_id: &str,
+    page: &PageUpdate,
+    hit_start: bool,
+    network_calls: u64,
+    elapsed_ms: u128,
+) {
+    let events = page.store_events + page.network_events;
+    let source = page_source(page, hit_start, network_calls);
+    let result = page_result(page, hit_start, network_calls);
+    let line = format!(
+        "timeline-pagination room={} open={} source={source} result={result} \
+         events={events} store_events={} network_events={} network_calls={network_calls} \
+         elapsed_ms={elapsed_ms}",
+        crate::redact_matrix_id(room_id),
+        trace.room_gen,
+        page.store_events,
+        page.network_events,
+    );
+    crate::enqueue(&trace.events, serde_json::json!({ "type": "rust_trace", "line": line }));
+}
+
+fn trace_page_failed(
+    trace: &PageTrace,
+    room_id: &str,
+    network_calls: u64,
+    elapsed_ms: u128,
+) {
+    let source = if network_calls > 0 { "network" } else { "unknown" };
+    let line = format!(
+        "timeline-pagination room={} open={} source={source} result=failed events=0 \
+         store_events=0 network_events=0 network_calls={network_calls} elapsed_ms={elapsed_ms}",
+        crate::redact_matrix_id(room_id),
+        trace.room_gen,
+    );
+    crate::enqueue(&trace.events, serde_json::json!({ "type": "rust_trace", "line": line }));
 }
 
 pub(crate) async fn walk_filtered_run<F, Fut, E>(
@@ -118,26 +224,41 @@ fn event_is_shown(event: &TimelineEvent, rules: &RoomVersionRules) -> bool {
     }
 }
 
-fn drain_shows_something(
-    subscriber: &mut RoomEventCacheSubscriber,
+fn drain_page_update(
+    subscriber: &mut Subscriber<RoomEventCacheUpdate>,
     rules: &RoomVersionRules,
-) -> bool {
+) -> PageUpdate {
     use tokio::sync::broadcast::error::TryRecvError;
-    let mut shown = false;
+    let mut page = PageUpdate::default();
     loop {
         match subscriber.try_recv() {
             Ok(RoomEventCacheUpdate::UpdateTimelineEvents(update)) => {
                 if inserts_any(&update.diffs, |event| event_is_shown(event, rules)) {
-                    shown = true;
+                    page.shown = true;
+                }
+                let count = inserted_count(&update.diffs);
+                match update.origin {
+                    EventsOrigin::Cache => {
+                        page.saw_store = true;
+                        page.store_events += count;
+                    }
+                    EventsOrigin::Pagination => {
+                        page.saw_network = true;
+                        page.network_events += count;
+                    }
+                    EventsOrigin::Sync => {}
                 }
             }
             Ok(_) => {}
             // Updates were dropped, so what this page brought is unknown.
-            Err(TryRecvError::Lagged(_)) => shown = true,
+            Err(TryRecvError::Lagged(_)) => {
+                page.shown = true;
+                page.unknown = true;
+            }
             Err(TryRecvError::Empty) | Err(TryRecvError::Closed) => break,
         }
     }
-    shown
+    page
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,8 +299,9 @@ pub(crate) async fn walk_backwards(
     budget: WalkBudget,
     still_wanted: impl Fn() -> bool,
     claim: &StartCheckClaim<'_>,
+    trace: Option<&PageTrace>,
 ) -> Result<BackwardWalk, matrix_sdk_ui::timeline::Error> {
-    let first = walk_once(timeline, count, budget, &still_wanted).await?;
+    let first = walk_once(timeline, count, budget, &still_wanted, trace).await?;
     let not_asked = BackwardWalk { outcome: first, start_check: StartCheck::NotAsked };
     if !first.hit_start || !still_wanted() {
         return Ok(not_asked);
@@ -202,7 +324,7 @@ pub(crate) async fn walk_backwards(
     if check != StartCheck::Reopened {
         return Ok(BackwardWalk { outcome: first, start_check: check });
     }
-    let second = walk_once(timeline, count, budget, &still_wanted).await?;
+    let second = walk_once(timeline, count, budget, &still_wanted, trace).await?;
     let outcome = WalkOutcome { hit_start: second.hit_start, pages: first.pages + second.pages };
     Ok(BackwardWalk { outcome, start_check: StartCheck::Reopened })
 }
@@ -218,7 +340,7 @@ struct CachedStart {
 // Only `m.room.create` is a start by itself; anything else is asked about.
 async fn start_short_of_creation(timeline: &Timeline) -> Option<CachedStart> {
     let room = timeline.room();
-    let (cache, _drop_handles) = room.event_cache().await.ok()?;
+    let (cache, _drop_handles) = crate::sdk_room_cache(&room).await.ok()?;
     let events = cache.events().await.ok()?;
     let first = events.first()?;
     let raw = first.raw();
@@ -238,8 +360,8 @@ async fn start_short_of_creation(timeline: &Timeline) -> Option<CachedStart> {
         return None;
     }
     Some(CachedStart {
-        first: first.event_id()?,
-        cached: events.iter().filter_map(|event| event.event_id()).collect(),
+        first: first.event_id()?.into(),
+        cached: events.iter().filter_map(|event| event.event_id().map(Into::into)).collect(),
     })
 }
 
@@ -274,8 +396,9 @@ async fn server_has_older_history(timeline: &Timeline, start: &CachedStart) -> R
 // Clearing the room's cache is the SDK's own way back to an unknown start: the
 // next back-pagination asks `/messages` from the live end again.
 async fn reopen_history(timeline: &Timeline) -> bool {
-    match timeline.room().event_cache().await {
-        Ok((cache, _drop_handles)) => cache.clear().await.is_ok(),
+    let room = timeline.room();
+    match room.client().event_cache().expect("event cache").clear_room(room.room_id()).await {
+        Ok(()) => true,
         Err(_) => false,
     }
 }
@@ -285,13 +408,15 @@ async fn walk_once(
     count: u16,
     budget: WalkBudget,
     still_wanted: &impl Fn() -> bool,
+    trace: Option<&PageTrace>,
 ) -> Result<WalkOutcome, matrix_sdk_ui::timeline::Error> {
     let room = timeline.room();
     let rules = room.clone_info().room_version_rules_or_default();
     // Subscribed BEFORE the first page, and the drop handles kept for the
     // whole walk. Without a subscription nothing is known about a page, so
     // every page counts as productive and the walk is one page, as before it.
-    let cache = room.event_cache().await.ok();
+    let cache = crate::sdk_room_cache(&room).await.ok();
+    let probe = cache.as_ref().map(|(room_cache, _drop_handles)| room_cache.clone());
     let subscriber = match cache.as_ref() {
         Some((room_cache, _drop_handles)) => {
             room_cache.subscribe().await.ok().map(|(_events, subscriber)| subscriber)
@@ -304,14 +429,52 @@ async fn walk_once(
         let timeline = Arc::clone(timeline);
         let subscriber = Arc::clone(&subscriber);
         let rules = rules.clone();
+        let trace = trace.cloned();
+        let probe = probe.clone();
         async move {
-            let hit_start = paginate_within(&timeline, count, deadline, still_wanted).await?;
-            let mut guard = subscriber.lock().await;
-            let grew = match guard.as_mut() {
-                Some(subscriber) => drain_shows_something(subscriber, &rules),
-                None => true,
+            let started = tokio::time::Instant::now();
+            let before = probe.as_ref().map(|cache| cache.network_back_pagination_count());
+            let result = paginate_within(&timeline, count, deadline, still_wanted).await;
+            let elapsed_ms = started.elapsed().as_millis();
+            let network_calls = match (before, probe.as_ref()) {
+                (Some(before), Some(cache)) => {
+                    cache.network_back_pagination_count().saturating_sub(before)
+                }
+                _ => 0,
             };
-            Ok::<_, matrix_sdk_ui::timeline::Error>(PageOutcome { hit_start, grew })
+            let hit_start = match result {
+                Ok(hit_start) => hit_start,
+                Err(err) => {
+                    if let Some(trace) = trace.as_ref() {
+                        trace_page_failed(
+                            trace,
+                            timeline.room().room_id().as_str(),
+                            network_calls,
+                            elapsed_ms,
+                        );
+                    }
+                    return Err(err);
+                }
+            };
+            let mut guard = subscriber.lock().await;
+            let page = match guard.as_mut() {
+                Some(subscriber) => drain_page_update(subscriber, &rules),
+                None => PageUpdate { shown: true, unknown: true, ..Default::default() },
+            };
+            if let Some(trace) = trace.as_ref() {
+                trace_page(
+                    trace,
+                    timeline.room().room_id().as_str(),
+                    &page,
+                    hit_start,
+                    network_calls,
+                    elapsed_ms,
+                );
+            }
+            Ok::<_, matrix_sdk_ui::timeline::Error>(PageOutcome {
+                hit_start,
+                grew: page.shown || page.unknown,
+            })
         }
     })
     .await
@@ -705,7 +868,6 @@ mod sdk_tests {
             )
             .await
             .expect("restore");
-        client.event_cache().subscribe().expect("event cache");
         client.sync_once(SyncSettings::default()).await.expect("sync");
         let room_id = OwnedRoomId::try_from(ROOM).expect("room id");
         let room = client.get_room(&room_id).expect("the synced room");
@@ -736,6 +898,7 @@ mod sdk_tests {
                 WalkBudget { max_pages: 8, max_time: Duration::from_secs(20) },
                 || true,
                 &registry.start_check_claim(ROOM, 1),
+                None,
             )
             .await
             .expect("walk")
@@ -779,6 +942,7 @@ mod sdk_tests {
                 budget,
                 || wanted.load(Ordering::SeqCst),
                 &claim,
+                None,
             );
             tokio::time::timeout(Duration::from_secs(15), walk).await.is_ok()
         });
@@ -992,7 +1156,7 @@ mod sdk_tests {
         syncs: 1,
     };
 
-    // SQLite as in production: matrix-sdk 0.18's memory store keeps event
+    // SQLite as in production: matrix-sdk's memory store keeps event
     // positions across a linked-chunk clear and then panics on re-insertion.
     fn walk_joined_room(tag: &str, server: Server, claimed: bool, approaches: usize) -> JoinedWalk {
         let store = std::env::temp_dir()
@@ -1034,7 +1198,6 @@ mod sdk_tests {
                 )
                 .await
                 .expect("restore");
-            client.event_cache().subscribe().expect("event cache");
             for _ in 0..server.syncs {
                 client.sync_once(SyncSettings::default()).await.expect("sync");
             }
@@ -1051,12 +1214,12 @@ mod sdk_tests {
             let budget = WalkBudget { max_pages: 8, max_time: Duration::from_secs(20) };
             let mut walks = Vec::new();
             for _ in 0..approaches {
-                let walk = walk_backwards(&timeline, 20, budget, server.still_wanted, &claim)
+                let walk = walk_backwards(&timeline, 20, budget, server.still_wanted, &claim, None)
                     .await
                     .expect("walk");
                 walks.push((walk.outcome.hit_start, walk.start_check));
             }
-            let (cache, _handles) = room.event_cache().await.expect("room cache");
+            let (cache, _handles) = crate::sdk_room_cache(&room).await.expect("room cache");
             let cached = cache
                 .events()
                 .await

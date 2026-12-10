@@ -932,7 +932,7 @@ pub(crate) async fn whoami_probe(
     segments.pop_if_empty().extend(["_matrix", "client", "v3", "account", "whoami"]);
     drop(segments);
     let response = match client
-        .http_client()
+        .http_client().raw()
         .get(url)
         .header(reqwest::header::AUTHORIZATION, format!("Bearer {access_token}"))
         .timeout(std::time::Duration::from_secs(10))

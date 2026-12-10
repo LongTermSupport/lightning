@@ -2964,6 +2964,10 @@ true, ringSeconds, acceptOffered,
             m_resourcePolicy->mediaMaxConcurrent(),
             m_resourcePolicy->mediaMaxHeavyConcurrent(),
             m_resourcePolicy->prefetchAllowed());
+        const auto permits = m_resourcePolicy->workPermits();
+        m_mediaBridge->setWorkPermits(permits);
+        primaryPane()->composer()->attachments()->setWorkPermits(permits);
+        primaryPane()->thread()->attachments()->setWorkPermits(permits);
     };
     connect(m_resourcePolicy.get(), &lightning::ResourcePolicy::changed,
             this, applyResourcePolicy);
@@ -3009,6 +3013,10 @@ true, ringSeconds, acceptOffered,
     // was open, and a clip whose event was already redacted when its room is
     // reopened. A redaction in a room that is open in neither timeline is
     // caught when that room is next opened.
+    // Only this event's media keys are released; another event sharing the
+    // same MXC keeps its own.
+    connect(m_client.get(), &MatrixClient::eventRedacted,
+            m_mediaBridge.get(), &MediaBridge::invalidateEvent);
     connect(m_client.get(), &MatrixClient::eventRedacted, this,
             [this](const QString &roomId, const QString &eventId) {
         m_voicePlayback->handleRedaction(roomId, eventId);
@@ -5619,6 +5627,7 @@ QObject *AppController::ai()
         context.client = m_client.get();
         context.media = m_mediaBridge.get();
         context.ai = m_ai.get();
+        context.localization = m_localization.get();
         context.modelFor = [this](const QString &roomId, const QString &eventId)
             -> TimelineModel * {
             ConversationPane *pane = paneForAiEvent(roomId, eventId);
@@ -5634,6 +5643,9 @@ QObject *AppController::ai()
                                         const QString &eventId)
             -> TimelineModel * {
             return aiModelForSource(scope, eventId);
+        };
+        context.isMediaHidden = [this](const QString &key) {
+            return m_mediaVisibility && m_mediaVisibility->isHidden(key);
         };
         lightning::ai::registerAvailablePreparers(*m_ai, context);
         configureDictation();

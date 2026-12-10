@@ -64,23 +64,14 @@ pub(crate) fn spawn(client: Client, policy: RecoveryPolicy) {
             };
             let room = redact(error.room_id.as_str());
             if !error.is_recoverable {
-                // The SDK wedged the failing item (skipped for good) but ALSO
-                // disabled the room's queue, which strands every message
-                // queued behind it. Re-enabling resends nothing that was
-                // rejected; the wedged one stays for the user's Retry/Cancel.
+                // 0.20 wedges this request and keeps the room queue behind it;
+                // re-enabling cannot advance later sends. Retry unwedges this
+                // item, Cancel removes it, and only then do queued sends move.
                 eprintln!(
                     "lightning.send_queue: room={room} unrecoverable category={} \
-(item wedged for Retry/Cancel); re-enabling the queue for those behind it",
+(request wedged); later sends wait for Retry/Cancel",
                     category(&error.error)
                 );
-                let client = client.clone();
-                let room_id = error.room_id.clone();
-                tokio::spawn(async move {
-                    tokio::time::sleep(policy.base.min(Duration::from_secs(1))).await;
-                    if let Some(room) = client.get_room(&room_id) {
-                        room.send_queue().set_enabled(true);
-                    }
-                });
                 continue;
             }
             let now = std::time::Instant::now();
@@ -128,9 +119,8 @@ pub(crate) enum QueuedSend {
     Unresolved,
 }
 
-// shortcut: SendHandle exposes no transaction id in 0.18, so it is read from its Debug output; use SendHandle::transaction_id() once the SDK has it.
 fn handle_names(handle: &matrix_sdk::send_queue::SendHandle, txn: &matrix_sdk::ruma::TransactionId) -> bool {
-    format!("{handle:?}").contains(&format!("transaction_id: {txn:?}"))
+    handle.transaction_id() == txn
 }
 
 // Same shortcut, for a handle whose transaction id was not chosen here.
@@ -290,7 +280,7 @@ pub(crate) async fn cancel_unsent(
     // abort() of an event already in flight queues this redaction and reports success.
     let Some(redact) = dependents.into_iter().find(|dep| {
         &*dep.parent_transaction_id == txn
-            && matches!(dep.kind, DependentQueuedRequestKind::RedactEvent)
+            && matches!(dep.kind, DependentQueuedRequestKind::RedactEventWithReason { .. })
     }) else {
         return CancelOutcome::Aborted;
     };
@@ -476,6 +466,24 @@ mod tests {
                 _ => {}
             }
         }
+        if failure == Failure::Wedged {
+            let echoes = client.send_queue().local_echoes().await.unwrap();
+            let first = echoes
+                .get(room_id)
+                .and_then(|echoes| echoes.first())
+                .expect("the wedged event is still queued");
+            assert!(
+                matches!(
+                    first.content,
+                    matrix_sdk::send_queue::LocalEchoContent::Event {
+                        send_error: Some(_),
+                        ..
+                    }
+                ),
+                "the first item did not actually wedge"
+            );
+            assert!(errors >= 1, "the mock never produced the unrecoverable error");
+        }
         false
     }
 
@@ -489,7 +497,7 @@ mod tests {
         server.mock_room_state_encryption().plain().mount().await;
         server
             .mock_room_send()
-            .ok_with_delay(event_id!("$sent"), Duration::from_millis(800))
+            .with_delay(Duration::from_millis(800)).ok(event_id!("$sent"))
             .mount()
             .await;
 
@@ -588,7 +596,7 @@ mod tests {
         server.mock_room_state_encryption().plain().mount().await;
         server
             .mock_room_send()
-            .ok_with_delay(event_id!("$late"), Duration::from_millis(1200))
+            .with_delay(Duration::from_millis(1200)).ok(event_id!("$late"))
             .mount()
             .await;
         server.mock_room_redact().ok(event_id!("$redaction")).expect(0).mount().await;
@@ -627,7 +635,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_send_handle_debug_names_its_transaction_id() {
+    async fn a_send_handle_names_its_transaction_id() {
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
         let room = server.sync_joined_room(&client, room_id!("!dbg:localhost")).await;
@@ -641,7 +649,7 @@ mod tests {
         };
         assert!(
             handle_names(&handle, &echo.transaction_id),
-            "SendHandle's Debug output changed: {handle:?}"
+            "SendHandle's transaction id changed: {handle:?}"
         );
         assert_eq!(
             handle_transaction_id(&handle),
@@ -744,7 +752,7 @@ mod tests {
         server.mock_room_state_encryption().plain().mount().await;
         server
             .mock_room_send()
-            .ok_with_delay(event_id!("$late"), Duration::from_secs(3))
+            .with_delay(Duration::from_secs(3)).ok(event_id!("$late"))
             .mount()
             .await;
         assert!(matches!(settled(&room, Duration::from_millis(500)).await, Acked::Failed(_)));
@@ -774,8 +782,10 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_message_queued_behind_a_wedged_one_is_still_sent() {
-        assert!(delivered_without_user_action(Failure::Wedged, true).await);
+    async fn a_message_queued_behind_a_wedged_one_waits_for_the_user() {
+        // 0.20 keeps the room's queue blocked by the wedged request, preserving
+        // order; only Retry/Cancel releases the messages behind it.
+        assert!(!delivered_without_user_action(Failure::Wedged, true).await);
     }
 
     #[tokio::test(flavor = "multi_thread")]

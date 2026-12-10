@@ -7740,6 +7740,18 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
     if (type == QLatin1String("room_refreshed")) {
         const QJsonObject room = event.value(QStringLiteral("room")).toObject();
         if (matrix::rust_rooms::applyRoomRefresh({m_rooms, m_roomOrder}, room)) {
+            if (qEnvironmentVariableIsSet("LIGHTNING_UNREAD_TRACE")) {
+                qCDebug(lcRust).noquote()
+                    << "unread-trace row-refreshed room="
+                    << matrix::e2ee::redactId(room.value(QStringLiteral("id")).toString())
+                    << "unread=" << room.value(QStringLiteral("unread_count")).toInt()
+                    << "highlight=" << room.value(QStringLiteral("highlight_count")).toInt()
+                    << "has_unread=" << room.value(QStringLiteral("has_unread_messages")).toBool()
+                    << "unread_threads_only="
+                    << room.value(QStringLiteral("unread_threads_only")).toBool()
+                    << "mention_in_threads="
+                    << room.value(QStringLiteral("mention_in_threads")).toBool();
+            }
             observeHighlightCounts(QJsonArray{ room });
             noteRoomsChanged();
         }
@@ -11551,6 +11563,29 @@ quint64 RustSdkMatrixClient::deepenSearchIndex(const QString &roomId)
         m_rustHandle, room.constData(),
         static_cast<unsigned long long>(opId)));
     return error.isEmpty() ? opId : 0;
+}
+
+MediaEvictionReport RustSdkMatrixClient::evictEventMedia(
+    const QString &roomId, const QString &eventId)
+{
+    MediaEvictionReport report;
+    if (!m_rustHandle || eventId.isEmpty())
+        return report;
+    const QByteArray room = roomId.toUtf8();
+    const QByteArray id = eventId.toUtf8();
+    const QString result = takeRustString(mx_rust_forget_event_media(
+        m_rustHandle, room.constData(), id.constData()));
+    if (result.isEmpty())
+        return report;
+    if (!result.startsWith(QLatin1Char('{'))) {
+        qCWarning(lcRust) << "event media eviction rejected";
+        report.failures = 1;
+        return report;
+    }
+    const QJsonObject out = QJsonDocument::fromJson(result.toUtf8()).object();
+    report.keys = out.value(QStringLiteral("keys")).toInt();
+    report.queued = out.value(QStringLiteral("queued")).toInt();
+    return report;
 }
 
 void RustSdkMatrixClient::forgetIndexedEvent(const QString &eventId)

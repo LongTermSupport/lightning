@@ -26,6 +26,10 @@ class MatrixClient;
 class PlayableFileWriter;
 class VideoPosterExtractor;
 
+namespace lightning {
+class WorkPermits;
+}
+
 struct MediaSaveHints
 {
     bool hasSenderMetadata = false;
@@ -49,6 +53,7 @@ public:
     ~MediaBridge() override;
 
     void setClient(MatrixClient *client);
+    void setWorkPermits(std::shared_ptr<lightning::WorkPermits> permits);
     bool supported() const;
 
     using LinkMediaResolver = std::function<QVariantMap(const QString &)>;
@@ -154,6 +159,10 @@ public:
     {
         return m_playableWriting.size();
     }
+    int failedScratchRemovalsForTest() const
+    {
+        return int(m_failedScratchRemovals.size());
+    }
     void setPlayablePendingBudgetForTest(qint64 bytes) { m_playablePendingBudget = bytes; }
     // Runs on the save-writing thread before each write.
     void setSaveWriteHookForTest(std::function<void()> hook) { m_saveWriteHook = std::move(hook); }
@@ -198,6 +207,10 @@ public:
     QString cachedFullContentHash(const QString &mediaKey) const;
 
     Q_INVOKABLE void clear();
+    // Drops only the media this event owns (its own key, gallery items and
+    // edited-file keys) plus the viewer/player it feeds.
+    Q_INVOKABLE void invalidateEvent(const QString &roomId, const QString &eventId);
+    Q_INVOKABLE void retryMediaEviction();
     void retryAvatar(const QString &mxcUri);
 
     QByteArray cachedBytes(const QString &cacheKey) const;
@@ -229,6 +242,7 @@ Q_SIGNALS:
     void saveCompleted(const QString &mediaKey, const QString &path);
     void saveCancelled(const QString &mediaKey);
     void activeSavesChanged();
+    void eventMediaInvalidated(const QString &roomId, const QString &eventId);
     void mediaBytesForStar(const QString &mediaKey, bool ok,
                            const QByteArray &bytes, const QString &category);
     void videoDimensionsLearned(const QString &mediaKey, int width,
@@ -247,6 +261,16 @@ private Q_SLOTS:
 private:
     QByteArray cachedBytesForSource(const QString &source) const;
     void abortFetch(const QString &cacheKey);
+    struct CancelledClaims {
+        QSet<QString> media;
+        QSet<QString> stars;
+        QSet<QString> saves;
+    };
+    CancelledClaims abortFetches(const QSet<QString> &cacheKeys,
+                                 const QString &eventId);
+    void recordScratchFailures(const QStringList &failed);
+    static bool cacheKeyBelongsToEvent(const QString &cacheKey,
+                                       const QString &eventId);
     struct Pending {
         QString cacheKey;
         bool isMxc = false;
@@ -287,6 +311,7 @@ private:
     void promoteQueuedRequest(const QString &cacheKey, int priority,
                               int timeoutClass);
     int heavyInflightCount() const;
+    int saveInflightCount() const;
     // A homeserver that cannot thumbnail may return the original media under
     // the parent's mimetype, so the bytes decide whether it may enter the image
     // path.
@@ -365,6 +390,8 @@ private:
         qint64 retryAfterMs = 0;
     };
     QHash<QString, FailureMark> m_failed;
+    // Scratch files QFile could not remove; retried by retryMediaEviction().
+    QStringList m_failedScratchRemovals;
     QElapsedTimer m_failureClock;
     qint64 m_failureRetryMs = 60 * 1000;
 
@@ -438,6 +465,7 @@ private:
     QString requestVideoPoster(const QString &key, double size, double cap);
     bool hasPosterOwner(const QString &key) const;
     VideoPosterExtractor *m_posterExtractor = nullptr;
+    std::shared_ptr<lightning::WorkPermits> m_workPermits;
     bool m_multimediaWarmed = false;
     QHash<QString, int> m_pinnedPlayables;
     QString m_playableNameSalt;
@@ -485,6 +513,7 @@ private:
     bool m_prefetchAllowed = true;
     static constexpr int kMaxConcurrent = 8;
     static constexpr int kMaxHeavyConcurrent = 6;
+    static constexpr int kMaxConcurrentSaves = 4;
     static constexpr int kInteractiveReserve = 1;
     static constexpr int kMaxFailureMarks = 512;
     static constexpr int kMaxParked = 512;

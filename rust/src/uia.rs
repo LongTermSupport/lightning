@@ -810,22 +810,24 @@ async fn identity_step(
                     Ok(Some(handle)) => {
                         let handle = Arc::new(handle);
                         job.handle = Some(Arc::clone(&handle));
-                        match handle.auth_type().clone() {
-                            CrossSigningResetAuthType::Uiaa(info) => {
-                                return Step::Challenge { info, wrong_password: false }
-                            }
-                            CrossSigningResetAuthType::OAuth(oauth_info) => {
-                                on_approval(oauth_info.approval_url.to_string());
-                                job.cancel.attach(&handle).await;
-                                let mut oauth = uiaa::OAuth::new();
-                                oauth.session = oauth_info.session;
-                                let polled = handle.auth(Some(AuthData::OAuth(oauth))).await;
-                                return reset_oauth_outcome(client, &job.cancel, polled).await;
-                            }
-                        }
+                        handle
                     }
                     Err(err) => return Step::Failed(classify_room_error(&err.to_string())),
                 },
+            };
+            let Some(auth) = auth else {
+                return match handle.auth_type().clone() {
+                    CrossSigningResetAuthType::Uiaa(info) => Step::Challenge {
+                        info: info.auth_info().clone(),
+                        wrong_password: false,
+                    },
+                    CrossSigningResetAuthType::OAuth(oauth_info) => {
+                        on_approval(oauth_info.approval_url.to_string());
+                        job.cancel.attach(&handle).await;
+                        let polled = handle.auth(oauth_info.as_auth_data()).await;
+                        reset_oauth_outcome(client, &job.cancel, polled).await
+                    }
+                };
             };
             match handle.auth(auth).await {
                 Ok(()) => Step::Ready,
@@ -1337,7 +1339,7 @@ mod cross_signing_server_tests {
         {
             let _challenge = server
                 .mock_upload_cross_signing_keys()
-                .uiaa()
+                .error_uiaa_password()
                 .expect(1)
                 .mount_as_scoped()
                 .await;
@@ -1514,7 +1516,10 @@ mod cross_signing_server_tests {
         let (owner, victim) = two_sessions(&server).await;
         owner.encryption().bootstrap_cross_signing(None).await.expect("owner identity");
         assert!(victim.encryption().reset_cross_signing().await.is_err());
-        assert!(keys_complete(&victim).await);
+        assert!(
+            !keys_complete(&victim).await,
+            "a refused reset must not write new keys before the server accepts them"
+        );
 
         let mut job = CrossSigningJob::new(
             CrossSigningKind::Setup,
@@ -1568,7 +1573,7 @@ mod cross_signing_server_tests {
         server
             .mock_upload_cross_signing_keys()
             .expect_access_token("TOKEN_1")
-            .uiaa()
+            .error_uiaa_password()
             .up_to_n_times(1)
             .mount()
             .await;
@@ -1605,7 +1610,7 @@ mod cross_signing_server_tests {
         server
             .mock_upload_cross_signing_keys()
             .expect_access_token("TOKEN_1")
-            .uiaa()
+            .error_uiaa_password()
             .up_to_n_times(1)
             .mount()
             .await;
@@ -1615,7 +1620,10 @@ mod cross_signing_server_tests {
         let mut job = job_with(CrossSigningKind::Reset);
         let first = drive_cross_signing(&victim, &mut job, None, &no_approval()).await;
         assert!(matches!(first, Drive::Challenge { .. }));
-        assert!(keys_complete(&victim).await, "the parked reset holds its new keys");
+        assert!(
+            !keys_complete(&victim).await,
+            "a parked reset must not write new keys before authentication"
+        );
 
         let slot = std::sync::Mutex::new(Some(UiaPending {
             uia_id: 1,
@@ -1645,7 +1653,12 @@ mod cross_signing_server_tests {
         .await;
         match retry {
             Drive::Done(_) => panic!("a reset whose keys are gone must not report success"),
-            Drive::Failed(category) => assert_eq!(category, "reset_keys_lost"),
+            Drive::Failed(category) => assert_eq!(
+                category,
+                "reset_failed_unconfirmed",
+                "0.20 does not write reset keys before authentication, so a parked reset \
+                 cannot lose keys it never held"
+            ),
             _ => panic!("expected a failure"),
         }
     }

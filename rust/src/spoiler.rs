@@ -134,7 +134,7 @@ pub(crate) async fn learn_cached_spoiler(room: &Room, event_id: &matrix_sdk::rum
     if replied_spoiler_state(event_id.as_str()).is_some() {
         return true;
     }
-    let Ok((cache, _handles)) = room.event_cache().await else { return false };
+    let Ok((cache, _handles)) = crate::sdk_room_cache(&room).await else { return false };
     let Ok(Some((event, edits))) = cache
         .find_event_with_relations(event_id, Some(vec![RelationType::Replacement]))
         .await

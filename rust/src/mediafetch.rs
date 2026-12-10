@@ -1,10 +1,11 @@
 //! Bounded media downloads.
 //!
-//! `matrix_sdk::media::Media::get_media_content` starts from
-//! `Client::request_config()` and overrides only the timeout (to
-//! `Duration::MAX`, matrix-sdk 0.18.0 `media.rs:440-442`). The default
-//! `RequestConfig` has `retry_limit: None` (`config/request.rs:78`, "By default
-//! requests are retried indefinitely"), and `http_client/native.rs:67-76` then
+//! `matrix_sdk::media::Media::get_media_content` delegates to the client's
+//! `DefaultMediaFetcher`, which starts from `Client::request_config()` and
+//! overrides only the timeout (to `Duration::MAX`, matrix-sdk 0.20.0
+//! `media.rs:824-830`). The default `RequestConfig` has `retry_limit: None`
+//! (`config/request.rs:30`, "By default requests are retried indefinitely"),
+//! and `http_client/native.rs:68-74` then
 //! retries a transient answer, which includes every HTTP 5xx and 429, with an
 //! exponential backoff for up to 15 minutes. So a homeserver that answers a
 //! media request with a prompt HTTP 500 is asked again and again, and the
@@ -41,7 +42,7 @@ use matrix_sdk_base::media::store::IgnoreMediaRetentionPolicy;
 use crate::mediahealth;
 
 /// Attempts per HTTP request. matrix-sdk counts `retry_limit` as attempts
-/// (`native.rs:73-79`: `with_max_times(limit - 1)`), so 1 is a single request
+/// (`native.rs:68-74`: `with_max_times(limit - 1)`), so 1 is a single request
 /// and no retry. A failed media fetch is retried later by MediaBridge's
 /// transient failure mark; retrying here would hold one of its eight slots,
 /// and a 429's `retry_after` can be minutes.
