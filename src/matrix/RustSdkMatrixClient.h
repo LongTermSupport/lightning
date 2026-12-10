@@ -750,6 +750,7 @@ public:
     bool supportsMatrixRtc() const override { return true; }
     quint64 rtcSession(const QString &roomId, bool preferServer) override;
     quint64 rtcTransports(const QString &roomId) override;
+    quint64 rtcStickyView(const QString &roomId) override;
     quint64 rtcPublishMembership(const QString &roomId,
                                  const QString &focusUrl,
                                  const QString &intent,
