@@ -11929,7 +11929,6 @@ mod gallery_tests {
             let uri = "mxc://sable.example/shared";
             seed_media(bridge, client, uri, false);
             bridge.runtime.block_on(async {
-                client.event_cache().expect("event cache").subscribe().unwrap();
                 let room = room_id!("!media:sable.example");
                 let mut response = v5::Response::new("pos-1".to_owned());
                 let mut entry = v5::response::Room::default();
