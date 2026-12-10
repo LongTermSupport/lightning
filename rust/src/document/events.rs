@@ -2651,7 +2651,7 @@ mod tests {
     #[tokio::test]
     async fn document_events_activation_seeds_and_scans_permission() {
         use matrix_sdk::{
-            ruma::serde::Raw,
+            ruma::{api::client::sync::sync_events::v5, serde::Raw},
             test_utils::mocks::MatrixMockServer,
         };
 
