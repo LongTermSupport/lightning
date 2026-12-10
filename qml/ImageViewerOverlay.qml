@@ -710,6 +710,20 @@ Popup {
             if (cacheKey === viewer.bridgeCacheKey)
                 viewer.bridgeFailed = true
         }
+        function onSaveFinished(ok, message, mediaKey) {
+            if (viewer.opened && viewer.current !== null
+                    && mediaKey === viewer.actionKey) {
+                viewer.saveNoticeIsCopy = false
+                saveNotice.text = message
+                saveNotice.ok = ok
+                saveNoticeTimer.restart()
+            }
+        }
+    }
+
+    Connections {
+        target: app.mediaBridge
+        enabled: viewer.opened
         function onEventMediaInvalidated(roomId, eventId) {
             if (eventId.length === 0)
                 return
@@ -741,15 +755,6 @@ Popup {
             viewer.dropPendingCopy()
             viewer.resetView()
             viewer.loadCurrent()
-        }
-        function onSaveFinished(ok, message, mediaKey) {
-            if (viewer.opened && viewer.current !== null
-                    && mediaKey === viewer.actionKey) {
-                viewer.saveNoticeIsCopy = false
-                saveNotice.text = message
-                saveNotice.ok = ok
-                saveNoticeTimer.restart()
-            }
         }
     }
 
