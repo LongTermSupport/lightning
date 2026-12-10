@@ -10596,6 +10596,16 @@ async fn unread_gap_events(
         else {
             break;
         };
+        // matrix-sdk 0.20 no longer saves fetched pages into the event
+        // cache; keep them so a later room-key import can resolve them.
+        use matrix_sdk_base::event_cache::store::EventCacheStore;
+        if let Ok(state) = room.client().event_cache_store().lock().await {
+            if let Some(store) = state.as_clean() {
+                for event in &messages.chunk {
+                    let _ = store.save_event(room.room_id(), event.clone()).await;
+                }
+            }
+        }
         let reached = messages.chunk.last().is_none_or(|oldest| sent_before(oldest, since_ms, now_ms))
             || messages.chunk.iter().any(|event| is_unread_stop(event, receipt.as_deref(), room.own_user_id()));
         newest_first.extend(messages.chunk);
