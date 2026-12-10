@@ -13297,7 +13297,8 @@ pub unsafe extern "C" fn mx_rust_rtc_sticky_view(
         let bridge = unsafe { bridge(ptr)? };
         let room_id = unsafe { cstr_arg(room_id) }?;
         let now = push_verdict::now_ms();
-        let view = bridge.sticky_room_view(room_id, now);
+        let view = bridge.sticky_room_view(&room_id, now);
+        let redacted_event_ids = bridge.sticky_redacted_events(&room_id);
         let members: Vec<serde_json::Value> = view
             .as_ref()
             .map(|view| {
@@ -13330,7 +13331,7 @@ pub unsafe extern "C" fn mx_rust_rtc_sticky_view(
             "room_id": room_id,
             "incomplete": view.as_ref().is_none_or(|view| view.incomplete),
             "members": members,
-            "redacted_event_ids": bridge.sticky_redacted_events(room_id),
+            "redacted_event_ids": redacted_event_ids,
         }));
         Ok(String::new())
     })
@@ -31701,8 +31702,8 @@ mod sync_probe_selection_tests {
                         match versions {
                             Versions::Supported => respond(&mut stream, "200 OK",
                                                            SUPPORTED_VERSIONS),
-                            Versions::Sticky => respond(&mut stream, "200 OK",
-                                                        STICKY_VERSIONS),
+                            Versions::Sticky | Versions::StickyRedaction =>
+                                respond(&mut stream, "200 OK", STICKY_VERSIONS),
                             Versions::Absent => respond(&mut stream, "200 OK",
                                 r#"{"versions":["v1.1","v1.11"],"unstable_features":{}}"#),
                             Versions::TransientThenAbsent { transient } => {
