@@ -367,6 +367,11 @@ ApplicationWindow {
                               || app.settings.focusMode) : false
     }
     Binding {
+        target: AppTheme
+        property: "alwaysShowScrollbars"
+        value: app.settings ? app.settings.alwaysShowScrollbars : false
+    }
+    Binding {
         target: app.composer
         property: "sendTextAsCaption"
         value: app.settings ? app.settings.sendTextAsCaption : false
@@ -1109,8 +1114,8 @@ ApplicationWindow {
         lockPreserveDraft: true
     }
 
-    ReportDialog {
-        id: reportDialog
+    ReportMessageDialog {
+        id: reportMessageDialog
         parent: Overlay.overlay
         lockPreserveDraft: true
     }

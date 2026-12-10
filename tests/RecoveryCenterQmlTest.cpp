@@ -1231,8 +1231,8 @@ private slots:
         QVERIFY2(text.contains(QStringLiteral("10")), qPrintable(text));
         auto *usable = harness.find(
             QStringLiteral("recoveryCenterRow_backupUsable"));
-        QVERIFY(usable);
-        QVERIFY(usable->isVisible());
+        QVERIFY2(!usable || !usable->isVisible(),
+                 "a failed upload check must not report the backup as usable");
         QCOMPARE(harness.client.mutations(), 0);
     }
 

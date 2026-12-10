@@ -148,6 +148,7 @@ Item {
         spacing: AppTheme.spacing10
 
         Avatar {
+            objectName: "roomAvatar"
             size: 32
             name: model.name || ""
             // A stranger's invite picture loads only when the account allows
@@ -576,16 +577,6 @@ Item {
                 iconName: "person"
                 text: qsTr("View inviter's profile")
                 onTriggered: root.openInviterProfile(null)
-            }
-            AppMenuItem {
-                objectName: "inviteReportRoomItem"
-                visible: root.rowRoomId !== ""
-                         && app.moderation.roomReportSupported
-                enabled: visible
-                danger: true
-                iconName: "flag"
-                text: qsTr("Report room…")
-                onTriggered: app.moderation.beginRoomReport(root.rowRoomId)
             }
             AppMenuItem {
                 objectName: "inviteIgnoreUserItem"

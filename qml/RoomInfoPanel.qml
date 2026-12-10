@@ -795,6 +795,13 @@ Rectangle {
                         scopeId: app.currentRoomId
                     }
                 }
+
+                RoomPackCreateRow {
+                    Layout.fillWidth: true
+                    Layout.margins: AppTheme.spacing12
+                    roomId: app.roomInfo.roomId
+                    roomName: root.roomData.name || ""
+                }
                 Rectangle {
                     Layout.fillWidth: true
                     implicitHeight: 1
@@ -1511,14 +1518,6 @@ Rectangle {
                     Layout.margins: AppTheme.spacing12
                     spacing: AppTheme.spacing8
 
-                    AppButton {
-                        objectName: "roomInfoReportRoomButton"
-                        visible: app.moderation.roomReportSupported
-                        kind: "danger"
-                        text: qsTr("Report room…")
-                        onClicked: app.moderation.beginRoomReport(
-                                       app.roomInfo.roomId)
-                    }
                     AppButton {
                         objectName: "roomInfoLeaveButton"
                         kind: "danger"

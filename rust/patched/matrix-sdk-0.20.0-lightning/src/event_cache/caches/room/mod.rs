@@ -16,7 +16,14 @@ pub mod pagination;
 mod state;
 mod updates;
 
-use std::{collections::BTreeMap, fmt, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use eyeball::SharedObservable;
 use matrix_sdk_base::{
@@ -104,6 +111,7 @@ impl RoomEventCache {
                 pagination_batch_token_notifier: Notify::new(),
                 auto_shrink_sender,
                 shared_pagination_status,
+                network_back_pagination_count: AtomicU64::new(0),
             }),
         }
     }
@@ -121,6 +129,11 @@ impl RoomEventCache {
     /// Get the weak room of this [`RoomEventCache`].
     pub(super) fn weak_room(&self) -> &WeakRoom {
         &self.inner.weak_room
+    }
+
+    /// `/messages` requests this cache has made while paginating backwards.
+    pub fn network_back_pagination_count(&self) -> u64 {
+        self.inner.network_back_pagination_count.load(Ordering::Relaxed)
     }
 
     /// Read all current events.
@@ -362,6 +375,9 @@ pub(super) struct RoomEventCacheInner {
     pagination_batch_token_notifier: Notify,
 
     shared_pagination_status: SharedObservable<SharedPaginationStatus>,
+
+    /// Counts `/messages` requests, for the host's pagination trace.
+    network_back_pagination_count: AtomicU64,
 
     /// Sender to the auto-shrink channel.
     ///

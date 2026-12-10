@@ -21,7 +21,7 @@ use std::{
     fmt,
     iter::empty,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, atomic::Ordering},
     task::{Context, Poll},
 };
 
@@ -328,6 +328,7 @@ impl PaginatedCache for Arc<RoomEventCacheInner> {
 
         let mut options = MessagesOptions::new(Direction::Backward).from(prev_token.as_deref());
         options.limit = batch_size.into();
+        self.network_back_pagination_count.fetch_add(1, Ordering::Relaxed);
 
         let response = room
             .messages(options)

@@ -30,6 +30,15 @@ namespace lightning {
 class WorkPermits;
 }
 
+struct MediaSaveHints
+{
+    bool hasSenderMetadata = false;
+    bool useSenderName = false;
+    QString rawName;
+    QString mime;
+    QString msgtype;
+};
+
 class MediaBridge : public QObject
 {
     Q_OBJECT
@@ -130,6 +139,9 @@ public:
     Q_INVOKABLE void retry(const QString &cacheKey);
     Q_INVOKABLE int failureRetrySeconds(const QString &cacheKey) const;
     void setFailureRetryMsForTest(qint64 ms) { m_failureRetryMs = ms; }
+    // kind: 1 thumb, 2 list_thumb, 0 full; same classes mediaSource() asks for.
+    void cacheMediaForTest(const QString &mediaKey, int kind,
+                           const QByteArray &bytes);
 
     Q_INVOKABLE void checkInflightTimeouts();
     void setInflightTimeoutMsForTest(qint64 ms) { m_inflightTimeoutMs = ms; }
@@ -171,9 +183,14 @@ public:
 
     Q_INVOKABLE void dropQueuedSpeculative();
 
+    using SaveHints = MediaSaveHints;
     Q_INVOKABLE void saveAs(const QString &mediaKey, const QUrl &destination);
+    void saveAs(const QString &mediaKey, const QUrl &destination,
+                const SaveHints &hints);
     void saveInto(const QString &mediaKey, const QString &folder,
                   const QString &leaf);
+    void saveInto(const QString &mediaKey, const QString &folder,
+                  const QString &leaf, const SaveHints &hints);
     QVariantList activeSaves() const;
     QStringList savingKeys() const;
     Q_INVOKABLE void cancelSave(const QString &mediaKey);
@@ -262,6 +279,7 @@ private:
         int size = 0;
         bool saveRequest = false;
         QUrl saveDestination;
+        SaveHints saveHints;
         bool starRequest = false;
         bool speculative = false;
         int timeoutClass = 0;
@@ -293,6 +311,7 @@ private:
     void promoteQueuedRequest(const QString &cacheKey, int priority,
                               int timeoutClass);
     int heavyInflightCount() const;
+    int saveInflightCount() const;
     // A homeserver that cannot thumbnail may return the original media under
     // the parent's mimetype, so the bytes decide whether it may enter the image
     // path.
@@ -302,12 +321,15 @@ public:
 private:
     static QString sanitizedFileName(const QString &name);
     void writeSaveFile(const QUrl &destination, const QByteArray &bytes,
-                       const QString &mediaKey);
+                       const QString &mediaKey, const SaveHints &hints = MediaSaveHints{},
+                       const QString &hydratedName = {},
+                       const QString &hydratedMime = {});
 public:
     enum class SaveWriteOutcome { Saved, FolderUnavailable, NotWritable, WriteFailed, Cancelled };
 private:
     void finishSaveWrite(quint64 serial, SaveWriteOutcome outcome, const QString &path);
-    void startSave(const QString &mediaKey, const QUrl &destination);
+    void startSave(const QString &mediaKey, const QUrl &destination,
+                   const SaveHints &hints);
     QString writeAnimatedFile(const QString &cacheKey, const QByteArray &bytes);
     QString writeMotionFile(const QString &cacheKey, const QByteArray &bytes,
                             qint64 maxPixels);
@@ -491,6 +513,7 @@ private:
     bool m_prefetchAllowed = true;
     static constexpr int kMaxConcurrent = 8;
     static constexpr int kMaxHeavyConcurrent = 6;
+    static constexpr int kMaxConcurrentSaves = 4;
     static constexpr int kInteractiveReserve = 1;
     static constexpr int kMaxFailureMarks = 512;
     static constexpr int kMaxParked = 512;

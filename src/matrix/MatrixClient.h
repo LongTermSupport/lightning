@@ -7,6 +7,7 @@
 #include "matrix/TimelineEvent.h"
 
 #include <QByteArray>
+#include <QHash>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -14,6 +15,8 @@
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
+
+#include <memory>
 
 // Outcome of releasing one event's media. `keys` counts the event's media
 // source entries dropped, including gallery items and edited-file keys;
@@ -59,7 +62,7 @@ public:
         End,
     };
 
-    explicit MatrixClient(QObject *parent = nullptr) : QObject(parent) {}
+    explicit MatrixClient(QObject *parent = nullptr);
     ~MatrixClient() override = default;
 
     virtual void login(const QString &homeserver,
@@ -727,6 +730,14 @@ public:
         Q_UNUSED(roomId); Q_UNUSED(stateKey); Q_UNUSED(ns); Q_UNUSED(action);
         Q_UNUSED(argA); Q_UNUSED(argB); Q_UNUSED(opId);
     }
+    virtual void saveStickerRoomPack(const QString &roomId,
+                                     const QString &stateKey,
+                                     const QString &ns,
+                                     const QString &payload, quint64 opId)
+    {
+        Q_UNUSED(roomId); Q_UNUSED(stateKey); Q_UNUSED(ns); Q_UNUSED(payload);
+        Q_UNUSED(opId);
+    }
     virtual void clearRoomNotificationMode(const QString &roomId)
     {
         Q_UNUSED(roomId);
@@ -1209,12 +1220,6 @@ public:
                                   const QString &eventId,
                                   const QString &reason)
     { Q_UNUSED(roomId); Q_UNUSED(eventId); Q_UNUSED(reason); return 0; }
-    virtual bool supportsRoomReporting() const { return false; }
-    virtual quint64 reportRoom(const QString &roomId, const QString &reason)
-    { Q_UNUSED(roomId); Q_UNUSED(reason); return 0; }
-    virtual bool supportsUserReporting() const { return false; }
-    virtual quint64 reportUser(const QString &userId, const QString &reason)
-    { Q_UNUSED(userId); Q_UNUSED(reason); return 0; }
     // Voice-call signaling (MSC2746 m.call.* v1 plus
     // m.rtc.notification/decline). SDP strings are opaque inputs from the media
     // backend, never logged or echoed. Non-capable backends return 0.
@@ -1437,6 +1442,28 @@ public:
                                            const QStringList &roomIds)
     {
         Q_UNUSED(filePath); Q_UNUSED(passphrase); Q_UNUSED(roomIds); return 0;
+    }
+    // Backup output: the SDK writes only a private sibling and renames it, or
+    // fails; it never falls back to writing the destination directly.
+    virtual quint64 exportRoomKeysStrict(const QString &filePath,
+                                         const QString &stagingDir,
+                                         const QString &passphrase)
+    {
+        Q_UNUSED(filePath); Q_UNUSED(stagingDir); Q_UNUSED(passphrase); return 0;
+    }
+    virtual quint64 exportSelectedRoomKeysStrict(const QString &filePath,
+                                                 const QString &stagingDir,
+                                                 const QString &passphrase,
+                                                 const QStringList &roomIds)
+    {
+        Q_UNUSED(filePath); Q_UNUSED(stagingDir); Q_UNUSED(passphrase);
+        Q_UNUSED(roomIds); return 0;
+    }
+    // Durable terminal for a retired export; empty means its writer is still
+    // running. Removes the terminal once returned.
+    virtual QString takeRoomKeyExportTerminal(quint64 opId)
+    {
+        Q_UNUSED(opId); return {};
     }
     virtual bool supportsMessageSearch() const { return false; }
     virtual quint64 searchMessages(const QString &term, const QString &roomId,
@@ -1685,6 +1712,18 @@ public:
     }
 
     virtual qint64 maxUploadSize() const { return 0; }
+    // Identifies the backend handle an attachment send was dispatched under.
+    // A retirement names the exact generation that stopped reading sources.
+    virtual quint64 sessionGeneration() const { return 0; }
+
+    using AttachmentSources = QHash<quint64, std::shared_ptr<const void>>;
+    void retainAttachmentSource(quint64 opId, std::shared_ptr<const void> source);
+
+protected:
+    AttachmentSources takeAttachmentSources(quint64 generation);
+
+private:
+    QHash<quint64, AttachmentSources> m_attachmentSources;
 
 private:
     QStringList m_defaultOpenRoomViews;
@@ -1782,6 +1821,18 @@ Q_SIGNALS:
                             const QString &roomName);
     void directPeerAvatarChanged(const QString &roomId, const QString &userId,
                                  const QString &avatarUrl);
+
+    // One per visible room; duplicate views repeat the same binding.
+    void roomViewOpened(const QString &roomId, quint64 lifecycle,
+                        quint64 generation);
+    void roomViewClosed(const QString &roomId);
+    // Room-scoped SDK identity warnings: {room_id, view_generation,
+    // lifecycle, revision, state:"ready"|"update"|"failed", complete,
+    // warnings:[{user_id, kind}], added, removed, category}. kind is
+    // pin_violation or verification_violation only; Pinned/Verified/leave
+    // remove an entry and are never a trust value. "ready" with an empty
+    // warnings list is the completed initial snapshot.
+    void identityWarningsChanged(const QVariantMap &event);
 
     void roomNotificationModeChanged(const QString &roomId, int mode,
                                      bool userDefined);
@@ -2013,8 +2064,11 @@ Q_SIGNALS:
     // Public user ids named by a local identity-policy refusal for the same
     // operation; sent before roomSendFinished so the completion stays one event.
     void roomSendFailureUsers(quint64 opId, const QStringList &userIds);
-    // The backend handle went away: no pending send will be answered.
+    // The UI is detaching; the backend may still be reading send sources.
     void sendsAbandoned();
+    // The retired handle has stopped reading its sources; the generation is
+    // the one it had while it was the active session.
+    void backendRetired(quint64 sessionGeneration);
     // `encrypted`: the content carries file keys and must stay in memory.
     void scheduledMediaPrepared(quint64 opId, const QString &roomId, bool ok,
                                 bool encrypted, const QString &contentJson);
@@ -2098,10 +2152,6 @@ Q_SIGNALS:
     void reportMessageFinished(quint64 opId, const QString &roomId,
                                const QString &eventId, bool ok,
                                const QString &category);
-    void reportRoomFinished(quint64 opId, const QString &roomId, bool ok,
-                            const QString &category);
-    void reportUserFinished(quint64 opId, const QString &userId, bool ok,
-                            const QString &category);
     void callSignalReceived(const CallSignal &signal);
     void callSendFinished(quint64 opId, bool ok, const QString &category,
                           const QString &callId, const QString &eventId);
@@ -2198,8 +2248,12 @@ Q_SIGNALS:
     void spaceChildSuggestedFinished(quint64 opId, const QString &spaceId,
                                      const QString &roomId, bool suggested,
                                      bool ok);
+    // `accepted` is the SDK send queue taking ownership of the payload, not
+    // delivery; `transactionId` identifies that queued job.
     void attachmentQueueFinished(quint64 opId, const QString &roomId,
-                                 bool ok, const QString &category);
+                                 bool ok, const QString &category,
+                                 bool accepted = false,
+                                 const QString &transactionId = QString());
     void mediaReady(quint64 opId, const QString &mediaKey, int kind,
                     const QByteArray &bytes, const QString &mimetype,
                     const QString &filename);
