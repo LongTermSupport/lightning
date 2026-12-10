@@ -7276,8 +7276,11 @@ void AppController::finishWorkspaceAnchorRestore(bool located)
         noteWorkspaceReadHold(false);
         return;
     }
-    noteWorkspaceReadHold(true);
     Q_EMIT roomTabsRestoreFailed();
+    noteWorkspaceReadHold(false);
+    Q_EMIT errorReported(
+        tr("That message is no longer available; showing the latest "
+           "messages."));
 }
 
 void AppController::noteWorkspaceReadHold(bool hold)

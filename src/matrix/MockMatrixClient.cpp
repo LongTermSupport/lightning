@@ -1414,6 +1414,7 @@ void MockMatrixClient::sendTyping(const QString &roomId, bool isTyping, int)
 
 void MockMatrixClient::sendReadReceipt(const QString &roomId, const QString &eventId)
 {
+    ++m_readReceiptCalls;
     if (roomId.isEmpty() || eventId.isEmpty())
         return;
     // Answer like a homeserver that accepted it: later, through the event

@@ -93,6 +93,13 @@ private slots:
         QVERIFY(bar.contains(QStringLiteral("Accessible.role: Accessible.PageTab")));
         QVERIFY(bar.contains(QStringLiteral("roomTabAvatar_")));
         QVERIFY(bar.contains(QStringLiteral("roomTabUnread_")));
+        QVERIFY2(!bar.contains(QStringLiteral("findRoom")),
+                 "the tab strip must not resolve rooms through the room "
+                 "list in a binding; names go stale on rename");
+        QVERIFY(bar.contains(QStringLiteral("modelData.name")));
+        QVERIFY(bar.contains(QStringLiteral("modelData.avatarUrl")));
+        QVERIFY(bar.contains(QStringLiteral("modelData.unreadCount")));
+        QVERIFY(bar.contains(QStringLiteral("modelData.highlightCount")));
         QVERIFY(readQml("MainScreen.qml").contains(QStringLiteral("RoomTabBar {")));
         const QString settings = readQml("SettingsScreen.qml");
         QVERIFY2(settings.contains(
