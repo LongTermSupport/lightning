@@ -216,9 +216,12 @@ mod sticky_adapter {
                         return;
                     };
                     let applied = store.lock().is_ok_and(|mut store| {
+                        let room_id = room.room_id().as_str();
+                        let room_generation = store.room_generation(room_id);
                         store.redact(
                             generation,
-                            room.room_id().as_str(),
+                            room_generation,
+                            room_id,
                             redacts.as_str(),
                             now_ms(),
                         ) == StickyIngest::Applied
@@ -308,11 +311,16 @@ mod sticky_adapter {
         let room_id = room_id.to_string();
         let store = Arc::clone(store);
         let events = Arc::clone(events);
+        let initial_generation = store
+            .lock()
+            .map(|store| store.room_generation(&room_id))
+            .unwrap_or(0);
         tasks.spawn(async move {
+            let mut room_generation = initial_generation;
             let mut updates = sticky.subscribe();
             let seeded = sticky.live();
             for event in &seeded {
-                ingest(&store, generation, &room_id, event);
+                ingest(&store, generation, room_generation, &room_id, event);
             }
             if !seeded.is_empty() {
                 changed(&events, &room_id);
@@ -321,14 +329,18 @@ mod sticky_adapter {
                 match updates.recv().await {
                     Ok(update) => {
                         let touched = !update.is_empty();
-                        apply(&store, generation, &room_id, update, now_ms());
+                        if let Some(next) = apply(
+                            &store, generation, room_generation, &room_id, update, now_ms(),
+                        ) {
+                            room_generation = next;
+                        }
                         if touched {
                             changed(&events, &room_id);
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         for event in sticky.unexpired() {
-                            ingest(&store, generation, &room_id, &event);
+                            ingest(&store, generation, room_generation, &room_id, &event);
                         }
                         changed(&events, &room_id);
                     }
@@ -341,41 +353,50 @@ mod sticky_adapter {
     fn apply(
         store: &Mutex<StickyStore>,
         generation: u64,
+        room_generation: u64,
         room_id: &str,
         update: StickyEventsUpdate,
         now: u64,
-    ) {
-        let Ok(mut store) = store.lock() else { return };
+    ) -> Option<u64> {
+        let Ok(mut store) = store.lock() else { return None };
         for event in update.added.iter().chain(update.updated.iter()) {
-            ingest_locked(&mut store, generation, room_id, event, now);
+            ingest_locked(&mut store, generation, room_generation, room_id, event, now);
         }
+        let mut next_generation = None;
         for removal in update.removed {
             match removal.reason {
-                RemovalReason::RoomLeft => store.retire_room(generation, room_id),
+                RemovalReason::RoomLeft => {
+                    next_generation = store.retire_room(generation, room_id);
+                }
                 RemovalReason::Replaced => {
                     if let Some(tombstone) = removal.tombstone.as_ref() {
-                        ingest_locked(&mut store, generation, room_id, tombstone, now);
+                        ingest_locked(
+                            &mut store, generation, room_generation, room_id, tombstone, now);
                     }
                 }
                 RemovalReason::Expired => {}
             }
         }
+        next_generation
     }
 
     fn ingest(
         store: &Mutex<StickyStore>,
         generation: u64,
+        room_generation: u64,
         room_id: &str,
         event: &StickyEvent,
     ) {
         if let Ok(mut store) = store.lock() {
-            ingest_locked(&mut store, generation, room_id, event, now_ms());
+            ingest_locked(
+                &mut store, generation, room_generation, room_id, event, now_ms());
         }
     }
 
     fn ingest_locked(
         store: &mut StickyStore,
         generation: u64,
+        room_generation: u64,
         room_id: &str,
         event: &StickyEvent,
         now_ms: u64,
@@ -403,6 +424,7 @@ mod sticky_adapter {
         store.apply(
             StickyEventInput {
                 account_generation: generation,
+                room_generation,
                 room_id,
                 event_type: &event_type,
                 event_id: event.event_id.as_str(),
@@ -498,7 +520,9 @@ mod sticky_adapter {
                 event_id: matrix_sdk::ruma::OwnedEventId::try_from(event_id)
                     .expect("event id"),
                 kind,
-                expires_at: MilliSecondsSinceUnixEpoch(expires_at.into()),
+                expires_at: MilliSecondsSinceUnixEpoch(
+                    u32::try_from(expires_at).expect("expires").into()
+                ),
             }
         }
 
@@ -519,7 +543,7 @@ mod sticky_adapter {
         }
 
         fn apply_event(store: &mut StickyStore, value: &StickyEvent, now: u64) -> StickyIngest {
-            ingest_locked(store, 1, ROOM, value, now)
+            ingest_locked(store, 1, 0, ROOM, value, now)
         }
 
         #[test]
@@ -589,7 +613,7 @@ mod sticky_adapter {
             let tombstone = event("@alice:x", "$b:x", "ALICE1",
                                   json!({ "sticky_key": "ALICE1" }), now + 600_000, None);
             let store = Mutex::new(store);
-            apply(&store, 1, ROOM, StickyEventsUpdate {
+            let _ = apply(&store, 1, 0, ROOM, StickyEventsUpdate {
                 removed: vec![StickyEventRemoval {
                     key: join.key.clone(),
                     reason: RemovalReason::Replaced,
@@ -608,7 +632,7 @@ mod sticky_adapter {
                              now + 600_000, None);
             apply_event(&mut store, &join, now);
             let store = Mutex::new(store);
-            apply(&store, 1, ROOM, StickyEventsUpdate {
+            let _ = apply(&store, 1, 0, ROOM, StickyEventsUpdate {
                 removed: vec![StickyEventRemoval {
                     key: join.key.clone(),
                     reason: RemovalReason::RoomLeft,
@@ -626,7 +650,7 @@ mod sticky_adapter {
             assert!(store.lock().unwrap().retire(1));
             let value = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"),
                               now + 600_000, None);
-            apply(&store, 1, ROOM, StickyEventsUpdate {
+            let _ = apply(&store, 1, 0, ROOM, StickyEventsUpdate {
                 added: vec![value],
                 ..Default::default()
             }, now);
