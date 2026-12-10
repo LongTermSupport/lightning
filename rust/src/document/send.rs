@@ -1016,6 +1016,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
+                .chain(bridge.command_events.lock().unwrap().iter())
                 .filter_map(|text| serde_json::from_str::<Value>(text).ok())
                 .find(|value| value["type"] == "product_event_result" && value["op_id"] == 41);
             if let Some(value) = found {
@@ -1049,7 +1050,13 @@ mod tests {
         .expect_err("unjoined dispatch must be refused");
         assert!(error.contains("not-joined"), "{error}");
         std::thread::sleep(Duration::from_millis(100));
-        let leaked = bridge.events.lock().unwrap().iter().any(|text| {
+        let leaked = bridge
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .chain(bridge.command_events.lock().unwrap().iter())
+            .any(|text| {
             serde_json::from_str::<Value>(text)
                 .is_ok_and(|value| value["type"] == "product_event_result" && value["op_id"] == 42)
         });

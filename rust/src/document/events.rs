@@ -2454,7 +2454,7 @@ mod tests {
         let own = room.own_user_id().to_string();
         let mut response = v5::Response::new("permitted-pos".to_owned());
         let mut entry = v5::response::Room::default();
-        entry.required_state = vec![
+        entry.timeline = vec![
             Raw::from_json_string(json!({
                 "type": "m.room.power_levels", "state_key": "",
                 "event_id": "$levels:localhost", "sender": own.clone(),
@@ -2573,6 +2573,7 @@ mod tests {
         client.event_cache().subscribe().unwrap();
         let room_id = RoomId::parse(ROOM).unwrap();
         let room = server.sync_joined_room(&client, &room_id).await;
+        assert!(!room.latest_encryption_state().await.unwrap().is_encrypted());
         let scopes = DocumentEvents::default();
         let input = scopes.activate(
             &room,
@@ -2710,6 +2711,25 @@ mod tests {
                 )
                 .await
                 .unwrap();
+            if !joined {
+                let mut leave = v5::Response::new("leave-pos".to_owned());
+                let mut leave_entry = v5::response::Room::default();
+                leave_entry.timeline = vec![
+                    Raw::from_json_string(json!({
+                        "type": "m.room.member", "state_key": own.clone(),
+                        "event_id": "$leave:localhost", "sender": own.clone(),
+                        "origin_server_ts": 4, "content": { "membership": "leave" },
+                    }).to_string()).unwrap(),
+                ];
+                leave.rooms.insert(room_id.clone(), leave_entry);
+                client
+                    .process_sliding_sync_test_helper(
+                        &leave,
+                        &matrix_sdk_base::RequestedRequiredStates::default(),
+                    )
+                    .await
+                    .unwrap();
+            }
             let room = client.get_room(&room_id).expect("synced room");
             (server, room)
         }
