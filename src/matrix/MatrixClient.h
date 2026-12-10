@@ -2155,12 +2155,16 @@ Q_SIGNALS:
     void rtcMediaKeySent(quint64 opId, bool ok, const QString &category,
                          int delivered, int keyIndex,
                          const QVariantList &undelivered = {});
-    /// A media key from another device, already Olm-decrypted. `sender` is
-    /// vouched for by the SDK; `claimedDeviceId` is only a claim. The key is
+    /// A media key from another device, already Olm-decrypted and admitted by
+    /// the Rust membership guard. `sender` and `senderDeviceId` are the
+    /// SDK-authenticated sender and device; `protocol` is "legacy3401" or
+    /// "stable4143" and `memberInstance` the protocol member id. The key is
     /// base64 raw bytes: C++ memory only, never QML or logs.
     void rtcMediaKeyReceived(const QString &roomId, const QString &sender,
-                             const QString &claimedDeviceId, int keyIndex,
-                             const QString &keyBase64);
+                             const QString &senderDeviceId, int keyIndex,
+                             const QString &keyBase64,
+                             const QString &protocol,
+                             const QString &memberInstance);
 
     void sfuStateChanged(const QString &state, const QString &category);
     void sfuConnectionEvent(const QVariantMap &event);
