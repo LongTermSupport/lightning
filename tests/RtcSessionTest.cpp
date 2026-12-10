@@ -206,6 +206,7 @@ private Q_SLOTS:
     void stableAliasResolvesThroughItsMemberInstance();
     void aLegacyMembershipInstanceResolvesByItsId();
     void aSaltedHashMatchWinsOverAnUnresolvedContentClaim();
+    void differentUserContentClaimsStayAmbiguous();
     void unknownMembersWithoutDeviceStayDistinct();
     void incompleteMembershipIsNotAuthoritative();
     void aProtocolChangeAnnouncesAChange();
@@ -1004,6 +1005,29 @@ void RtcSessionTest::aSaltedHashMatchWinsOverAnUnresolvedContentClaim()
              QStringLiteral("@a:example.org"));
     QCOMPARE(row.value(QStringLiteral("deviceId")).toString(),
              QStringLiteral("D1"));
+}
+
+void RtcSessionTest::differentUserContentClaimsStayAmbiguous()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.refresh(kRoom);
+
+    const QString claim = QStringLiteral("shared-content-claim");
+    RtcParticipant alice = person(QStringLiteral("@a:example.org"),
+                                  QStringLiteral("D1"));
+    alice.rtcIdentity = claim;
+    RtcParticipant mallory = person(QStringLiteral("@mallory:example.org"),
+                                    QString());
+    mallory.protocol = QStringLiteral("stable4143");
+    mallory.wireFormat = QStringLiteral("rtc");
+    mallory.rtcIdentity = claim;
+    mallory.memberInstance = claim;
+    Q_EMIT client.rtcSessionReceived(
+        client.lastSessionOp, sessionFor(kRoom, {alice, mallory}));
+
+    QVERIFY(controller.participantForIdentity(kRoom, claim).isEmpty());
 }
 
 void RtcSessionTest::unknownMembersWithoutDeviceStayDistinct()

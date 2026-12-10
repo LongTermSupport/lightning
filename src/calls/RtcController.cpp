@@ -874,20 +874,19 @@ QVariantMap RtcController::participantForIdentity(
     }
 
     // A salted hash is bound to the sender, so it outranks an event-content
-    // rtcIdentity/memberInstance claim. Within the winning class an unresolved
-    // row cannot make a resolved row ambiguous.
-    const auto unresolved = [](const RtcParticipant &participant) {
-        return participant.authenticatedDevice.isEmpty()
-            && participant.deviceId.isEmpty();
+    // rtcIdentity/memberInstance claim. Within the winning class a row with
+    // SDK-proven device identity cannot be made ambiguous by an unproven one.
+    const auto proven = [](const RtcParticipant &participant) {
+        return !participant.authenticatedDevice.isEmpty();
     };
-    const auto consider = [&unresolved](const RtcParticipant *&matched,
-                                        const RtcParticipant &candidate) {
+    const auto consider = [&proven](const RtcParticipant *&matched,
+                                    const RtcParticipant &candidate) {
         if (!matched) {
             matched = &candidate;
             return true;
         }
-        if (unresolved(*matched) != unresolved(candidate)) {
-            if (unresolved(*matched))
+        if (proven(*matched) != proven(candidate)) {
+            if (!proven(*matched))
                 matched = &candidate;
             return true;
         }
