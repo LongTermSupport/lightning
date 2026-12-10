@@ -943,8 +943,8 @@ mod tests {
         assert_eq!(send.status(), Some(SendState::Shared));
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn send_durable_refuses_denied_power_and_unjoined_without_queueing() {
+    #[test]
+    fn send_durable_refuses_denied_power_and_unjoined_without_queueing() {
         use matrix_sdk::{
             ruma::{api::client::sync::sync_events::v5, serde::Raw, RoomId},
             test_utils::mocks::MatrixMockServer,
