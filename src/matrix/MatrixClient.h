@@ -15,6 +15,16 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+// Outcome of releasing one event's media. `keys` counts the event's media
+// source entries dropped, including gallery items and edited-file keys;
+// `queued` counts payloads handed to the backend's store; `failures` is an
+// immediate refusal the caller must report.
+struct MediaEvictionReport {
+    int keys = 0;
+    int queued = 0;
+    int failures = 0;
+};
+
 // Backend interface for Matrix operations. UI and models depend only on this,
 // never on a concrete backend: MockMatrixClient (--mock), CppHttpMatrixClient
 // (experimental HTTP) and RustSdkMatrixClient (Matrix Rust SDK over FFI).
@@ -1681,6 +1691,14 @@ public:
         return 0;
     }
     virtual void cancelMediaFetch(quint64 opId) { Q_UNUSED(opId); }
+    // Releases event-owned media keys. Store eviction requires proven exclusive
+    // ownership and a pin-preserving storage operation.
+    virtual MediaEvictionReport evictEventMedia(const QString &roomId,
+                                                const QString &eventId)
+    {
+        Q_UNUSED(roomId); Q_UNUSED(eventId);
+        return {};
+    }
 
     virtual qint64 maxUploadSize() const { return 0; }
 

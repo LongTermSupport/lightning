@@ -270,7 +270,7 @@ pub(crate) async fn check_open_room(
 
     let missing = sandwiched_missing(&newest_first, &shown);
     let cached = bounded(&still_current, REQUEST_BUDGET, async {
-        let (cache, _handles) = room.event_cache().await.ok()?;
+        let (cache, _handles) = crate::sdk_room_cache(&room).await.ok()?;
         let chunk: HashMap<String, ServerEvent> = cache
             .events()
             .await

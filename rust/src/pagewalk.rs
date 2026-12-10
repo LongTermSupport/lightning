@@ -31,7 +31,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use matrix_sdk::deserialized_responses::TimelineEvent;
-use matrix_sdk::event_cache::{RoomEventCacheSubscriber, RoomEventCacheUpdate};
+use matrix_sdk::event_cache::{RoomEventCacheUpdate, Subscriber};
 use matrix_sdk::config::RequestConfig;
 use matrix_sdk::ruma::api::client::context::get_context;
 use matrix_sdk::ruma::api::client::message::get_message_events;
@@ -119,7 +119,7 @@ fn event_is_shown(event: &TimelineEvent, rules: &RoomVersionRules) -> bool {
 }
 
 fn drain_shows_something(
-    subscriber: &mut RoomEventCacheSubscriber,
+    subscriber: &mut Subscriber<RoomEventCacheUpdate>,
     rules: &RoomVersionRules,
 ) -> bool {
     use tokio::sync::broadcast::error::TryRecvError;
@@ -218,7 +218,7 @@ struct CachedStart {
 // Only `m.room.create` is a start by itself; anything else is asked about.
 async fn start_short_of_creation(timeline: &Timeline) -> Option<CachedStart> {
     let room = timeline.room();
-    let (cache, _drop_handles) = room.event_cache().await.ok()?;
+    let (cache, _drop_handles) = crate::sdk_room_cache(&room).await.ok()?;
     let events = cache.events().await.ok()?;
     let first = events.first()?;
     let raw = first.raw();
@@ -238,8 +238,8 @@ async fn start_short_of_creation(timeline: &Timeline) -> Option<CachedStart> {
         return None;
     }
     Some(CachedStart {
-        first: first.event_id()?,
-        cached: events.iter().filter_map(|event| event.event_id()).collect(),
+        first: first.event_id()?.into(),
+        cached: events.iter().filter_map(|event| event.event_id().map(Into::into)).collect(),
     })
 }
 
@@ -274,8 +274,9 @@ async fn server_has_older_history(timeline: &Timeline, start: &CachedStart) -> R
 // Clearing the room's cache is the SDK's own way back to an unknown start: the
 // next back-pagination asks `/messages` from the live end again.
 async fn reopen_history(timeline: &Timeline) -> bool {
-    match timeline.room().event_cache().await {
-        Ok((cache, _drop_handles)) => cache.clear().await.is_ok(),
+    let room = timeline.room();
+    match room.client().event_cache().expect("event cache").clear_room(room.room_id()).await {
+        Ok(()) => true,
         Err(_) => false,
     }
 }
@@ -291,7 +292,7 @@ async fn walk_once(
     // Subscribed BEFORE the first page, and the drop handles kept for the
     // whole walk. Without a subscription nothing is known about a page, so
     // every page counts as productive and the walk is one page, as before it.
-    let cache = room.event_cache().await.ok();
+    let cache = crate::sdk_room_cache(&room).await.ok();
     let subscriber = match cache.as_ref() {
         Some((room_cache, _drop_handles)) => {
             room_cache.subscribe().await.ok().map(|(_events, subscriber)| subscriber)
@@ -705,7 +706,6 @@ mod sdk_tests {
             )
             .await
             .expect("restore");
-        client.event_cache().subscribe().expect("event cache");
         client.sync_once(SyncSettings::default()).await.expect("sync");
         let room_id = OwnedRoomId::try_from(ROOM).expect("room id");
         let room = client.get_room(&room_id).expect("the synced room");
@@ -992,7 +992,7 @@ mod sdk_tests {
         syncs: 1,
     };
 
-    // SQLite as in production: matrix-sdk 0.18's memory store keeps event
+    // SQLite as in production: matrix-sdk's memory store keeps event
     // positions across a linked-chunk clear and then panics on re-insertion.
     fn walk_joined_room(tag: &str, server: Server, claimed: bool, approaches: usize) -> JoinedWalk {
         let store = std::env::temp_dir()
@@ -1034,7 +1034,6 @@ mod sdk_tests {
                 )
                 .await
                 .expect("restore");
-            client.event_cache().subscribe().expect("event cache");
             for _ in 0..server.syncs {
                 client.sync_once(SyncSettings::default()).await.expect("sync");
             }
@@ -1056,7 +1055,7 @@ mod sdk_tests {
                     .expect("walk");
                 walks.push((walk.outcome.hit_start, walk.start_check));
             }
-            let (cache, _handles) = room.event_cache().await.expect("room cache");
+            let (cache, _handles) = crate::sdk_room_cache(&room).await.expect("room cache");
             let cached = cache
                 .events()
                 .await

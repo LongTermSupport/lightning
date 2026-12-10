@@ -622,7 +622,7 @@ async fn read_rows(client: &Client) -> Option<ReadResult> {
             for request in requests {
                 use matrix_sdk_base::store::QueuedRequestKind;
                 let (txn, value) = match request.kind {
-                    QueuedRequestKind::Event { content } => {
+                    QueuedRequestKind::Event { content, .. } => {
                         let (raw, _) = content.into_raw();
                         (request.transaction_id, serde_json::from_str(raw.json().get()).ok()?)
                     }
@@ -1250,7 +1250,7 @@ mod tests {
         let (client, room) = joined(&server, rid).await;
         server
             .mock_room_send()
-            .ok_with_delay(event_id!("$sent"), Duration::from_secs(2))
+            .with_delay(Duration::from_secs(2)).ok(event_id!("$sent"))
             .mount()
             .await;
         server.mock_room_redact().ok(event_id!("$redaction")).expect(0).mount().await;

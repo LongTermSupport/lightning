@@ -241,7 +241,7 @@ async fn related(room: &Room, root: &EventId, server: bool) -> Result<Vec<Value>
             }
         }
     }
-    if let Ok((cache, _handles)) = room.event_cache().await {
+    if let Ok((cache, _handles)) = crate::sdk_room_cache(&room).await {
         if let Ok(local) = cache.find_event_relations(root, None).await {
             out.extend(local.iter().filter_map(event_json));
         }

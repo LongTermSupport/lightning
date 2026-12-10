@@ -7,7 +7,7 @@ use matrix_sdk::ruma::{
 use serde_json::json;
 
 use crate::rooms::{classify_room_error, joined_room, require_client};
-use crate::{opoutcome, RustClient};
+use crate::{enqueue, opoutcome, RustClient};
 
 /// Reports run on the room-action pool (joined during sign-out): bounded.
 const REPORT_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
