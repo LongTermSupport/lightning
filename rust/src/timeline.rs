@@ -13707,7 +13707,7 @@ mod context_utd_tests {
     use super::TimelineRegistry;
     use crate::EventQueueRef;
     use matrix_sdk::deserialized_responses::TimelineEvent;
-    use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+    use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
     use matrix_sdk::ruma::events::AnySyncTimelineEvent;
     use matrix_sdk::ruma::serde::Raw;
     use matrix_sdk::ruma::RoomId;
@@ -13758,7 +13758,6 @@ mod context_utd_tests {
             .build()
             .await;
         client.encryption().wait_for_e2ee_initialization_tasks().await;
-        client.event_cache().subscribe().expect("event cache");
         client
     }
 
