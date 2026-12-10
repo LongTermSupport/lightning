@@ -13818,6 +13818,12 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
                 .toString());
         return true;
     }
+    if (type == QLatin1String("rtc_sticky_support")) {
+        Q_EMIT rtcStickySupport(
+            event.value(QStringLiteral("room_id")).toString(),
+            event.value(QStringLiteral("supported")).toBool());
+        return true;
+    }
     if (type == QLatin1String("rtc_sticky_view")) {
         Q_EMIT rtcStickyViewReceived(
             opId(), event.value(QStringLiteral("room_id")).toString(), event);

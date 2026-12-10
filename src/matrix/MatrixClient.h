@@ -2175,6 +2175,7 @@ Q_SIGNALS:
     void rtcSessionChanged(const QString &roomId);
     void rtcStickyViewReceived(quint64 opId, const QString &roomId,
                                const QJsonObject &view);
+    void rtcStickySupport(const QString &roomId, bool supported);
     void rtcTransportsReceived(quint64 opId, bool serverAnswered,
                                const QString &category,
                                const QStringList &serverServiceUrls,
