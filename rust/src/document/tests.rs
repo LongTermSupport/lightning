@@ -18,8 +18,7 @@ use sha2::{Digest, Sha256};
 use crate::document::engine::{DocumentEngine, IngestOutcome};
 use crate::document_events::derive_actor;
 use crate::document_send::{
-    decode_changes, encoded_change_content, pack_changes, DocumentSend, QueueOutcome,
-    SendState, ServerRoot,
+    decode_changes, encoded_change_content, pack_changes, ServerRoot,
 };
 
 const ROOM: &str = "!docs:localhost";
@@ -68,7 +67,7 @@ fn heads_text(engine: &DocumentEngine) -> (Vec<String>, String) {
 }
 
 #[test]
-fn document_restart_reopens_cache_plus_pending_queue_with_fresh_actor_converges() {
+fn document_restart_engine_replay_pending_bytes_with_fresh_actor_converges() {
     let creator = actor("aa");
     let init = init_bytes(&creator);
     let alice_old = derived(ALICE, OLD_NONCE);
@@ -148,34 +147,7 @@ fn document_restart_reopens_cache_plus_pending_queue_with_fresh_actor_converges(
 }
 
 #[test]
-fn document_restart_buffered_only_edit_is_never_marked_saved() {
-    let mut send = DocumentSend::default();
-    send.set_root(ServerRoot::parse(ROOT_ID).expect("root"));
-    let now = StdInstant::now();
-    send.queue_change(b"buffered".to_vec(), now).expect("buffer");
-    assert_eq!(send.buffered_count(), 1);
-    assert_eq!(send.status(), None);
-    assert_eq!(send.pending_count(), 0);
-
-    let taken = send
-        .take_ready(now + StdDuration::from_secs(2))
-        .expect("flush")
-        .expect("batch");
-    assert_eq!(send.write_failed(taken), SendState::Failed);
-    assert_eq!(send.unsaved_count(), 1);
-    assert_eq!(send.status(), Some(SendState::Failed));
-    assert_ne!(send.status(), Some(SendState::SavedLocally));
-    assert_ne!(send.status(), Some(SendState::Shared));
-    drop(send);
-
-    let restarted = DocumentSend::default();
-    assert_eq!(restarted.pending_count(), 0);
-    assert_eq!(restarted.unsaved_count(), 0);
-    assert_eq!(restarted.status(), None);
-}
-
-#[test]
-fn document_restart_many_queued_batches_survive_once_with_same_hashes() {
+fn document_restart_engine_replay_many_batches_survive_once_with_same_hashes() {
     let creator = actor("aa");
     let init = init_bytes(&creator);
     let alice_old = derived(ALICE, OLD_NONCE);
@@ -265,45 +237,18 @@ fn document_restart_lost_history_is_incomplete_until_dependency_arrives() {
     assert_eq!(heads_text(&reader), complete);
 }
 
-#[test]
-fn document_restart_queue_boundaries_keep_one_transaction() {
-    let mut send = DocumentSend::default();
-    assert_eq!(send.admit("txn-1".to_owned()), SendState::SavedLocally);
-    assert_eq!(send.status(), Some(SendState::SavedLocally));
-    assert_eq!(send.update("txn-1", QueueOutcome::Retry), Some(SendState::Saving));
-    assert_eq!(send.pending_count(), 1);
-    assert_eq!(send.update("txn-1", QueueOutcome::Sent), Some(SendState::Shared));
-    assert_eq!(send.update("txn-1", QueueOutcome::Sent), None);
-    assert_eq!(send.pending_count(), 1);
-    drop(send);
-
-    let mut rediscovered = DocumentSend::default();
-    assert_eq!(rediscovered.admit("txn-1".to_owned()), SendState::SavedLocally);
-    assert_eq!(rediscovered.pending_count(), 1);
-    assert_eq!(
-        rediscovered.update("txn-1", QueueOutcome::Sent),
-        Some(SendState::Shared)
-    );
-    assert_eq!(rediscovered.pending_count(), 1);
-
-    let mut failed = DocumentSend::default();
-    failed.admit("txn-2".to_owned());
-    assert_eq!(failed.update("txn-2", QueueOutcome::Failed), Some(SendState::Failed));
-    assert_eq!(failed.pending_count(), 1);
-    assert_eq!(failed.update("txn-2", QueueOutcome::Retry), Some(SendState::Saving));
-    failed.admit("txn-3".to_owned());
-    assert_eq!(failed.pending_count(), 2);
-}
-
 mod crash {
     use super::*;
     use matrix_sdk::{
         cross_process_lock::CrossProcessLockConfig,
-        ruma::{event_id, events::AnyMessageLikeEventContent, room_id, serde::Raw, RoomId},
+        ruma::{
+            event_id, events::AnyMessageLikeEventContent, room_id, serde::Raw, EventId, RoomId,
+        },
         send_queue::{LocalEcho, LocalEchoContent, RoomSendQueueUpdate},
         test_utils::{client::MockClientBuilder, mocks::MatrixMockServer},
         Client, Room,
     };
+    use tokio::sync::broadcast::Receiver;
 
     const KEY: [u8; 32] = [0x5C; 32];
     const OWNER: usize = 42_015;
@@ -468,6 +413,61 @@ mod crash {
         }
     }
 
+    async fn wait_sent(updates: &mut Receiver<RoomSendQueueUpdate>, txn: &str) -> String {
+        let deadline = tokio::time::Instant::now() + StdDuration::from_secs(20);
+        loop {
+            let update = tokio::time::timeout_at(deadline, updates.recv())
+                .await
+                .expect("the queued document change was never acknowledged")
+                .expect("the queue update channel closed");
+            if let RoomSendQueueUpdate::SentEvent { transaction_id, event_id } = update {
+                if transaction_id.as_str() == txn {
+                    return event_id.to_string();
+                }
+            }
+        }
+    }
+
+    async fn fetch_cached_changes(room: &Room, event_id_str: &str) -> Vec<Vec<u8>> {
+        let _ = room.client().event_cache().subscribe();
+        let (cache, _handles) = room.event_cache().await.expect("event cache");
+        let id = EventId::parse(event_id_str).expect("event id");
+        let deadline = StdInstant::now() + StdDuration::from_secs(20);
+        let event = loop {
+            match cache.find_event(&id).await {
+                Ok(Some(event)) => break event,
+                _ => {}
+            }
+            assert!(
+                StdInstant::now() < deadline,
+                "sent event {event_id_str} is missing from the event cache"
+            );
+            tokio::time::sleep(StdDuration::from_millis(10)).await;
+        };
+        assert!(event.event_id().is_some_and(|eid| eid.as_str() == event_id_str));
+        let value: Value =
+            serde_json::from_str(event.raw().json().get()).expect("cached event json");
+        let strings: Vec<String> = value["content"]["changes"]
+            .as_array()
+            .expect("cached changes")
+            .iter()
+            .map(|entry| entry.as_str().expect("base64").to_owned())
+            .collect();
+        decode_changes(&strings).expect("decode cached changes")
+    }
+
+    fn integrated_changes() -> (Vec<u8>, ActorId, ActorId, Vec<Vec<u8>>, (Vec<String>, String)) {
+        let creator = actor("aa");
+        let init = init_bytes(&creator);
+        let alice = derived(ALICE, OLD_NONCE);
+        let mut writer = DocumentEngine::open(&init, &creator, alice.clone()).expect("open");
+        let base = splice(&mut writer, "shared base");
+        let one = splice(&mut writer, " + offline one");
+        let two = splice(&mut writer, " + offline two");
+        let heads = heads_text(&writer);
+        (init, creator, alice, vec![base, one, two], heads)
+    }
+
     fn crash_document() -> (Vec<u8>, ActorId, ActorId, Vec<u8>) {
         let creator = actor("aa");
         let init = init_bytes(&creator);
@@ -520,12 +520,6 @@ mod crash {
         let encoded = base64::engine::general_purpose::STANDARD.encode(&change);
         match mode {
             "buffered" => {
-                let mut send = DocumentSend::default();
-                send.set_root(ServerRoot::parse(ROOT_ID).expect("root"));
-                send.queue_change(change.clone(), StdInstant::now()).expect("buffer");
-                assert_eq!(send.buffered_count(), 1);
-                assert_eq!(send.status(), None);
-                assert_eq!(send.pending_count(), 0);
                 std::fs::write(&marker, b"buffered").expect("marker");
             }
             "queued" => {
@@ -543,27 +537,35 @@ mod crash {
                     room.send_queue().subscribe().await.expect("queue subscription");
                 let txn = queue_document(&room, &change).await;
                 client.send_queue().set_enabled(true).await;
-                let deadline = StdInstant::now() + StdDuration::from_secs(20);
-                loop {
-                    let update = tokio::time::timeout_at(
-                        tokio::time::Instant::now() + StdDuration::from_secs(20),
-                        updates.recv(),
-                    )
-                    .await
-                    .expect("the queued document change was never acknowledged")
-                    .expect("the queue update channel closed");
-                    if let RoomSendQueueUpdate::SentEvent { transaction_id, event_id } = update {
-                        if transaction_id.as_str() == txn.as_str() {
-                            assert!(StdInstant::now() < deadline);
-                            std::fs::write(
-                                &marker,
-                                format!("{txn} {} {encoded}", event_id.as_str()),
-                            )
-                            .expect("marker");
-                            break;
-                        }
-                    }
-                }
+                let sent_id = wait_sent(&mut updates, &txn).await;
+                let cached = fetch_cached_changes(&room, &sent_id).await;
+                assert_eq!(cached, vec![change.clone()]);
+                std::fs::write(&marker, format!("{txn} {sent_id} {encoded}")).expect("marker");
+            }
+            "cache_pending" => {
+                let (_init, _creator, _alice, changes, _heads) = integrated_changes();
+                let encoded_changes: Vec<String> = changes
+                    .iter()
+                    .map(|change| base64::engine::general_purpose::STANDARD.encode(change))
+                    .collect();
+                let (_echoes, mut updates) =
+                    room.send_queue().subscribe().await.expect("queue subscription");
+                let base_txn = queue_document(&room, &changes[0]).await;
+                client.send_queue().set_enabled(true).await;
+                let base_id = wait_sent(&mut updates, &base_txn).await;
+                let cached = fetch_cached_changes(&room, &base_id).await;
+                assert_eq!(cached, vec![changes[0].clone()]);
+                client.send_queue().set_enabled(false).await;
+                let txn1 = queue_document(&room, &changes[1]).await;
+                let txn2 = queue_document(&room, &changes[2]).await;
+                std::fs::write(
+                    &marker,
+                    format!(
+                        "{base_txn} {base_id} {} {txn1} {} {txn2} {}",
+                        encoded_changes[0], encoded_changes[1], encoded_changes[2]
+                    ),
+                )
+                .expect("marker");
             }
             other => panic!("unknown crash child mode {other}"),
         }
@@ -802,10 +804,126 @@ mod crash {
             .expect("read the recovered queue")
             .is_empty());
 
+        let room = client.get_room(&rid).expect("the seeded room after restart");
+        let fetched = fetch_cached_changes(&room, "$sentdoc15").await;
+        assert_eq!(fetched, vec![expected.clone()]);
+        assert_eq!(sha256_hex(&fetched[0]), sha256_hex(&expected));
+
         let (init, creator, alice, _change) = crash_document();
-        let mut engine = reconstruct(&init, &creator, &expected, &alice);
+        let mut engine = reconstruct(&init, &creator, &fetched[0], &alice);
         assert_eq!(engine.current_text().expect("text"), MARKER_TEXT);
-        assert_eq!(engine.ingest(&expected, &alice), IngestOutcome::Duplicate);
+        assert_eq!(engine.ingest(&fetched[0], &alice), IngestOutcome::Duplicate);
+        assert_marker_confined(&fixture);
+        drop(client);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn document_restart_crash_cache_plus_pending_reopen_with_fresh_actor() {
+        if let Some(mode) = child_mode() {
+            return run_child(&mode).await;
+        }
+        let server = MatrixMockServer::new().await;
+        server.mock_room_send().ok(event_id!("$base15")).mount().await;
+        let fixture = Fixture::new("cache-pending");
+        let rid = room_id!("!doc15-cachepending:localhost");
+        seed(&server, &server.uri(), &fixture.store, rid).await;
+        let marker = fixture.marker();
+        let mut child = spawn(
+            "cache_pending",
+            "document_restart_crash_cache_plus_pending_reopen_with_fresh_actor",
+            &server.uri(),
+            &fixture.store,
+            rid,
+            &marker,
+            &fixture.root,
+        );
+        let marker = await_marker(&marker, &fixture.root).await;
+        let fields: Vec<&str> = marker.split_whitespace().collect();
+        assert_eq!(fields.len(), 7, "marker fields: {fields:?}");
+        let base_txn = fields[0].to_owned();
+        let base_id = fields[1].to_owned();
+        assert_eq!(base_id, "$base15");
+        let txn1 = fields[3].to_owned();
+        let txn2 = fields[5].to_owned();
+        child.kill();
+
+        let paths = send_paths(&server).await;
+        assert_eq!(paths.len(), 1, "only the base change may reach the server");
+        assert!(send_path_has_transaction(&paths[0], &base_txn));
+
+        let (init, creator, alice_old, expected, pre_restart) = integrated_changes();
+        for (index, field) in [(0, fields[2]), (1, fields[4]), (2, fields[6])] {
+            let decoded = base64::engine::general_purpose::STANDARD
+                .decode(field)
+                .expect("marker change bytes");
+            assert_eq!(decoded, expected[index]);
+            assert_eq!(sha256_hex(&decoded), sha256_hex(&expected[index]));
+        }
+
+        let client = restarted(&server.uri(), &fixture.store).await;
+        let room = client.get_room(&rid).expect("the seeded room after restart");
+        let base_fetched = fetch_cached_changes(&room, &base_id).await;
+        assert_eq!(base_fetched, vec![expected[0].clone()]);
+        assert_eq!(sha256_hex(&base_fetched[0]), sha256_hex(&expected[0]));
+
+        let echoes = echoes_for(&client, rid).await;
+        assert_eq!(echoes.len(), 2, "exactly the two pending batches may remain queued");
+        assert!(echoes.iter().all(|echo| echo.transaction_id.as_str() != base_txn.as_str()));
+        let pending1 = queued_change(&echoes, &txn1);
+        let pending2 = queued_change(&echoes, &txn2);
+        assert_eq!(pending1, expected[1]);
+        assert_eq!(pending2, expected[2]);
+        assert_eq!(sha256_hex(&pending1), sha256_hex(&expected[1]));
+        assert_eq!(sha256_hex(&pending2), sha256_hex(&expected[2]));
+
+        let alice_new = derived(ALICE, NEW_NONCE);
+        let mut reopened =
+            DocumentEngine::open(&init, &creator, alice_new.clone()).expect("reopen");
+        assert!(matches!(
+            reopened.ingest(&base_fetched[0], &alice_old),
+            IngestOutcome::Applied { .. }
+        ));
+        assert_eq!(reopened.current_text().expect("cache text"), "shared base");
+        for pending in [&pending1, &pending2] {
+            assert!(matches!(
+                reopened.ingest(pending, &alice_old),
+                IngestOutcome::Applied { .. }
+            ));
+        }
+        assert_eq!(reopened.pending_changes(), 0);
+        assert_eq!(heads_text(&reopened), pre_restart);
+        for pending in [&pending1, &pending2] {
+            assert_eq!(reopened.ingest(pending, &alice_old), IngestOutcome::Duplicate);
+        }
+        assert_eq!(heads_text(&reopened), pre_restart);
+
+        let fresh_edit = splice(&mut reopened, " reopened");
+        let after_fresh = heads_text(&reopened);
+        assert_eq!(after_fresh.1, "shared base + offline one + offline two reopened");
+
+        let bob_actor = derived(BOB, BOB_NONCE);
+        let mut bob = DocumentEngine::open(&init, &creator, bob_actor).expect("bob open");
+        assert!(matches!(
+            bob.ingest(&fresh_edit, &alice_old),
+            IngestOutcome::Rejected(_)
+        ));
+        assert!(matches!(
+            bob.ingest(&base_fetched[0], &alice_old),
+            IngestOutcome::Applied { .. }
+        ));
+        assert!(matches!(
+            bob.ingest(&fresh_edit, &alice_new),
+            IngestOutcome::Unresolved { .. }
+        ));
+        assert_eq!(bob.pending_changes(), 1);
+        for pending in [&pending1, &pending2] {
+            assert!(matches!(
+                bob.ingest(pending, &alice_old),
+                IngestOutcome::Applied { .. }
+            ));
+        }
+        assert_eq!(bob.pending_changes(), 0);
+        assert_eq!(heads_text(&bob), after_fresh);
         assert_marker_confined(&fixture);
         drop(client);
     }
