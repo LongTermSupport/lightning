@@ -43,6 +43,8 @@ pub(crate) enum SendRefusal {
     ChangeTooLarge,
     EnvelopeTooLarge,
     Malformed,
+    NotJoined,
+    Forbidden,
 }
 
 impl SendRefusal {
@@ -55,6 +57,8 @@ impl SendRefusal {
             Self::ChangeTooLarge => "change_too_large",
             Self::EnvelopeTooLarge => "envelope_too_large",
             Self::Malformed => "malformed",
+            Self::NotJoined => "not_joined",
+            Self::Forbidden => "forbidden",
         }
     }
 }
@@ -81,6 +85,7 @@ pub(crate) enum SendState {
     SavedLocally,
     Shared,
     Failed,
+    Blocked,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,6 +182,17 @@ pub(crate) fn pack_changes(changes: &[Vec<u8>]) -> Result<Vec<Vec<Vec<u8>>>, Sen
     Ok(batches)
 }
 
+/// Membership/power facts read immediately before queue admission; the server stays authoritative for queued work.
+pub(crate) fn admission_gate(joined: bool, can_send: bool) -> Result<(), SendRefusal> {
+    if !joined {
+        return Err(SendRefusal::NotJoined);
+    }
+    if !can_send {
+        return Err(SendRefusal::Forbidden);
+    }
+    Ok(())
+}
+
 fn validate_batch(changes: &[Vec<u8>]) -> Result<(), SendRefusal> {
     if changes.is_empty() {
         return Err(SendRefusal::EmptyBatch);
@@ -258,6 +274,7 @@ pub(crate) struct DocumentSend {
     batcher: EditBatcher,
     pending: BTreeMap<String, SendState>,
     unsaved: Vec<Vec<u8>>,
+    blocked: bool,
 }
 
 impl DocumentSend {
@@ -274,6 +291,9 @@ impl DocumentSend {
         change: Vec<u8>,
         now: Instant,
     ) -> Result<(), SendRefusal> {
+        if self.blocked {
+            return Err(SendRefusal::Forbidden);
+        }
         if self.root.is_none() {
             return Err(SendRefusal::NoRoot);
         }
@@ -281,6 +301,9 @@ impl DocumentSend {
     }
 
     pub(crate) fn take_ready(&mut self, now: Instant) -> Result<Option<Vec<Vec<u8>>>, SendRefusal> {
+        if self.blocked {
+            return Err(SendRefusal::Forbidden);
+        }
         if !self.batcher.flush_due(now) {
             return Ok(None);
         }
@@ -288,6 +311,19 @@ impl DocumentSend {
             return Err(SendRefusal::NoRoot);
         }
         self.batcher.take().map(Some)
+    }
+
+    /// Lost permission: buffered work stays put, admitted entries keep their states.
+    pub(crate) fn set_blocked(&mut self, blocked: bool) {
+        self.blocked = blocked;
+    }
+
+    pub(crate) fn is_blocked(&self) -> bool {
+        self.blocked
+    }
+
+    pub(crate) fn buffered_count(&self) -> usize {
+        self.batcher.len()
     }
 
     pub(crate) fn admit(&mut self, transaction_id: String) -> SendState {
@@ -322,6 +358,9 @@ impl DocumentSend {
     }
 
     pub(crate) fn status(&self) -> Option<SendState> {
+        if self.blocked && (!self.batcher.is_empty() || !self.unsaved.is_empty()) {
+            return Some(SendState::Blocked);
+        }
         if !self.unsaved.is_empty() {
             return Some(SendState::Failed);
         }
@@ -335,6 +374,7 @@ impl DocumentSend {
                 SendState::Saving => saving = true,
                 SendState::SavedLocally => saved = true,
                 SendState::Shared => shared = true,
+                SendState::Blocked => saving = true,
             }
         }
         if failed {
@@ -405,7 +445,9 @@ pub(crate) fn send_durable(
         let plan = match plan(
             &event_type,
             &room_id,
-            RoomFacts { joined: true },
+            RoomFacts {
+                joined: room.state() == matrix_sdk::RoomState::Joined,
+            },
             &content,
             None,
         ) {
@@ -455,6 +497,28 @@ pub(crate) fn send_durable(
         };
         if !timelines.lifecycle_current(lifecycle) {
             return Value::Null;
+        }
+        let can_send = room.power_levels().await.is_ok_and(|levels| {
+            levels.user_can_send_message(
+                room.own_user_id(),
+                matrix_sdk::ruma::events::MessageLikeEventType::from(event_type.as_str()),
+            )
+        });
+        if let Err(refusal) = admission_gate(
+            room.state() == matrix_sdk::RoomState::Joined,
+            can_send,
+        ) {
+            return send_result(
+                op_id,
+                &room_id,
+                false,
+                false,
+                "refused",
+                "",
+                refusal.label(),
+                true,
+                None,
+            );
         }
         // Subscribe before the write so the immediate local echo cannot race
         // the first status update.
@@ -816,5 +880,66 @@ mod tests {
             Some(SendState::Saving)
         );
         assert_eq!(send.pending_count(), 1);
+    }
+
+    #[test]
+    fn admission_gate_refuses_unjoined_and_power_loss_before_queueing() {
+        assert_eq!(admission_gate(true, true), Ok(()));
+        assert_eq!(
+            admission_gate(false, true),
+            Err(SendRefusal::NotJoined)
+        );
+        assert_eq!(
+            admission_gate(true, false),
+            Err(SendRefusal::Forbidden)
+        );
+        assert_eq!(SendRefusal::NotJoined.label(), "not_joined");
+        assert_eq!(SendRefusal::Forbidden.label(), "forbidden");
+    }
+
+    #[test]
+    fn blocked_send_preserves_buffered_and_admitted_work() {
+        let now = Instant::now();
+        let mut send = DocumentSend::default();
+        send.set_root(ServerRoot::parse("$root:example.org").unwrap());
+        send.queue_change(b"one".to_vec(), now).unwrap();
+        let admitted = send
+            .take_ready(now + Duration::from_secs(2))
+            .unwrap()
+            .unwrap();
+        assert_eq!(admitted, vec![b"one".to_vec()]);
+        assert_eq!(send.admit("txn-1".to_owned()), SendState::SavedLocally);
+        send.queue_change(b"two".to_vec(), now).unwrap();
+
+        send.set_blocked(true);
+        assert!(send.is_blocked());
+        assert_eq!(
+            send.queue_change(b"three".to_vec(), now),
+            Err(SendRefusal::Forbidden)
+        );
+        assert_eq!(
+            send.take_ready(now + Duration::from_secs(4)),
+            Err(SendRefusal::Forbidden)
+        );
+        assert_eq!(send.buffered_count(), 1);
+        assert_eq!(send.pending_count(), 1);
+        assert_eq!(send.status(), Some(SendState::Blocked));
+
+        assert_eq!(
+            send.update("txn-1", QueueOutcome::Sent),
+            Some(SendState::Shared)
+        );
+        assert_eq!(send.pending_count(), 1);
+        assert_eq!(send.status(), Some(SendState::Blocked));
+
+        send.set_blocked(false);
+        assert!(!send.is_blocked());
+        let preserved = send
+            .take_ready(now + Duration::from_secs(4))
+            .unwrap()
+            .unwrap();
+        assert_eq!(preserved, vec![b"two".to_vec()]);
+        assert_eq!(send.buffered_count(), 0);
+        assert_eq!(send.status(), Some(SendState::Shared));
     }
 }

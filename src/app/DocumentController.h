@@ -49,6 +49,7 @@ private:
     struct Batch {
         BatchKind kind = BatchKind::Change;
         BatchState state = BatchState::Saving;
+        QStringList changes;
     };
 
     static constexpr int kMaxBatchChanges = 8;
@@ -64,6 +65,7 @@ private:
                                 const QString &eventId,
                                 const QString &category);
     void flushBuffered();
+    void setBlocked(const QString &category);
     void updateStatus();
     void setStatus(const QString &status, const QString &error = QString());
     static bool splitBatches(const QStringList &changes,
@@ -76,6 +78,7 @@ private:
     QString m_documentId;
     QString m_status = QStringLiteral("unavailable");
     QString m_error;
+    bool m_blocked = false;
     quint64 m_rootOp = 0;
     QHash<quint64, Batch> m_batches;
     QStringList m_buffer;

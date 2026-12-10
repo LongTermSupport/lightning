@@ -74,6 +74,7 @@ pub enum Refusal {
     Redacted,
     HistoryIncomplete,
     LimitExceeded,
+    NotPermitted,
 }
 
 impl Refusal {
@@ -92,6 +93,7 @@ impl Refusal {
             Self::Redacted => "redacted",
             Self::HistoryIncomplete => "history_incomplete",
             Self::LimitExceeded => "limit_exceeded",
+            Self::NotPermitted => "not_permitted",
         }
     }
 }
@@ -192,6 +194,7 @@ pub struct DocumentEventReducer<S> {
     room_id: String,
     generation: u64,
     retired: bool,
+    can_send: bool,
     root_id: String,
     root: Option<Root>,
     changes: HashSet<String>,
@@ -214,6 +217,7 @@ impl<S: DocumentSink> DocumentEventReducer<S> {
             room_id: room_id.into(),
             generation,
             retired: false,
+            can_send: true,
             root_id: root_id.into(),
             root: None,
             changes: HashSet::new(),
@@ -261,8 +265,18 @@ impl<S: DocumentSink> DocumentEventReducer<S> {
 
     pub fn editable(&self, root_event_id: &str) -> bool {
         !self.retired
+            && self.can_send
             && self.history.is_complete()
             && self.root_state(root_event_id) == Some(RootState::Open)
+    }
+
+    pub fn can_send(&self) -> bool {
+        self.can_send
+    }
+
+    /// Read-only switch for lost membership/send permission; history stays readable.
+    pub fn set_can_send(&mut self, can_send: bool) {
+        self.can_send = can_send;
     }
 
     pub fn submit(
@@ -277,6 +291,9 @@ impl<S: DocumentSink> DocumentEventReducer<S> {
         }
         if !self.history.is_complete() {
             return Err(Refusal::HistoryIncomplete);
+        }
+        if !self.can_send {
+            return Err(Refusal::NotPermitted);
         }
         self.require_open(root_event_id)?;
         self.sink
@@ -493,10 +510,7 @@ impl<S: DocumentSink> DocumentEventReducer<S> {
             return Delivery::Rejected(Refusal::LimitExceeded);
         }
         if event.event_id == self.root_id {
-            if let Some(root) = &mut self.root {
-                if root.state != RootState::Open && root.state != RootState::HistoryIncomplete {
-                    return Delivery::Unavailable(Refusal::Conflicted);
-                }
+            if self.root.is_some() {
                 self.sink.invalidate();
             }
             self.root = Some(Root::redacted());
@@ -685,13 +699,7 @@ impl<S: DocumentSink> DocumentInput<S> {
             }) {
                 return Delivery::Rejected(Refusal::Malformed);
             }
-            if event_type == "m.room.encrypted"
-                && redacted
-                && id.as_str() != reducer.root_id
-                && !reducer.seen.contains(id.as_str())
-            {
-                return Delivery::Rejected(Refusal::UnknownEventType);
-            }
+            // Unseen redactions still reach ingest so their tombstone precedes any late original.
             let Some(content) = raw.get_field::<Value>("content").ok().flatten() else {
                 return Delivery::Rejected(Refusal::Malformed);
             };
@@ -714,6 +722,10 @@ impl<S: DocumentSink> DocumentInput<S> {
             })
         })
         .unwrap_or(Delivery::StaleGeneration)
+    }
+
+    pub(crate) fn set_can_send(&self, can_send: bool) {
+        let _ = self.with_scope(|scope| scope.reducer.set_can_send(can_send));
     }
 
     pub(crate) fn attach(&self, watch: tokio::task::AbortHandle) {
@@ -837,9 +849,18 @@ impl<S: DocumentSink + Send + 'static> DocumentInput<S> {
                     _ => continue,
                 };
                 let mut redactions = HashSet::new();
+                let mut permission_stale = false;
                 for event in &values {
                     let raw = event.raw();
-                    if raw.get_field::<String>("type").ok().flatten().as_deref() == Some("m.room.redaction") {
+                    let event_type = raw.get_field::<String>("type").ok().flatten();
+                    if event_type.as_deref() == Some("m.room.power_levels")
+                        || (event_type.as_deref() == Some("m.room.member")
+                            && raw.get_field::<String>("state_key").ok().flatten().as_deref()
+                                == Some(room.own_user_id().as_str()))
+                    {
+                        permission_stale = true;
+                    }
+                    if event_type.as_deref() == Some("m.room.redaction") {
                         // Both room-version layouts are lookup hints; only the SDK-redacted target is admitted.
                         if let Some(id) = raw.get_field::<String>("redacts").ok().flatten().and_then(|id| EventId::parse(id).ok()) {
                             redactions.insert(id);
@@ -868,12 +889,31 @@ impl<S: DocumentSink + Send + 'static> DocumentInput<S> {
                     }
                 })
                 .await;
+                if permission_stale {
+                    if let Some(can_send) = document_can_send(&room).await {
+                        self.set_can_send(can_send);
+                    }
+                }
                 for id in redactions {
                     self.admit_cached_event(&room, &cache, id, true).await;
                 }
             }
         }
     }
+}
+
+async fn document_can_send(room: &Room) -> Option<bool> {
+    if room.state() != matrix_sdk::RoomState::Joined {
+        return Some(false);
+    }
+    room.power_levels().await.ok().map(|levels| {
+        levels.user_can_send_message(
+            room.own_user_id(),
+            matrix_sdk::ruma::events::MessageLikeEventType::from(
+                "org.lightning.document.change",
+            ),
+        )
+    })
 }
 
 pub(crate) struct WorkerSink {
@@ -1800,6 +1840,76 @@ mod tests {
     }
 
     #[test]
+    fn document_events_redacted_root_after_conflict_records_tombstone() {
+        let pair = conflicting_pair();
+        let (mut reducer, _tombstone) = conflicted_after(true, &pair);
+        let empty = json!({});
+        let mut redaction = event(ROOT_ID, DOCUMENT, ALICE, &empty);
+        redaction.redacted = true;
+        assert_eq!(
+            reducer.ingest(&redaction),
+            Delivery::Accepted(Accepted::Redacted)
+        );
+        assert_eq!(reducer.root_state(ROOT_ID), Some(RootState::Redacted));
+        assert!(!reducer.editable(ROOT_ID));
+        let (content, _actor, _init) = root_payload();
+        assert_eq!(
+            reducer.ingest(&event(ROOT_ID, DOCUMENT, ALICE, &content)),
+            Delivery::Unavailable(Refusal::Redacted)
+        );
+        assert_eq!(reducer.sink().opens, 1);
+    }
+
+    #[test]
+    fn document_events_permission_loss_is_read_only_and_preserves_text() {
+        let mut reducer = reducer();
+        let (_root, creator, init) = open_root(&mut reducer);
+        let change = bob_change(&init, &creator, "hello");
+        let content = change_content(BOB_NONCE, DOC_UUID, ROOT_ID, &[change]);
+        assert_eq!(
+            reducer.ingest(&event("$c:localhost", CHANGE, BOB, &content)),
+            Delivery::Accepted(Accepted::Change(ApplyOutcome::Applied))
+        );
+        reducer.set_can_send(false);
+        assert!(!reducer.can_send());
+        assert!(!reducer.editable(ROOT_ID));
+        assert_eq!(
+            reducer.submit(ROOT_ID, 5, 0, "mine"),
+            Err(Refusal::NotPermitted)
+        );
+        assert_eq!(reducer.sink().submissions, 0);
+        assert_eq!(
+            reducer.sink().engine.as_ref().unwrap().current_text().unwrap(),
+            "hello"
+        );
+
+        let mut remote_engine = DocumentEngine::open(&init, &creator, creator.clone()).unwrap();
+        let remote = remote_engine
+            .splice_utf16(0, 0, "remote")
+            .unwrap()
+            .unwrap();
+        let remote_content =
+            change_content(ROOT_NONCE, DOC_UUID, ROOT_ID, &[remote.bytes]);
+        assert_eq!(
+            reducer.ingest(&event("$remote:localhost", CHANGE, ALICE, &remote_content)),
+            Delivery::Accepted(Accepted::Change(ApplyOutcome::Applied))
+        );
+        let text = reducer
+            .sink()
+            .engine
+            .as_ref()
+            .unwrap()
+            .current_text()
+            .unwrap();
+        assert!(text.contains("hello") && text.contains("remote"), "{text}");
+
+        reducer.set_can_send(true);
+        assert!(reducer.editable(ROOT_ID));
+        assert!(reducer.submit(ROOT_ID, 0, 0, "mine").is_ok());
+        assert_eq!(reducer.sink().submissions, 1);
+    }
+
+    #[test]
     fn document_events_redacted_duplicate_change_invalidates_at_capacity() {
         let mut reducer = reducer();
         let (_, creator, init) = open_root(&mut reducer);
@@ -2169,6 +2279,84 @@ mod tests {
             Delivery::Unavailable(Refusal::Redacted)
         );
         assert_eq!(input.with_scope(|s| s.reducer.sink().opens), Some(1));
+    }
+
+    #[tokio::test]
+    async fn document_events_encrypted_redacted_unseen_events_cannot_resurrect() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().encrypted().mount().await;
+        let client = server.client_builder().build().await;
+        let room_id = RoomId::parse(ROOM).unwrap();
+        let room = server.sync_joined_room(&client, &room_id).await;
+        assert!(room.latest_encryption_state().await.unwrap().is_encrypted());
+        let scopes = DocumentEvents::default();
+        let input = scopes.activate(
+            &room,
+            EventId::parse(ROOT_ID).unwrap(),
+            8,
+            TestSink::default(),
+        );
+        let (root, creator, init) = root_payload();
+        assert_eq!(
+            input.admit(
+                &room,
+                SdkSource::Live,
+                &sdk_event(ROOT_ID, DOCUMENT, ALICE, &root, true),
+            ),
+            Delivery::Accepted(Accepted::Root)
+        );
+
+        let change_id = "$unseen-change:localhost";
+        let redacted_change = sdk_redacted_event(change_id, "m.room.encrypted", BOB);
+        assert_eq!(
+            input.admit(&room, SdkSource::LateDecrypt, &redacted_change),
+            Delivery::Accepted(Accepted::Redacted)
+        );
+        let ghost = bob_change(&init, &creator, "ghost");
+        let ghost_content = change_content(BOB_NONCE, DOC_UUID, ROOT_ID, &[ghost]);
+        assert_eq!(
+            input.admit(
+                &room,
+                SdkSource::LateDecrypt,
+                &sdk_event(change_id, CHANGE, BOB, &ghost_content, true),
+            ),
+            Delivery::Unavailable(Refusal::Redacted)
+        );
+        assert_eq!(input.with_scope(|s| s.reducer.sink().applies), Some(0));
+        assert_eq!(
+            input.with_scope(|s| current_text(&s.reducer)).flatten().as_deref(),
+            Some("")
+        );
+
+        let version_id = "$unseen-version:localhost";
+        let redacted_version = sdk_redacted_event(version_id, "m.room.encrypted", BOB);
+        assert_eq!(
+            input.admit(&room, SdkSource::Live, &redacted_version),
+            Delivery::Accepted(Accepted::Redacted)
+        );
+        assert_eq!(
+            input.with_scope(|s| s.reducer.sink().version_views.is_empty()),
+            Some(true)
+        );
+        let heads = input
+            .with_scope(|s| s.reducer.sink().engine.as_ref().unwrap().heads().unwrap())
+            .expect("engine heads");
+        let version = version_content("Ghost", ROOT_ID, &heads);
+        assert_eq!(
+            input.admit(
+                &room,
+                SdkSource::Live,
+                &sdk_event(version_id, VERSION, BOB, &version, true),
+            ),
+            Delivery::Unavailable(Refusal::Redacted)
+        );
+        assert_eq!(input.with_scope(|s| s.reducer.sink().versions), Some(0));
+        assert_eq!(
+            input.with_scope(|s| s.reducer.sink().version_views.is_empty()),
+            Some(true)
+        );
     }
 
     #[tokio::test]
