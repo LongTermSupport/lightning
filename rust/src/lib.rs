@@ -32850,22 +32850,11 @@ mod utd_recovery_tests {
             .expect("room key");
         let encrypted =
             sealed(&alice, gap_message("$stale-utd", "a stale line", 1_700_000_000_000)).await;
-        use matrix_sdk::test_utils::wiremock::ResponseTemplate;
-        let response = RoomMessagesResponseTemplate::default()
-            .events(vec![timeline_raw(encrypted)]);
-        let body = ResponseTemplate::new(200)
-            .set_body_json(json!({
-                "start": response.start,
-                "end": response.end,
-                "chunk": response.chunk,
-                "state": response.state,
-            }))
-            .set_delay(Duration::from_millis(200));
         server
             .mock_room_messages()
-            .respond_with(move |_request: &matrix_sdk::test_utils::wiremock::Request| {
-                body.clone()
-            })
+            .with_delay(Duration::from_millis(200))
+            .ok(RoomMessagesResponseTemplate::default()
+                .events(vec![timeline_raw(encrypted)]))
             .mount()
             .await;
 
@@ -33043,24 +33032,13 @@ mod utd_recovery_tests {
                 .end_token("page-2"))
             .mount()
             .await;
-        use matrix_sdk::test_utils::wiremock::ResponseTemplate;
-        let response = RoomMessagesResponseTemplate::default()
-            .events(Vec::<Raw<matrix_sdk::ruma::events::AnyTimelineEvent>>::new());
-        let body = ResponseTemplate::new(200)
-            .set_body_json(json!({
-                "start": response.start,
-                "end": response.end,
-                "chunk": response.chunk,
-                "state": response.state,
-            }))
-            .set_delay(Duration::from_millis(2000));
         server
             .mock_room_messages()
             .match_from("page-2")
             .match_limit(85)
-            .respond_with(
-                move |_request: &matrix_sdk::test_utils::wiremock::Request| body.clone(),
-            )
+            .with_delay(Duration::from_millis(2000))
+            .ok(RoomMessagesResponseTemplate::default()
+                .events(Vec::<Raw<matrix_sdk::ruma::events::AnyTimelineEvent>>::new()))
             .mount()
             .await;
 
