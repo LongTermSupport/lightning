@@ -32853,18 +32853,19 @@ mod utd_recovery_tests {
         use matrix_sdk::test_utils::wiremock::ResponseTemplate;
         let response = RoomMessagesResponseTemplate::default()
             .events(vec![timeline_raw(encrypted)]);
-        let body = ResponseTemplate::new(200).set_body_json(json!({
-            "start": response.start,
-            "end": response.end,
-            "chunk": response.chunk,
-            "state": response.state,
-        }));
+        let body = ResponseTemplate::new(200)
+            .set_body_json(json!({
+                "start": response.start,
+                "end": response.end,
+                "chunk": response.chunk,
+                "state": response.state,
+            }))
+            .set_delay(Duration::from_millis(200));
         server
             .mock_room_messages()
-            .with_delay(Duration::from_millis(200))
-            .respond_with(
-                move |_request: &matrix_sdk::test_utils::wiremock::Request| body.clone(),
-            )
+            .respond_with(move |_request: &matrix_sdk::test_utils::wiremock::Request| {
+                body.clone()
+            })
             .mount()
             .await;
 
@@ -33045,17 +33046,18 @@ mod utd_recovery_tests {
         use matrix_sdk::test_utils::wiremock::ResponseTemplate;
         let response = RoomMessagesResponseTemplate::default()
             .events(Vec::<Raw<matrix_sdk::ruma::events::AnyTimelineEvent>>::new());
-        let body = ResponseTemplate::new(200).set_body_json(json!({
-            "start": response.start,
-            "end": response.end,
-            "chunk": response.chunk,
-            "state": response.state,
-        }));
+        let body = ResponseTemplate::new(200)
+            .set_body_json(json!({
+                "start": response.start,
+                "end": response.end,
+                "chunk": response.chunk,
+                "state": response.state,
+            }))
+            .set_delay(Duration::from_millis(2000));
         server
             .mock_room_messages()
             .match_from("page-2")
             .match_limit(85)
-            .with_delay(Duration::from_millis(2000))
             .respond_with(
                 move |_request: &matrix_sdk::test_utils::wiremock::Request| body.clone(),
             )
