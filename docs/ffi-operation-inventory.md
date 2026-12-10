@@ -47,8 +47,8 @@ specification.
 
 ## Totals
 
-- Exported declarations: **367** (339 string/buffer-returning `char*`/`unsigned char*`, 28 handle/status/void/number returns).
-- Kinds: accepted 159, send 73, auth 35, sub 36, sync 36, control 15, job 13.
+- Exported declarations: **368** (340 string/buffer-returning `char*`/`unsigned char*`, 28 handle/status/void/number returns).
+- Kinds: accepted 160, send 73, auth 35, sub 36, sync 36, control 15, job 13.
 - Asynchronous rows without a usable correlation key: **51** (recorded per row above).
 - Ignored-return call sites in `src/matrix/RustSdkMatrixClient.cpp`: **55**
   (31 legacy-contract, 24 fire-and-forget).
@@ -339,6 +339,7 @@ mx_rust_rtc_notify	send	rtcNotify	op_id	checked (error string)	rtc_send_result	l
 mx_rust_rtc_send_call_reaction	send	rtcSendCallReaction	op_id	checked (error string)	rtc_send_result	lifecycle+room	handleRoomCommandEvent	ffi-wrapper-contract	SDK-owned send path; completion is the SDK timeline/attachment result.
 mx_rust_rtc_set_hand	send	rtcSetHandRaised	op_id	checked (error string)	rtc_hand_result	lifecycle+room	handleRoomCommandEvent	ffi-wrapper-contract	SDK-owned send path; completion is the SDK timeline/attachment result.
 mx_rust_rtc_read_hands	accepted	rtcReadRaisedHands	op_id	checked (error string)	rtc_hands	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
+mx_rust_rtc_sticky_view	accepted	rtcStickyView	op_id	checked (error string)	rtc_sticky_view	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_rtc_publish_membership	send	rtcPublishMembership	op_id	checked (error string)	rtc_membership_published	lifecycle+room	handleRoomCommandEvent	ffi-wrapper-contract	SDK-owned send path; completion is the SDK timeline/attachment result.
 mx_rust_rtc_restart_delayed_leave	send	rtcRestartDelayedLeave	op_id	checked (error string)	rtc_delayed_updated	lifecycle+room	handleRoomCommandEvent	ffi-wrapper-contract	SDK-owned send path; completion is the SDK timeline/attachment result.
 mx_rust_rtc_retract_membership	send	rtcRetractMembership	op_id	checked (error string)	rtc_membership_retracted	lifecycle+room	handleRoomCommandEvent	ffi-wrapper-contract	SDK-owned send path; completion is the SDK timeline/attachment result.

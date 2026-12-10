@@ -259,12 +259,12 @@ mod sticky_adapter {
         generation: u64,
         events: super::EventQueueRef,
     ) {
+        let mut updates = client.subscribe_to_all_room_updates();
         let mut subscribed: HashSet<OwnedRoomId> = HashSet::new();
         let mut tasks = tokio::task::JoinSet::new();
         for room in client.joined_rooms() {
             subscribe(&room, &store, generation, &events, &mut subscribed, &mut tasks);
         }
-        let mut updates = client.subscribe_to_all_room_updates();
         loop {
             tokio::select! {
                 _ = tasks.join_next(), if !tasks.is_empty() => {}
@@ -16401,6 +16401,7 @@ async fn run_authoritative_sync(
     let sticky_live = modern_supported && sticky_feature && background.is_none();
     enqueue(&events, json!({
         "type": "rtc_sticky_support",
+        "room_id": "",
         "supported": sticky_live,
     }));
     let _sticky_redaction = sticky_live.then(|| {
