@@ -1628,9 +1628,10 @@ pub(crate) fn project_mixed_members(
     sticky: Option<StickyView>,
     now_ms: u64,
 ) -> (Vec<RtcMember>, bool) {
-    let mut members: Vec<RtcMember> = legacy
+    let mut legacy_rows: Vec<Option<RtcMember>> = legacy
         .into_iter()
         .filter(|member| member.slot_id == SLOT_KEY_LEGACY)
+        .map(Some)
         .collect();
     let mut stable_rows: Vec<RtcMember> = Vec::new();
     let mut incomplete = false;
@@ -1644,10 +1645,15 @@ pub(crate) fn project_mixed_members(
                 .as_ref()
                 .map(|auth| auth.device_id.clone());
             if let Some(device) = device.as_ref() {
-                if let Some(existing) = members.iter_mut().find(|legacy| {
-                    legacy.user_id == member.sender
-                        && legacy.device_id == *device
-                }) {
+                let alias = legacy_rows.iter().position(|row| {
+                    row.as_ref().is_some_and(|legacy| {
+                        legacy.user_id == member.sender
+                            && legacy.device_id == *device
+                    })
+                });
+                if let Some(index) = alias {
+                    let mut existing =
+                        legacy_rows[index].take().expect("alias row is present");
                     existing.protocol = RtcProtocol::Stable4143;
                     existing.member_instance = member.member_id.clone();
                     existing.authenticated_device = Some(device.clone());
@@ -1658,8 +1664,15 @@ pub(crate) fn project_mixed_members(
                             .filter_map(legacy_focus)
                             .collect();
                     }
+                    stable_rows.push(existing);
                     continue;
                 }
+            }
+            if stable_rows.iter().any(|row| {
+                row.user_id == member.sender
+                    && row.member_instance == member.member_id
+            }) {
+                continue;
             }
             stable_rows.push(sticky_member_row(member));
         }
@@ -1671,13 +1684,13 @@ pub(crate) fn project_mixed_members(
             row.user_id == member.sender
                 && row.member_instance == member.member_id
         };
-        if members.iter().any(&same_instance)
-            || stable_rows.iter().any(&same_instance)
-        {
+        if stable_rows.iter().any(&same_instance) {
             continue;
         }
         stable_rows.push(stable_state_row(member));
     }
+    let mut members: Vec<RtcMember> =
+        legacy_rows.into_iter().flatten().collect();
     members.extend(stable_rows);
     (aggregate_session(members, now_ms), incomplete)
 }
@@ -1695,8 +1708,16 @@ fn sender_membership_allows_call(
 pub(crate) fn select_focus(members: &[RtcMember]) -> Option<LivekitTransport> {
     // The oldest membership's own first focus, and nothing else: the reference
     // reads `getOldestMembership()`'s `foci_preferred[0]` and yields nothing if
-    // it has none. Walking on would diverge from Element.
-    members.first().and_then(|member| member.foci.first().cloned())
+    // it has none. Walking on would diverge from Element. A stable row with no
+    // legacy focus is not a legacy membership and must not win.
+    members
+        .iter()
+        .find(|member| {
+            !(member.protocol == RtcProtocol::Stable4143
+                && member.focus_selection == FocusSelection::MultiSfu
+                && member.foci.is_empty())
+        })
+        .and_then(|member| member.foci.first().cloned())
 }
 
 mod transports_endpoint {
@@ -2604,6 +2625,13 @@ async fn read_membership_events(
     (merged, "server", capped)
 }
 
+fn session_incomplete(
+    sticky_incomplete: bool,
+    stable_membership: MembershipRead,
+) -> bool {
+    sticky_incomplete || !stable_membership.authoritative()
+}
+
 async fn read_session(
     room: &Room,
     now_ms: u64,
@@ -2659,13 +2687,15 @@ async fn read_session(
     let slots = read_slot(room).await;
     let active_slot = slots.active(STABLE_LANE_SUPPORTED);
 
-    let (mut members, incomplete) = project_mixed_members(
+    let (mut members, sticky_incomplete) = project_mixed_members(
         room.room_id().as_str(),
         members,
         slots.stable_members.clone(),
         None,
         now_ms,
     );
+    let incomplete =
+        session_incomplete(sticky_incomplete, slots.stable_membership);
     for member in &mut members {
         let Ok(user_id) = matrix_sdk::ruma::UserId::parse(&member.user_id)
         else {
@@ -8994,6 +9024,46 @@ mod tests {
     }
 
     #[test]
+    fn two_sticky_instances_on_one_device_keep_two_rows() {
+        let mut store = StickyStore::new(1);
+        for (id, event) in [("member-1", "$sticky-1"), ("member-2", "$sticky-2")] {
+            assert_eq!(
+                apply_sticky(&mut store, 1, "!r:x", "@a:x", event,
+                             &sticky_content(id), Some("DEVICE"),
+                             1_000, Some(60_000)),
+                StickyIngest::Applied
+            );
+        }
+        let legacy = parse_session_membership(&session_content(), "@a:x", 1_000)
+            .expect("legacy membership");
+
+        let (members, _) = project_mixed_members(
+            "!r:x", vec![legacy], vec![], Some(store.view(1_000)), 1_000);
+        assert_eq!(members.len(), 2, "each sticky instance keeps its own row");
+        let instances: Vec<&str> = members
+            .iter()
+            .map(|member| member.member_instance.as_str())
+            .collect();
+        assert!(instances.contains(&"member-1"));
+        assert!(instances.contains(&"member-2"));
+    }
+
+    #[test]
+    fn an_older_stable_row_without_a_focus_does_not_hide_the_legacy_focus() {
+        let mut stable = member_at("@a:x", "", 10, 9_000);
+        stable.protocol = RtcProtocol::Stable4143;
+        stable.focus_selection = FocusSelection::MultiSfu;
+        stable.member_instance = "stable-member".to_owned();
+        let mut legacy = member_at("@b:x", "D2", 20, 9_000);
+        legacy.foci = vec![LivekitTransport::legacy(
+            "https://legacy.example.org/".to_owned())];
+
+        let ordered = aggregate_session(vec![stable, legacy], 1_000);
+        let focus = select_focus(&ordered).expect("the legacy focus");
+        assert_eq!(focus.service_url, "https://legacy.example.org/");
+    }
+
+    #[test]
     fn a_duplicate_sticky_event_is_one_participant() {
         let mut store = StickyStore::new(1);
         let content = sticky_content("member-1");
@@ -9095,6 +9165,21 @@ mod tests {
                          &content, Some("D1"), 1_000, Some(60_000)),
             StickyIngest::Retired
         );
+    }
+
+    #[test]
+    fn an_incomplete_stable_read_marks_the_session_incomplete() {
+        assert!(!session_incomplete(false, MembershipRead::Complete));
+        assert!(session_incomplete(true, MembershipRead::Complete));
+        assert!(session_incomplete(false, MembershipRead::Incomplete));
+
+        let session = RtcSession {
+            source: "server",
+            incomplete: session_incomplete(false, MembershipRead::Incomplete),
+            ..Default::default()
+        };
+        let payload = session_payload("!r:x", &session);
+        assert_eq!(payload["incomplete"], json!(true));
     }
 
     #[test]
