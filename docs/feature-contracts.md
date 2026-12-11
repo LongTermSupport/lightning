@@ -4525,8 +4525,9 @@ passcode or preserving the local encryption identity.
   truncation labelled complete. Limits are never inferred from input byte
   size alone.
 - Measured on the Linux CI runner (GitLab `saas-linux-2xlarge-amd64`, Rust
-  backend tree, 2026-12-11): a 64 KiB rendered change and 512 sequential
-  actor ingests each completed within the asserted 10 s bound; 12 repeated
+  backend tree, 2026-12-11): a 64 KiB rendered change and the full
+  512-actor budget (init actor plus 511 ingested) each completed within the
+  asserted 10 s bound; 12 repeated
   helper admit/exchange/terminate cycles (echo, over-memory and hanging
   fixtures) left no helper process alive and parent `VmRSS` growth within
   16 MiB of the post-warmup baseline; a hanging helper exchange returned at

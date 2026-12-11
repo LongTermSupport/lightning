@@ -315,26 +315,25 @@ fn document_actors_at_cap_accepted_next_actor_rejected_unchanged() {
     let creator = actor("aa");
     let init = init_bytes(&creator);
     let mut changes: Vec<(ActorId, Vec<u8>)> = Vec::new();
-    let mut previous: Option<(ActorId, Vec<u8>)> = None;
     for index in 0..=512usize {
         let author = derived(&format!("@user{index}:localhost"), OLD_NONCE);
         let mut writer = DocumentEngine::open(&init, &creator, author.clone())
             .expect("per-actor writer");
-        if let Some((prev_actor, prev_change)) = &previous {
+        for (prev_actor, prev_change) in &changes {
             assert!(matches!(
                 writer.ingest(prev_change, prev_actor),
                 IngestOutcome::Applied { .. }
             ));
         }
-        let change = splice(&mut writer, "x");
-        previous = Some((author.clone(), change.clone()));
-        changes.push((author, change));
+        changes.push((author.clone(), splice(&mut writer, "x")));
     }
 
+    // The init actor occupies the first of the 512 actor slots, so 511 new
+    // actors fit under the default cap and the next one is refused.
     let mut reader =
         DocumentEngine::open(&init, &creator, derived(BOB, BOB_NONCE)).expect("reader");
     let started = StdInstant::now();
-    for (author, change) in &changes[..512] {
+    for (author, change) in &changes[..511] {
         assert!(
             matches!(reader.ingest(change, author), IngestOutcome::Applied { .. }),
             "actor change at or under the cap was refused"
@@ -342,15 +341,15 @@ fn document_actors_at_cap_accepted_next_actor_rejected_unchanged() {
     }
     let elapsed = started.elapsed();
     eprintln!("pjdoc17 actors-at-cap ingest: {elapsed:?}");
-    assert!(elapsed < StdDuration::from_secs(10), "512 actor ingests took {elapsed:?}");
-    assert_eq!(reader.current_text().expect("text").len(), 512);
+    assert!(elapsed < StdDuration::from_secs(10), "511 actor ingests took {elapsed:?}");
+    assert_eq!(reader.current_text().expect("text").len(), 511);
 
-    let (extra_author, extra_change) = &changes[512];
+    let (extra_author, extra_change) = &changes[511];
     assert_eq!(
         reader.ingest(extra_change, extra_author),
         IngestOutcome::Rejected(RejectReason::LimitExceeded(LimitKind::Actors))
     );
-    assert_eq!(reader.current_text().expect("text").len(), 512);
+    assert_eq!(reader.current_text().expect("text").len(), 511);
     assert_eq!(reader.heads().expect("heads").len(), 1);
 }
 
@@ -475,8 +474,10 @@ fn document_change_count_at_reduced_cap_accepted_next_rejected_unchanged() {
         &init,
         &creator,
         &derived(BOB, BOB_NONCE),
+        // The init change is the first applied change, so a cap of 33 admits
+        // 32 ingested changes and refuses the next.
         Limits {
-            max_changes: 32,
+            max_changes: 33,
             ..Limits::default()
         },
     );
@@ -496,7 +497,7 @@ fn document_change_count_at_reduced_cap_accepted_next_rejected_unchanged() {
 #[test]
 fn document_total_change_bytes_at_cap_accepted_next_change_rejected_unchanged() {
     let (init, changes) = chain_changes(10, &"a".repeat(64), Limits::default());
-    let cap: usize = changes[..6].iter().map(Vec::len).sum();
+    let cap: usize = init.len() + changes[..6].iter().map(Vec::len).sum::<usize>();
     let creator = actor("aa");
     let author = derived(ALICE, OLD_NONCE);
     let mut reader = open_with(
@@ -528,7 +529,7 @@ fn document_total_change_bytes_at_cap_accepted_next_change_rejected_unchanged() 
         &creator,
         &derived(BOB, BOB_NONCE),
         Limits {
-            max_change_bytes: changes[0].len() - 1,
+            max_change_bytes: init.len(),
             ..Limits::default()
         },
     );
