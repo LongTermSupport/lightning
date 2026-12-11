@@ -388,6 +388,7 @@ Dialog {
             AppButton {
                 id: versionsButton
                 objectName: "documentVersionsButton"
+                Layout.minimumWidth: 0
                 text: qsTr("Versions")
                 kind: "ghost"
                 storm: true
@@ -396,6 +397,7 @@ Dialog {
             }
             AppButton {
                 objectName: "documentCloseButton"
+                Layout.minimumWidth: 0
                 text: qsTr("Close")
                 kind: "ghost"
                 storm: true
