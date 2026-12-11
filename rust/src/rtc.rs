@@ -788,6 +788,7 @@ pub(crate) struct RtcMember {
     pub foci: Vec<LivekitTransport>,
     pub focus_selection: FocusSelection,
     pub kind: MembershipKind,
+    pub member_id: String,
     pub display_name: String,
     pub avatar_mxc: String,
     pub event_id: String,
@@ -808,6 +809,7 @@ impl RtcMember {
             "expires_at_ms": self.expires_at_ms,
             "event_id": self.event_id,
             "kind": self.kind.as_str(),
+            "protocol_member_id": self.member_id,
             "foci": self.foci.iter().map(LivekitTransport::to_json)
                 .collect::<Vec<_>>(),
             "focus_selection": self.focus_selection.as_str(),
@@ -907,6 +909,7 @@ pub(crate) fn parse_session_membership(
         foci: parse_transport_list(object.get("foci_preferred")),
         focus_selection,
         kind: MembershipKind::Session,
+        member_id,
         display_name: String::new(),
         avatar_mxc: String::new(),
         event_id: String::new(),
@@ -7942,6 +7945,8 @@ mod tests {
         let member = parse_session_membership(&content, "@alice:example.com", 1_000)
             .expect("valid");
         assert_eq!(member.rtc_identity, "@alice:example.com:DEVICE");
+        assert_eq!(member.member_id, "memberABC");
+        assert_eq!(member.to_json()["protocol_member_id"], "memberABC");
         assert_eq!(member.hashed_rtc_identity.as_deref(),
                    Some("M3VnsLXrkbxIDINXO64u8PZzFyD9ZYFiQULR2dshWYs"));
     }
@@ -8577,6 +8582,7 @@ mod tests {
             foci: Vec::new(),
             focus_selection: FocusSelection::OldestMembership,
             kind: MembershipKind::Session,
+            member_id: format!("{user}:{device}"),
             display_name: String::new(),
             avatar_mxc: String::new(),
             event_id: String::new(),

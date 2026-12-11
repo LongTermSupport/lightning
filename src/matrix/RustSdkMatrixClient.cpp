@@ -14640,6 +14640,8 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
                 ? std::numeric_limits<qint64>::max()
                 : static_cast<qint64>(qMax(0.0, expiresAt));
             participant.wireFormat = row.value(QStringLiteral("kind")).toString();
+            participant.protocolMemberId =
+                row.value(QStringLiteral("protocol_member_id")).toString();
             participant.membershipEventId =
                 row.value(QStringLiteral("event_id")).toString();
             participant.ownUser =
