@@ -10748,7 +10748,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn publication_mode_conflict_refuses_the_second_lane() {
+    async fn stable_publication_conflict_refuses_the_second_lane() {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
