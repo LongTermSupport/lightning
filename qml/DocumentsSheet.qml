@@ -15,9 +15,6 @@ Dialog {
     width: Math.min(480, parent ? parent.width - AppTheme.spacing24 * 2 : 480)
     anchors.centerIn: parent
     padding: AppTheme.spacing16
-    LayoutMirroring.enabled: (typeof app !== "undefined" && app && app.localization)
-                             ? app.localization.rightToLeft : false
-    LayoutMirroring.childrenInherit: true
 
     property var controller: (typeof app !== "undefined" && app && app.document)
                              ? app.document : null
@@ -57,6 +54,9 @@ Dialog {
     contentItem: ColumnLayout {
         Accessible.role: Accessible.Dialog
         Accessible.name: qsTr("Documents")
+        LayoutMirroring.enabled: (typeof app !== "undefined" && app && app.localization)
+                                 ? app.localization.rightToLeft : false
+        LayoutMirroring.childrenInherit: true
         spacing: AppTheme.spacing12
 
         RowLayout {

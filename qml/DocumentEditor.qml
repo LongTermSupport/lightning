@@ -16,9 +16,6 @@ Dialog {
     height: Math.min(560, parent ? parent.height - AppTheme.spacing24 * 2 : 560)
     anchors.centerIn: parent
     padding: AppTheme.spacing16
-    LayoutMirroring.enabled: (typeof app !== "undefined" && app && app.localization)
-                             ? app.localization.rightToLeft : false
-    LayoutMirroring.childrenInherit: true
 
     property var controller: (typeof app !== "undefined" && app && app.document)
                              ? app.document : null
@@ -322,7 +319,7 @@ Dialog {
     Shortcut {
         sequence: "Escape"
         context: Qt.WindowShortcut
-        enabled: root.visible && !root._compositionActive
+        enabled: root.visible && (!root._compositionActive || !root._canEdit)
         onActivated: root.requestClose()
     }
     Shortcut {
@@ -347,6 +344,9 @@ Dialog {
     contentItem: ColumnLayout {
         Accessible.role: Accessible.Dialog
         Accessible.name: qsTr("Document editor")
+        LayoutMirroring.enabled: (typeof app !== "undefined" && app && app.localization)
+                                 ? app.localization.rightToLeft : false
+        LayoutMirroring.childrenInherit: true
         spacing: AppTheme.spacing12
 
         Label {

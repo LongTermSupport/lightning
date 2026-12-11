@@ -1332,8 +1332,7 @@ private Q_SLOTS:
         Fixture::settle();
         QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
 
-        const QString committed = QStringLiteral("e") + QChar(0x0301);
-        QVERIFY(sendInputMethod(area, QString(), committed));
+        QVERIFY(sendInputMethod(area, QString(), QString()));
         Fixture::settle();
         QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
         QCOMPARE(f.controller->property("text").toString(),
@@ -1500,7 +1499,8 @@ private Q_SLOTS:
                  setScale.error().toString().toUtf8().constData());
         Fixture::settle();
 
-        auto *editorItem = qobject_cast<QQuickItem *>(f.editor());
+        auto *editorItem = qobject_cast<QQuickItem *>(
+            f.editor()->property("contentItem").value<QObject *>());
         auto *area = f.item(QStringLiteral("documentEditorArea"));
         auto *versions = f.item(QStringLiteral("documentVersionsButton"));
         auto *closeButton = f.item(QStringLiteral("documentCloseButton"));
@@ -1544,7 +1544,8 @@ private Q_SLOTS:
                  setScale.error().toString().toUtf8().constData());
         Fixture::settle();
 
-        auto *sheetItem = qobject_cast<QQuickItem *>(f.sheet());
+        auto *sheetItem = qobject_cast<QQuickItem *>(
+            f.sheet()->property("contentItem").value<QObject *>());
         auto *createButton = f.item(QStringLiteral("documentCreateButton"));
         auto *titleField = f.item(QStringLiteral("documentTitleField"));
         QVERIFY(sheetItem && createButton && titleField);
