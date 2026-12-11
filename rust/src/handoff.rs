@@ -446,6 +446,10 @@ impl Binding {
         })
     }
 
+    fn is_terminal(&self) -> bool {
+        matches!(self.phase(), Phase::Closed | Phase::Failed)
+    }
+
     fn phase(&self) -> Phase {
         self.state
             .lock()
@@ -780,8 +784,16 @@ impl Registry {
         binding: Binding,
         now: Instant,
     ) -> Option<Arc<Binding>> {
-        if self.bindings.contains_key(&bridge_id) {
-            return None;
+        if let Some(current) = self.bindings.get(&bridge_id) {
+            if !current.is_terminal() {
+                return None;
+            }
+            let old_id = current.handoff_id.clone();
+            self.bindings.remove(&bridge_id);
+            self.tombstones
+                .entry(bridge_id)
+                .or_default()
+                .insert(old_id, now);
         }
         if self
             .tombstones
@@ -1150,6 +1162,20 @@ fn unbound_source_binding(
     })
 }
 
+fn unbound_install_allowed(
+    existing_phase: Option<Phase>,
+    env: &Envelope,
+    auth: &AdmissionAuth<'_>,
+    trust: TrustFacts,
+) -> Option<Binding> {
+    match existing_phase {
+        None | Some(Phase::Closed) | Some(Phase::Failed) => {
+            unbound_source_binding(env, auth, trust)
+        }
+        Some(_) => None,
+    }
+}
+
 async fn admit_inbound(
     client: &Client,
     events: &Arc<Mutex<VecDeque<String>>>,
@@ -1188,8 +1214,9 @@ async fn admit_inbound(
         .lock()
         .ok()
         .and_then(|guard| guard.current(bridge_id));
+    let existing_phase = existing.as_ref().map(|binding| binding.phase());
     let (binding, trust) = match existing {
-        Some(binding) => {
+        Some(binding) if !binding.is_terminal() => {
             if binding.matches(&env).is_err() {
                 return;
             }
@@ -1214,7 +1241,7 @@ async fn admit_inbound(
             };
             (binding, trust)
         }
-        None => {
+        _ => {
             if env.op != Op::Request {
                 return;
             }
@@ -1227,7 +1254,8 @@ async fn admit_inbound(
                 source: own_trusted,
                 target: peer_trusted,
             };
-            let Some(candidate) = unbound_source_binding(&env, &auth, trust) else {
+            let Some(candidate) = unbound_install_allowed(existing_phase, &env, &auth, trust)
+            else {
                 return;
             };
             let installed = registry().lock().ok().and_then(|mut guard| {
@@ -1575,6 +1603,88 @@ mod tests {
             .expect("same operation begins again");
         assert_eq!(binding.phase(), Phase::Quiescing);
         assert!(registry.commit_current(bridge, &binding, &envelope(Op::Ready)));
+    }
+
+    #[test]
+    fn handoff_terminal_source_binding_is_evicted_for_a_new_request() {
+        let now = Instant::now();
+        let mut registry = Registry::default();
+        let bridge = 17;
+        registry
+            .begin(bridge, &binding_json(Role::Source), now)
+            .expect("begin");
+        let first = registry.current(bridge).expect("binding");
+        let auth = source_auth(Some("TARGET"));
+        assert_eq!(
+            registry.admit_current(
+                bridge,
+                &first,
+                &envelope(Op::Request),
+                &auth,
+                trusted()
+            ),
+            Some(Admission { emit: true })
+        );
+        assert!(registry.commit_current(bridge, &first, &envelope(Op::Reject)));
+        assert_eq!(first.phase(), Phase::Closed);
+        assert!(
+            unbound_install_allowed(
+                Some(Phase::Quiescing),
+                &envelope(Op::Request),
+                &auth,
+                trusted()
+            )
+            .is_none()
+        );
+        assert!(
+            unbound_install_allowed(None, &envelope(Op::Ready), &auth, trusted()).is_none()
+        );
+        let replay = unbound_install_allowed(
+            Some(Phase::Closed),
+            &envelope(Op::Request),
+            &auth,
+            trusted(),
+        )
+        .expect("candidate");
+        assert!(
+            registry.install_unbound_source(bridge, replay, now).is_none(),
+            "same-id replay refused"
+        );
+        assert!(registry.current(bridge).is_none());
+        let mut second_env = envelope(Op::Request);
+        second_env.handoff_id = "11112222333344445555666677778888".to_owned();
+        let candidate = unbound_install_allowed(
+            Some(Phase::Closed),
+            &second_env,
+            &auth,
+            trusted(),
+        )
+        .expect("candidate");
+        let second = registry
+            .install_unbound_source(bridge, candidate, now)
+            .expect("installed after eviction");
+        assert_eq!(
+            registry.begin(bridge, &binding_json(Role::Source), now),
+            Err("replayed handoff".to_owned())
+        );
+        assert_eq!(
+            registry.admit_current(bridge, &second, &second_env, &auth, trusted()),
+            Some(Admission { emit: true })
+        );
+        assert_eq!(second.phase(), Phase::Quiescing);
+        let mut third_env = envelope(Op::Request);
+        third_env.handoff_id = "22223333444455556666777788889999".to_owned();
+        let third = unbound_install_allowed(
+            Some(Phase::Closed),
+            &third_env,
+            &auth,
+            trusted(),
+        )
+        .expect("candidate");
+        assert!(
+            registry.install_unbound_source(bridge, third, now).is_none(),
+            "active competing install refused"
+        );
     }
 
     #[test]

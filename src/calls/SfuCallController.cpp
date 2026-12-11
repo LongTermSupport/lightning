@@ -7627,8 +7627,13 @@ void SfuCallController::executeHandoffCommand(
         break;
     case HandoffCommandType::RestorePublishing:
         restoreHandoffPublishing();
-        if (!targetRole && !command.key.handoffId.isEmpty())
+        if (!targetRole && !command.key.handoffId.isEmpty()) {
             m_handoffSourceDoneIds.insert(command.key.handoffId);
+            if (m_client && m_handoffBoundId == command.key.handoffId) {
+                m_client->callHandoffFinish(m_handoffBoundId);
+                m_handoffBoundId.clear();
+            }
+        }
         if (!m_handoffUiFailed) {
             m_handoffUiFailed = true;
             m_handoffFailedReason = QStringLiteral("failed");
@@ -7678,8 +7683,19 @@ void SfuCallController::executeHandoffCommand(
     case HandoffCommandType::SendRequest:
     case HandoffCommandType::SendReady:
     case HandoffCommandType::SendCancel:
+        sendHandoffCommand(command, targetRole);
+        break;
     case HandoffCommandType::SendReject:
         sendHandoffCommand(command, targetRole);
+        if (!targetRole && m_client
+            && m_handoffBoundId == command.key.handoffId
+            && (!m_handoffSource
+                || m_handoffSource->activeHandoffId()
+                    != command.key.handoffId)) {
+            m_handoffSourceDoneIds.insert(command.key.handoffId);
+            m_client->callHandoffFinish(m_handoffBoundId);
+            m_handoffBoundId.clear();
+        }
         break;
     case HandoffCommandType::SendComplete:
         sendHandoffCommand(command, targetRole);
@@ -7730,7 +7746,11 @@ void SfuCallController::sendHandoffCommand(
         const QString activeId = targetRole
             ? (m_handoffTarget ? m_handoffTarget->activeHandoffId() : QString())
             : (m_handoffSource ? m_handoffSource->activeHandoffId() : QString());
-        if (!activeId.isEmpty() && activeId != out.handoffId) {
+        const bool competingReject =
+            !targetRole && command.type == HandoffCommandType::SendReject
+            && m_handoffSourceDoneIds.contains(activeId);
+        if (!activeId.isEmpty() && activeId != out.handoffId
+            && !competingReject) {
             qCInfo(lcSfuCall) << "handoff send skipped for a competing operation";
             return;
         }
@@ -7859,7 +7879,8 @@ bool SfuCallController::ensureHandoffSource(const CallHandoffControl &control)
         && m_handoffSource->state()
             != lightning::calls::CallHandoffSource::State::Idle)
         return true;
-    if (m_handoffSource && !m_handoffSourceDoneIds.isEmpty())
+    if (m_handoffSource
+        && m_handoffSourceDoneIds.contains(control.handoffId))
         return true;
     if (!active() || !m_client)
         return false;
@@ -7973,8 +7994,15 @@ void SfuCallController::onHandoffControl(const CallHandoffControl &control)
             pumpHandoffCommands();
         }
         break;
-    case CallHandoffOp::Cancel:
+    case CallHandoffOp::Cancel: {
         envelope.authenticatedSender = control.sourceDevice;
+        const bool pausedCancel =
+            m_handoffSource
+            && m_handoffSource->state()
+                == lightning::calls::CallHandoffSource::State::Paused
+            && m_handoffSource->activeHandoffId() == control.handoffId
+            && control.roomId == m_roomId
+            && m_handoffBoundId == control.handoffId && m_client;
         if (m_handoffTarget) {
             envelope.accountGeneration = m_handoffTargetAccountGen;
             envelope.callGeneration = m_handoffTargetCallGen;
@@ -7986,7 +8014,13 @@ void SfuCallController::onHandoffControl(const CallHandoffControl &control)
             m_handoffSource->receive(envelope);
         }
         pumpHandoffCommands();
+        if (pausedCancel) {
+            m_handoffSourceDoneIds.insert(control.handoffId);
+            m_client->callHandoffFinish(control.handoffId);
+            m_handoffBoundId.clear();
+        }
         break;
+    }
     }
 }
 

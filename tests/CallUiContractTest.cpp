@@ -4848,6 +4848,21 @@ Item {
             handoffMoveControl(CallHandoffOp::Request);
         request.sourceDevice = QStringLiteral("OWNDEV");
         client.emitControl(request);
+        QCOMPARE(client.begins.size(), 1);
+        QCOMPARE(client.begins.first().role, QStringLiteral("source"));
+        QCOMPARE(client.begins.first().handoffId, request.handoffId);
+        QCOMPARE(client.begins.first().sourceDevice,
+                 QStringLiteral("OWNDEV"));
+        QCOMPARE(client.begins.first().targetDevice,
+                 QStringLiteral("TARGETDEV"));
+        QCOMPARE(client.begins.first().sourceMember.memberId,
+                 QStringLiteral("source-instance"));
+        QCOMPARE(client.begins.first().sourceMember.protocol,
+                 QStringLiteral("stable4143"));
+        QCOMPARE(client.begins.first().targetMember.memberId,
+                 QStringLiteral("target-instance"));
+        QCOMPARE(client.begins.first().targetMember.protocol,
+                 QStringLiteral("stable4143"));
 
         QVERIFY(call.handoffPauseActive());
         QVERIFY(call.microphoneMuted());
@@ -4878,6 +4893,151 @@ Item {
         QVERIFY(!call.active());
         QVERIFY(!call.handoffPauseActive());
         QVERIFY(!client.finishes.isEmpty());
+    }
+
+    void aRejectedSourceRequestFinishesItsBindingAndASecondRequestCanPause()
+    {
+        FakeHandoffClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        bool trusted = false;
+        call.setHandoffTrustResolver(
+            [&trusted](const QString &device) {
+                return device == QStringLiteral("OWNDEV")
+                    || (trusted && device == QStringLiteral("TARGETDEV"));
+            });
+        call.setMembershipForTest(QStringLiteral("!handoff:mock.local"),
+                                  QString());
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        call.setLocalMediaStateForTest(false, true);
+        call.setHandoffQuiesceHookForTest([] { return quint64(41); });
+
+        CallHandoffControl first =
+            handoffMoveControl(CallHandoffOp::Request);
+        first.sourceDevice = QStringLiteral("OWNDEV");
+        client.emitControl(first);
+        QCOMPARE(client.sends.size(), 1);
+        QCOMPARE(int(client.sends.first().op), int(CallHandoffOp::Reject));
+        QCOMPARE(int(client.sends.first().reason),
+                 int(CallHandoffReason::Untrusted));
+        QVERIFY(client.finishes.contains(first.handoffId));
+        QVERIFY(!call.handoffPauseActive());
+
+        trusted = true;
+        CallHandoffControl second =
+            handoffMoveControl(CallHandoffOp::Request);
+        second.handoffId =
+            QStringLiteral("11112222333344445555666677778888");
+        second.sourceDevice = QStringLiteral("OWNDEV");
+        client.emitControl(second);
+        QVERIFY(call.confirmHandoffQuiescedForTest(41));
+        QCOMPARE(call.handoffState(), QStringLiteral("paused"));
+        QCOMPARE(client.begins.size(), 2);
+        QCOMPARE(client.begins.last().handoffId, second.handoffId);
+        QCOMPARE(int(client.sends.last().op), int(CallHandoffOp::Ready));
+        QCOMPARE(client.sends.last().handoffId, second.handoffId);
+    }
+
+    void aQuiescenceTimeoutFinishesItsBindingAndASecondRequestCanPause()
+    {
+        FakeHandoffClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        qint64 now = 1000;
+        call.setHandoffClockForTest([&now] { return now; });
+        call.setHandoffTrustResolver([](const QString &device) {
+            return device == QStringLiteral("OWNDEV")
+                || device == QStringLiteral("TARGETDEV");
+        });
+        call.setMembershipForTest(QStringLiteral("!handoff:mock.local"),
+                                  QString());
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        call.setLocalMediaStateForTest(false, true);
+        call.setHandoffQuiesceHookForTest([] { return quint64(7); });
+
+        CallHandoffControl first =
+            handoffMoveControl(CallHandoffOp::Request);
+        first.sourceDevice = QStringLiteral("OWNDEV");
+        client.emitControl(first);
+        QCOMPARE(call.handoffState(), QStringLiteral("moving"));
+
+        QSignalSpy changed(&call, &SfuCallController::handoffStateChanged);
+        now += 20000;
+        QVERIFY(changed.wait(3000));
+        settle();
+        QCOMPARE(call.handoffState(), QStringLiteral("failed"));
+        QVERIFY(client.finishes.contains(first.handoffId));
+        QVERIFY(!call.handoffPauseActive());
+
+        CallHandoffControl second =
+            handoffMoveControl(CallHandoffOp::Request);
+        second.handoffId =
+            QStringLiteral("11112222333344445555666677778888");
+        second.sourceDevice = QStringLiteral("OWNDEV");
+        client.emitControl(second);
+        QVERIFY(call.confirmHandoffQuiescedForTest(7));
+        QCOMPARE(call.handoffState(), QStringLiteral("paused"));
+        QCOMPARE(client.begins.last().handoffId, second.handoffId);
+        QCOMPARE(int(client.sends.last().op), int(CallHandoffOp::Ready));
+        QCOMPARE(client.sends.last().handoffId, second.handoffId);
+    }
+
+    void aPausedSourceCancelledThenRetriedGetsAPromptReject()
+    {
+        FakeHandoffClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        driveHandoffSourcePaused(client, call, 9);
+        const QString firstId = client.sends.last().handoffId;
+
+        CallHandoffControl cancel =
+            handoffMoveControl(CallHandoffOp::Cancel);
+        cancel.sourceDevice = QStringLiteral("OWNDEV");
+        cancel.reason = CallHandoffReason::Cancelled;
+        client.emitControl(cancel);
+        QVERIFY(client.finishes.contains(firstId));
+
+        CallHandoffControl retry =
+            handoffMoveControl(CallHandoffOp::Request);
+        retry.handoffId =
+            QStringLiteral("22223333444455556666777788889999");
+        retry.sourceDevice = QStringLiteral("OWNDEV");
+        client.emitControl(retry);
+        QCOMPARE(int(client.sends.last().op), int(CallHandoffOp::Reject));
+        QCOMPARE(client.sends.last().handoffId, retry.handoffId);
+        QCOMPARE(int(client.sends.last().reason),
+                 int(CallHandoffReason::Busy));
+        QCOMPARE(call.handoffState(), QStringLiteral("paused"));
+    }
+
+    void aSourceRequestWithARefusedBindingIsNotAccepted()
+    {
+        FakeHandoffClient client;
+        client.beginOk = false;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setHandoffTrustResolver([](const QString &device) {
+            return device == QStringLiteral("OWNDEV")
+                || device == QStringLiteral("TARGETDEV");
+        });
+        call.setMembershipForTest(QStringLiteral("!handoff:mock.local"),
+                                  QString());
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        call.setLocalMediaStateForTest(true, true);
+        call.setHandoffQuiesceHookForTest([] { return quint64(7); });
+        const bool mutedBefore = call.microphoneMuted();
+        const bool cameraBefore = call.cameraOn();
+
+        CallHandoffControl request =
+            handoffMoveControl(CallHandoffOp::Request);
+        request.sourceDevice = QStringLiteral("OWNDEV");
+        client.emitControl(request);
+
+        QVERIFY(client.sends.isEmpty());
+        QVERIFY(!call.handoffPauseActive());
+        QCOMPARE(call.handoffState(), QStringLiteral("idle"));
+        QCOMPARE(call.microphoneMuted(), mutedBefore);
+        QCOMPARE(call.cameraOn(), cameraBefore);
     }
 
     void aHandoffCancelledBeforeReadyRestoresMicAndCameraButNotTheShare()
