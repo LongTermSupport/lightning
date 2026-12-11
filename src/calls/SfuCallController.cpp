@@ -7908,8 +7908,8 @@ bool SfuCallController::ensureHandoffSource(const CallHandoffControl &control)
         begin.slotId = control.slotId;
         begin.sourceDevice = control.sourceDevice;
         begin.targetDevice = control.targetDevice;
-        begin.sourceMember = handoffMemberFromHandle(localMember);
-        begin.targetMember = handoffMemberFromHandle(m_handoffSourcePeerMember);
+        begin.sourceMember = handleFromHandoffMember(localMember);
+        begin.targetMember = handleFromHandoffMember(m_handoffSourcePeerMember);
         begin.op = CallHandoffOp::Request;
         if (!m_client->callHandoffBegin(begin))
             return false;
