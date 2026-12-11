@@ -7721,6 +7721,10 @@ void SfuCallController::sendHandoffCommand(
     out.reason = handoffClientReason(command.reason);
     out.microphone = command.intent.microphone;
     out.camera = command.intent.camera;
+    if (targetRole && out.op == CallHandoffOp::Request) {
+        out.microphone = m_handoffLocalMicrophone;
+        out.camera = m_handoffLocalCamera;
+    }
     if (m_handoffBoundId != out.handoffId) {
         const QString activeId = targetRole
             ? (m_handoffTarget ? m_handoffTarget->activeHandoffId() : QString())

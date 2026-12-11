@@ -270,8 +270,10 @@ class CameraSettingsStub : public QObject
     Q_PROPERTY(QString noiseSuppressionMode READ noiseSuppressionMode
                    WRITE setNoiseSuppressionMode
                    NOTIFY noiseSuppressionModeChanged)
+    Q_PROPERTY(QString clockTimeFormat READ clockTimeFormat CONSTANT)
 public:
     using QObject::QObject;
+    QString clockTimeFormat() const { return QStringLiteral("HH:mm"); }
     int microphoneGain() const { return m_gain; }
     void setMicrophoneGain(int gain)
     {
@@ -582,6 +584,8 @@ private:
     QObject *m_settings = nullptr;
 };
 
+class OtherRoomList;
+
 class AppLockStub : public QObject
 {
     Q_OBJECT
@@ -601,22 +605,18 @@ class HandoffStageApp : public QObject
     Q_PROPERTY(QObject *callDevices READ callDevices CONSTANT)
     Q_PROPERTY(QObject *rtc READ rtc CONSTANT)
     Q_PROPERTY(QObject *appLock READ appLock CONSTANT)
+    Q_PROPERTY(QObject *settings READ settings CONSTANT)
+    Q_PROPERTY(QObject *roomList READ roomList CONSTANT)
     Q_PROPERTY(QString currentRoomId READ currentRoomId CONSTANT)
 public:
-    HandoffStageApp(QObject *groupCall, QObject *rtc, QObject *parent = nullptr)
-        : QObject(parent)
-        , m_groupCall(groupCall)
-        , m_calls(new CameraCallsStub(this))
-        , m_devices(new CameraDevicesStub(this))
-        , m_rtc(rtc)
-        , m_appLock(new AppLockStub(this))
-    {
-    }
+    HandoffStageApp(QObject *groupCall, QObject *rtc, QObject *parent = nullptr);
     QObject *groupCall() const { return m_groupCall; }
     QObject *calls() const { return m_calls; }
     QObject *callDevices() const { return m_devices; }
     QObject *rtc() const { return m_rtc; }
     QObject *appLock() const { return m_appLock; }
+    QObject *settings() const { return m_settings; }
+    QObject *roomList() const { return m_roomList; }
     QString currentRoomId() const
     { return QStringLiteral("!handoff:mock.local"); }
 
@@ -626,6 +626,8 @@ private:
     CameraDevicesStub *m_devices = nullptr;
     QObject *m_rtc = nullptr;
     AppLockStub *m_appLock = nullptr;
+    CameraSettingsStub *m_settings = nullptr;
+    OtherRoomList *m_roomList = nullptr;
 };
 
 class VolumeGroupCall : public QObject
@@ -754,6 +756,19 @@ public:
 private:
     QHash<QString, QString> m_names;
 };
+
+inline HandoffStageApp::HandoffStageApp(QObject *groupCall, QObject *rtc,
+                                        QObject *parent)
+    : QObject(parent)
+    , m_groupCall(groupCall)
+    , m_calls(new CameraCallsStub(this))
+    , m_devices(new CameraDevicesStub(this))
+    , m_rtc(rtc)
+    , m_appLock(new AppLockStub(this))
+    , m_settings(new CameraSettingsStub(this))
+    , m_roomList(new OtherRoomList(this))
+{
+}
 
 class OtherRoomApp : public QObject
 {
@@ -5396,6 +5411,8 @@ Item {
         QVERIFY(call.microphoneMuted());
         QCOMPARE(int(client.sends.last().op), int(CallHandoffOp::Request));
         QCOMPARE(client.sends.last().role, QStringLiteral("target"));
+        QVERIFY(client.sends.last().microphone);
+        QVERIFY(client.sends.last().camera);
     }
 
     void theStageTargetMovingNoticeCancelsTheMove()
