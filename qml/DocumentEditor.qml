@@ -44,6 +44,8 @@ Dialog {
                                   || _status === "saving"
     property bool _syncing: false
     property bool _compositionActive: false
+    property bool _compositionAborted: false
+    property string lastAnnouncement: ""
     property bool _syncPending: false
     property string _compositionBaseText: ""
     property string _compAreaStartText: ""
@@ -82,7 +84,7 @@ Dialog {
 
     function detailText() {
         if (_bufferOverflow)
-            return qsTr("A remote change could not be applied.")
+            return qsTr("Too many remote changes arrived while composing, so the composed text was not applied.")
         switch (_error) {
         case "unsupported":
             return qsTr("Documents are not available in this build.")
@@ -108,6 +110,21 @@ Dialog {
         default:
             return ""
         }
+    }
+
+    function announceStatus() {
+        if (!root.visible)
+            return
+        var text = statusText()
+        var detail = detailText()
+        if (detail.length > 0)
+            text += ". " + detail
+        if (text === root.lastAnnouncement)
+            return
+        root.lastAnnouncement = text
+        // Accessible.announce needs Qt 6.8.
+        if (typeof statusLabel.Accessible.announce === "function")
+            statusLabel.Accessible.announce(text)
     }
 
     function spanBetween(before, after) {
@@ -140,13 +157,20 @@ Dialog {
         if (!_activeController)
             return
         var wanted = _activeController.text || ""
-        if (area.inputMethodComposing || root._compositionActive) {
+        if (root._compositionActive && !root._canEdit) {
+            root._compositionAborted = true
+            root.finishComposition()
+            return
+        }
+        if (!root._compositionAborted
+                && (area.inputMethodComposing || root._compositionActive)) {
             var span = root.spanBetween(root._lastControllerText, wanted)
             if ((span.deleteCount > 0 || span.inserted.length > 0)
                     && !root._bufferOverflow) {
                 if (root._bufferedRemote.length >= root._maxBufferedRemote) {
                     root._bufferOverflow = true
                     root._bufferedRemote = []
+                    root.announceStatus()
                 } else {
                     root._bufferedRemote.push({
                         start: span.start,
@@ -185,6 +209,7 @@ Dialog {
         if (root._compositionActive)
             return
         root._compositionActive = true
+        root._compositionAborted = false
         root._bufferedRemote = []
         root._bufferOverflow = false
         root._lastControllerText = _activeController
@@ -207,18 +232,20 @@ Dialog {
         root._compositionBaseText = ""
         root._compAreaStartText = ""
         root._bufferedRemote = []
-        if (!overflow)
-            root._bufferOverflow = false
         root._syncPending = false
         if (!_activeController)
             return
         var local = root.spanBetween(areaStart, area.text)
         if (local.deleteCount === 0 && local.inserted.length === 0) {
             root.syncFromController()
+            if (overflow)
+                root._bufferOverflow = false
             return
         }
         if (overflow || !root._canEdit) {
             root.syncFromController()
+            if (overflow)
+                root._bufferOverflow = false
             return
         }
         var current = _activeController.text || ""
@@ -255,13 +282,30 @@ Dialog {
             return
         root._closeReleased = true
         root._openedHere = false
-        if (_activeController && typeof _activeController.close === "function")
-            _activeController.close()
+        root._compositionActive = false
+        root._compositionAborted = false
+        root._bufferedRemote = []
+        root._compAreaStartText = ""
+        root._compositionBaseText = ""
+        root._lastControllerText = ""
+        root._syncPending = false
+        root._bufferOverflow = false
+        var captured = _activeController
+        if (captured && typeof captured.close === "function")
+            captured.close()
+        root._capturedController = null
     }
 
     function openEditor() {
         root.confirmCloseVisible = false
         root._bufferOverflow = false
+        root._compositionActive = false
+        root._compositionAborted = true
+        root._bufferedRemote = []
+        root._compAreaStartText = ""
+        root._compositionBaseText = ""
+        root._lastControllerText = ""
+        root._syncPending = false
         root._capturedController = controller
         root._openedHere = true
         root._closeReleased = false
@@ -313,7 +357,10 @@ Dialog {
         target: root._activeController
         ignoreUnknownSignals: true
         function onTextChanged() { root.syncFromController() }
-        function onChanged() { root.syncFromController() }
+        function onChanged() {
+            root.syncFromController()
+            root.announceStatus()
+        }
     }
 
     Shortcut {
@@ -370,6 +417,7 @@ Dialog {
                 implicitHeight: 16
             }
             Label {
+                id: statusLabel
                 objectName: "documentStatusLabel"
                 text: root.statusText()
                 textFormat: Text.PlainText

@@ -1327,12 +1327,20 @@ private Q_SLOTS:
             f.controller, "remotePatch",
             Q_ARG(QVariant, QStringLiteral(">> hello world"))));
         Fixture::settle();
+        const QString committed = QStringLiteral("e") + QChar(0x0301);
+        QVERIFY(area->setProperty(
+            "text", QStringLiteral("hello") + committed
+                        + QStringLiteral(" world")));
+        Fixture::settle();
+        QCOMPARE(area->property("text").toString(),
+                 QStringLiteral("hello") + committed
+                     + QStringLiteral(" world"));
+        QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
+
         f.setController("unavailable", "left_room", false,
                         QStringLiteral(">> hello world"));
         Fixture::settle();
-        QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
-
-        QVERIFY(sendInputMethod(area, QString(), QString()));
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "finishComposition"));
         Fixture::settle();
         QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
         QCOMPARE(f.controller->property("text").toString(),
@@ -1466,6 +1474,8 @@ private Q_SLOTS:
         QVERIFY2(name.contains(QStringLiteral("Shared")),
                  qPrintable(name));
         QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
+        QCOMPARE(f.editor()->property("lastAnnouncement").toString(),
+                 QStringLiteral("Shared"));
         QVERIFY2(realWarnings(f.warnings).isEmpty(),
                  qPrintable(realWarnings(f.warnings).join('\n')));
     }
@@ -1560,6 +1570,165 @@ private Q_SLOTS:
         QVERIFY(createRect.right() <= sheetRect.right() + 1);
         QVERIFY(titleWidth > 24);
         QVERIFY(createRect.width() > 0);
+        QVERIFY2(realWarnings(f.warnings).isEmpty(),
+                 qPrintable(realWarnings(f.warnings).join('\n')));
+    }
+
+    void imeOverflowKeepsRemoteTextAndClearsMessageAfterFinish()
+    {
+        Fixture f;
+        QVERIFY(f.create());
+        f.setController("shared", "", true, QStringLiteral("hello"));
+        QVERIFY(f.open(kEditorWindowQml));
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
+        auto *area = f.item(QStringLiteral("documentEditorArea"));
+        auto *detail = f.item(QStringLiteral("documentDetailLabel"));
+        QVERIFY(area && detail);
+        QTRY_COMPARE(area->property("text").toString(),
+                     QStringLiteral("hello"));
+        area->forceActiveFocus();
+        f.window->requestActivate();
+        QQmlExpression selectExpr(qmlContext(area), area,
+                                  QStringLiteral("select(5, 5)"));
+        selectExpr.evaluate();
+        QVERIFY(!selectExpr.hasError());
+        Fixture::settle();
+        QVERIFY(QGuiApplication::focusObject() == area);
+        QVERIFY(sendInputMethod(area, QStringLiteral("e"), QString()));
+        QTest::qWait(50);
+        QCoreApplication::processEvents();
+        QCOMPARE(area->property("preeditText").toString(),
+                 QStringLiteral("e"));
+
+        QString remote = QStringLiteral("hello");
+        for (int i = 0; i < 65; ++i) {
+            remote += QLatin1Char('x');
+            QVERIFY(QMetaObject::invokeMethod(
+                f.controller, "remotePatch", Q_ARG(QVariant, remote)));
+        }
+        Fixture::settle();
+        QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
+        QCOMPARE(detail->property("text").toString(),
+                 QStringLiteral("Too many remote changes arrived while "
+                                "composing, so the composed text was not "
+                                "applied."));
+
+        const QString committed = QStringLiteral("e") + QChar(0x0301);
+        QVERIFY(sendInputMethod(area, QString(), committed));
+        Fixture::settle();
+        const QString expected = QStringLiteral("hello")
+            + QString(65, QLatin1Char('x'));
+        QCOMPARE(f.controller->property("text").toString(), expected);
+        QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
+        QTRY_COMPARE(area->property("text").toString(), expected);
+        QTRY_COMPARE(detail->property("text").toString(), QString());
+        QVERIFY2(realWarnings(f.warnings).isEmpty(),
+                 qPrintable(realWarnings(f.warnings).join('\n')));
+    }
+
+    void reopenAfterCloseMidCompositionShowsNewDocument()
+    {
+        Fixture f;
+        QVERIFY(f.create());
+        f.setController("shared", "", true, QStringLiteral("hello"));
+        QVERIFY(f.open(kEditorWindowQml));
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
+        auto *area = f.item(QStringLiteral("documentEditorArea"));
+        QVERIFY(area);
+        QTRY_COMPARE(area->property("text").toString(),
+                     QStringLiteral("hello"));
+        area->forceActiveFocus();
+        f.window->requestActivate();
+        QQmlExpression selectExpr(qmlContext(area), area,
+                                  QStringLiteral("select(5, 5)"));
+        selectExpr.evaluate();
+        QVERIFY(!selectExpr.hasError());
+        Fixture::settle();
+        QVERIFY(sendInputMethod(area, QStringLiteral("e"), QString()));
+        QTest::qWait(50);
+        QCoreApplication::processEvents();
+        QVERIFY(QMetaObject::invokeMethod(
+            f.controller, "remotePatch",
+            Q_ARG(QVariant, QStringLiteral(">> hello"))));
+        Fixture::settle();
+        QCOMPARE(area->property("text").toString(),
+                 QStringLiteral("hello"));
+
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "close"));
+        Fixture::settle();
+        QCOMPARE(f.controller->property("closeCalls").toInt(), 1);
+        QInputMethodEvent endComposition{ QString(), {} };
+        QGuiApplication::sendEvent(area, &endComposition);
+        Fixture::settle();
+
+        f.setController("shared", "", true, QStringLiteral("fresh"));
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
+        Fixture::settle();
+        QTRY_COMPARE(area->property("text").toString(),
+                     QStringLiteral("fresh"));
+
+        QVERIFY(area->setProperty("text", QStringLiteral("fresh!")));
+        Fixture::settle();
+        QCOMPARE(f.controller->property("localEditCalls").toInt(), 1);
+        QCOMPARE(f.controller->property("text").toString(),
+                 QStringLiteral("fresh!"));
+        QTRY_COMPARE(area->property("text").toString(),
+                     QStringLiteral("fresh!"));
+        QVERIFY2(realWarnings(f.warnings).isEmpty(),
+                 qPrintable(realWarnings(f.warnings).join('\n')));
+    }
+
+    void imeOverlappingReplacementKeepsBothSides()
+    {
+        Fixture f;
+        QVERIFY(f.create());
+        f.setController("shared", "", true,
+                        QStringLiteral("hello world"));
+        QVERIFY(f.open(kEditorWindowQml));
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
+        auto *area = f.item(QStringLiteral("documentEditorArea"));
+        QVERIFY(area);
+        QTRY_COMPARE(area->property("text").toString(),
+                     QStringLiteral("hello world"));
+        area->forceActiveFocus();
+        f.window->requestActivate();
+        QQmlExpression selectExpr(qmlContext(area), area,
+                                  QStringLiteral("select(5, 5)"));
+        selectExpr.evaluate();
+        QVERIFY(!selectExpr.hasError());
+        Fixture::settle();
+        QVERIFY(QGuiApplication::focusObject() == area);
+        QVERIFY(sendInputMethod(area, QStringLiteral("H"), QString()));
+        QTest::qWait(50);
+        QCoreApplication::processEvents();
+
+        QVERIFY(QMetaObject::invokeMethod(
+            f.controller, "remotePatch",
+            Q_ARG(QVariant, QStringLiteral("hi world"))));
+        Fixture::settle();
+        QVERIFY(QMetaObject::invokeMethod(
+            f.controller, "remotePatch",
+            Q_ARG(QVariant, QStringLiteral("hi world!"))));
+        Fixture::settle();
+        QCOMPARE(area->property("text").toString(),
+                 QStringLiteral("hello world"));
+        QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
+
+        QVERIFY(area->setProperty("text",
+                                  QStringLiteral("HELLO world")));
+        Fixture::settle();
+        QVERIFY(sendInputMethod(area, QString(), QString()));
+        Fixture::settle();
+
+        QCOMPARE(f.controller->property("localEditCalls").toInt(), 1);
+        QCOMPARE(f.controller->property("lastSpanStart").toInt(), 2);
+        QCOMPARE(f.controller->property("lastSpanDelete").toInt(), 0);
+        QCOMPARE(f.controller->property("lastSpanInsert").toString(),
+                 QStringLiteral("HELLO"));
+        QCOMPARE(f.controller->property("text").toString(),
+                 QStringLiteral("hiHELLO world!"));
+        QTRY_COMPARE(area->property("text").toString(),
+                     QStringLiteral("hiHELLO world!"));
         QVERIFY2(realWarnings(f.warnings).isEmpty(),
                  qPrintable(realWarnings(f.warnings).join('\n')));
     }
