@@ -1265,6 +1265,63 @@ private Q_SLOTS:
                  qPrintable(realWarnings(f.warnings).join('\n')));
     }
 
+    void imeCommitStringAfterDisjointRemotePatchesMergesExactly()
+    {
+        Fixture f;
+        QVERIFY(f.create());
+        f.setController("shared", "", true,
+                        QStringLiteral("say hello world"));
+        QVERIFY(f.open(kEditorWindowQml));
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
+        auto *area = f.item(QStringLiteral("documentEditorArea"));
+        QVERIFY(area);
+        QTRY_COMPARE(area->property("text").toString(),
+                     QStringLiteral("say hello world"));
+        area->forceActiveFocus();
+        f.window->requestActivate();
+        QQmlExpression selectExpr(qmlContext(area), area,
+                                  QStringLiteral("select(9, 9)"));
+        selectExpr.evaluate();
+        QVERIFY(!selectExpr.hasError());
+        Fixture::settle();
+        QVERIFY(QGuiApplication::focusObject() == area);
+
+        QVERIFY(sendInputMethod(area, QStringLiteral("e"), QString()));
+        QTest::qWait(50);
+        QCoreApplication::processEvents();
+        QCOMPARE(area->property("preeditText").toString(),
+                 QStringLiteral("e"));
+
+        QVERIFY(QMetaObject::invokeMethod(
+            f.controller, "remotePatch",
+            Q_ARG(QVariant, QStringLiteral(">> say hello world"))));
+        Fixture::settle();
+        QCOMPARE(area->property("text").toString(),
+                 QStringLiteral("say hello world"));
+        QVERIFY(QMetaObject::invokeMethod(
+            f.controller, "remotePatch",
+            Q_ARG(QVariant, QStringLiteral(">> say hello world!"))));
+        Fixture::settle();
+        QCOMPARE(area->property("text").toString(),
+                 QStringLiteral("say hello world"));
+        QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
+
+        const QString committed = QStringLiteral("e") + QChar(0x0301);
+        QVERIFY(sendInputMethod(area, QString(), committed));
+        Fixture::settle();
+        const QString merged = QStringLiteral(">> say hello") + committed
+            + QStringLiteral(" world!");
+        QCOMPARE(f.controller->property("localEditCalls").toInt(), 1);
+        QCOMPARE(f.controller->property("lastSpanStart").toInt(), 12);
+        QCOMPARE(f.controller->property("lastSpanDelete").toInt(), 0);
+        QCOMPARE(f.controller->property("lastSpanInsert").toString(),
+                 committed);
+        QCOMPARE(f.controller->property("text").toString(), merged);
+        QTRY_COMPARE(area->property("text").toString(), merged);
+        QVERIFY2(realWarnings(f.warnings).isEmpty(),
+                 qPrintable(realWarnings(f.warnings).join('\n')));
+    }
+
     void imeCancelAppliesRemotePatchWithoutLocalEdit()
     {
         Fixture f;
