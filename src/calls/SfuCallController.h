@@ -374,7 +374,8 @@ public:
     Q_INVOKABLE void joinHereAnyway();
     /// Reverse handoff from the paused source state: this device becomes
     /// the target of a new move whose source is the device it paused for.
-    Q_INVOKABLE void moveCallBackHere(bool microphone, bool camera);
+    Q_INVOKABLE bool moveCallBackHere(bool microphone, bool camera);
+    Q_INVOKABLE void leave();
     /// Clear the failed notice (and its join-anyway offer). A paused source
     /// keeps its notice until Leave or a reverse move, so publishing can
     /// never look resumed by dismissal.
