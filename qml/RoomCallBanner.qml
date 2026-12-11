@@ -267,7 +267,9 @@ Rectangle {
             visible: root.blockReason.length === 0
                      && root.handoffCandidate !== null
                      && !root.moveChooserOpen
-                     && root.handoffState !== "failed"
+                     && !(root.handoffState === "failed"
+                          && root.handoffRoom === root.roomId
+                          && root.roomId.length > 0)
             enabled: visible
             onClicked: root.moveChooserOpen = true
         }

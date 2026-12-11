@@ -494,6 +494,7 @@ public:
     }
     Q_INVOKABLE void selectMicrophone(const QString &) {}
     Q_INVOKABLE void selectSpeaker(const QString &) {}
+    Q_INVOKABLE void retryCameraSwitch() {}
     Q_INVOKABLE QString cameraSwitchFailureText() const
     {
         if (m_phase != QLatin1String("failed"))
@@ -623,6 +624,7 @@ public:
     bool softwareRenderer() const { return false; }
     Q_INVOKABLE void openRoom(const QString &) {}
     Q_INVOKABLE void showSettingsSection(const QString &) {}
+    Q_INVOKABLE QUrl defaultFileDialogFolder() const { return QUrl(); }
     QString currentRoomId() const
     { return QStringLiteral("!handoff:mock.local"); }
 
@@ -4772,6 +4774,10 @@ Item {
         QVERIFY(failure);
         QVERIFY2(!failure->property("visible").toBool(),
                  "another room's failure was shown in this room's banner");
+        auto *moveOtherRoom = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallMoveButton"));
+        QVERIFY2(moveOtherRoom && moveOtherRoom->property("visible").toBool(),
+                 "another room's failure suppressed this room's Move action");
 
         stub.rtcStub()->ownOtherDevices = {
             otherDeviceCandidate(QStringLiteral("@me:mock.local"),
