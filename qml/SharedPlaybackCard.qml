@@ -250,6 +250,26 @@ Rectangle {
         timelineModel.recordSharedPlaybackSeekability(
             source.eventId || "", source.operationId,
             player.seekable === true)
+        root.refreshSource()
+    }
+
+    function recordSeekabilityFailure() {
+        if (!timelineModel || !source || !source.operationId)
+            return
+        timelineModel.recordSharedPlaybackSeekability(
+            source.eventId || "", source.operationId, false)
+        root.refreshSource()
+    }
+
+    function refreshSource() {
+        if (!timelineModel || !timelineModel.sharedPlaybackSource
+                || !source || !source.accountId || !source.eventId)
+            return
+        const fresh = timelineModel.sharedPlaybackSource(
+            source.accountId, root.roomId || source.roomId || "",
+            source.eventId, !source.spoiler)
+        if (fresh && fresh.eventId)
+            root.source = fresh
     }
 
     function stateText(name) {
@@ -284,6 +304,10 @@ Rectangle {
         }
         function onSeekableChanged() { root.recordSeekability() }
         function onDurationChanged() { root.recordSeekability() }
+        function onFetchStateChanged() {
+            if (player && player.fetchState === "failed")
+                root.recordSeekabilityFailure()
+        }
     }
 
     Connections {

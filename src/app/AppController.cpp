@@ -1638,6 +1638,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 const quint64 generation =
                     m_client->subscribeProductEvents(roomId, QString(),
                                                      sessionId);
+                m_playbackDiscoveryGeneration = 0;
+                m_playbackDiscoveryRoomId.clear();
                 m_sharedPlayback->setViewGeneration(generation);
             });
     connect(m_sharedPlayback.get(),
@@ -1645,6 +1647,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             [this](quint64 generation) {
                 if (m_client && generation != 0)
                     m_client->unsubscribeProductEvents(generation);
+                subscribePlaybackDiscovery();
             });
     connect(m_sharedPlayback.get(), &SharedPlaybackController::sampleRequested,
             this,
@@ -1665,12 +1668,21 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                    const QString &sessionId, const QString &eventId,
                    const QString &senderId, const QVariantMap &content,
                    quint64 viewGeneration) {
+                if (kind == int(MatrixClient::ProductEventKind::PlaybackSession)) {
+                    handleRemotePlaybackSession(roomId, sessionId, senderId,
+                                                content);
+                    return;
+                }
                 if (kind != int(MatrixClient::ProductEventKind::Playback))
                     return;
                 m_sharedPlayback->handlePlaybackEvent(
                     roomId, sessionId, eventId, senderId, content, false,
                     false, viewGeneration);
             });
+    connect(this, &AppController::currentRoomIdChanged, this, [this] {
+        subscribePlaybackDiscovery();
+        Q_EMIT sharedPlaybackInvitationChanged();
+    });
     connect(m_client.get(), &MatrixClient::loginSucceeded, this,
             [this](const QString &userId) {
                 m_sharedPlayback->setAccount(userId, 1);
@@ -5892,12 +5904,108 @@ quint64 AppController::startSharedPlayback(QObject *timelineModel,
     return opId;
 }
 
+QVariantMap AppController::sharedPlaybackInvitation() const
+{
+    if (!m_sharedPlaybackInvitation.isEmpty())
+        return m_sharedPlaybackInvitation;
+    if (m_remotePlaybackInvitation.isEmpty())
+        return {};
+    QVariantMap invitation = m_remotePlaybackInvitation;
+    invitation.remove(QStringLiteral("senderId"));
+    const QString roomId =
+        invitation.value(QStringLiteral("roomId")).toString();
+    const QString sourceEventId =
+        invitation.value(QStringLiteral("sourceEventId")).toString();
+    const QString revision =
+        invitation.value(QStringLiteral("sourceRevision")).toString();
+    QVariantMap source;
+    if (TimelineModel *model = timeline()) {
+        if (model->realRoomIdForEvent(sourceEventId) == roomId) {
+            source = model->sharedPlaybackSource(
+                m_sharedPlayback->accountId(), roomId, sourceEventId, true);
+            if (source.value(QStringLiteral("revision")).toString()
+                != revision)
+                source.clear();
+        }
+    }
+    invitation.insert(QStringLiteral("source"), source);
+    return invitation;
+}
+
+void AppController::subscribePlaybackDiscovery()
+{
+    if (!m_client || !m_client->supportsProductEvents()
+        || !m_sharedPlayback
+        || !m_sharedPlayback->sessionId().isEmpty())
+        return;
+    const QString roomId = currentRoomId();
+    if (roomId.isEmpty() || m_playbackDiscoveryRoomId == roomId)
+        return;
+    unsubscribePlaybackDiscovery();
+    m_playbackDiscoveryGeneration =
+        m_client->subscribeProductEvents(roomId, QString(), QString());
+    m_playbackDiscoveryRoomId = roomId;
+}
+
+void AppController::unsubscribePlaybackDiscovery()
+{
+    if (m_client && m_playbackDiscoveryGeneration != 0)
+        m_client->unsubscribeProductEvents(m_playbackDiscoveryGeneration);
+    m_playbackDiscoveryGeneration = 0;
+    m_playbackDiscoveryRoomId.clear();
+}
+
+void AppController::handleRemotePlaybackSession(const QString &roomId,
+                                                const QString &sessionId,
+                                                const QString &senderId,
+                                                const QVariantMap &content)
+{
+    if (roomId.isEmpty() || !sessionId.startsWith(QLatin1Char('$'))
+        || senderId.isEmpty() || !m_sharedPlayback)
+        return;
+    if (m_sharedPlayback->sessionId() == sessionId
+        || (!m_sharedPlayback->sessionId().isEmpty()
+            && m_sharedPlayback->roomId() != roomId))
+        return;
+    if (content.value(QStringLiteral("v")).toInt(0) != 1)
+        return;
+    const QString sourceEventId =
+        content.value(QStringLiteral("source_event_id")).toString();
+    const QString revision =
+        content.value(QStringLiteral("source_revision")).toString();
+    const quint64 maxDurationMs = static_cast<quint64>(
+        content.value(QStringLiteral("max_duration_ms")).toLongLong(0));
+    if (!sourceEventId.startsWith(QLatin1Char('$')) || revision.size() != 64
+        || maxDurationMs == 0
+        || maxDurationMs
+               > static_cast<quint64>(SharedPlaybackController::kSessionMaxMs))
+        return;
+    for (const QChar ch : revision) {
+        if (!ch.isDigit() && (ch < QLatin1Char('a') || ch > QLatin1Char('f')))
+            return;
+    }
+    m_remotePlaybackInvitation = {
+        { QStringLiteral("roomId"), roomId },
+        { QStringLiteral("sessionId"), sessionId },
+        { QStringLiteral("sourceEventId"), sourceEventId },
+        { QStringLiteral("sourceRevision"), revision },
+        { QStringLiteral("accountId"), m_sharedPlayback->accountId() },
+        { QStringLiteral("senderId"), senderId },
+        { QStringLiteral("senderDisplayName"),
+          m_client ? m_client->displayNameFor(roomId, senderId) : senderId },
+    };
+    Q_EMIT sharedPlaybackInvitationChanged();
+}
+
 void AppController::clearSharedPlaybackInvitation()
 {
-    if (m_sharedPlaybackInvitation.isEmpty())
-        return;
+    unsubscribePlaybackDiscovery();
+    const bool hadInvitation = !m_sharedPlaybackInvitation.isEmpty()
+        || !m_remotePlaybackInvitation.isEmpty();
     m_sharedPlaybackInvitation.clear();
-    Q_EMIT sharedPlaybackInvitationChanged();
+    m_remotePlaybackInvitation.clear();
+    if (hadInvitation)
+        Q_EMIT sharedPlaybackInvitationChanged();
 }
 
 bool AppController::startVoiceRecording(const QString &owner)

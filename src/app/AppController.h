@@ -923,10 +923,7 @@ public:
     {
         return m_sharedPlaybackPlayer.get();
     }
-    QVariantMap sharedPlaybackInvitation() const
-    {
-        return m_sharedPlaybackInvitation;
-    }
+    QVariantMap sharedPlaybackInvitation() const;
     QString voicePrefetchKey() const { return m_voicePrefetchKey; }
     int voicePrefetchDropsForTest() const { return m_voicePrefetchDrops; }
     PaginationController *pagination() const { return focusedPane()->pagination(); }
@@ -1894,6 +1891,15 @@ private:
     std::unique_ptr<SharedPlaybackController> m_sharedPlayback;
     std::unique_ptr<SharedPlaybackPlayer> m_sharedPlaybackPlayer;
     QVariantMap m_sharedPlaybackInvitation;
+    QVariantMap m_remotePlaybackInvitation;
+    quint64 m_playbackDiscoveryGeneration = 0;
+    QString m_playbackDiscoveryRoomId;
+    void subscribePlaybackDiscovery();
+    void unsubscribePlaybackDiscovery();
+    void handleRemotePlaybackSession(const QString &roomId,
+                                     const QString &sessionId,
+                                     const QString &senderId,
+                                     const QVariantMap &content);
     quint64 m_sharedPlaybackStartOpId = 0;
     QVariantMap m_sharedPlaybackPendingSource;
     QString m_sharedPlaybackPendingRoomId;

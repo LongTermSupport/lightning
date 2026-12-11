@@ -761,6 +761,24 @@ private Q_SLOTS:
                      "Join must retry Follow focus once the load enables it");
     }
 
+    void cardRecordsNonseekableOnTerminalLoadFailure()
+    {
+        Harness h(m_wav);
+        h.resolvedUrl = QStringLiteral("https://example.invalid/clip.wav");
+        Scene scene;
+        QVERIFY(makeScene(h, eligibleSource(QStringLiteral("audio")), scene));
+        auto *stub = named(scene, QStringLiteral("timelineStub"));
+        QVERIFY(stub);
+
+        QCOMPARE(callBool(scene.card, "join"), true);
+        QTRY_COMPARE(h.player.fetchState(), QStringLiteral("failed"));
+        QVERIFY(!h.player.loaded());
+        QTRY_COMPARE(stub->property("recorded").toInt(), 1);
+        QCOMPARE(stub->property("lastEvent").toString(),
+                 QStringLiteral(SOURCE));
+        QCOMPARE(stub->property("lastSeekable").toBool(), false);
+    }
+
     void barLeaveReturnsKeyboardFocusToTheCard()
     {
         Harness h(m_wav);
