@@ -1290,8 +1290,7 @@ private Q_SLOTS:
         QCOMPARE(area->property("text").toString(),
                  QStringLiteral("hello world"));
 
-        QInputMethodEvent cancel{ QString() };
-        QGuiApplication::sendEvent(area, &cancel);
+        QVERIFY(sendInputMethod(area, QString(), QString()));
         Fixture::settle();
         QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
         QTRY_COMPARE(area->property("text").toString(),
@@ -1370,8 +1369,7 @@ private Q_SLOTS:
         QVERIFY(f.editor()->property("visible").toBool());
         QCOMPARE(f.controller->property("closeCalls").toInt(), 0);
 
-        QInputMethodEvent cancel{ QString() };
-        QGuiApplication::sendEvent(area, &cancel);
+        QVERIFY(sendInputMethod(area, QString(), QString()));
         Fixture::settle();
         QVERIFY(f.editor()->property("visible").toBool());
         QVERIFY2(realWarnings(f.warnings).isEmpty(),
@@ -1420,7 +1418,7 @@ private Q_SLOTS:
                      QStringLiteral("first"));
 
         QVERIFY(f.app->setProperty(
-            QStringLiteral("document"),
+            "document",
             QVariant::fromValue(static_cast<QObject *>(nullptr))));
         Fixture::settle();
         QCOMPARE(status->property("text").toString(), QStringLiteral("Shared"));
@@ -1487,7 +1485,7 @@ private Q_SLOTS:
         QVERIFY(localization);
         localization->setParent(f.engine.get());
         QVERIFY(f.app->setProperty(
-            QStringLiteral("localization"),
+            "localization",
             QVariant::fromValue(static_cast<QObject *>(localization))));
         QVERIFY(f.open(kEditorWindowQml));
         QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
