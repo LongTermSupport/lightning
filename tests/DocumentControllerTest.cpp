@@ -1376,10 +1376,10 @@ private Q_SLOTS:
         QCOMPARE(client.sendCalls, 0);
 
         controller.flush();
-        QCOMPARE(client.sendCalls, 128);
-        QCOMPARE(client.batches.size(), 128);
+        QCOMPARE(client.sendCalls, 32);
+        QCOMPARE(client.batches.size(), 32);
         QVERIFY(client.batches.first().size() == 8);
-        QVERIFY(controller.m_buffer.isEmpty());
+        QCOMPARE(controller.m_buffer.size(), 768);
         QCOMPARE(controller.pendingBatches(), 128);
     }
     void failedSendKeepsOneBatchWithoutRequeue()
@@ -1434,7 +1434,7 @@ private Q_SLOTS:
         QVERIFY(!controller.appendEdits({ change("two") }));
         controller.flush();
         QCOMPARE(client.sendCalls, 0);
-        QCOMPARE(controller.pendingBatches(), 0);
+        QCOMPARE(controller.pendingBatches(), 1);
         QCOMPARE(controller.m_buffer, QStringList{ change("one") });
     }
     void membershipLossKeepsQueuedBatchRepresented()
@@ -1497,7 +1497,7 @@ private Q_SLOTS:
         QCOMPARE(controller.status(), QStringLiteral("blocked"));
         QCOMPARE(controller.error(), QStringLiteral("forbidden"));
         QVERIFY(!controller.canEdit());
-        QCOMPARE(controller.pendingBatches(), 0);
+        QCOMPARE(controller.pendingBatches(), 1);
         QCOMPARE(controller.m_buffer, QStringList{ change("one") });
         QVERIFY(!controller.appendEdits({ change("two") }));
         QCOMPARE(client.sendCalls, 1);

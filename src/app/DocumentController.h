@@ -64,7 +64,7 @@ public:
     QString status() const { return m_status; }
     bool canEdit() const;
     QString error() const { return m_error; }
-    int pendingBatches() const { return int(m_batches.size()); }
+    int pendingBatches() const;
     quint64 viewGeneration() const { return m_viewGeneration; }
     DocumentVersionsModel *versions() const { return m_versions; }
     QString versionText() const { return m_versionText; }
@@ -158,6 +158,7 @@ private:
 
     static constexpr int kMaxBatchChanges = 8;
     static constexpr int kMaxBatchBytes = 32 * 1024;
+    static constexpr int kMaxInFlightBatches = 32;
     static constexpr int kMaxBufferedChanges = 1024;
     static constexpr int kMaxPendingSpans = 1024;
     static constexpr int kMaxTextUtf8Bytes = 64 * 1024;
@@ -191,6 +192,7 @@ private:
     static bool dedupHeads(QStringList *heads);
     static bool splitBatches(const QStringList &changes,
                              QVector<QStringList> *batches);
+    int bufferedBatchCount() const;
     static bool isUtf16Boundary(const QString &text, int pos);
     static int snapToBoundary(const QString &text, int pos);
     static bool hasUnpairedSurrogate(const QString &text);
@@ -234,6 +236,7 @@ private:
     QString m_pendingRestoreCheckpoint;
     QHash<quint64, Batch> m_batches;
     QStringList m_buffer;
+    bool m_bufferFailed = false;
     QTimer m_idleTimer;
     QTimer m_maxTimer;
     QMetaObject::Connection m_finished;

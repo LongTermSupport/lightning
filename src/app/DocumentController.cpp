@@ -68,6 +68,19 @@ bool DocumentController::canEdit() const
         && m_status != QLatin1String("creating");
 }
 
+int DocumentController::pendingBatches() const
+{
+    return int(m_batches.size()) + bufferedBatchCount();
+}
+
+int DocumentController::bufferedBatchCount() const
+{
+    if (m_buffer.isEmpty())
+        return 0;
+    QVector<QStringList> batches;
+    return splitBatches(m_buffer, &batches) ? int(batches.size()) : 1;
+}
+
 bool DocumentController::createDocument(const QString &roomId,
                                         const QString &title,
                                         const QString &initChangeBase64)
@@ -169,6 +182,7 @@ bool DocumentController::appendEdits(const QStringList &base64Changes)
     m_idleTimer.start(300);
     if (!m_maxTimer.isActive())
         m_maxTimer.start(2000);
+    updateStatus();
     return true;
 }
 
@@ -709,6 +723,7 @@ bool DocumentController::dedupHeads(QStringList *heads)
 
 void DocumentController::close()
 {
+    flushBuffered();
     clearScope();
 }
 
@@ -730,6 +745,7 @@ void DocumentController::clearScope()
     m_rootOp = 0;
     m_batches.clear();
     m_buffer.clear();
+    m_bufferFailed = false;
     m_accountId.clear();
     m_roomId.clear();
     m_docUuid.clear();
@@ -864,12 +880,20 @@ void DocumentController::flushBuffered()
         return;
     QVector<QStringList> batches;
     if (!splitBatches(m_buffer, &batches)) {
+        m_bufferFailed = true;
         setStatus(QStringLiteral("failed"), QStringLiteral("change_too_large"));
         return;
     }
     QStringList remaining;
     bool failed = false;
-    for (const QStringList &batch : std::as_const(batches)) {
+    for (int index = 0; index < batches.size(); ++index) {
+        if (m_batches.size() >= kMaxInFlightBatches) {
+            for (int rest = index; rest < batches.size(); ++rest)
+                remaining += batches.at(rest);
+            m_idleTimer.start(300);
+            break;
+        }
+        const QStringList &batch = batches.at(index);
         const quint64 op = m_client->sendDocumentChanges(
             m_roomId, m_documentId, m_docUuid, m_actorNonce, batch,
             m_viewGeneration);
@@ -883,10 +907,14 @@ void DocumentController::flushBuffered()
                                    .changes = batch });
     }
     m_buffer = remaining;
-    if (failed)
+    if (failed) {
+        m_bufferFailed = true;
         setStatus(QStringLiteral("failed"), QStringLiteral("queue_write_failed"));
-    else
+    } else {
+        if (m_buffer.isEmpty())
+            m_bufferFailed = false;
         updateStatus();
+    }
 }
 
 void DocumentController::onProductEventFinished(
@@ -937,7 +965,7 @@ void DocumentController::onProductEventFinished(
             Q_EMIT textChanged();
         }
         updateStatus();
-        if (batchKind == BatchKind::Root && !m_buffer.isEmpty())
+        if (!m_buffer.isEmpty())
             flushBuffered();
         return;
     }
@@ -963,6 +991,16 @@ void DocumentController::onProductEventFinished(
             m_rootOp = 0;
         m_buffer = deniedChanges + m_buffer;
         setBlocked(category);
+        return;
+    }
+    if (stage == QLatin1String("refused") && it->kind == BatchKind::Change
+        && it->state == BatchState::Saving) {
+        const QStringList restored = it->changes;
+        m_batches.erase(it);
+        m_buffer = restored + m_buffer;
+        m_bufferFailed = true;
+        setStatus(QStringLiteral("failed"),
+                  category.isEmpty() ? stage : category);
         return;
     }
     it->state = BatchState::Failed;
@@ -1016,7 +1054,15 @@ void DocumentController::updateStatus()
     if (m_rootOp != 0 && root != m_batches.end()
         && root->state != BatchState::Shared) {
         setStatus(QStringLiteral("creating"));
-    } else if (anySaving || m_pendingSpans > 0) {
+    } else if (!m_buffer.isEmpty() || m_pendingSpans > 0) {
+        if (m_bufferFailed && !m_buffer.isEmpty()) {
+            setStatus(QStringLiteral("failed"),
+                      m_error.isEmpty() ? QStringLiteral("queue_write_failed")
+                                         : m_error);
+        } else {
+            setStatus(QStringLiteral("saving"));
+        }
+    } else if (anySaving) {
         setStatus(QStringLiteral("saving"));
     } else if (anySaved) {
         setStatus(QStringLiteral("saved_locally"));
