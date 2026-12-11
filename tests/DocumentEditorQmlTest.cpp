@@ -1209,54 +1209,58 @@ private Q_SLOTS:
     {
         Fixture f;
         QVERIFY(f.create());
-        f.setController("shared", "", true, QStringLiteral("hello world"));
+        f.setController("shared", "", true,
+                        QStringLiteral("say hello world"));
         QVERIFY(f.open(kEditorWindowQml));
         QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
         auto *area = f.item(QStringLiteral("documentEditorArea"));
         QVERIFY(area);
         QTRY_COMPARE(area->property("text").toString(),
-                     QStringLiteral("hello world"));
+                     QStringLiteral("say hello world"));
         area->forceActiveFocus();
         f.window->requestActivate();
         QQmlExpression selectExpr(qmlContext(area), area,
-                                  QStringLiteral("select(5, 5)"));
+                                  QStringLiteral("select(9, 9)"));
         selectExpr.evaluate();
         QVERIFY(!selectExpr.hasError());
         Fixture::settle();
         QVERIFY(QGuiApplication::focusObject() == area);
 
-        QVERIFY(sendInputMethod(area, QStringLiteral("e"), QString()));
+        QVERIFY(sendInputMethod(area, QStringLiteral("H"), QString()));
         QTest::qWait(50);
         QCoreApplication::processEvents();
         QCOMPARE(area->property("preeditText").toString(),
-                 QStringLiteral("e"));
+                 QStringLiteral("H"));
 
         QVERIFY(QMetaObject::invokeMethod(
             f.controller, "remotePatch",
-            Q_ARG(QVariant, QStringLiteral(">> hello world"))));
+            Q_ARG(QVariant, QStringLiteral(">> say hello world"))));
         Fixture::settle();
         QCOMPARE(area->property("text").toString(),
-                 QStringLiteral("hello world"));
+                 QStringLiteral("say hello world"));
         QVERIFY(QMetaObject::invokeMethod(
             f.controller, "remotePatch",
-            Q_ARG(QVariant, QStringLiteral(">> hello! world"))));
+            Q_ARG(QVariant, QStringLiteral(">> say hello world!"))));
         Fixture::settle();
         QCOMPARE(area->property("text").toString(),
-                 QStringLiteral("hello world"));
+                 QStringLiteral("say hello world"));
         QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
 
-        const QString committed = QStringLiteral("e") + QChar(0x0301);
-        QVERIFY(sendInputMethod(area, QString(), committed));
+        QVERIFY(area->setProperty("text",
+                                  QStringLiteral("say HELLO world")));
         Fixture::settle();
-        const QString merged = QStringLiteral(">> hello!") + committed
-            + QStringLiteral(" world");
-        QTRY_COMPARE(f.controller->property("text").toString(), merged);
+        QVERIFY(sendInputMethod(area, QString(), QString()));
+        Fixture::settle();
+
         QCOMPARE(f.controller->property("localEditCalls").toInt(), 1);
-        QCOMPARE(f.controller->property("lastSpanStart").toInt(), 9);
-        QCOMPARE(f.controller->property("lastSpanDelete").toInt(), 0);
+        QCOMPARE(f.controller->property("lastSpanStart").toInt(), 7);
+        QCOMPARE(f.controller->property("lastSpanDelete").toInt(), 5);
         QCOMPARE(f.controller->property("lastSpanInsert").toString(),
-                 committed);
-        QTRY_COMPARE(area->property("text").toString(), merged);
+                 QStringLiteral("HELLO"));
+        QCOMPARE(f.controller->property("text").toString(),
+                 QStringLiteral(">> say HELLO world!"));
+        QTRY_COMPARE(area->property("text").toString(),
+                     QStringLiteral(">> say HELLO world!"));
         QVERIFY2(realWarnings(f.warnings).isEmpty(),
                  qPrintable(realWarnings(f.warnings).join('\n')));
     }
