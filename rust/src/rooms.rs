@@ -1049,6 +1049,67 @@ async fn send_create_room(
         .map(|r| r.room_id)
 }
 
+/// Which MatrixRTC slot spelling the homeserver advertises: the stable
+/// `m.rtc.slot` type, or only its unstable MSC4143 alias.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallSlotFlavor {
+    Stable,
+    Unstable,
+}
+
+pub(crate) const CALL_SLOT_STATE_KEY: &str = "m.call#room";
+const CALL_SLOT_EVENT_STABLE: &str = "m.rtc.slot";
+const CALL_SLOT_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+pub(crate) fn call_slot_flavor(stable: bool, unstable: bool) -> Option<CallSlotFlavor> {
+    if stable {
+        Some(CallSlotFlavor::Stable)
+    } else if unstable {
+        Some(CallSlotFlavor::Unstable)
+    } else {
+        None
+    }
+}
+
+async fn server_call_slot_flavor(
+    client: &matrix_sdk::Client,
+) -> Option<CallSlotFlavor> {
+    use matrix_sdk::ruma::api::FeatureFlag;
+    let features = tokio::time::timeout(CALL_SLOT_PROBE_TIMEOUT, client.unstable_features())
+        .await
+        .ok()?
+        .ok()?;
+    call_slot_flavor(
+        features.contains(&FeatureFlag::from("org.matrix.msc4143.stable")),
+        features.contains(&FeatureFlag::from("org.matrix.msc4143")),
+    )
+}
+
+/// The open `m.call` room slot as one createRoom initial-state event.
+/// An encrypted room's slot must name its encryption; a plain room's must not.
+pub(crate) fn call_slot_initial_state(
+    flavor: CallSlotFlavor,
+    encrypted_room: bool,
+) -> Option<Raw<matrix_sdk::ruma::events::AnyInitialStateEvent>> {
+    let event_type = match flavor {
+        CallSlotFlavor::Stable => CALL_SLOT_EVENT_STABLE,
+        CallSlotFlavor::Unstable => crate::rtc::EV_SLOT,
+    };
+    let mut content = json!({
+        "status": "open",
+        "application": { "type": "m.call" },
+    });
+    if encrypted_room {
+        content["encryption"] = json!({ "type": "m.per_member" });
+    }
+    let event = json!({
+        "type": event_type,
+        "state_key": CALL_SLOT_STATE_KEY,
+        "content": content,
+    });
+    Raw::from_json_string(event.to_string()).ok()
+}
+
 pub(crate) fn call_membership_power_levels(creator_power: bool) -> serde_json::Value {
     let mut events = serde_json::Map::new();
     for (ev, level) in [
@@ -1113,13 +1174,19 @@ pub(crate) fn dm_create_request(
     uid: &UserId,
     creator_power: bool,
     attempt: &str,
+    call_slot: Option<CallSlotFlavor>,
 ) -> create_room::v3::Request {
     let mut creation = serde_json::Map::new();
     creation.insert(DM_ATTEMPT_KEY.to_owned(), json!(attempt));
-    let initial_state = vec![InitialStateEvent::with_empty_state_key(
+    let mut initial_state = vec![InitialStateEvent::with_empty_state_key(
         RoomEncryptionEventContent::with_recommended_defaults(),
     )
     .to_raw_any()];
+    if let Some(flavor) = call_slot {
+        if let Some(slot) = call_slot_initial_state(flavor, true) {
+            initial_state.push(slot);
+        }
+    }
     with_call_override(
         assign!(create_room::v3::Request::new(), {
             invite: vec![uid.to_owned()],
@@ -1214,8 +1281,12 @@ pub(crate) fn create_dm(bridge: &RustClient, user_id: String, op_id: u64) -> Res
         let started_ms = now_ms();
         let guard = registry.begin();
         let creator_power = default_room_version_privileges_creators(&client).await;
-        let result =
-            send_create_room(&client, dm_create_request(&uid, creator_power, &attempt)).await;
+        let call_slot = server_call_slot_flavor(&client).await;
+        let result = send_create_room(
+            &client,
+            dm_create_request(&uid, creator_power, &attempt, call_slot),
+        )
+        .await;
         let ended_ms = now_ms();
         let answered = match &result {
             Ok(room_id) => {
@@ -1462,6 +1533,7 @@ pub(crate) struct CreateRoomOptions {
 
 pub(crate) fn build_create_room_request(
     opts: &CreateRoomOptions,
+    call_slot: Option<CallSlotFlavor>,
 ) -> Result<create_room::v3::Request, String> {
     if opts.name.trim().is_empty() {
         return Err("room name must not be empty".to_owned());
@@ -1474,7 +1546,7 @@ pub(crate) fn build_create_room_request(
             invites.push(uid);
         }
     }
-    let initial_state = if opts.encrypted && !opts.is_space {
+    let mut initial_state = if opts.encrypted && !opts.is_space {
         vec![InitialStateEvent::with_empty_state_key(
             RoomEncryptionEventContent::with_recommended_defaults(),
         )
@@ -1482,6 +1554,13 @@ pub(crate) fn build_create_room_request(
     } else {
         Vec::new()
     };
+    if !opts.public && !opts.is_space {
+        if let Some(flavor) = call_slot {
+            if let Some(slot) = call_slot_initial_state(flavor, opts.encrypted) {
+                initial_state.push(slot);
+            }
+        }
+    }
     // A room that can host a call must let its members publish their call
     // membership. `m.call.member` is a state event, and the default
     // `state_default` of 50 lets only moderators publish it: an ordinary member
@@ -1532,12 +1611,22 @@ pub(crate) fn create_room(
     let client = require_client(bridge)?;
     let opts: CreateRoomOptions = serde_json::from_str(&options_json)
         .map_err(|_| "invalid room options".to_owned())?;
-    let mut request = build_create_room_request(&opts)?;
+    // Synchronous validation keeps its errors synchronous; the request sent
+    // below is rebuilt with the probed call-slot flavor.
+    build_create_room_request(&opts, None)?;
     let is_space = opts.is_space;
     let events = Arc::clone(&bridge.events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
     bridge.spawn_room_action(async move {
+        let call_slot = if is_space || opts.public {
+            None
+        } else {
+            server_call_slot_flavor(&client).await
+        };
+        let Ok(mut request) = build_create_room_request(&opts, call_slot) else {
+            return;
+        };
         if !is_space {
             let creator_power = default_room_version_privileges_creators(&client).await;
             request = with_call_override(request, creator_power);
@@ -7563,7 +7652,7 @@ mod tests {
     #[test]
     fn only_this_attempts_marker_proves_ownership() {
         let uid = UserId::parse("@peer:example.org").unwrap();
-        let cc: serde_json::Value = dm_create_request(&uid, false, "attempt-a")
+        let cc: serde_json::Value = dm_create_request(&uid, false, "attempt-a", None)
             .creation_content
             .expect("a DM request names its attempt")
             .deserialize_as_unchecked()
@@ -7690,7 +7779,7 @@ mod tests {
     #[test]
     fn the_dm_request_is_what_create_dm_builds() {
         let uid = UserId::parse("@peer:example.org").unwrap();
-        let req = dm_create_request(&uid, false, "attempt");
+        let req = dm_create_request(&uid, false, "attempt", None);
         assert!(req.is_direct);
         assert_eq!(req.invite, vec![uid]);
         assert!(matches!(req.preset, Some(RoomPreset::TrustedPrivateChat)));
@@ -7745,7 +7834,7 @@ mod tests {
     #[test]
     fn a_created_dm_lets_the_invitee_publish_call_membership() {
         let uid = UserId::parse("@peer:example.org").unwrap();
-        let raw = dm_create_request(&uid, false, "attempt")
+        let raw = dm_create_request(&uid, false, "attempt", None)
             .power_level_content_override
             .expect("a DM that can host a call needs the override");
         let v: serde_json::Value = raw.deserialize_as_unchecked().unwrap();
@@ -7998,7 +8087,7 @@ mod tests {
             name: "Call room".to_owned(),
             ..Default::default()
         };
-        let request = build_create_room_request(&opts).unwrap();
+        let request = build_create_room_request(&opts, None).unwrap();
         let raw = request
             .power_level_content_override
             .expect("a room that can host a call needs the override");
@@ -8016,7 +8105,7 @@ mod tests {
             is_space: true,
             ..Default::default()
         };
-        let request = build_create_room_request(&opts).unwrap();
+        let request = build_create_room_request(&opts, None).unwrap();
         assert!(request.power_level_content_override.is_none());
     }
 
@@ -8028,7 +8117,7 @@ mod tests {
             invites: vec!["@a:example.org".to_owned(), "@a:example.org".to_owned()],
             ..Default::default()
         };
-        let request = build_create_room_request(&opts).unwrap();
+        let request = build_create_room_request(&opts, None).unwrap();
         assert_eq!(request.name.as_deref(), Some("Secret"));
         assert_eq!(request.preset, Some(RoomPreset::PrivateChat));
         assert_eq!(request.visibility, Visibility::Private);
@@ -8047,7 +8136,7 @@ mod tests {
             topic: " hello ".to_owned(),
             ..Default::default()
         };
-        let request = build_create_room_request(&opts).unwrap();
+        let request = build_create_room_request(&opts, None).unwrap();
         assert_eq!(request.preset, Some(RoomPreset::PublicChat));
         assert_eq!(request.visibility, Visibility::Public);
         assert_eq!(request.room_alias_name.as_deref(), Some("town-square"));
@@ -8064,7 +8153,7 @@ mod tests {
             encrypted: true,
             ..Default::default()
         };
-        let request = build_create_room_request(&opts).unwrap();
+        let request = build_create_room_request(&opts, None).unwrap();
         assert_eq!(request.name.as_deref(), Some("Team"));
         assert!(request.initial_state.is_empty());
         let raw = request.creation_content.expect("creation_content present");
@@ -8075,21 +8164,277 @@ mod tests {
     #[test]
     fn ordinary_room_has_no_creation_content() {
         let opts = CreateRoomOptions { name: "Chat".to_owned(), ..Default::default() };
-        let request = build_create_room_request(&opts).unwrap();
+        let request = build_create_room_request(&opts, None).unwrap();
         assert!(request.creation_content.is_none());
     }
 
     #[test]
     fn create_room_request_rejects_empty_name_and_bad_invite() {
         let opts = CreateRoomOptions { name: "   ".to_owned(), ..Default::default() };
-        assert!(build_create_room_request(&opts).is_err());
+        assert!(build_create_room_request(&opts, None).is_err());
 
         let opts = CreateRoomOptions {
             name: "ok".to_owned(),
             invites: vec!["not-a-user-id".to_owned()],
             ..Default::default()
         };
-        assert!(build_create_room_request(&opts).is_err());
+        assert!(build_create_room_request(&opts, None).is_err());
+    }
+
+    fn initial_state_values(
+        request: &create_room::v3::Request,
+    ) -> Vec<serde_json::Value> {
+        request
+            .initial_state
+            .iter()
+            .map(|entry| {
+                let value: serde_json::Value =
+                    entry.deserialize_as_unchecked().unwrap();
+                value
+            })
+            .collect()
+    }
+
+    #[test]
+    fn call_slot_flavor_prefers_stable_then_unstable() {
+        assert_eq!(call_slot_flavor(true, true), Some(CallSlotFlavor::Stable));
+        assert_eq!(call_slot_flavor(true, false), Some(CallSlotFlavor::Stable));
+        assert_eq!(call_slot_flavor(false, true), Some(CallSlotFlavor::Unstable));
+        assert_eq!(call_slot_flavor(false, false), None);
+    }
+
+    #[test]
+    fn private_plain_room_gets_open_stable_call_slot() {
+        let opts = CreateRoomOptions {
+            name: "Chat".to_owned(),
+            ..Default::default()
+        };
+        let request =
+            build_create_room_request(&opts, Some(CallSlotFlavor::Stable)).unwrap();
+        assert_eq!(request.preset, Some(RoomPreset::PrivateChat));
+        assert_eq!(
+            initial_state_values(&request),
+            vec![json!({
+                "type": "m.rtc.slot",
+                "state_key": "m.call#room",
+                "content": {
+                    "status": "open",
+                    "application": { "type": "m.call" },
+                },
+            })]
+        );
+    }
+
+    #[test]
+    fn private_encrypted_room_gets_stable_call_slot_with_per_member_encryption() {
+        let opts = CreateRoomOptions {
+            name: "Secret".to_owned(),
+            encrypted: true,
+            ..Default::default()
+        };
+        let request =
+            build_create_room_request(&opts, Some(CallSlotFlavor::Stable)).unwrap();
+        let state = initial_state_values(&request);
+        assert_eq!(state.len(), 2);
+        assert_eq!(state[0]["type"], json!("m.room.encryption"));
+        assert_eq!(
+            state[1],
+            json!({
+                "type": "m.rtc.slot",
+                "state_key": "m.call#room",
+                "content": {
+                    "status": "open",
+                    "application": { "type": "m.call" },
+                    "encryption": { "type": "m.per_member" },
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn unstable_capability_uses_the_unstable_slot_event_type() {
+        let opts = CreateRoomOptions {
+            name: "Chat".to_owned(),
+            ..Default::default()
+        };
+        let request =
+            build_create_room_request(&opts, Some(CallSlotFlavor::Unstable)).unwrap();
+        assert_eq!(
+            initial_state_values(&request),
+            vec![json!({
+                "type": "org.matrix.msc4143.rtc.slot",
+                "state_key": "m.call#room",
+                "content": {
+                    "status": "open",
+                    "application": { "type": "m.call" },
+                },
+            })]
+        );
+    }
+
+    #[test]
+    fn public_room_space_and_absent_capability_never_get_a_call_slot() {
+        let public = CreateRoomOptions {
+            name: "Town Square".to_owned(),
+            public: true,
+            ..Default::default()
+        };
+        let request =
+            build_create_room_request(&public, Some(CallSlotFlavor::Stable)).unwrap();
+        assert!(request.initial_state.is_empty());
+
+        let space = CreateRoomOptions {
+            name: "Team".to_owned(),
+            is_space: true,
+            ..Default::default()
+        };
+        let request =
+            build_create_room_request(&space, Some(CallSlotFlavor::Stable)).unwrap();
+        assert!(request.initial_state.is_empty());
+
+        let plain = CreateRoomOptions {
+            name: "Chat".to_owned(),
+            ..Default::default()
+        };
+        let request = build_create_room_request(&plain, None).unwrap();
+        assert!(request.initial_state.is_empty());
+    }
+
+    #[test]
+    fn dm_request_gets_an_encrypted_stable_call_slot() {
+        let uid = UserId::parse("@peer:example.org").unwrap();
+        let req = dm_create_request(&uid, false, "attempt", Some(CallSlotFlavor::Stable));
+        assert!(matches!(req.preset, Some(RoomPreset::TrustedPrivateChat)));
+        let state = initial_state_values(&req);
+        assert_eq!(state.len(), 2);
+        assert_eq!(state[0]["type"], json!("m.room.encryption"));
+        assert_eq!(
+            state[1],
+            json!({
+                "type": "m.rtc.slot",
+                "state_key": "m.call#room",
+                "content": {
+                    "status": "open",
+                    "application": { "type": "m.call" },
+                    "encryption": { "type": "m.per_member" },
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn created_room_sends_the_call_slot_once_and_joining_writes_no_state() {
+        use matrix_sdk::ruma::room_id;
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        let elsewhere = room_id!("!elsewhere:example.org");
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let (server, client) = rt.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            server
+                .mock_versions()
+                .with_feature("org.matrix.msc4143.stable", true)
+                .ok()
+                .mount()
+                .await;
+            server.mock_create_room().ok().mount().await;
+            server
+                .mock_room_join_by_id_or_alias(elsewhere)
+                .ok(elsewhere)
+                .mount()
+                .await;
+            client
+                .reset_supported_versions()
+                .await
+                .expect("versions cache reset");
+            (server, client)
+        });
+        let dir = std::env::temp_dir()
+            .join(format!("lightning-call-slot-create-{}", std::process::id()));
+        let bridge = crate::RustClient::new(dir).expect("bridge");
+        *bridge.client.lock().unwrap() = Some(client.clone());
+
+        let wait_for = |kind: &str, op_id: u64| {
+            let started = std::time::Instant::now();
+            loop {
+                let found = bridge.events.lock().unwrap().iter().find_map(|raw| {
+                    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+                    (value["type"] == kind && value["op_id"] == json!(op_id))
+                        .then_some(value)
+                });
+                if let Some(value) = found {
+                    return value;
+                }
+                assert!(
+                    started.elapsed() < std::time::Duration::from_secs(20),
+                    "no {kind} answer"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+
+        create_room(
+            &bridge,
+            json!({ "name": "Secret", "encrypted": true }).to_string(),
+            41,
+        )
+        .expect("create accepted");
+        let created = wait_for("room_create_result", 41);
+        assert_eq!(created["ok"], json!(true), "{created}");
+
+        crate::discover::join_room(&bridge, elsewhere.to_string(), Vec::new(), 42)
+            .expect("join accepted");
+        let joined = wait_for("room_join_result", 42);
+        assert_eq!(joined["ok"], json!(true), "{joined}");
+
+        let requests = rt
+            .block_on(server.server().received_requests())
+            .expect("recorded requests");
+        assert!(
+            requests.iter().any(|r| r.url.path().contains("/join/")),
+            "the join POST never reached the mock server"
+        );
+        let creates = requests
+            .iter()
+            .filter(|r| r.url.path().ends_with("/createRoom"))
+            .count();
+        assert_eq!(creates, 1, "exactly one createRoom request");
+        let create = requests
+            .iter()
+            .find(|r| r.url.path().ends_with("/createRoom"))
+            .expect("the createRoom request");
+        let body: serde_json::Value =
+            serde_json::from_slice(&create.body).expect("createRoom body");
+        assert_eq!(body["preset"], json!("private_chat"));
+        let state = body["initial_state"].as_array().expect("initial_state");
+        assert_eq!(state.len(), 2);
+        assert_eq!(state[0]["type"], json!("m.room.encryption"));
+        assert_eq!(
+            state[0]["content"]["algorithm"],
+            json!("m.megolm.v1.aes-sha2")
+        );
+        assert_eq!(
+            state[1],
+            json!({
+                "type": "m.rtc.slot",
+                "state_key": "m.call#room",
+                "content": {
+                    "status": "open",
+                    "application": { "type": "m.call" },
+                    "encryption": { "type": "m.per_member" },
+                },
+            })
+        );
+        let state_writes: Vec<&str> = requests
+            .iter()
+            .filter(|r| r.method.as_str() == "PUT" && r.url.path().contains("/state/"))
+            .map(|r| r.url.path())
+            .collect();
+        assert!(state_writes.is_empty(), "state writes after creation: {state_writes:?}");
+        drop(bridge);
+        drop(server);
+        drop(rt);
     }
 
     #[test]
