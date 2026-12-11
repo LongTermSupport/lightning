@@ -1249,3 +1249,70 @@ QString RtcController::joinBlockReason(const QString &roomId) const
     }
     return QStringLiteral("unsupported");
 }
+
+void RtcController::setStableQualified(bool qualified)
+{
+    if (m_stableQualified == qualified)
+        return;
+    m_stableQualified = qualified;
+    Q_EMIT availabilityChanged();
+}
+
+RtcController::Capability RtcController::capabilityFor(const QString &roomId) const
+{
+    switch (joinBlock(roomId)) {
+    case JoinBlock::Unsupported:      return Capability::Unsupported;
+    case JoinBlock::Undiscovered:     return Capability::Undiscovered;
+    case JoinBlock::NoTransport:      return Capability::NoTransport;
+    case JoinBlock::DiscoveryFailed:  return Capability::DiscoveryFailed;
+    case JoinBlock::SessionClosed:    return Capability::ClosedSlot;
+    case JoinBlock::NoMediaTransport: return Capability::NoMediaTransport;
+    case JoinBlock::NetworkRoute:     return Capability::NetworkRoute;
+    case JoinBlock::NoPermission:     return Capability::NoPermission;
+    case JoinBlock::MediaEncryptionUnavailable:
+        return Capability::MediaEncryptionUnavailable;
+    case JoinBlock::None:             break;
+    }
+    const auto it = m_sessions.constFind(roomId);
+    if (it == m_sessions.cend())
+        return Capability::LegacyAvailable;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    bool hasStable = false;
+    for (const RtcParticipant &participant : it->participants) {
+        if (participant.expiresAtMs > 0 && participant.expiresAtMs <= now)
+            continue;
+        const bool stableMember =
+            participant.protocol == QLatin1String("stable4143")
+            || participant.wireFormat == QLatin1String("rtc");
+        if (!stableMember)
+            continue;
+        hasStable = true;
+        // An encrypted stable member whose sending device the SDK did not
+        // authenticate cannot be trusted for key distribution yet.
+        if (roomEncrypted(roomId) && participant.authenticatedDevice.isEmpty())
+            return Capability::UnresolvedTrust;
+    }
+    if (hasStable && m_stableQualified)
+        return Capability::StableAvailable;
+    return Capability::LegacyAvailable;
+}
+
+QString RtcController::capabilityReason(const QString &roomId) const
+{
+    switch (capabilityFor(roomId)) {
+    case Capability::LegacyAvailable: return QStringLiteral("legacy_available");
+    case Capability::StableAvailable: return QStringLiteral("stable_available");
+    case Capability::DiscoveryFailed: return QStringLiteral("discovery_failed");
+    case Capability::Unsupported:     return QStringLiteral("unsupported");
+    case Capability::ClosedSlot:      return QStringLiteral("closed_slot");
+    case Capability::UnresolvedTrust: return QStringLiteral("unresolved_trust");
+    case Capability::Undiscovered:    return QStringLiteral("undiscovered");
+    case Capability::NoTransport:     return QStringLiteral("no_transport");
+    case Capability::NoMediaTransport: return QStringLiteral("no_media_transport");
+    case Capability::NetworkRoute:    return QStringLiteral("network_route");
+    case Capability::NoPermission:    return QStringLiteral("no_permission");
+    case Capability::MediaEncryptionUnavailable:
+        return QStringLiteral("media_encryption_unavailable");
+    }
+    return QStringLiteral("unsupported");
+}

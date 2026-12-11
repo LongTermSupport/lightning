@@ -52,6 +52,22 @@ public:
     };
     Q_ENUM(JoinBlock)
 
+    enum class Capability {
+        LegacyAvailable,
+        StableAvailable,
+        DiscoveryFailed,
+        Unsupported,
+        ClosedSlot,
+        UnresolvedTrust,
+        Undiscovered,
+        NoTransport,
+        NoMediaTransport,
+        NetworkRoute,
+        NoPermission,
+        MediaEncryptionUnavailable,
+    };
+    Q_ENUM(Capability)
+
     explicit RtcController(QObject *parent = nullptr);
 
     void setClient(MatrixClient *client);
@@ -113,6 +129,10 @@ public:
     bool usesLegacyFocusFor(const QString &roomId) const;
 
     Q_INVOKABLE JoinBlock joinBlock(const QString &roomId) const;
+    Q_INVOKABLE Capability capabilityFor(const QString &roomId) const;
+    Q_INVOKABLE QString capabilityReason(const QString &roomId) const;
+    /// Off until stable publishing is live-qualified; presence alone never claims stable.
+    Q_INVOKABLE void setStableQualified(bool qualified);
 
     void setCanPublishMembership(const QString &roomId, bool can);
     void setCurrentRoom(const QString &roomId, bool snapshotRequested = false);
@@ -248,6 +268,7 @@ private:
     quint64 m_discoveryOp = 0;
     bool m_mediaEncryption = false;
     bool m_mediaAvailable = false;
+    bool m_stableQualified = false;
     // Mutable because the const roomEncrypted() remembers a resolver Yes, so
     // the irreversibility guard covers every room seen encrypted.
     mutable QHash<QString, RoomEncryption> m_encryptedRooms;

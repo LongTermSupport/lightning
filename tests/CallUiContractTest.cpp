@@ -1,4 +1,5 @@
 #include <QAccessible>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QAccessible>
@@ -29,6 +30,7 @@
 #include "app/ShortcutRegistry.h"
 #include "auth/AuthManager.h"
 #include "calls/CallController.h"
+#include "calls/RtcController.h"
 #include "calls/CallMediaBackend.h"
 #include "calls/CallShareModel.h"
 #include "calls/CallStageState.h"
@@ -70,6 +72,9 @@ public:
     bool ownDevice = false;
     bool ownUser = false;
     QString block;
+    QString capability;
+    int discovers = 0;
+    int serverRefreshes = 0;
     QVariantList faces;
     QVariantList ownOtherDevices;
 
@@ -79,6 +84,17 @@ public:
     Q_INVOKABLE bool ownDeviceInSession(const QString &) const
     { return ownDevice; }
     Q_INVOKABLE QString joinBlockReason(const QString &) const { return block; }
+    Q_INVOKABLE QString capabilityReason(const QString &) const
+    {
+        if (!capability.isEmpty())
+            return capability;
+        if (block.isEmpty())
+            return QStringLiteral("legacy_available");
+        return block == QLatin1String("session_closed")
+            ? QStringLiteral("closed_slot") : block;
+    }
+    Q_INVOKABLE void discover(const QString &) { ++discovers; }
+    Q_INVOKABLE void refreshFromServer(const QString &) { ++serverRefreshes; }
     Q_INVOKABLE QVariantList participantFaces(const QString &, int) const
     { return faces; }
     Q_INVOKABLE QVariantList ownOtherDeviceCandidates(const QString &) const
@@ -88,6 +104,33 @@ public:
 Q_SIGNALS:
     void sessionChanged(const QString &roomId);
     void availabilityChanged();
+};
+
+class CapabilityClient : public MockMatrixClient
+{
+public:
+    using MockMatrixClient::MockMatrixClient;
+
+    bool supportedFlag = true;
+    quint64 nextOp = 0;
+    quint64 lastTransportsOp = 0;
+    quint64 lastSessionOp = 0;
+
+    bool supportsMatrixRtc() const override { return supportedFlag; }
+    quint64 rtcTransports(const QString &) override
+    {
+        if (!supportedFlag)
+            return 0;
+        lastTransportsOp = ++nextOp;
+        return lastTransportsOp;
+    }
+    quint64 rtcSession(const QString &, bool) override
+    {
+        if (!supportedFlag)
+            return 0;
+        lastSessionOp = ++nextOp;
+        return lastSessionOp;
+    }
 };
 
 class StubGroupCall : public QObject
@@ -147,6 +190,11 @@ public:
     QObject *groupCall() const { return m_groupCall; }
     StubRtc *rtcStub() const { return m_rtc; }
     StubGroupCall *callStub() const { return m_groupCall; }
+    Q_INVOKABLE void showSettingsSection(const QString &section)
+    {
+        settingsSections.append(section);
+    }
+    QStringList settingsSections;
 
 private:
     StubRtc *m_rtc = nullptr;
@@ -1241,6 +1289,52 @@ Item {
     }
 
     QQuickWindow m_fixtureWindow;
+
+    static QString capabilityReasonFor(RtcController &controller,
+                                       const QString &room, bool *called = nullptr)
+    {
+        QString out = QStringLiteral("missing");
+        const bool ok = QMetaObject::invokeMethod(
+            &controller, "capabilityReason", Q_RETURN_ARG(QString, out),
+            Q_ARG(QString, room));
+        if (called)
+            *called = ok;
+        return out;
+    }
+
+    static RtcParticipant capabilityParticipant(const QString &userId,
+                                                const QString &protocol,
+                                                const QString &authenticatedDevice)
+    {
+        RtcParticipant participant;
+        participant.userId = userId;
+        participant.deviceId = authenticatedDevice;
+        participant.intent = QStringLiteral("audio");
+        participant.joinedAtMs = 1000;
+        participant.expiresAtMs =
+            QDateTime::currentMSecsSinceEpoch() + 3600000;
+        participant.protocol = protocol;
+        participant.wireFormat = protocol == QLatin1String("stable4143")
+            ? QStringLiteral("rtc") : QStringLiteral("session");
+        participant.authenticatedDevice = authenticatedDevice;
+        participant.memberInstance = QStringLiteral("member-1");
+        participant.protocolMemberId = participant.memberInstance;
+        return participant;
+    }
+
+    static void injectSession(RtcController &controller,
+                              CapabilityClient &client, const QString &room,
+                              const QVector<RtcParticipant> &participants,
+                              bool slotClosed = false)
+    {
+        controller.refresh(room);
+        RtcSessionData session;
+        session.roomId = room;
+        session.participants = participants;
+        session.slotClosed = slotClosed;
+        session.slotPresent = true;
+        Q_EMIT client.rtcSessionReceived(client.lastSessionOp, session);
+    }
 
     static QString normalized(const QString &s)
     {
@@ -4282,6 +4376,298 @@ Item {
         QVERIFY(banner);
         QVERIFY(!banner->property("visible").toBool());
         QCOMPARE(banner->property("implicitHeight").toReal(), 0.0);
+    }
+
+    void capabilityStatesStayFiniteAndTruthful()
+    {
+        CapabilityClient client;
+        client.supportedFlag = false;
+        RtcController controller;
+        controller.setClient(&client);
+        controller.setMediaAvailable(true);
+        controller.setMediaEncryptionAvailable(true);
+        const QString plain = QStringLiteral("!cap-plain:mock.local");
+        const QString encrypted = QStringLiteral("!cap-encrypted:mock.local");
+        controller.setRoomEncrypted(plain, false);
+
+        bool called = false;
+        QCOMPARE(capabilityReasonFor(controller, plain, &called),
+                 QStringLiteral("unsupported"));
+        QVERIFY2(called, "capabilityReason is not exposed");
+
+        client.supportedFlag = true;
+        QCOMPARE(capabilityReasonFor(controller, plain),
+                 QStringLiteral("undiscovered"));
+
+        controller.discover(plain);
+        Q_EMIT client.rtcTransportsReceived(client.lastTransportsOp, true,
+                                            QStringLiteral("unsupported"), {},
+                                            QString());
+        QCOMPARE(capabilityReasonFor(controller, plain),
+                 QStringLiteral("no_transport"));
+
+        controller.discover(plain);
+        Q_EMIT client.rtcTransportsReceived(client.lastTransportsOp, false,
+                                            QStringLiteral("network"), {},
+                                            QString());
+        QCOMPARE(capabilityReasonFor(controller, plain),
+                 QStringLiteral("discovery_failed"));
+
+        controller.setMediaAvailable(false);
+        controller.discover(plain);
+        Q_EMIT client.rtcTransportsReceived(
+            client.lastTransportsOp, true, QString(),
+            QStringList{QStringLiteral("https://sfu.example.org/")},
+            QString());
+        QCOMPARE(capabilityReasonFor(controller, plain),
+                 QStringLiteral("no_media_transport"));
+
+        controller.setMediaAvailable(true);
+        QCOMPARE(capabilityReasonFor(controller, plain),
+                 QStringLiteral("legacy_available"));
+
+        injectSession(controller, client, plain, {}, true);
+        QCOMPARE(capabilityReasonFor(controller, plain),
+                 QStringLiteral("closed_slot"));
+
+        injectSession(controller, client, plain,
+                      { capabilityParticipant(QStringLiteral("@bob:mock.local"),
+                                              QStringLiteral("legacy3401"),
+                                              QString()) });
+        QCOMPARE(capabilityReasonFor(controller, plain),
+                 QStringLiteral("legacy_available"));
+
+        injectSession(controller, client, plain,
+                      { capabilityParticipant(QStringLiteral("@bob:mock.local"),
+                                              QStringLiteral("stable4143"),
+                                              QString()) });
+        QCOMPARE(capabilityReasonFor(controller, plain),
+                 QStringLiteral("legacy_available"));
+
+        controller.setRoomEncrypted(encrypted, true);
+        injectSession(controller, client, encrypted,
+                      { capabilityParticipant(QStringLiteral("@bob:mock.local"),
+                                              QStringLiteral("stable4143"),
+                                              QString()) });
+        QCOMPARE(capabilityReasonFor(controller, plain),
+                 QStringLiteral("legacy_available"));
+        QCOMPARE(capabilityReasonFor(controller, encrypted),
+                 QStringLiteral("unresolved_trust"));
+
+        injectSession(controller, client, encrypted,
+                      { capabilityParticipant(QStringLiteral("@bob:mock.local"),
+                                              QStringLiteral("stable4143"),
+                                              QStringLiteral("DEVICE")) });
+        QCOMPARE(capabilityReasonFor(controller, encrypted),
+                 QStringLiteral("legacy_available"));
+
+        QVERIFY(QMetaObject::invokeMethod(&controller, "setStableQualified",
+                                          Q_ARG(bool, true)));
+        QCOMPARE(capabilityReasonFor(controller, encrypted),
+                 QStringLiteral("stable_available"));
+        QVERIFY(QMetaObject::invokeMethod(&controller, "setStableQualified",
+                                          Q_ARG(bool, false)));
+        QCOMPARE(capabilityReasonFor(controller, encrypted),
+                 QStringLiteral("legacy_available"));
+
+        injectSession(controller, client, encrypted,
+                      { capabilityParticipant(QStringLiteral("@bob:mock.local"),
+                                              QStringLiteral("legacy3401"),
+                                              QString()) });
+        QCOMPARE(capabilityReasonFor(controller, encrypted),
+                 QStringLiteral("legacy_available"));
+    }
+
+    void aStaleDiscoveryReplyCannotEnableTheNextAccount()
+    {
+        CapabilityClient client;
+        RtcController controller;
+        controller.setClient(&client);
+        controller.setMediaAvailable(true);
+        controller.setMediaEncryptionAvailable(true);
+        const QString room = QStringLiteral("!cap-stale:mock.local");
+        controller.setRoomEncrypted(room, false);
+
+        controller.discover(room);
+        const quint64 staleOp = client.lastTransportsOp;
+        QVERIFY(staleOp != 0);
+        Q_EMIT client.loggedOut();
+        QCOMPARE(capabilityReasonFor(controller, room),
+                 QStringLiteral("undiscovered"));
+
+        Q_EMIT client.rtcTransportsReceived(
+            staleOp, true, QString(),
+            QStringList{QStringLiteral("https://sfu.example.org/")},
+            QString());
+        QCOMPARE(capabilityReasonFor(controller, room),
+                 QStringLiteral("undiscovered"));
+        QVERIFY(!controller.callingAvailable());
+
+        controller.discover(room);
+        const quint64 firstOp = client.lastTransportsOp;
+        controller.discover(room);
+        const quint64 secondOp = client.lastTransportsOp;
+        QVERIFY(firstOp != secondOp);
+        Q_EMIT client.rtcTransportsReceived(
+            firstOp, true, QString(),
+            QStringList{QStringLiteral("https://sfu.example.org/")},
+            QString());
+        QCOMPARE(capabilityReasonFor(controller, room),
+                 QStringLiteral("undiscovered"));
+        Q_EMIT client.rtcTransportsReceived(
+            secondOp, true, QString(),
+            QStringList{QStringLiteral("https://sfu.example.org/")},
+            QString());
+        QCOMPARE(capabilityReasonFor(controller, room),
+                 QStringLiteral("legacy_available"));
+    }
+
+    void unresolvedTrustPausesJoinAndOffersRetry()
+    {
+        QQmlEngine engine;
+        StubApp stub;
+        const QString room = QStringLiteral("!r:mock.local");
+        stub.rtcStub()->count = 2;
+        stub.rtcStub()->capability = QStringLiteral("unresolved_trust");
+
+        QQuickItem *banner = buildBanner(engine, stub, room);
+        QVERIFY(banner);
+        auto *join = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallJoinButton"));
+        QVERIFY2(join && !join->property("visible").toBool(),
+                 "Join stayed offered while identity trust is unresolved");
+        auto *retry = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallRetryButton"));
+        QVERIFY2(retry && retry->property("visible").toBool(),
+                 "no retry offered for an unresolved-trust pause");
+        auto *block = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallBlockText"));
+        QVERIFY(block);
+        const QString text = block->property("text").toString();
+        QVERIFY2(!text.isEmpty(), "the pause is silent");
+        QVERIFY2(!text.contains(QStringLiteral("http"))
+                     && !text.contains(QStringLiteral("@"))
+                     && !text.contains(QStringLiteral("mock.local")),
+                 qPrintable(QStringLiteral(
+                     "the pause leaks an endpoint or identity: %1").arg(text)));
+
+        QVERIFY(QMetaObject::invokeMethod(retry, "clicked"));
+        QCOMPARE(stub.rtcStub()->serverRefreshes, 1);
+        QCOMPARE(stub.rtcStub()->discovers, 1);
+    }
+
+    void unsupportedCapabilityOffersSettingsNotJoin()
+    {
+        QQmlEngine engine;
+        StubApp stub;
+        const QString room = QStringLiteral("!r:mock.local");
+        stub.rtcStub()->count = 2;
+        stub.rtcStub()->capability = QStringLiteral("unsupported");
+
+        QQuickItem *banner = buildBanner(engine, stub, room);
+        QVERIFY(banner);
+        auto *join = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallJoinButton"));
+        QVERIFY2(join && !join->property("visible").toBool(),
+                 "Join stayed offered when the SDK cannot join calls");
+        auto *settings = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallSettingsButton"));
+        QVERIFY2(settings && settings->property("visible").toBool(),
+                 "no settings action offered for an unsupported build");
+        QVERIFY(QMetaObject::invokeMethod(settings, "clicked"));
+        QCOMPARE(stub.settingsSections,
+                 QStringList{QStringLiteral("sound")});
+    }
+
+    void availableCapabilitiesOfferJoinAndClosedSlotDoesNot()
+    {
+        QQmlEngine engine;
+        StubApp stub;
+        const QString room = QStringLiteral("!r:mock.local");
+        stub.rtcStub()->count = 2;
+
+        stub.rtcStub()->capability = QStringLiteral("legacy_available");
+        QQuickItem *banner = buildBanner(engine, stub, room);
+        QVERIFY(banner);
+        auto *join = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallJoinButton"));
+        QVERIFY2(join && join->property("visible").toBool(),
+                 "legacy calling lost its Join");
+
+        stub.rtcStub()->capability = QStringLiteral("stable_available");
+        QVERIFY(QMetaObject::invokeMethod(banner, "refresh"));
+        settle();
+        QVERIFY2(join->property("visible").toBool(),
+                 "a qualified stable capability lost its Join");
+        auto *block = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallBlockText"));
+        QVERIFY(block);
+        QVERIFY2(block->property("text").toString()
+                     .contains(QStringLiteral("Stable")),
+                 "a qualified stable capability is not named");
+
+        stub.rtcStub()->capability = QStringLiteral("closed_slot");
+        QVERIFY(QMetaObject::invokeMethod(banner, "refresh"));
+        settle();
+        QVERIFY2(!join->property("visible").toBool(),
+                 "Join stayed offered for a closed slot");
+    }
+
+    void capabilityStatesDriveTheOwnedSurfaces()
+    {
+        const QString controller = read(QStringLiteral(
+            SRC_DIR "/calls/RtcController.cpp"));
+        QVERIFY(!controller.isEmpty());
+        const int at = controller.indexOf(QStringLiteral(
+            "QString RtcController::capabilityReason("));
+        QVERIFY2(at >= 0, "capabilityReason is gone");
+        const QString body = controller.mid(at, 1600);
+        for (const auto *token : { "legacy_available", "stable_available",
+                                   "discovery_failed", "unsupported",
+                                   "closed_slot", "unresolved_trust" }) {
+            QVERIFY2(body.contains(QStringLiteral("\"%1\"")
+                                       .arg(QLatin1String(token))),
+                     qPrintable(QStringLiteral(
+                         "capabilityReason has no `%1` state")
+                         .arg(QLatin1String(token))));
+        }
+
+        const QString banner = normalized(
+            read(QStringLiteral(QML_DIR "/RoomCallBanner.qml")));
+        QVERIFY(!banner.isEmpty());
+        for (const auto *token : { "legacy_available", "stable_available",
+                                   "discovery_failed", "unsupported",
+                                   "closed_slot", "unresolved_trust" }) {
+            QVERIFY2(banner.contains(QStringLiteral("case \"%1\":")
+                                         .arg(QLatin1String(token))),
+                     qPrintable(QStringLiteral(
+                         "the banner has no wording for `%1`")
+                         .arg(QLatin1String(token))));
+        }
+        QVERIFY2(banner.contains(QStringLiteral(
+                     "root.capability === \"legacy_available\"")),
+                 "the banner's Join does not key on legacy_available");
+        QVERIFY2(banner.contains(QStringLiteral(
+                     "root.capability === \"stable_available\"")),
+                 "the banner's Join does not key on stable_available");
+        const int textAt = banner.indexOf(
+            QStringLiteral("readonly property string blockText"));
+        const int textEnd = banner.indexOf(
+            QStringLiteral("readonly property var faces"), textAt);
+        QVERIFY(textAt >= 0 && textEnd > textAt);
+        const QString blockWords = banner.mid(textAt, textEnd - textAt);
+        QVERIFY2(!blockWords.contains(QStringLiteral("http"))
+                     && !blockWords.contains(QStringLiteral("livekit")),
+                 "banner wording carries a raw endpoint");
+
+        const QString stage = normalized(
+            read(QStringLiteral(QML_DIR "/CallStage.qml")));
+        QVERIFY(!stage.isEmpty());
+        QVERIFY2(stage.contains(QStringLiteral("capabilityReason")),
+                 "the stage never asks the controller its capability");
+        QVERIFY2(stage.contains(QStringLiteral(
+                     "callCapability === \"unresolved_trust\"")),
+                 "the stage does not warn on unresolved trust");
     }
 
     static QVariantMap otherDeviceCandidate(const QString &userId,
