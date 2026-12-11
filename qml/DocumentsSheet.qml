@@ -15,6 +15,9 @@ Dialog {
     width: Math.min(480, parent ? parent.width - AppTheme.spacing24 * 2 : 480)
     anchors.centerIn: parent
     padding: AppTheme.spacing16
+    LayoutMirroring.enabled: (typeof app !== "undefined" && app && app.localization)
+                             ? app.localization.rightToLeft : false
+    LayoutMirroring.childrenInherit: true
 
     property var controller: (typeof app !== "undefined" && app && app.document)
                              ? app.document : null
@@ -142,6 +145,7 @@ Dialog {
                 objectName: "documentTitleField"
                 storm: true
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 maximumLength: 120
                 placeholderText: qsTr("Document title")
                 Accessible.name: qsTr("Document title")

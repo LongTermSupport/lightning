@@ -119,6 +119,12 @@ bool DocumentController::openDocument(const QString &accountId,
     m_docUuid = docUuid;
     m_actorNonce = actorNonce;
     subscribeToCaptured();
+    if (m_viewGeneration == 0) {
+        close();
+        setStatus(QStringLiteral("unavailable"),
+                  QStringLiteral("unsupported"));
+        return false;
+    }
     setStatus(QStringLiteral("loading"));
     Q_EMIT scopeChanged();
     Q_EMIT textChanged();
@@ -209,7 +215,7 @@ bool DocumentController::applyRemotePatch(const QString &newText,
 {
     if (m_documentId.isEmpty() || m_rootOp != 0)
         return false;
-    if (m_viewGeneration != 0 && viewGeneration != m_viewGeneration)
+    if (m_viewGeneration == 0 || viewGeneration != m_viewGeneration)
         return false;
     if (newText.toUtf8().size() > kMaxTextUtf8Bytes
         || newHeads.size() > kMaxHeads || hasUnpairedSurrogate(newText)) {
