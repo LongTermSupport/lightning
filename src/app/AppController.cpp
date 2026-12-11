@@ -6951,6 +6951,11 @@ void AppController::closeCurrentRoomNoLongerIn(const QString &roomId)
     if (m_voicePlayback && m_voicePlayback->active()
         && m_voicePlayback->roomId() == roomId)
         m_voicePlayback->stop();
+    if (m_groupCall && m_groupCall->active()
+        && m_groupCall->roomId() == roomId)
+        m_groupCall->leave();
+    if (m_calls && m_calls->activeRoomId() == roomId)
+        m_calls->hangup();
     if (m_currentRoomId == roomId) {
         qCInfo(lcApp) << "open room closed: no longer joined or invited";
 #ifdef ENABLE_RUST_SDK_BACKEND
