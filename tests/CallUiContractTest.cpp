@@ -4426,6 +4426,13 @@ Item {
         QCOMPARE(capabilityReasonFor(controller, plain),
                  QStringLiteral("legacy_available"));
 
+        client.setProperty("simulatedNetworkRoute", true);
+        QCOMPARE(capabilityReasonFor(controller, plain),
+                 QStringLiteral("network_route"));
+        client.setProperty("simulatedNetworkRoute", false);
+        QCOMPARE(capabilityReasonFor(controller, plain),
+                 QStringLiteral("legacy_available"));
+
         injectSession(controller, client, plain, {}, true);
         QCOMPARE(capabilityReasonFor(controller, plain),
                  QStringLiteral("closed_slot"));
@@ -4434,6 +4441,13 @@ Item {
                       { capabilityParticipant(QStringLiteral("@bob:mock.local"),
                                               QStringLiteral("legacy3401"),
                                               QString()) });
+        QCOMPARE(capabilityReasonFor(controller, plain),
+                 QStringLiteral("legacy_available"));
+
+        controller.setCanPublishMembership(plain, false);
+        QCOMPARE(capabilityReasonFor(controller, plain),
+                 QStringLiteral("no_permission"));
+        controller.setCanPublishMembership(plain, true);
         QCOMPARE(capabilityReasonFor(controller, plain),
                  QStringLiteral("legacy_available"));
 
@@ -4453,20 +4467,25 @@ Item {
                  QStringLiteral("legacy_available"));
         QCOMPARE(capabilityReasonFor(controller, encrypted),
                  QStringLiteral("unresolved_trust"));
+        QCOMPARE(controller.joinBlock(encrypted),
+                 RtcController::JoinBlock::UnresolvedTrust);
+        QCOMPARE(controller.joinBlockReason(encrypted),
+                 QStringLiteral("unresolved_trust"));
 
         injectSession(controller, client, encrypted,
                       { capabilityParticipant(QStringLiteral("@bob:mock.local"),
                                               QStringLiteral("stable4143"),
                                               QStringLiteral("DEVICE")) });
+        QCOMPARE(controller.joinBlock(encrypted),
+                 RtcController::JoinBlock::None);
+        QVERIFY(controller.joinBlockReason(encrypted).isEmpty());
         QCOMPARE(capabilityReasonFor(controller, encrypted),
                  QStringLiteral("legacy_available"));
 
-        QVERIFY(QMetaObject::invokeMethod(&controller, "setStableQualified",
-                                          Q_ARG(bool, true)));
+        controller.setStableQualified(true);
         QCOMPARE(capabilityReasonFor(controller, encrypted),
                  QStringLiteral("stable_available"));
-        QVERIFY(QMetaObject::invokeMethod(&controller, "setStableQualified",
-                                          Q_ARG(bool, false)));
+        controller.setStableQualified(false);
         QCOMPARE(capabilityReasonFor(controller, encrypted),
                  QStringLiteral("legacy_available"));
 
@@ -4475,6 +4494,18 @@ Item {
                                               QStringLiteral("legacy3401"),
                                               QString()) });
         QCOMPARE(capabilityReasonFor(controller, encrypted),
+                 QStringLiteral("legacy_available"));
+
+        const QString noEncryptionMedia =
+            QStringLiteral("!cap-noenc:mock.local");
+        controller.setRoomEncrypted(noEncryptionMedia, true);
+        controller.setMediaEncryptionAvailable(false);
+        QCOMPARE(capabilityReasonFor(controller, noEncryptionMedia),
+                 QStringLiteral("media_encryption_unavailable"));
+        QCOMPARE(controller.joinBlockReason(noEncryptionMedia),
+                 QStringLiteral("media_encryption_unavailable"));
+        controller.setMediaEncryptionAvailable(true);
+        QCOMPARE(capabilityReasonFor(controller, noEncryptionMedia),
                  QStringLiteral("legacy_available"));
     }
 
@@ -4518,6 +4549,21 @@ Item {
             secondOp, true, QString(),
             QStringList{QStringLiteral("https://sfu.example.org/")},
             QString());
+        QCOMPARE(capabilityReasonFor(controller, room),
+                 QStringLiteral("legacy_available"));
+
+        controller.setStableQualified(true);
+        Q_EMIT client.loggedOut();
+        controller.setRoomEncrypted(room, true);
+        controller.discover(room);
+        Q_EMIT client.rtcTransportsReceived(
+            client.lastTransportsOp, true, QString(),
+            QStringList{QStringLiteral("https://sfu.example.org/")},
+            QString());
+        injectSession(controller, client, room,
+                      { capabilityParticipant(QStringLiteral("@bob:mock.local"),
+                                              QStringLiteral("stable4143"),
+                                              QStringLiteral("DEVICE")) });
         QCOMPARE(capabilityReasonFor(controller, room),
                  QStringLiteral("legacy_available"));
     }
@@ -4611,6 +4657,58 @@ Item {
         settle();
         QVERIFY2(!join->property("visible").toBool(),
                  "Join stayed offered for a closed slot");
+    }
+
+    void blockedCapabilitiesHideJoinWithoutLeakingDetails()
+    {
+        QQmlEngine engine;
+        StubApp stub;
+        const QString room = QStringLiteral("!r:mock.local");
+        stub.rtcStub()->count = 2;
+
+        QQuickItem *banner = buildBanner(engine, stub, room);
+        QVERIFY(banner);
+        auto *join = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallJoinButton"));
+        auto *retry = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallRetryButton"));
+        auto *block = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallBlockText"));
+        QVERIFY(join && retry && block);
+
+        const QStringList blocked = {
+            QStringLiteral("discovery_failed"),
+            QStringLiteral("undiscovered"),
+            QStringLiteral("no_transport"),
+            QStringLiteral("no_permission"),
+            QStringLiteral("network_route"),
+            QStringLiteral("media_encryption_unavailable"),
+            QStringLiteral("no_media_transport"),
+        };
+        for (const QString &capability : blocked) {
+            stub.rtcStub()->capability = capability;
+            QVERIFY(QMetaObject::invokeMethod(banner, "refresh"));
+            settle();
+            QVERIFY2(!join->property("visible").toBool(),
+                     qPrintable(QStringLiteral(
+                         "Join stayed offered under `%1`").arg(capability)));
+            QCOMPARE(retry->property("visible").toBool(),
+                     capability == QLatin1String("discovery_failed"));
+            const QString text = block->property("text").toString();
+            QVERIFY2(!text.isEmpty(),
+                     qPrintable(QStringLiteral(
+                         "`%1` is silent").arg(capability)));
+            QVERIFY2(!text.contains(QStringLiteral("http"))
+                         && !text.contains(QStringLiteral("@"))
+                         && !text.contains(QStringLiteral("mock.local")),
+                     qPrintable(QStringLiteral(
+                         "`%1` leaks an endpoint or identity: %2")
+                         .arg(capability, text)));
+            QVERIFY2(!text.contains(QStringLiteral("livekit")),
+                     qPrintable(QStringLiteral(
+                         "`%1` leaks a transport detail: %2")
+                     .arg(capability, text)));
+        }
     }
 
     void capabilityStatesDriveTheOwnedSurfaces()

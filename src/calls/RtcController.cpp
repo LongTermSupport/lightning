@@ -107,6 +107,7 @@ void RtcController::clearForNewSession()
     m_discoveryOp = 0;
     m_encryptedRooms.clear();
     m_canPublishMembership.clear();
+    m_stableQualified = false;
     m_permissionStale.clear();
     m_membershipRefusedAtMs.clear();
     m_permissionReads.clear();
@@ -1229,6 +1230,18 @@ RtcController::JoinBlock RtcController::joinBlock(const QString &roomId) const
         return JoinBlock::NoMediaTransport;
     if (publishRefused(roomId))
         return JoinBlock::NoPermission;
+    if (it != m_sessions.cend() && roomEncrypted(roomId)) {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        for (const RtcParticipant &participant : it->participants) {
+            if (participant.expiresAtMs > 0 && participant.expiresAtMs <= now)
+                continue;
+            const bool stableMember =
+                participant.protocol == QLatin1String("stable4143")
+                || participant.wireFormat == QLatin1String("rtc");
+            if (stableMember && participant.authenticatedDevice.isEmpty())
+                return JoinBlock::UnresolvedTrust;
+        }
+    }
     return JoinBlock::None;
 }
 
@@ -1246,6 +1259,8 @@ QString RtcController::joinBlockReason(const QString &roomId) const
     case JoinBlock::NoPermission:      return QStringLiteral("no_permission");
     case JoinBlock::MediaEncryptionUnavailable:
         return QStringLiteral("media_encryption_unavailable");
+    case JoinBlock::UnresolvedTrust:
+        return QStringLiteral("unresolved_trust");
     }
     return QStringLiteral("unsupported");
 }
@@ -1271,6 +1286,7 @@ RtcController::Capability RtcController::capabilityFor(const QString &roomId) co
     case JoinBlock::NoPermission:     return Capability::NoPermission;
     case JoinBlock::MediaEncryptionUnavailable:
         return Capability::MediaEncryptionUnavailable;
+    case JoinBlock::UnresolvedTrust:  return Capability::UnresolvedTrust;
     case JoinBlock::None:             break;
     }
     const auto it = m_sessions.constFind(roomId);
@@ -1287,10 +1303,6 @@ RtcController::Capability RtcController::capabilityFor(const QString &roomId) co
         if (!stableMember)
             continue;
         hasStable = true;
-        // An encrypted stable member whose sending device the SDK did not
-        // authenticate cannot be trusted for key distribution yet.
-        if (roomEncrypted(roomId) && participant.authenticatedDevice.isEmpty())
-            return Capability::UnresolvedTrust;
     }
     if (hasStable && m_stableQualified)
         return Capability::StableAvailable;

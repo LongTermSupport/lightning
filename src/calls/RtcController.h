@@ -49,6 +49,9 @@ public:
         /// The room is encrypted but call media E2EE is not active; refused
         /// rather than joined in the clear.
         MediaEncryptionUnavailable,
+        /// An encrypted stable member's sending device is not authenticated
+        /// yet; joining would start a different security mode in silence.
+        UnresolvedTrust,
     };
     Q_ENUM(JoinBlock)
 
@@ -132,7 +135,7 @@ public:
     Q_INVOKABLE Capability capabilityFor(const QString &roomId) const;
     Q_INVOKABLE QString capabilityReason(const QString &roomId) const;
     /// Off until stable publishing is live-qualified; presence alone never claims stable.
-    Q_INVOKABLE void setStableQualified(bool qualified);
+    void setStableQualified(bool qualified);
 
     void setCanPublishMembership(const QString &roomId, bool can);
     void setCurrentRoom(const QString &roomId, bool snapshotRequested = false);
