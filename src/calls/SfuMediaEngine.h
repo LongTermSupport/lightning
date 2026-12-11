@@ -270,6 +270,9 @@ public:
     /// A resumed signalling session lost whatever the old socket carried.
     void renegotiateAfterResume();
     bool active() const { return m_active; }
+    /// start()/stop() bump this; a queued producer carries its own value.
+    quint64 sessionGeneration() const { return m_generation.load(); }
+    quint64 probeSequence() const { return m_nextProbeId.load(); }
     QVariantList streamInfoStats();
     void resetStreamInfoBaselines();
     void requestStreamInfoRtpStats();
@@ -409,6 +412,13 @@ public:
     static CameraBinding resolveCameraBinding(const QString &source,
                                               const DeviceChoice &camera);
     void unpublish(const QString &cid);
+
+    /// Handoff publishing fence. No outbound track is accepted while it is
+    /// engaged, and handoffQuiesced is emitted only after every published bin
+    /// has been torn down and its idle probe has let the last push finish.
+    quint64 beginHandoffQuiesce();
+    void cancelHandoffQuiesce();
+    bool handoffQuiesceActive() const { return m_handoffQuiesce; }
 
     /// `captureEpoch` -1 is the current attempt.
     void handleCaptureEnded(const QString &cid, int captureEpoch = -1);
@@ -693,6 +703,7 @@ public:
 
     void noteTeardownComplete(const QString &cid, quint64 generation);
     void noteAbandonedStartFinished(const QString &cid);
+    void maybeEmitHandoffQuiesced();
     void holdCameraCaptureReleaseForTest(bool hold)
     {
         m_holdCameraCaptureReleaseForTest = hold;
@@ -794,8 +805,9 @@ public:
     QByteArray serverInjectedTrailer() const;
     void installDecryptProbeForTest(GstPad *pad, bool video,
                                     const QString &streamId,
-                                    const QString &videoCodec = QString())
-    { installDecryptProbe(pad, video, streamId, videoCodec); }
+                                    const QString &videoCodec = QString(),
+                                    const QString &trackId = QString())
+    { installDecryptProbe(pad, video, streamId, videoCodec, {}, trackId); }
     void installEncryptProbeForTest(GstPad *pad, bool video)
     { installEncryptProbe(pad, video); }
     void setEncryptionRequired(bool required);
@@ -818,13 +830,16 @@ Q_SIGNALS:
     void connectionStateChanged(const QString &state);
     void transportStateChanged(int target, const QString &state);
     void failed(const QString &category);
+    void handoffQuiesced(quint64 generation);
     void publishFailed(const QString &cid, const QString &category);
     void microphoneRecovered(const QString &cid);
     void microphoneBound(const QString &chosenId, bool fellBack);
     void echoCancellationFailed();
     void remotePlaybackFailed(bool failed);
 
-    void remoteMediaBlocked(const QString &streamId, const QString &reason);
+    void remoteMediaBlocked(const QString &streamId, const QString &reason,
+                            quint64 generation, const QString &trackId,
+                            quint64 probeId);
 
     void localAudioSilent(bool silent, double peakDb);
     void localAudioLevel(double peakDb);
@@ -979,7 +994,8 @@ private:
                             bool force = false);
     void installDecryptProbe(GstPad *pad, bool video, const QString &streamId,
                              const QString &videoCodec = QString(),
-                             std::shared_ptr<lightning::calls::StreamInfoStats> stats = {});
+                             std::shared_ptr<lightning::calls::StreamInfoStats> stats = {},
+                             const QString &trackId = QString());
     void noteStreamIds(const QHash<int, QString> &byMline,
                        const QHash<int, QString> &midsByMline,
                        const QHash<int, QString> &tracksByMline);
@@ -1068,6 +1084,7 @@ private:
     int m_echoEngageAttempts = 0;
     std::atomic<bool> m_autoGain{true};
     std::atomic<quint64> m_generation{0};
+    std::atomic<quint64> m_nextProbeId{0};
     std::atomic<bool> m_outputMuted{false};
     bool m_microphoneMuted = false;
     bool m_waitingForPinnedMic = false;
@@ -1183,6 +1200,12 @@ private:
     bool m_cameraEverLive = false;
     std::shared_ptr<std::atomic<int>> m_pendingTeardowns
         = std::make_shared<std::atomic<int>>(0);
+    std::shared_ptr<std::atomic<int>> m_publishTeardowns
+        = std::make_shared<std::atomic<int>>(0);
+    bool m_handoffQuiesce = false;
+    bool m_handoffQuiesceEmitted = false;
+    quint64 m_handoffQuiesceGeneration = 0;
+    quint64 m_handoffQuiesceCounter = 0;
     bool m_failNextPublishLink = false;
     bool m_failNextShareBackup = false;
     bool m_holdCameraCaptureReleaseForTest = false;

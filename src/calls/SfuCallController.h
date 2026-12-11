@@ -98,6 +98,11 @@ class SfuCallController : public QObject
     Q_PROPERTY(bool mediaEncrypted READ mediaEncrypted NOTIFY mediaStateChanged)
     Q_PROPERTY(bool remoteMediaBlocked READ remoteMediaBlocked
                    NOTIFY remoteMediaBlockedChanged)
+    Q_PROPERTY(int unidentifiedMediaBlockCount READ unidentifiedMediaBlockCount
+                   NOTIFY remoteMediaBlockedChanged)
+    Q_PROPERTY(QString unidentifiedMediaBlockReason
+                   READ unidentifiedMediaBlockReason
+                   NOTIFY remoteMediaBlockedChanged)
     Q_PROPERTY(bool microphoneSilent READ microphoneSilent
                    NOTIFY microphoneSilentChanged)
     Q_PROPERTY(QString noiseSuppressionFailedMode
@@ -281,7 +286,18 @@ public:
     bool handRaised() const { return m_handRaised; }
     /// True only when every frame we publish is encrypted. Never optimistic.
     bool mediaEncrypted() const { return m_mediaEncrypted; }
-    bool remoteMediaBlocked() const { return !m_blockedStreams.isEmpty(); }
+    bool remoteMediaBlocked() const
+    {
+        if (!m_blockedMediaTracks.isEmpty())
+            return true;
+        const quint64 generation = trustRefusalGeneration();
+        for (auto it = m_trustRefusedPeers.cbegin();
+             it != m_trustRefusedPeers.cend(); ++it) {
+            if (generation != 0 && it.value() == generation)
+                return true;
+        }
+        return false;
+    }
     bool microphoneSilent() const { return m_microphoneSilent; }
     QString noiseSuppressionFailedMode() const
     {
@@ -296,6 +312,12 @@ public:
     double microphoneLevel() const { return m_microphoneLevel; }
     void noteMicrophoneLevelAt(double peakDb, qint64 nowMs);
     Q_INVOKABLE bool mediaBlockedFor(const QString &identity) const;
+    /// One of missing_key, authentication_failure, device_trust_refused or
+    /// unknown; empty when the participant's current stream is not blocked.
+    Q_INVOKABLE QString mediaBlockReasonFor(const QString &identity) const;
+    /// Blocked streams that could not be attributed to a current participant.
+    Q_INVOKABLE int unidentifiedMediaBlockCount() const;
+    Q_INVOKABLE QString unidentifiedMediaBlockReason() const;
     /// The codec to name when this build can decode none of the codecs the
     /// track is published in, else empty.
     Q_INVOKABLE QString unsupportedVideoCodec(const QString &trackKey) const;
@@ -421,6 +443,25 @@ public:
     Q_INVOKABLE void toggleScreenSharePaused();
     Q_INVOKABLE void setScreenSharePaused(bool paused);
     void applyShareQualityToLiveShare();
+    /// Handoff publishing fence. Captures mic/camera/share intent, stops local
+    /// capture and publishing, and emits sourceQuiesced only after the media
+    /// engine confirms no outbound track can publish another frame.
+    bool pauseForHandoff();
+    /// Call once ready may have reached the target: the previous intent is
+    /// discarded and only teardown clears the fence.
+    void commitHandoffPause();
+    /// Restores mic/camera intent after a failure before ready could be sent.
+    /// A screen share is never restarted.
+    void restoreHandoffPublishing();
+    bool handoffPauseActive() const
+    {
+        return m_handoffFence != HandoffFence::None;
+    }
+    bool handoffQuiesced() const { return m_handoffQuiesced; }
+    bool handoffReadyMayHaveBeenSent() const
+    {
+        return m_handoffReadyMayHaveBeenSent;
+    }
     Q_INVOKABLE void setHandRaised(bool raised);
     Q_INVOKABLE void toggleHandRaised();
     Q_INVOKABLE void sendCallReaction(const QString &emoji,
@@ -650,6 +691,18 @@ public:
         m_maxReconnectEpisodes = maxEpisodes > 0 ? maxEpisodes : 1;
         m_reconnectEpisodeWindowMs = windowMs > 0 ? windowMs : 1;
     }
+    void setHandoffQuiesceHookForTest(std::function<quint64()> hook)
+    {
+        m_handoffQuiesceHookForTest = std::move(hook);
+    }
+    bool confirmHandoffQuiescedForTest(quint64 generation)
+    {
+        return acceptHandoffQuiesced(generation);
+    }
+    quint64 handoffQuiesceGenerationForTest() const
+    {
+        return m_handoffEngineGeneration;
+    }
 
 Q_SIGNALS:
     void streamInfoChanged();
@@ -670,6 +723,7 @@ Q_SIGNALS:
     void shareAudioStatusChanged();
     void shareAudioCapabilityChanged();
     void screenShareSourcesAvailable();
+    void sourceQuiesced();
     void callFailed(const QString &message);
 
 private Q_SLOTS:
@@ -701,6 +755,15 @@ private Q_SLOTS:
                      const QVariantList &iceServers,
                      const QByteArray &sifTrailer = QByteArray());
     void onSfuParticipants(const QVariantList &updates);
+    void ingestRemoteMediaBlockedForTest(const QString &streamId,
+                                         const QString &reason,
+                                         quint64 generation,
+                                         const QString &trackId,
+                                         quint64 probeId);
+    void setMediaBlockGenerationForTest(quint64 generation);
+    void setSfuGenerationForTest(quint64 generation);
+    void setMediaProbeSequenceForTest(quint64 sequence);
+    void setMediaEncryptedForTest(bool encrypted);
     void onSfuSpeakers(const QVariantList &speakers);
     void mergeSpeakers(const QVariantList &speakers);
     void onSfuConnectionQuality(const QVariantList &updates);
@@ -728,6 +791,10 @@ private Q_SLOTS:
                             const QString &keyBase64,
                             const QString &protocol,
                             const QString &memberInstance);
+    void onMediaKeyTrustRefused(const QString &roomId,
+                                quint64 callGeneration,
+                                const QString &sender,
+                                const QString &deviceId);
     void onMembershipRetracted(quint64 opId, bool ok, const QString &category);
     void refreshMembership();
     void reconcileKeyLane();
@@ -772,6 +839,14 @@ private:
     void giveUpReconnect(const QString &error);
     void stopReconnect();
     void onReconnectSfuState(const QString &state, const QString &category);
+    enum class HandoffFence { None, Quiescing, Paused };
+    struct HandoffIntentState {
+        bool microphone = false;
+        bool camera = false;
+        bool screenShare = false;
+    };
+    bool acceptHandoffQuiesced(quint64 generation);
+    void clearHandoffFence();
     ReconnectPhase m_reconnectPhase = ReconnectPhase::None;
     int m_reconnectAttempts = 0;
     int m_reconnectFirstBackoffMs = 0;
@@ -795,6 +870,12 @@ private:
     QElapsedTimer m_episodeClock;
     int m_maxReconnectEpisodes = 0;
     qint64 m_reconnectEpisodeWindowMs = 0;
+    HandoffFence m_handoffFence = HandoffFence::None;
+    HandoffIntentState m_handoffIntent;
+    quint64 m_handoffEngineGeneration = 0;
+    bool m_handoffQuiesced = false;
+    bool m_handoffReadyMayHaveBeenSent = false;
+    std::function<quint64()> m_handoffQuiesceHookForTest;
     void startRetraction(const QString &roomId, const QString &delayId,
                          qint64 acceptedAtMs, bool longExpiry = false);
     void dispatchRetraction();
@@ -1080,8 +1161,48 @@ private:
     quint64 m_reactionOp = 0;
     qint64 m_lastReactionSentMs = 0;
     bool m_mediaEncrypted = false;
-    QSet<QString> m_blockedStreams;
-    QHash<QString, QString> m_blockedStreamReasons;
+    struct BlockedMediaTrack {
+        QString streamId;
+        QString identity;
+        QString reason;
+    };
+    QHash<QString, BlockedMediaTrack> m_blockedMediaTracks;
+    /// Authenticated senders whose media keys the SDK refused on trust, with
+    /// the call generation that observed the refusal.
+    QHash<QString, quint64> m_trustRefusedPeers;
+    /// Refusals whose SFU row has not resolved to a Matrix device yet. Bounded;
+    /// a refusal older than the live call generation is discarded.
+    struct PendingTrustRefusal {
+        QString sender;
+        QString deviceId;
+        quint64 generation = 0;
+        quint64 sequence = 0;
+    };
+    QHash<QString, PendingTrustRefusal> m_pendingTrustRefusals;
+    quint64 m_pendingTrustRefusalSequence = 0;
+    QHash<QString, quint64> m_retiredProbeLimits;
+    QHash<QString, QString> m_streamOwners;
+    void applyRemoteMediaBlock(const QString &streamId, const QString &trackId,
+                               const QString &reason, quint64 generation,
+                               quint64 probeId);
+    bool mediaBlockGenerationIsCurrent(quint64 generation) const;
+    void reconcileBlockedMediaStreams();
+    void noteParticipantStreamOwners();
+    quint64 mediaProbeSequence() const;
+    quint64 trustRefusalGeneration() const { return m_sfuGeneration; }
+    quint64 m_mediaProbeSequenceForTest = 0;
+    bool m_mediaBlockTestGeneration = false;
+    QString identityForStreamId(const QString &streamId) const;
+    QString mediaKeyPeerIdentity(const QString &sender,
+                                 const QString &deviceId) const;
+    bool applyTrustRefusal(const QString &identity, quint64 generation);
+    void rememberPendingTrustRefusal(const QString &sender,
+                                     const QString &deviceId,
+                                     quint64 generation);
+    void applyPendingTrustRefusals(bool &trustChanged);
+    void learnSfuGeneration(quint64 generation);
+    void drainPendingTrustRefusals();
+    quint64 m_mediaBlockGenerationForTest = 0;
     QSet<QString> m_unsupportedCodecLogged;
     int m_participantsRevision = 0;
     struct RemoteTrackMute {

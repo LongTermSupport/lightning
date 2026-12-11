@@ -977,7 +977,8 @@ class DecryptProbeRig
 {
 public:
     DecryptProbeRig(SfuMediaEngine &engine, const QString &streamId,
-                    bool video = false, const QString &videoCodec = QString())
+                    bool video = false, const QString &videoCodec = QString(),
+                    const QString &trackId = QString())
     {
         m_pipeline = gst_pipeline_new(nullptr);
         m_src = gst_element_factory_make("appsrc", nullptr);
@@ -990,7 +991,8 @@ public:
         if (!gst_element_link(m_src, sink))
             return;
         GstPad *srcPad = gst_element_get_static_pad(m_src, "src");
-        engine.installDecryptProbeForTest(srcPad, video, streamId, videoCodec);
+        engine.installDecryptProbeForTest(srcPad, video, streamId, videoCodec,
+                                          trackId);
         GstPad *sinkPad = gst_element_get_static_pad(sink, "sink");
         m_passed = new std::atomic<int>(0);
         gst_pad_add_probe(
@@ -3435,9 +3437,126 @@ true,-1, fds[0]);
                  "the badge was raised without naming a stream, so no tile "
                  "can carry it");
         QCOMPARE(raised.at(1).toString(), QStringLiteral("no_key"));
+        QCOMPARE(raised.at(2).toULongLong(),
+                 receiver.sessionGeneration());
 
         sender.stop();
         receiver.stop();
+    }
+
+    void anInstalledOlderKeyReportsTheMissingIndexAsNoKey()
+    {
+        SfuMediaEngine engine;
+        const QString stream = QStringLiteral("PA_old_key");
+        const QByteArray key(16, 'e');
+        engine.setEncryptionRequired(true);
+        engine.setInboundKey(stream, 0, key);
+
+        CallFrameCryptor sender;
+        QVERIFY(sender.setKey(3, key));
+        sender.setCurrentKeyIndex(3);
+
+        QSignalSpy blocked(&engine, &SfuMediaEngine::remoteMediaBlocked);
+        QVERIFY(blocked.isValid());
+        DecryptProbeRig rig(engine, stream);
+        QVERIFY(rig.ok());
+        for (int i = 0; i < 60; ++i) {
+            rig.push(sender.encryptFrame(
+                QByteArray("\x01") + QByteArray(40, char('a' + i % 20)),
+                CallFrameCryptor::FrameKind::Audio, 9,
+                static_cast<quint32>(960 * i)));
+        }
+        QVERIFY(rig.drain());
+
+        QTRY_VERIFY_WITH_TIMEOUT(blocked.count() > 0, 3000);
+        const QList<QVariant> raised = blocked.last();
+        QCOMPARE(raised.at(0).toString(), stream);
+        QCOMPARE(raised.at(1).toString(), QStringLiteral("no_key"));
+    }
+
+    void aBlockedTrackCarriesItsProbeIdentity()
+    {
+        SfuMediaEngine engine;
+        const QString stream = QStringLiteral("PA_two_tracks");
+        engine.setEncryptionRequired(true);
+
+        QSignalSpy blocked(&engine, &SfuMediaEngine::remoteMediaBlocked);
+        QVERIFY(blocked.isValid());
+        DecryptProbeRig audio(engine, stream, false, QString(),
+                              QStringLiteral("mid-audio"));
+        DecryptProbeRig video(engine, stream, false, QString(),
+                              QStringLiteral("mid-video"));
+        QVERIFY(audio.ok());
+        QVERIFY(video.ok());
+        for (int i = 0; i < 60; ++i) {
+            const QByteArray frame = QByteArray("\x01")
+                + QByteArray(40, char('a' + i % 20));
+            audio.push(frame);
+            video.push(frame);
+        }
+        QVERIFY(audio.drain());
+        QVERIFY(video.drain());
+
+        QTRY_VERIFY_WITH_TIMEOUT(blocked.count() > 0, 3000);
+        QSet<QString> tracks;
+        QSet<QString> reasons;
+        QSet<quint64> probes;
+        for (const QList<QVariant> &call : blocked) {
+            if (call.at(1).toString().isEmpty())
+                continue;
+            tracks.insert(call.at(3).toString());
+            reasons.insert(call.at(1).toString());
+            if (call.size() > 4)
+                probes.insert(call.at(4).toULongLong());
+        }
+        QVERIFY2(tracks.contains(QStringLiteral("mid-audio")),
+                 qPrintable(tracks.values().join(QLatin1Char(','))));
+        QVERIFY2(tracks.contains(QStringLiteral("mid-video")),
+                 qPrintable(tracks.values().join(QLatin1Char(','))));
+        QCOMPARE(reasons, QSet<QString>({QStringLiteral("no_key")}));
+        QCOMPARE(probes.size(), 2);
+    }
+
+    void aChangedReasonOnABlockedProbeIsAnnouncedOnce()
+    {
+        SfuMediaEngine engine;
+        const QString stream = QStringLiteral("PA_reason_change");
+        const QByteArray key(16, 'e');
+        engine.setEncryptionRequired(true);
+        engine.setInboundKey(stream, 0, key);
+
+        CallFrameCryptor sender;
+        QVERIFY(sender.setKey(3, key));
+        sender.setCurrentKeyIndex(3);
+        QSignalSpy blocked(&engine, &SfuMediaEngine::remoteMediaBlocked);
+        QVERIFY(blocked.isValid());
+        DecryptProbeRig rig(engine, stream, false, QString(),
+                            QStringLiteral("mid-audio"));
+        QVERIFY(rig.ok());
+        const auto push = [&sender, &rig](int from, int count) {
+            for (int i = 0; i < count; ++i) {
+                rig.push(sender.encryptFrame(
+                    QByteArray("\x01") + QByteArray(40, char('a' + i % 20)),
+                    CallFrameCryptor::FrameKind::Audio, 9,
+                    static_cast<quint32>(960 * (from + i))));
+            }
+        };
+        push(0, 60);
+        QTRY_VERIFY_WITH_TIMEOUT(blocked.count() > 0, 3000);
+        QCOMPARE(blocked.last().at(1).toString(), QStringLiteral("no_key"));
+
+        const QByteArray wrong(16, 'w');
+        engine.setInboundKey(stream, 3, wrong);
+        push(60, 60);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            blocked.last().at(1).toString()
+                == QStringLiteral("authentication_failure"),
+            3000);
+        const int afterChange = blocked.count();
+        push(120, 20);
+        QTest::qWait(200);
+        QCOMPARE(blocked.count(), afterChange);
+        QVERIFY(rig.drain());
     }
 
     void aPeerEncryptingIntoACallWeBelieveIsClearIsReported()
@@ -11279,7 +11398,7 @@ true);
             QVERIFY(failing.drain());
             QTRY_VERIFY_WITH_TIMEOUT(control.count() > 0, 2000);
             QCOMPARE(control.first().at(1).toString(),
-                     QStringLiteral("undecryptable"));
+                     QStringLiteral("unknown"));
         }
 
         rig.finish();
@@ -12661,6 +12780,89 @@ false,-1, fd);
                  "a direct camera's teardown was taken off the counted path");
         QTRY_COMPARE_WITH_TIMEOUT(engine.pendingTeardownsForTest(), 0,
                                   4 * kSlowStartCamMs);
+        engine.stop();
+    }
+
+    void aHandoffQuiesceWaitsForThePublishTeardownThenRefusesNewTracks()
+    {
+        static const bool registered =
+            gst_element_register(nullptr, "lightningslowstopcam",
+                                 GST_RANK_NONE, slow_stop_cam_get_type());
+        QVERIFY(registered);
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.setVideoSourceForTest(QStringLiteral("lightningslowstopcam"));
+        engine.start();
+        const QString videoCid = QStringLiteral("cid-handoff-video");
+        engine.publishVideo(videoCid, false, -1);
+        QVERIFY(engine.hasPublishedBinForTest(videoCid));
+        engine.publishAudio(QStringLiteral("cid-handoff-audio"));
+        QTRY_VERIFY_WITH_TIMEOUT(engine.microphoneRtpOutForTest() > 0, 5000);
+
+        QSignalSpy quiesced(&engine, &SfuMediaEngine::handoffQuiesced);
+        const quint64 token = engine.beginHandoffQuiesce();
+        QVERIFY(token != 0);
+        QVERIFY(engine.handoffQuiesceActive());
+        QTest::qWait(300);
+        QCOMPARE(quiesced.count(), 0);
+        QVERIFY2(engine.pendingTeardownsForTest() > 0,
+                 "the slow camera teardown was not outstanding");
+        QTRY_COMPARE_WITH_TIMEOUT(quiesced.count(), 1, 4 * kSlowStartCamMs);
+        QCOMPARE(quiesced.at(0).at(0).toULongLong(), token);
+        QVERIFY(!engine.hasPublishedBinForTest(videoCid));
+
+        const quint64 rtpOut = engine.microphoneRtpOutForTest();
+        engine.publishAudio(QStringLiteral("cid-after-audio"));
+        engine.publishVideo(QStringLiteral("cid-after-video"), false, -1);
+        QVERIFY(!engine.hasPublishedBinForTest(
+            QStringLiteral("cid-after-audio")));
+        QVERIFY(!engine.hasPublishedBinForTest(
+            QStringLiteral("cid-after-video")));
+        QTest::qWait(300);
+        QCOMPARE(engine.microphoneRtpOutForTest(), rtpOut);
+        engine.stop();
+    }
+
+    void aHandoffQuiesceIsNotStrandedByALateShareAudioBranchStart()
+    {
+        using lightning::shareaudio::Mode;
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        auto listing = std::make_shared<ScriptedListing>();
+        listing->live = { scriptedStream(QStringLiteral("61"),
+                                         QStringLiteral("tonea")) };
+        installListing(engine, listing, false);
+        engine.setShareAudioStartDelayForTest(3000);
+        engine.start();
+        lightning::shareaudio::Selection system;
+        system.mode = Mode::System;
+        engine.publishShareAudio(QStringLiteral("cid-handoff-share-audio"),
+                                 system);
+        QVERIFY(engine.shareAudioBranchStartingForTest(
+            QStringLiteral("61")));
+
+        QSignalSpy quiesced(&engine, &SfuMediaEngine::handoffQuiesced);
+        const quint64 token = engine.beginHandoffQuiesce();
+        QVERIFY(token != 0);
+        QTRY_COMPARE_WITH_TIMEOUT(quiesced.count(), 1, 10000);
+        QCOMPARE(quiesced.at(0).at(0).toULongLong(), token);
+        QTRY_COMPARE_WITH_TIMEOUT(engine.pendingTeardownsForTest(), 0, 10000);
+        engine.stop();
+    }
+
+    void aCancelledHandoffQuiesceIssuesAFreshToken()
+    {
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.start();
+        const quint64 first = engine.beginHandoffQuiesce();
+        QVERIFY(first != 0);
+        engine.cancelHandoffQuiesce();
+        QSignalSpy quiesced(&engine, &SfuMediaEngine::handoffQuiesced);
+        const quint64 second = engine.beginHandoffQuiesce();
+        QVERIFY(second != first);
+        QTRY_COMPARE_WITH_TIMEOUT(quiesced.count(), 1, 5000);
+        QCOMPARE(quiesced.at(0).at(0).toULongLong(), second);
         engine.stop();
     }
 

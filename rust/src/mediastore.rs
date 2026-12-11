@@ -754,7 +754,7 @@ fn remove_fresh_databases(store_path: &Path, placement: &crate::cachelayout::Pla
 
 /// A key fingerprint for one store kind: never the key, and distinct across
 /// kinds even if two stores were given the same bytes.
-fn store_key_id(kind: StoreKind, key: &[u8; 32]) -> String {
+pub(crate) fn store_key_id(kind: StoreKind, key: &[u8; 32]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"lightning store key id v1\0");
     hasher.update(kind.name().as_bytes());
@@ -2006,6 +2006,9 @@ mod tests {
         assert!(matches!(media, OpenedMedia::Memory));
         assert_eq!(fs::read(dir.join(KEY_ID_FILE)).unwrap(), key_id_before);
         assert!(dir.join(MEDIA_DB).is_file(), "the mismatched store was removed");
+        let on_disk_bytes = bytes_of_every_file(&dir);
+        assert!(!contains(&on_disk_bytes, MARKER), "media reached disk in plaintext");
+        assert!(!contains(&on_disk_bytes, URI.as_bytes()), "the media's URI reached disk");
         assert_eq!(on_disk(&dir, &KEY_A), OnDisk::Matches);
 
         set_key(13, &store.0, Some(KeyBytes(KEY_A)), true);
