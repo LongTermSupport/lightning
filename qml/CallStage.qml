@@ -56,6 +56,8 @@ Rectangle {
         root.shareModel ? root.shareModel.count : 0
 
     property bool handoffMovedDismissed: false
+    property bool handoffReverseMicrophone: true
+    property bool handoffReverseCamera: false
 
     Connections {
         target: app.groupCall
@@ -73,12 +75,11 @@ Rectangle {
             return target ? qsTr("Moving the call to this device…")
                           : qsTr("Moving the call to your other device…");
         if (state === "moved")
-            return target ? qsTr("Call moved to this device.")
-                          : qsTr("Call moved to another device.");
+            return qsTr("Call moved to this device.");
         if (state === "paused")
             return qsTr("Paused for move. This device stays muted with the camera off until you leave or move the call back here.");
         if (state === "failed")
-            return qsTr("The call move did not finish. This device stays muted with the camera off.");
+            return qsTr("The call move did not finish.");
         return "";
     }
 
@@ -712,13 +713,35 @@ Rectangle {
                     onClicked: app.groupCall.leave()
                 }
                 AppButton {
+                    objectName: "callHandoffReverseMicrophoneButton"
+                    visible: app.groupCall.handoffState === "paused"
+                    text: qsTr("Microphone")
+                    size: "sm"
+                    storm: true
+                    checkable: true
+                    checked: root.handoffReverseMicrophone
+                    onToggled: root.handoffReverseMicrophone = checked
+                }
+                AppButton {
+                    objectName: "callHandoffReverseCameraButton"
+                    visible: app.groupCall.handoffState === "paused"
+                    text: qsTr("Camera")
+                    size: "sm"
+                    storm: true
+                    checkable: true
+                    checked: root.handoffReverseCamera
+                    onToggled: root.handoffReverseCamera = checked
+                }
+                AppButton {
                     objectName: "callHandoffReverseButton"
                     visible: app.groupCall.handoffState === "paused"
                     text: qsTr("Move call back here")
                     size: "sm"
                     kind: "primary"
                     storm: true
-                    onClicked: app.groupCall.moveCallBackHere(true, false)
+                    onClicked: app.groupCall.moveCallBackHere(
+                                   root.handoffReverseMicrophone,
+                                   root.handoffReverseCamera)
                 }
                 AppButton {
                     objectName: "callHandoffDismissButton"

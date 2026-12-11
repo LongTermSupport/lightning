@@ -99,10 +99,12 @@ class StubGroupCall : public QObject
     Q_PROPERTY(QString roomId READ roomId NOTIFY roomIdChanged)
     Q_PROPERTY(int participantsRevision READ participantsRevision
                NOTIFY participantsRevisionChanged)
-    Q_PROPERTY(QString handoffState READ handoffState NOTIFY handoffChanged)
-    Q_PROPERTY(QString handoffReason READ handoffReason NOTIFY handoffChanged)
+    Q_PROPERTY(QString handoffState READ handoffState NOTIFY handoffStateChanged)
+    Q_PROPERTY(QString handoffReason READ handoffReason NOTIFY handoffStateChanged)
+    Q_PROPERTY(QString handoffRole READ handoffRole NOTIFY handoffStateChanged)
+    Q_PROPERTY(QString handoffRoom READ handoffRoom NOTIFY handoffStateChanged)
     Q_PROPERTY(bool handoffJoinAnywayAvailable READ handoffJoinAnywayAvailable
-                   NOTIFY handoffChanged)
+                   NOTIFY handoffStateChanged)
 public:
     using QObject::QObject;
 
@@ -111,14 +113,20 @@ public:
     int participantsRevision() const { return m_revision; }
     QString handoffState() const { return m_handoffState; }
     QString handoffReason() const { return m_handoffReason; }
+    QString handoffRole() const { return m_handoffRole; }
+    QString handoffRoom() const { return m_handoffRoom; }
     bool handoffJoinAnywayAvailable() const { return m_handoffJoinAnyway; }
     void setHandoff(const QString &state, const QString &reason = {},
-                    bool joinAnyway = false)
+                    bool joinAnyway = false,
+                    const QString &role = QStringLiteral("target"),
+                    const QString &room = QStringLiteral("!r:mock.local"))
     {
         m_handoffState = state;
         m_handoffReason = reason;
         m_handoffJoinAnyway = joinAnyway;
-        Q_EMIT handoffChanged();
+        m_handoffRole = role;
+        m_handoffRoom = room;
+        Q_EMIT handoffStateChanged();
     }
     Q_INVOKABLE bool moveCallHere(const QString &room, const QString &device,
                                   bool microphone, bool camera)
@@ -168,7 +176,7 @@ Q_SIGNALS:
     void activeChanged();
     void roomIdChanged();
     void participantsRevisionChanged();
-    void handoffChanged();
+    void handoffStateChanged();
 
 private:
     bool m_active = false;
@@ -178,6 +186,8 @@ private:
     int m_revision = 0;
     QString m_handoffState = QStringLiteral("idle");
     QString m_handoffReason;
+    QString m_handoffRole = QStringLiteral("target");
+    QString m_handoffRoom = QStringLiteral("!r:mock.local");
     bool m_handoffJoinAnyway = false;
 };
 
@@ -438,6 +448,8 @@ class CameraDevicesStub : public QObject
     Q_PROPERTY(QString activeSpeakerId READ activeSpeakerId CONSTANT)
     Q_PROPERTY(bool preferredMicrophoneUnusable
                    READ preferredMicrophoneUnusable CONSTANT)
+    Q_PROPERTY(bool preferredMicrophoneMissing READ preferredMicrophoneMissing
+                   CONSTANT)
 public:
     using QObject::QObject;
     QVariantList cameras() const
@@ -471,6 +483,7 @@ public:
     QString activeMicrophoneId() const { return {}; }
     QString activeSpeakerId() const { return {}; }
     bool preferredMicrophoneUnusable() const { return false; }
+    bool preferredMicrophoneMissing() const { return false; }
     Q_INVOKABLE void selectCamera(const QString &id)
     {
         selectedId = id;
@@ -567,6 +580,52 @@ private:
     CameraGroupCallStub *m_groupCall = nullptr;
     QObject *m_devices = nullptr;
     QObject *m_settings = nullptr;
+};
+
+class AppLockStub : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool locked READ locked NOTIFY lockedChanged)
+public:
+    using QObject::QObject;
+    bool locked() const { return false; }
+Q_SIGNALS:
+    void lockedChanged();
+};
+
+class HandoffStageApp : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QObject *groupCall READ groupCall CONSTANT)
+    Q_PROPERTY(QObject *calls READ calls CONSTANT)
+    Q_PROPERTY(QObject *callDevices READ callDevices CONSTANT)
+    Q_PROPERTY(QObject *rtc READ rtc CONSTANT)
+    Q_PROPERTY(QObject *appLock READ appLock CONSTANT)
+    Q_PROPERTY(QString currentRoomId READ currentRoomId CONSTANT)
+public:
+    HandoffStageApp(QObject *groupCall, QObject *rtc, QObject *parent = nullptr)
+        : QObject(parent)
+        , m_groupCall(groupCall)
+        , m_calls(new CameraCallsStub(this))
+        , m_devices(new CameraDevicesStub(this))
+        , m_rtc(rtc)
+        , m_appLock(new AppLockStub(this))
+    {
+    }
+    QObject *groupCall() const { return m_groupCall; }
+    QObject *calls() const { return m_calls; }
+    QObject *callDevices() const { return m_devices; }
+    QObject *rtc() const { return m_rtc; }
+    QObject *appLock() const { return m_appLock; }
+    QString currentRoomId() const
+    { return QStringLiteral("!handoff:mock.local"); }
+
+private:
+    QObject *m_groupCall = nullptr;
+    CameraCallsStub *m_calls = nullptr;
+    CameraDevicesStub *m_devices = nullptr;
+    QObject *m_rtc = nullptr;
+    AppLockStub *m_appLock = nullptr;
 };
 
 class VolumeGroupCall : public QObject
@@ -4670,6 +4729,62 @@ Item {
         QCOMPARE(stub.callStub()->joinAnywayCalls, 1);
     }
 
+    void theBannerReportsACancelledMoveWithoutJoinAnyway()
+    {
+        QQmlEngine engine;
+        StubApp stub;
+        const QString room = QStringLiteral("!r:mock.local");
+        stub.rtcStub()->count = 2;
+        stub.rtcStub()->ownUser = true;
+        stub.rtcStub()->ownOtherDevices = {
+            otherDeviceCandidate(QStringLiteral("@me:mock.local"),
+                                 QStringLiteral("PHONE")),
+        };
+        stub.callStub()->setHandoff(
+            QStringLiteral("failed"), QStringLiteral("cancelled"), false,
+            QStringLiteral("target"), QStringLiteral("!other:mock.local"));
+        QQuickItem *banner = buildBanner(engine, stub, room);
+        QVERIFY(banner);
+        banner->setWidth(900);
+        auto *failure = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallHandoffFailure"));
+        QVERIFY(failure);
+        QVERIFY2(!failure->property("visible").toBool(),
+                 "another room's failure was shown in this room's banner");
+
+        stub.rtcStub()->ownOtherDevices = {
+            otherDeviceCandidate(QStringLiteral("@me:mock.local"),
+                                 QStringLiteral("PHONE")),
+        };
+        stub.callStub()->setHandoff(QStringLiteral("failed"),
+                                    QStringLiteral("cancelled"), false);
+        QVERIFY(QMetaObject::invokeMethod(banner, "refresh"));
+        settle();
+        QVERIFY2(failure->property("visible").toBool(),
+                 "the cancelled move was not reported in its own room");
+        auto *text = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallHandoffFailureText"));
+        auto *joinAnyway = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallJoinAnywayButton"));
+        auto *dismiss = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallHandoffDismissButton"));
+        QVERIFY(text && joinAnyway && dismiss);
+        QVERIFY(text->property("text").toString().contains(
+            QStringLiteral("Move cancelled")));
+        QVERIFY2(!text->property("text").toString().contains(
+                     QStringLiteral("second participant")),
+                 "a cancelled move still warned about joining anyway");
+        QVERIFY2(!joinAnyway->property("visible").toBool(),
+                 "join-anyway was offered after a cancellation");
+
+        m_fixtureWindow.resize(900, 320);
+        m_fixtureWindow.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&m_fixtureWindow));
+        settle(8);
+        clickCentre(&m_fixtureWindow, dismiss);
+        QCOMPARE(stub.callStub()->dismissCalls, 1);
+    }
+
     static CallHandoffControl handoffMoveControl(CallHandoffOp op)
     {
         CallHandoffControl control;
@@ -5037,8 +5152,340 @@ Item {
         ready.microphone = true;
         ready.camera = false;
         client.emitControl(ready);
-        QVERIFY(call.handoffTargetFenceHeld() || !call.microphoneMuted());
+        settle();
+        QVERIFY2(!call.handoffTargetFenceHeld(),
+                 "the reverse fence stayed held after a valid ready");
+        QCOMPARE(call.handoffState(), QStringLiteral("moved"));
+        QVERIFY(!call.microphoneMuted());
+        QCOMPARE(int(client.sends.last().op), int(CallHandoffOp::Complete));
+        QVERIFY(call.active());
+    }
 
+    void driveHandoffSourcePaused(FakeHandoffClient &client,
+                                  SfuCallController &call, quint64 token)
+    {
+        call.setHandoffTrustResolver([](const QString &device) {
+            return device == QStringLiteral("OWNDEV")
+                || device == QStringLiteral("TARGETDEV");
+        });
+        call.setMembershipForTest(QStringLiteral("!handoff:mock.local"),
+                                  QString());
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        call.setLocalMediaStateForTest(false, false);
+        call.setHandoffQuiesceHookForTest([token] { return token; });
+        CallHandoffControl request =
+            handoffMoveControl(CallHandoffOp::Request);
+        request.sourceDevice = QStringLiteral("OWNDEV");
+        client.emitControl(request);
+        QVERIFY(call.confirmHandoffQuiescedForTest(token));
+        QCOMPARE(call.handoffState(), QStringLiteral("paused"));
+    }
+
+    void aReverseMoveTimeoutRestoresThePausedSource()
+    {
+        FakeHandoffClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        qint64 now = 1000;
+        call.setHandoffClockForTest([&now] { return now; });
+        driveHandoffSourcePaused(client, call, 9);
+
+        QVERIFY(call.moveCallBackHere(true, false));
+        QCOMPARE(call.handoffState(), QStringLiteral("waiting"));
+        QVERIFY(call.microphoneMuted());
+
+        QSignalSpy changed(&call, &SfuCallController::handoffStateChanged);
+        now += 60000;
+        QVERIFY(changed.wait(3000));
+        settle();
+        QVERIFY2(call.active(), "a timed-out reverse move left the call");
+        QVERIFY(call.microphoneMuted());
+        QVERIFY(!call.cameraOn());
+        QCOMPARE(call.handoffState(), QStringLiteral("paused"));
+        QVERIFY(!call.handoffJoinAnywayAvailable());
+
+        call.leave();
+        QVERIFY(!call.active());
+    }
+
+    void aReverseMoveCancelledWhileWaitingRestoresThePausedSource()
+    {
+        FakeHandoffClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        driveHandoffSourcePaused(client, call, 9);
+
+        QVERIFY(call.moveCallBackHere(true, false));
+        QCOMPARE(call.handoffState(), QStringLiteral("waiting"));
+        QVERIFY(call.microphoneMuted());
+
+        call.cancelHandoff();
+        settle();
+        QVERIFY2(call.active(), "cancelling a reverse move left the call");
+        QVERIFY(call.microphoneMuted());
+        QVERIFY(!call.cameraOn());
+        QCOMPARE(call.handoffState(), QStringLiteral("paused"));
+
+        call.leave();
+        QVERIFY(!call.active());
+    }
+
+    void anUntrustedMoveCandidateFailsWithRoomAndReason()
+    {
+        FakeHandoffClient client;
+        RtcController rtc;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setRtcController(&rtc);
+        call.setHandoffTrustResolver([](const QString &device) {
+            return device == QStringLiteral("OWNDEV");
+        });
+        rtc.setDeviceTrustResolver(
+            [](const QString &, const QString &) { return true; });
+        const QString room = QStringLiteral("!handoff:mock.local");
+        seedHandoffTargetRoom(client, rtc, room);
+        int joins = 0;
+        call.setHandoffJoinHookForTest(
+            [&](const QString &, bool, bool) {
+                ++joins;
+                return true;
+            });
+
+        QVERIFY(!call.moveCallHere(room, QStringLiteral("SOURCEDEV"), true,
+                                   false));
+        QCOMPARE(joins, 0);
+        QCOMPARE(call.handoffState(), QStringLiteral("failed"));
+        QCOMPARE(call.handoffReason(), QStringLiteral("untrusted"));
+        QCOMPARE(call.handoffRoom(), room);
+        QVERIFY(!call.handoffJoinAnywayAvailable());
+        QVERIFY(!call.microphoneMuted());
+        QVERIFY(client.sends.isEmpty());
+    }
+
+    QQuickItem *buildHandoffStage(QQmlApplicationEngine &engine, QObject &app)
+    {
+        engine.rootContext()->setContextProperty(
+            QStringLiteral("app"), &app);
+        QSignalSpy createdSpy(&engine,
+                              &QQmlApplicationEngine::objectCreated);
+        engine.loadFromModule(QStringLiteral("MatrixClient"),
+                              QStringLiteral("CallStage"));
+        if (createdSpy.isEmpty())
+            createdSpy.wait(5000);
+        if (createdSpy.isEmpty())
+            return nullptr;
+        auto *root = qobject_cast<QQuickItem *>(
+            createdSpy.at(0).at(0).value<QObject *>());
+        if (root) {
+            root->setParentItem(m_fixtureWindow.contentItem());
+            root->setWidth(900);
+            root->setHeight(620);
+        }
+        return root;
+    }
+
+    void showHandoffStageWindow()
+    {
+        m_fixtureWindow.resize(900, 620);
+        m_fixtureWindow.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&m_fixtureWindow));
+        settle(8);
+    }
+
+    void driveHandoffTargetToReady(FakeHandoffClient &client,
+                                   RtcController &rtc,
+                                   SfuCallController &call)
+    {
+        call.setHandoffTrustResolver([](const QString &device) {
+            return device == QStringLiteral("OWNDEV")
+                || device == QStringLiteral("SOURCEDEV");
+        });
+        rtc.setDeviceTrustResolver(
+            [](const QString &, const QString &device) {
+                return device == QStringLiteral("SOURCEDEV");
+            });
+        const QString room = QStringLiteral("!handoff:mock.local");
+        seedHandoffTargetRoom(client, rtc, room);
+        call.setHandoffJoinHookForTest(
+            [](const QString &, bool, bool) { return true; });
+        QVERIFY(call.moveCallHere(room, QStringLiteral("SOURCEDEV"), true,
+                                  false));
+        rtc.refresh(room);
+        Q_EMIT client.rtcSessionReceived(
+            client.lastReadOp,
+            handoffSession(room,
+                           { handoffParticipant(QStringLiteral("SOURCEDEV"),
+                                                QStringLiteral("source-instance"),
+                                                false, 1000),
+                             handoffParticipant(QStringLiteral("OWNDEV"),
+                                                QStringLiteral("target-instance"),
+                                                true, 2000) }));
+        settle();
+        QCOMPARE(call.handoffState(), QStringLiteral("waiting"));
+        CallHandoffControl ready = handoffMoveControl(CallHandoffOp::Ready);
+        ready.handoffId = client.sends.last().handoffId;
+        ready.targetDevice = QStringLiteral("OWNDEV");
+        ready.sourceEpoch = QStringLiteral("ffeeddccbbaa99887766554433221100");
+        ready.hasPreviousIntent = true;
+        ready.microphone = true;
+        ready.camera = true;
+        client.emitControl(ready);
+        QCOMPARE(call.handoffState(), QStringLiteral("moving"));
+    }
+
+    void theStageShowsPausedSourceControlsAndLeaveEndsTheCall()
+    {
+        FakeHandoffClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        driveHandoffSourcePaused(client, call, 9);
+        StubRtc rtc;
+        HandoffStageApp app(&call, &rtc);
+        QQmlApplicationEngine engine;
+        QQuickItem *stage = buildHandoffStage(engine, app);
+        QVERIFY2(stage, "CallStage did not load over the handoff fixture");
+        showHandoffStageWindow();
+        auto *notice = stage->findChild<QQuickItem *>(
+            QStringLiteral("callHandoffNotice"));
+        auto *text = stage->findChild<QQuickItem *>(
+            QStringLiteral("callHandoffNoticeText"));
+        auto *leave = stage->findChild<QQuickItem *>(
+            QStringLiteral("callHandoffLeaveButton"));
+        auto *reverse = stage->findChild<QQuickItem *>(
+            QStringLiteral("callHandoffReverseButton"));
+        auto *mic = stage->findChild<QQuickItem *>(
+            QStringLiteral("callHandoffReverseMicrophoneButton"));
+        auto *cam = stage->findChild<QQuickItem *>(
+            QStringLiteral("callHandoffReverseCameraButton"));
+        QVERIFY(notice && text && leave && reverse && mic && cam);
+        QVERIFY2(notice->property("visible").toBool(),
+                 "the paused notice did not show");
+        QVERIFY(text->property("text").toString().contains(
+            QStringLiteral("Paused for move")));
+        QVERIFY(leave->property("visible").toBool());
+        QVERIFY(reverse->property("visible").toBool());
+        QVERIFY(mic->property("checked").toBool());
+        QVERIFY(!cam->property("checked").toBool());
+
+        clickCentre(&m_fixtureWindow, leave);
+        QVERIFY2(!call.active(), "Leave here did not end the paused call");
+    }
+
+    void theStageReverseButtonStartsTheMoveBack()
+    {
+        FakeHandoffClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        driveHandoffSourcePaused(client, call, 9);
+        StubRtc rtc;
+        HandoffStageApp app(&call, &rtc);
+        QQmlApplicationEngine engine;
+        QQuickItem *stage = buildHandoffStage(engine, app);
+        QVERIFY(stage);
+        showHandoffStageWindow();
+        auto *cam = stage->findChild<QQuickItem *>(
+            QStringLiteral("callHandoffReverseCameraButton"));
+        auto *reverse = stage->findChild<QQuickItem *>(
+            QStringLiteral("callHandoffReverseButton"));
+        QVERIFY(cam && reverse);
+        clickCentre(&m_fixtureWindow, cam);
+        QVERIFY(cam->property("checked").toBool());
+        clickCentre(&m_fixtureWindow, reverse);
+        settle();
+        QCOMPARE(call.handoffState(), QStringLiteral("waiting"));
+        QVERIFY(call.microphoneMuted());
+        QCOMPARE(int(client.sends.last().op), int(CallHandoffOp::Request));
+        QCOMPARE(client.sends.last().role, QStringLiteral("target"));
+    }
+
+    void theStageTargetMovingNoticeCancelsTheMove()
+    {
+        FakeHandoffClient client;
+        RtcController rtc;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setRtcController(&rtc);
+        driveHandoffTargetToReady(client, rtc, call);
+        HandoffStageApp app(&call, &rtc);
+        QQmlApplicationEngine engine;
+        QQuickItem *stage = buildHandoffStage(engine, app);
+        QVERIFY(stage);
+        showHandoffStageWindow();
+        auto *text = stage->findChild<QQuickItem *>(
+            QStringLiteral("callHandoffNoticeText"));
+        auto *cancel = stage->findChild<QQuickItem *>(
+            QStringLiteral("callHandoffCancelButton"));
+        QVERIFY(text && cancel);
+        QVERIFY(text->property("text").toString().contains(
+            QStringLiteral("Moving the call to this device")));
+        QVERIFY(cancel->property("visible").toBool());
+        QCOMPARE(call.handoffState(), QStringLiteral("moving"));
+
+        clickCentre(&m_fixtureWindow, cancel);
+        settle();
+        QCOMPARE(call.handoffState(), QStringLiteral("failed"));
+        QCOMPARE(call.handoffReason(), QStringLiteral("cancelled"));
+        QVERIFY(text->property("text").toString().contains(
+            QStringLiteral("The call move did not finish.")));
+    }
+
+    void theStageFailedNoticeDismisses()
+    {
+        FakeHandoffClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setHandoffTrustResolver([](const QString &device) {
+            return device == QStringLiteral("OWNDEV")
+                || device == QStringLiteral("TARGETDEV");
+        });
+        call.setMembershipForTest(QStringLiteral("!handoff:mock.local"),
+                                  QString());
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        call.setLocalMediaStateForTest(true, false);
+        call.setHandoffQuiesceHookForTest([] { return quint64(7); });
+        CallHandoffControl request =
+            handoffMoveControl(CallHandoffOp::Request);
+        request.sourceDevice = QStringLiteral("OWNDEV");
+        client.emitControl(request);
+        CallHandoffControl cancel =
+            handoffMoveControl(CallHandoffOp::Cancel);
+        cancel.sourceDevice = QStringLiteral("OWNDEV");
+        cancel.reason = CallHandoffReason::Cancelled;
+        client.emitControl(cancel);
+        QCOMPARE(call.handoffState(), QStringLiteral("failed"));
+        QVERIFY(call.cameraOn());
+
+        StubRtc rtc;
+        HandoffStageApp app(&call, &rtc);
+        QQmlApplicationEngine engine;
+        QQuickItem *stage = buildHandoffStage(engine, app);
+        QVERIFY(stage);
+        showHandoffStageWindow();
+        auto *notice = stage->findChild<QQuickItem *>(
+            QStringLiteral("callHandoffNotice"));
+        auto *text = stage->findChild<QQuickItem *>(
+            QStringLiteral("callHandoffNoticeText"));
+        auto *dismiss = stage->findChild<QQuickItem *>(
+            QStringLiteral("callHandoffDismissButton"));
+        QVERIFY(notice && text && dismiss);
+        QVERIFY(notice->property("visible").toBool());
+        QCOMPARE(text->property("text").toString(),
+                 QStringLiteral("The call move did not finish."));
+        clickCentre(&m_fixtureWindow, dismiss);
+        settle();
+        QCOMPARE(call.handoffState(), QStringLiteral("idle"));
+        QVERIFY2(!notice->property("visible").toBool(),
+                 "the dismissed failure stayed on the stage");
+    }
+
+    void theStageMovedTargetNoticeDismisses()
+    {
+        FakeHandoffClient client;
+        RtcController rtc;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setRtcController(&rtc);
+        driveHandoffTargetToReady(client, rtc, call);
         QVERIFY(QMetaObject::invokeMethod(
             &call, "onSfuJoined", Qt::DirectConnection,
             Q_ARG(QString, QStringLiteral("@me:mock.local:OWNDEV")),
@@ -5047,8 +5494,27 @@ Item {
             Q_ARG(QByteArray, QByteArray())));
         settle();
         QCOMPARE(call.handoffState(), QStringLiteral("moved"));
-        QVERIFY(!call.microphoneMuted());
-        QCOMPARE(int(client.sends.last().op), int(CallHandoffOp::Complete));
+
+        HandoffStageApp app(&call, &rtc);
+        QQmlApplicationEngine engine;
+        QQuickItem *stage = buildHandoffStage(engine, app);
+        QVERIFY(stage);
+        showHandoffStageWindow();
+        auto *notice = stage->findChild<QQuickItem *>(
+            QStringLiteral("callHandoffNotice"));
+        auto *text = stage->findChild<QQuickItem *>(
+            QStringLiteral("callHandoffNoticeText"));
+        auto *dismiss = stage->findChild<QQuickItem *>(
+            QStringLiteral("callHandoffMovedDismissButton"));
+        QVERIFY(notice && text && dismiss);
+        QVERIFY(notice->property("visible").toBool());
+        QCOMPARE(text->property("text").toString(),
+                 QStringLiteral("Call moved to this device."));
+        clickCentre(&m_fixtureWindow, dismiss);
+        settle();
+        QVERIFY2(!notice->property("visible").toBool(),
+                 "the moved notice stayed after dismissing it");
+        QCOMPARE(call.handoffState(), QStringLiteral("moved"));
     }
 
     void theSiblingJoinSurfacesAskTheControllerToo()

@@ -131,6 +131,7 @@ class SfuCallController : public QObject
     Q_PROPERTY(QString handoffRole READ handoffRole NOTIFY handoffStateChanged)
     Q_PROPERTY(bool handoffJoinAnywayAvailable READ handoffJoinAnywayAvailable
                    NOTIFY handoffStateChanged)
+    Q_PROPERTY(QString handoffRoom READ handoffRoom NOTIFY handoffStateChanged)
 
 public:
     enum class State {
@@ -351,12 +352,14 @@ public:
                                    bool camera);
     /// Finite handoff UI state: idle, joining, waiting, moving, moved,
     /// paused or failed. "moved" is reached only after the target's
-    /// publishing was confirmed (target) or a valid complete arrived
-    /// (source); never from a send acknowledgement alone.
+    /// publishing was confirmed; never from a send acknowledgement alone.
     QString handoffState() const { return m_handoffUiState; }
     QString handoffReason() const { return m_handoffUiReason; }
     QString handoffRole() const { return m_handoffUiRole; }
     bool handoffJoinAnywayAvailable() const { return m_handoffUiJoinAnyway; }
+    /// Room of the failed target move this state refers to, so a surface
+    /// can tell its own failure from another room's. Empty when none.
+    QString handoffRoom() const { return m_handoffJoinAnywayRoom; }
     /// Begin moving this room's call from the named own device to this
     /// device. The microphone/camera booleans are this device's explicit
     /// local choices, intersected with the source's previous intent only
@@ -934,6 +937,7 @@ private:
     void refreshHandoffUiState();
     void resetHandoffStateMachines();
     void maybeConfirmHandoffPublishing();
+    void restoreHandoffPausedFence();
     bool feedHandoffMembershipJoined();
     bool handoffTrusted(const QString &deviceId) const;
     bool ensureHandoffSource(const CallHandoffControl &control);
@@ -1005,6 +1009,7 @@ private:
     bool m_handoffLocalMicrophone = false;
     bool m_handoffLocalCamera = false;
     bool m_handoffReverseJoin = false;
+    bool m_handoffReverseOperation = false;
     bool m_handoffDraining = false;
     bool m_handoffPreserveForJoin = false;
     QString m_handoffBoundId;

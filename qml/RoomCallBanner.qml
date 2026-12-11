@@ -92,6 +92,7 @@ Rectangle {
     property bool moveCamera: false
     readonly property string handoffState: app.groupCall.handoffState
     readonly property string handoffReason: app.groupCall.handoffReason
+    readonly property string handoffRoom: app.groupCall.handoffRoom
     readonly property bool handoffJoinAnywayAvailable: app.groupCall.handoffJoinAnywayAvailable
     readonly property string handoffFailureText: {
         switch (root.handoffReason) {
@@ -331,7 +332,8 @@ Rectangle {
         Layout.fillWidth: true
         spacing: AppTheme.spacing8
         visible: root.handoffState === "failed"
-                 && root.handoffJoinAnywayAvailable
+                 && root.handoffRoom === root.roomId
+                 && root.roomId.length > 0
 
         Icon {
             name: "warning"
@@ -343,7 +345,9 @@ Rectangle {
             objectName: "roomCallHandoffFailureText"
             Layout.fillWidth: true
             text: root.handoffFailureText
-                  + " " + qsTr("Join here anyway? The other device may still be transmitting, so this attempt would create a second participant. You would start muted with the camera off.")
+                  + (root.handoffJoinAnywayAvailable
+                     ? " " + qsTr("Join here anyway? The other device may still be transmitting, so this attempt would create a second participant. You would start muted with the camera off.")
+                     : "")
             color: AppTheme.callBannerText
             font.pixelSize: AppTheme.scaled(12)
             wrapMode: Text.WordWrap
@@ -354,7 +358,16 @@ Rectangle {
             size: "sm"
             kind: "primary"
             Layout.minimumWidth: implicitWidth
+            visible: root.handoffJoinAnywayAvailable
+            enabled: visible
             onClicked: app.groupCall.joinHereAnyway()
+        }
+        AppButton {
+            objectName: "roomCallHandoffDismissButton"
+            text: qsTr("Dismiss")
+            size: "sm"
+            Layout.minimumWidth: implicitWidth
+            onClicked: app.groupCall.dismissHandoff()
         }
         AppButton {
             objectName: "roomCallMoveRetryButton"
