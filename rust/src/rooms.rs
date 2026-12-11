@@ -6270,9 +6270,11 @@ pub(crate) const MEDIA_STORE_ENCODED_MAX_BYTES: u64 =
 pub(crate) const MEDIA_STORE_MAX_CACHE_BYTES: u64 = 1024 * 1024 * 1024;
 
 pub(crate) fn media_retention_policy() -> matrix_sdk::media::MediaRetentionPolicy {
+    // Pinned: 0.20 defaults to daily cleanups; production cleans once at startup.
     matrix_sdk::media::MediaRetentionPolicy::new()
         .with_max_cache_size(Some(MEDIA_STORE_MAX_CACHE_BYTES))
         .with_max_file_size(Some(MEDIA_STORE_ENCODED_MAX_BYTES))
+        .with_cleanup_frequency(None)
 }
 
 static KEEP_MEDIA: AtomicBool = AtomicBool::new(true);
@@ -7168,6 +7170,7 @@ mod tests {
         assert!(MEDIA_STORE_ENCODED_MAX_BYTES > MEDIA_STORE_MAX_FILE_BYTES / 2 * 3);
         assert!(MEDIA_STORE_MAX_FILE_BYTES >= 100 * 1024 * 1024);
         assert_eq!(policy.max_cache_size, Some(MEDIA_STORE_MAX_CACHE_BYTES));
+        assert_eq!(policy.cleanup_frequency, None);
         assert_eq!(policy.computed_max_file_size(), Some(MEDIA_STORE_ENCODED_MAX_BYTES));
         let defaults = matrix_sdk::media::MediaRetentionPolicy::new();
         assert_eq!(policy.last_access_expiry, defaults.last_access_expiry);

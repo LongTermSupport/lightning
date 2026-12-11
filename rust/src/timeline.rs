@@ -12284,8 +12284,11 @@ mod thread_utd_tests {
             .expect("sync processed");
 
         let room = client.get_room(room).expect("room known");
-        // 0.20's live focus hides threaded replies entirely; the tagging is
-        // exercised through the thread-focused timeline instead.
+        // Production hides threaded replies in the live timeline by default,
+        // so the reply is found through the thread timeline, and again below
+        // through a live timeline with threaded events shown (the
+        // threads-in-live setting), where only the cleartext fallback can
+        // name its thread.
         let timeline = TimelineBuilder::new(&room)
             .event_filter(lightning_event_filter)
             .with_focus(TimelineFocus::Thread {
@@ -12308,7 +12311,7 @@ mod thread_utd_tests {
             assert!(
                 Instant::now() < deadline,
                 "SDK premise changed: the undecryptable thread reply is not in \
-                 the live timeline; the tag may no longer be needed"
+                 the thread timeline; the tag may no longer be needed"
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         };
@@ -12322,6 +12325,41 @@ mod thread_utd_tests {
         assert_eq!(
             row["thread_root_id"], ROOT,
             "the room timeline row must name the thread it belongs to"
+        );
+
+        let live = TimelineBuilder::new(&room)
+            .event_filter(lightning_event_filter)
+            .with_focus(TimelineFocus::Live { hide_threaded_events: false })
+            .build()
+            .await
+            .expect("live timeline");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let utd = loop {
+            let found = live.items().await.iter().find_map(|item| {
+                item.as_event()
+                    .filter(|event| event.content().is_unable_to_decrypt())
+                    .map(|event| (item.unique_id().0.clone(), event.clone()))
+            });
+            if let Some(found) = found {
+                break found;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "SDK premise changed: the undecryptable thread reply is not in \
+                 the live timeline with threaded events shown"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+
+        let row = event_item_to_json(
+            &utd.0, &utd.1, "!room:morpheus.localhost", "@me:morpheus.localhost", &registry,
+        );
+        assert_eq!(row["undecryptable"], true);
+        assert_eq!(row["event_id"], REPLY);
+        assert_eq!(
+            row["thread_root_id"], ROOT,
+            "the live timeline row must name the thread it belongs to"
         );
     }
 }

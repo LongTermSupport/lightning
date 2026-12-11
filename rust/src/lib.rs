@@ -10407,15 +10407,31 @@ async fn cache_missing_sdk_events(
 
     let client = room.client();
     if let Ok(guard) = client.event_cache_store().lock().await {
-        if let Some(store) = guard.as_clean() {
-            for event in events {
-                if !current() {
-                    return false;
+        match guard.as_clean() {
+            Some(store) => {
+                let mut failed = 0u64;
+                for event in events {
+                    if !current() {
+                        return false;
+                    }
+                    let Some(id) = event.event_id() else { continue };
+                    if matches!(store.find_event(room.room_id(), id).await, Ok(None)) && current() {
+                        if store.save_event(room.room_id(), event.clone()).await.is_err() {
+                            failed += 1;
+                        }
+                    }
                 }
-                let Some(id) = event.event_id() else { continue };
-                if matches!(store.find_event(room.room_id(), id).await, Ok(None)) && current() {
-                    let _ = store.save_event(room.room_id(), event.clone()).await;
+                if failed > 0 {
+                    eprintln!(
+                        "lightning: event cache save failed for {failed} missing events"
+                    );
                 }
+            }
+            None => {
+                eprintln!(
+                    "lightning: event cache store not clean; skipped caching {} missing events",
+                    events.len()
+                );
             }
         }
     }
@@ -14759,10 +14775,12 @@ async fn build_client_full(
         HomeserverInput::Url(value) => base.homeserver_url(value),
     };
     let store_lock_config = storelocking::config();
+    // Pinned: the `.expect("event cache")` call sites need the cache on.
     let mut builder = base
         .cross_process_store_config(store_lock_config.clone())
         .user_agent(USER_AGENT)
         .handle_refresh_tokens()
+        .with_event_cache(true)
         .with_encryption_settings(encryption_settings)
         .with_threading_support(ThreadingSupport::Enabled { with_subscriptions: false });
 
