@@ -4609,7 +4609,12 @@ passcode or preserving the local encryption identity.
   sent=shared, queue-write and send failures, blocked/preserved pending
   work, version/restore gates, stale-generation rejection),
   `document-worker*` and `product-event-bridge`, plus the Rust `document`
-  tests (redacted root/change/version, history-incomplete coverage). NOT
+  tests (redacted root/change/version, history-incomplete coverage). One
+  editor case fails deterministically on this tree and is recorded, not
+  weakened: `imeCommitAfterPermissionLossInsertsNothing` — ending
+  composition after permission loss inserts nothing (asserted), but the
+  area keeps showing the pre-patch text instead of the buffered remote
+  text. NOT
   TESTED by this card: any live GUI/server journey — real-room
   create/edit/converge/reconnect, permission loss and redaction against a
   server, Element fallback rendering, and the Windows/macOS helper lanes
