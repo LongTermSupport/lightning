@@ -285,8 +285,22 @@ Rectangle {
         const fresh = timelineModel.sharedPlaybackSource(
             source.accountId, root.roomId || source.roomId || "",
             source.eventId, true)
-        if (fresh && (fresh.eventId || fresh.category))
-            root.source = fresh
+        if (fresh && (fresh.eventId || fresh.category)) {
+            const merged = Object.assign({}, source, fresh)
+            if (!merged.eventId)
+                merged.eventId = source.eventId
+            if (!merged.accountId)
+                merged.accountId = source.accountId
+            if (!merged.roomId)
+                merged.roomId = root.roomId || source.roomId || ""
+            if (!merged.operationId)
+                merged.operationId = source.operationId
+            if (!merged.mediaKey)
+                merged.mediaKey = source.mediaKey
+            if (!merged.revision)
+                merged.revision = source.revision
+            root.source = merged
+        }
     }
 
     function stateText(name) {

@@ -914,6 +914,41 @@ private Q_SLOTS:
                                  5000);
     }
 
+    void cardRefreshRecoversEligibilityAfterRefusal()
+    {
+        Harness h(m_wav);
+        Scene scene;
+        QVERIFY(makeScene(h, eligibleSource(QStringLiteral("audio")), scene));
+        auto *stub = scene.timelineStub;
+        QVERIFY(stub);
+
+        stub->setProperty(
+            "sourceVerdict",
+            QVariantMap{
+                { QStringLiteral("category"),
+                  QStringLiteral("unsupported") },
+                { QStringLiteral("reason"),
+                  QStringLiteral("nonseekable") },
+            });
+        QVERIFY(QMetaObject::invokeMethod(scene.card, "refreshSource"));
+        QVERIFY(!scene.card->property("eligible").toBool());
+        QCOMPARE(scene.card->property("source")
+                     .toMap()
+                     .value(QStringLiteral("eventId"))
+                     .toString(),
+                 QStringLiteral(SOURCE));
+
+        stub->setProperty("sourceVerdict",
+                          eligibleSource(QStringLiteral("audio")));
+        QVERIFY(QMetaObject::invokeMethod(scene.card, "refreshSource"));
+        QTRY_VERIFY(scene.card->property("eligible").toBool());
+        QCOMPARE(scene.card->property("source")
+                     .toMap()
+                     .value(QStringLiteral("eventId"))
+                     .toString(),
+                 QStringLiteral(SOURCE));
+    }
+
     void barLeaveReturnsKeyboardFocusToTheCard()
     {
         Harness h(m_wav);

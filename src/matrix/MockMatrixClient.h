@@ -685,6 +685,8 @@ public:
                                    const QString &documentEventId,
                                    const QString &sessionEventId) override
     {
+        if (!mockSupportsProductEvents)
+            return 0;
         const quint64 generation = ++m_mockProductGeneration;
         mockProductSubscriptions.append(
             { roomId, documentEventId, sessionEventId, generation });
