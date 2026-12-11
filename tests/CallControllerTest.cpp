@@ -304,14 +304,19 @@ public:
                                  bool freshSession = false,
                                  const QString &protocol = QString()) override
     {
-        Q_UNUSED(focusUrl); Q_UNUSED(intent); Q_UNUSED(freshSession);
+        Q_UNUSED(focusUrl); Q_UNUSED(intent);
         Q_UNUSED(protocol);
         publishedMultiSfu.append(multiSfu);
+        freshSessions.append(freshSession);
         publishes.append(roomId);
+        if (publishDispatchFails)
+            return 0;
         lastPublishOp = ++opCounter;
         return lastPublishOp;
     }
     QList<bool> publishedMultiSfu;
+    QList<bool> freshSessions;
+    bool publishDispatchFails = false;
     quint64 rtcRestartDelayedLeave(const QString &delayId) override
     {
         delayedRestarts.append(delayId);
@@ -373,6 +378,16 @@ public:
     void refusePublish(quint64 opId, const QString &category)
     {
         Q_EMIT rtcMembershipPublished(opId, false, category, QString(),
+                                      QString(), QString());
+    }
+    void answerPublishOutcome(quint64 opId, bool ok, bool indeterminate,
+                              const QString &category = QString())
+    {
+        Q_EMIT rtcMembershipPublishOutcome(opId, 1, ok, indeterminate,
+                                           category);
+        Q_EMIT rtcMembershipPublished(opId, ok, category,
+                                      ok ? QStringLiteral("$event")
+                                         : QString(),
                                       QString(), QString());
     }
     void emitSfuState(const QString &state, const QString &category)
@@ -1081,7 +1096,8 @@ struct BlockedMediaCall {
     SfuCallController call;
     const QString room = kBlockedMediaRoom;
 
-    explicit BlockedMediaCall(bool withParticipants = true)
+    explicit BlockedMediaCall(bool withParticipants = true,
+                              bool ownOldest = false)
     {
         rtc.setClient(&client);
         rtc.setPokeCoalesceMsForTest(0);
@@ -1089,7 +1105,7 @@ struct BlockedMediaCall {
         call.setRtcController(&rtc);
         RtcSessionData session;
         session.roomId = room;
-        const auto addMember = [&session](const QString &userId,
+        const auto addMember = [&session, ownOldest](const QString &userId,
                                           const QString &deviceId) {
             RtcParticipant member;
             member.userId = userId;
@@ -1097,8 +1113,27 @@ struct BlockedMediaCall {
             member.rtcIdentity = userId + QLatin1Char(':') + deviceId;
             member.intent = QStringLiteral("audio");
             member.wireFormat = QStringLiteral("session");
+            member.focusSelection = QStringLiteral("multi_sfu");
+            if (ownOldest) {
+                member.focusSelection = QStringLiteral("oldest_membership");
+                member.joinedAtMs = userId.startsWith(QStringLiteral("@alice"))
+                    ? 2000 : 3000;
+            }
             session.participants.append(member);
         };
+        if (ownOldest) {
+            RtcParticipant me;
+            me.userId = QStringLiteral("@me:example.org");
+            me.deviceId = QStringLiteral("MEDEV");
+            me.rtcIdentity = QStringLiteral("@me:example.org:MEDEV");
+            me.intent = QStringLiteral("audio");
+            me.wireFormat = QStringLiteral("session");
+            me.focusSelection = QStringLiteral("oldest_membership");
+            me.joinedAtMs = 1000;
+            me.ownUser = true;
+            me.ownDevice = true;
+            session.participants.append(me);
+        }
         addMember(QStringLiteral("@alice:example.org"),
                   QStringLiteral("ALICEDEV"));
         addMember(QStringLiteral("@bob:example.org"), QStringLiteral("BOBDEV"));
@@ -1127,13 +1162,13 @@ bool ingestMediaBlock(SfuCallController &call, const QString &streamId,
                       const QString &reason,
                       quint64 generation = BlockedMediaCall::kGeneration,
                       const QString &trackId = QString(),
-                      quint64 probeId = 0)
+                      quint64 probeId = 0, bool authenticatedFrame = false)
 {
     return QMetaObject::invokeMethod(
         &call, "ingestRemoteMediaBlockedForTest", Qt::DirectConnection,
         Q_ARG(QString, streamId), Q_ARG(QString, reason),
         Q_ARG(quint64, generation), Q_ARG(QString, trackId),
-        Q_ARG(quint64, probeId));
+        Q_ARG(quint64, probeId), Q_ARG(bool, authenticatedFrame));
 }
 
 bool setMediaBlockGeneration(SfuCallController &call, quint64 generation)
@@ -1337,6 +1372,312 @@ private Q_SLOTS:
                  QStringLiteral("missing_key"));
         QVERIFY(mediaBlockReason(call, kBlockedBob).isEmpty());
         QCOMPARE(unidentifiedMediaBlocks(call), 0);
+    }
+
+    void callKeyRepairPublishesFreshMembershipAndRecoversOnMediaResume()
+    {
+        BlockedMediaCall fixture;
+        SfuCallController &call = fixture.call;
+        QVERIFY(ingestMediaBlock(call, kBlockedAliceStream,
+                                  QStringLiteral("no_key")));
+        QVERIFY(call.callKeyRepairCanRequest(kBlockedAlice));
+        QVERIFY(!call.callKeyRepairCanRequest(kBlockedBob));
+        const int publishesBefore = fixture.client.publishes.size();
+        QVERIFY(call.requestCallKeyRepair(kBlockedAlice));
+        QCOMPARE(fixture.client.publishes.size(), publishesBefore + 1);
+        QCOMPARE(fixture.client.freshSessions.last(), true);
+        QCOMPARE(call.callKeyRepairState(kBlockedAlice),
+                 QStringLiteral("requested"));
+        QVERIFY(call.keyRepairPendingForTest());
+        QVERIFY(!call.requestCallKeyRepair(kBlockedAlice));
+        QCOMPARE(fixture.client.publishes.size(), publishesBefore + 1);
+        fixture.client.answerPublishOutcome(fixture.client.lastPublishOp,
+                                            true, false);
+        QVERIFY(!call.keyRepairPendingForTest());
+        QCOMPARE(call.keyRepairAttemptsForTest(), 1);
+        QCOMPARE(call.callKeyRepairState(kBlockedAlice),
+                 QStringLiteral("requested"));
+        QVERIFY(call.mediaBlockedFor(kBlockedAlice));
+        QVERIFY(ingestMediaBlock(call, kBlockedAliceStream, QString()));
+        QCOMPARE(call.callKeyRepairState(kBlockedAlice), QStringLiteral("requested"));
+        QVERIFY(ingestMediaBlock(call, kBlockedAliceStream, QStringLiteral("no_key")));
+        QVERIFY(ingestMediaBlock(call, kBlockedAliceStream, QString(),
+                                 BlockedMediaCall::kGeneration, {}, 0, true));
+        QCOMPARE(call.callKeyRepairState(kBlockedAlice),
+                 QStringLiteral("recovered"));
+        QVERIFY(!call.mediaBlockedFor(kBlockedAlice));
+        QVERIFY(call.callKeyRepairState(kBlockedBob).isEmpty());
+    }
+
+    void callKeyRepairEnforcesCooldownAndThreeAttemptLimit()
+    {
+        BlockedMediaCall fixture;
+        SfuCallController &call = fixture.call;
+        QVERIFY(ingestMediaBlock(call, kBlockedAliceStream,
+                                  QStringLiteral("no_key")));
+        for (int attempt = 1; attempt <= 3; ++attempt) {
+            QVERIFY2(call.requestCallKeyRepair(kBlockedAlice),
+                     qPrintable(QStringLiteral("attempt %1 refused")
+                                    .arg(attempt)));
+            fixture.client.answerPublishOutcome(fixture.client.lastPublishOp,
+                                                true, false);
+            QCOMPARE(call.keyRepairAttemptsForTest(), attempt);
+            QVERIFY(!call.callKeyRepairCanRequest(kBlockedAlice));
+            QCOMPARE(call.callKeyRepairBlockReason(kBlockedAlice),
+                     attempt < 3 ? QStringLiteral("cooldown")
+                                 : QStringLiteral("limit"));
+            call.advanceKeyRepairClockForTest(61000);
+        }
+        const int publishes = fixture.client.publishes.size();
+        QVERIFY(!call.requestCallKeyRepair(kBlockedAlice));
+        QCOMPARE(fixture.client.publishes.size(), publishes);
+        QCOMPARE(call.callKeyRepairBlockReason(kBlockedAlice),
+                 QStringLiteral("limit"));
+    }
+
+    void callKeyRepairImmediateRefusalsDoNotConsumeTheBudget()
+    {
+        BlockedMediaCall fixture;
+        SfuCallController &call = fixture.call;
+        QVERIFY(ingestMediaBlock(call, kBlockedAliceStream,
+                                  QStringLiteral("no_key")));
+        fixture.client.publishDispatchFails = true;
+        QVERIFY(!call.requestCallKeyRepair(kBlockedAlice));
+        QCOMPARE(call.callKeyRepairState(kBlockedAlice),
+                 QStringLiteral("failed"));
+        QCOMPARE(call.keyRepairAttemptsForTest(), 0);
+        QVERIFY(call.callKeyRepairCanRequest(kBlockedAlice));
+        fixture.client.publishDispatchFails = false;
+        QVERIFY(call.requestCallKeyRepair(kBlockedAlice));
+        fixture.client.answerPublishOutcome(fixture.client.lastPublishOp,
+                                            false, false,
+                                            QStringLiteral("forbidden"));
+        QCOMPARE(call.callKeyRepairState(kBlockedAlice),
+                 QStringLiteral("failed"));
+        QCOMPARE(call.keyRepairAttemptsForTest(), 0);
+        QVERIFY(call.callKeyRepairCanRequest(kBlockedAlice));
+    }
+
+    void callKeyRepairCountsAnAcceptedWriteAfterThePeerLeaves()
+    {
+        BlockedMediaCall fixture;
+        SfuCallController &call = fixture.call;
+        QVERIFY(ingestMediaBlock(call, kBlockedAliceStream, QStringLiteral("no_key")));
+        QVERIFY(ingestMediaBlock(call, kBlockedBobStream, QStringLiteral("no_key")));
+        QVERIFY(call.requestCallKeyRepair(kBlockedAlice));
+        const quint64 publish = fixture.client.lastPublishOp;
+        QVariantMap aliceLeft = sfuParticipant(kBlockedAlice, kBlockedAliceStream, {});
+        aliceLeft.insert(QStringLiteral("state"), QStringLiteral("disconnected"));
+        QVERIFY(deliverSfuParticipants(
+            call, {aliceLeft, sfuParticipant(kBlockedBob, kBlockedBobStream, {})}));
+        QVERIFY(call.callKeyRepairState(kBlockedAlice).isEmpty());
+        QVERIFY(call.keyRepairPendingForTest());
+        QVERIFY(!call.requestCallKeyRepair(kBlockedBob));
+
+        Q_EMIT fixture.client.rtcMembershipPublishOutcome(
+            publish, 1, false, false, QStringLiteral("forbidden"));
+        fixture.client.answerPublish(publish, false, QString());
+        QVERIFY(!call.keyRepairPendingForTest());
+        QVERIFY(call.callKeyRepairState(kBlockedAlice).isEmpty());
+        QCOMPARE(call.keyRepairAttemptsForTest(), 1);
+        QCOMPARE(call.callKeyRepairBlockReason(kBlockedBob), QStringLiteral("cooldown"));
+    }
+
+    void callKeyRepairIndeterminateOutcomeConsumesWithoutAutomaticRetry()
+    {
+        BlockedMediaCall fixture;
+        SfuCallController &call = fixture.call;
+        QVERIFY(ingestMediaBlock(call, kBlockedAliceStream,
+                                  QStringLiteral("no_key")));
+        QVERIFY(call.requestCallKeyRepair(kBlockedAlice));
+        const int publishes = fixture.client.publishes.size();
+        fixture.client.answerPublishOutcome(fixture.client.lastPublishOp,
+                                            false, true,
+                                            QStringLiteral("network"));
+        QCOMPARE(call.callKeyRepairState(kBlockedAlice),
+                 QStringLiteral("indeterminate"));
+        QCOMPARE(call.keyRepairAttemptsForTest(), 1);
+        QVERIFY(!call.keyRepairPendingForTest());
+        call.advanceKeyRepairClockForTest(3600000);
+        QCOMPARE(fixture.client.publishes.size(), publishes);
+        QVERIFY(call.requestCallKeyRepair(kBlockedAlice));
+        QCOMPARE(fixture.client.publishes.size(), publishes + 1);
+    }
+
+    void callKeyRepairTimeoutIsIndeterminateAndLateOutcomeCannotSettleTheNextRepair()
+    {
+        BlockedMediaCall fixture;
+        SfuCallController &call = fixture.call;
+        QVERIFY(ingestMediaBlock(call, kBlockedAliceStream,
+                                  QStringLiteral("no_key")));
+        QVERIFY(call.requestCallKeyRepair(kBlockedAlice));
+        const quint64 firstOp = fixture.client.lastPublishOp;
+        QVERIFY(QMetaObject::invokeMethod(&call, "onKeyRepairTimeout",
+                                          Qt::DirectConnection));
+        QCOMPARE(call.callKeyRepairState(kBlockedAlice),
+                 QStringLiteral("indeterminate"));
+        QCOMPARE(call.keyRepairAttemptsForTest(), 1);
+        QVERIFY(!call.keyRepairPendingForTest());
+        QVERIFY(!call.requestCallKeyRepair(kBlockedAlice));
+        call.advanceKeyRepairClockForTest(61000);
+        QVERIFY(call.requestCallKeyRepair(kBlockedAlice));
+        const quint64 secondOp = fixture.client.lastPublishOp;
+        QVERIFY(secondOp != firstOp);
+        fixture.client.answerPublishOutcome(firstOp, true, false);
+        QVERIFY(call.keyRepairPendingForTest());
+        QCOMPARE(call.callKeyRepairState(kBlockedAlice),
+                 QStringLiteral("requested"));
+        QCOMPARE(call.keyRepairAttemptsForTest(), 1);
+        fixture.client.answerPublishOutcome(secondOp, true, false);
+        QVERIFY(!call.keyRepairPendingForTest());
+        QCOMPARE(call.keyRepairAttemptsForTest(), 2);
+    }
+
+    void callKeyRepairRefusesBeforePublishingWhenItWouldMoveTheFocus()
+    {
+        BlockedMediaCall fixture(true, true);
+        SfuCallController &call = fixture.call;
+        QVERIFY(ingestMediaBlock(call, kBlockedAliceStream,
+                                  QStringLiteral("no_key")));
+        QVERIFY(!call.callKeyRepairCanRequest(kBlockedAlice));
+        QCOMPARE(call.callKeyRepairBlockReason(kBlockedAlice),
+                 QStringLiteral("focus"));
+        const int publishes = fixture.client.publishes.size();
+        QVERIFY(!call.requestCallKeyRepair(kBlockedAlice));
+        QCOMPARE(fixture.client.publishes.size(), publishes);
+        QCOMPARE(call.keyRepairAttemptsForTest(), 0);
+        QCOMPARE(call.callKeyRepairState(kBlockedAlice),
+                 QStringLiteral("failed"));
+    }
+
+    void callKeyRepairClearsWhenThePeerLeaves()
+    {
+        BlockedMediaCall fixture;
+        SfuCallController &call = fixture.call;
+        QVERIFY(ingestMediaBlock(call, kBlockedAliceStream,
+                                  QStringLiteral("no_key")));
+        QVERIFY(call.requestCallKeyRepair(kBlockedAlice));
+        fixture.client.answerPublishOutcome(fixture.client.lastPublishOp,
+                                            true, false);
+        QCOMPARE(call.callKeyRepairState(kBlockedAlice),
+                 QStringLiteral("requested"));
+        QVariantMap aliceLeft =
+            sfuParticipant(kBlockedAlice, kBlockedAliceStream, {});
+        aliceLeft.insert(QStringLiteral("state"),
+                         QStringLiteral("disconnected"));
+        QVERIFY(deliverSfuParticipants(
+            call, {aliceLeft,
+                   sfuParticipant(kBlockedBob, kBlockedBobStream, {})}));
+        QVERIFY(call.callKeyRepairState(kBlockedAlice).isEmpty());
+        QVERIFY(!call.callKeyRepairCanRequest(kBlockedAlice));
+        QCOMPARE(call.keyRepairAttemptsForTest(), 1);
+    }
+
+    void callKeyRepairResetsOnTeardownAndLogout()
+    {
+        {
+            BlockedMediaCall fixture;
+            SfuCallController &call = fixture.call;
+            QVERIFY(ingestMediaBlock(call, kBlockedAliceStream,
+                                      QStringLiteral("no_key")));
+            QVERIFY(call.requestCallKeyRepair(kBlockedAlice));
+            const quint64 op = fixture.client.lastPublishOp;
+            fixture.client.answerPublishOutcome(op, true, false);
+            QCOMPARE(call.keyRepairAttemptsForTest(), 1);
+            fixture.client.emitLoggedOut();
+            QCOMPARE(call.keyRepairAttemptsForTest(), 0);
+            QVERIFY(call.callKeyRepairState(kBlockedAlice).isEmpty());
+            QVERIFY(!call.keyRepairPendingForTest());
+            fixture.client.answerPublishOutcome(op, true, false);
+            QCOMPARE(call.keyRepairAttemptsForTest(), 0);
+            QVERIFY(call.callKeyRepairState(kBlockedAlice).isEmpty());
+        }
+        {
+            BlockedMediaCall fixture;
+            SfuCallController &call = fixture.call;
+            QVERIFY(ingestMediaBlock(call, kBlockedAliceStream,
+                                      QStringLiteral("no_key")));
+            QVERIFY(call.requestCallKeyRepair(kBlockedAlice));
+            fixture.client.answerPublishOutcome(fixture.client.lastPublishOp,
+                                                true, false);
+            QCOMPARE(call.keyRepairAttemptsForTest(), 1);
+            call.leave();
+            QCOMPARE(call.keyRepairAttemptsForTest(), 0);
+            QVERIFY(call.callKeyRepairState(kBlockedAlice).isEmpty());
+        }
+    }
+
+    void callKeyRepairIsNotOfferedForTrustBlockedMedia()
+    {
+        BlockedMediaCall fixture;
+        SfuCallController &call = fixture.call;
+        Q_EMIT fixture.client.rtcMediaKeyTrustRefused(
+            fixture.room, BlockedMediaCall::kGeneration,
+            QStringLiteral("@alice:example.org"), QStringLiteral("ALICEDEV"));
+        QCOMPARE(mediaBlockReason(call, kBlockedAlice),
+                 QStringLiteral("device_trust_refused"));
+        QVERIFY(!call.callKeyRepairCanRequest(kBlockedAlice));
+        const int publishes = fixture.client.publishes.size();
+        QVERIFY(!call.requestCallKeyRepair(kBlockedAlice));
+        QCOMPARE(fixture.client.publishes.size(), publishes);
+
+        QVERIFY(ingestMediaBlock(call, kBlockedBobStream,
+                                  QStringLiteral("no_key")));
+        QVERIFY(call.requestCallKeyRepair(kBlockedBob));
+        fixture.client.answerPublishOutcome(fixture.client.lastPublishOp,
+                                            true, false);
+        QCOMPARE(call.callKeyRepairState(kBlockedBob),
+                 QStringLiteral("requested"));
+        Q_EMIT fixture.client.rtcMediaKeyTrustRefused(
+            fixture.room, BlockedMediaCall::kGeneration,
+            QStringLiteral("@bob:example.org"), QStringLiteral("BOBDEV"));
+        QCOMPARE(call.callKeyRepairState(kBlockedBob),
+                 QStringLiteral("failed"));
+        QCOMPARE(mediaBlockReason(call, kBlockedBob),
+                 QStringLiteral("device_trust_refused"));
+        QVERIFY(!call.callKeyRepairCanRequest(kBlockedBob));
+    }
+
+    void callHealthOffersRepairForAMissingKeyWhenTheControllerPermits()
+    {
+        SfuCallController controller;
+        QVariantMap healthInput;
+        healthInput.insert(QStringLiteral("active"), true);
+        healthInput.insert(QStringLiteral("peers"), QVariantList{
+            QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Alice")},
+                        {QStringLiteral("mediaBlocked"), true},
+                        {QStringLiteral("blockReason"), QStringLiteral("missing_key")},
+                        {QStringLiteral("identity"), kBlockedAlice},
+                        {QStringLiteral("repairCanRequest"), true}},
+            QVariantMap{{QStringLiteral("displayName"), QStringLiteral("Bob")},
+                        {QStringLiteral("mediaBlocked"), true},
+                        {QStringLiteral("blockReason"), QStringLiteral("missing_key")}},
+        });
+        QVariantList rows;
+        QVERIFY2(QMetaObject::invokeMethod(
+                     &controller, "explainCallHealthForTest",
+                     Q_RETURN_ARG(QVariantList, rows),
+                     Q_ARG(QVariantMap, healthInput)),
+                 "call health explanation is missing");
+        QVariantMap aliceRow;
+        QVariantMap bobRow;
+        for (const QVariant &value : rows) {
+            const QVariantMap row = value.toMap();
+            if (row.value(QStringLiteral("participant")).toString()
+                == QStringLiteral("Alice"))
+                aliceRow = row;
+            if (row.value(QStringLiteral("participant")).toString()
+                == QStringLiteral("Bob"))
+                bobRow = row;
+        }
+        QVERIFY(!aliceRow.isEmpty() && !bobRow.isEmpty());
+        QCOMPARE(aliceRow.value(QStringLiteral("action")).toString(),
+                 QStringLiteral("repair_call_audio"));
+        QCOMPARE(aliceRow.value(QStringLiteral("identity")).toString(),
+                 kBlockedAlice);
+        QCOMPARE(bobRow.value(QStringLiteral("action")).toString(),
+                 QStringLiteral("copy_diagnostics"));
+        QVERIFY(!bobRow.contains(QStringLiteral("identity")));
     }
 
     void anUnmappedBlockedStreamIsAnUnidentifiedWarning()
@@ -4674,6 +5015,49 @@ private Q_SLOTS:
         QVERIFY(client.sent.isEmpty());
     }
 
+    void aCancelledPendingInviteIsNotRungAgainByItsReplay()
+    {
+        RecordingCallClient client;
+        client.simulatedUserId = QStringLiteral("@me:x");
+        CallController calls;
+        calls.setClient(&client);
+        calls.setOwnUserId(QStringLiteral("@me:x"));
+        RoomInfo room;
+        room.id = QStringLiteral("!pending-replay:x");
+        MemberInfo self;
+        self.userId = QStringLiteral("@me:x");
+        room.members.insert(self.userId, self);
+        MemberInfo peer;
+        peer.userId = QStringLiteral("@peer:x");
+        room.members.insert(peer.userId, peer);
+        client.roomOverrides.insert(room.id, room);
+        client.deferMemberReplies = true;
+
+        QSignalSpy started(&calls, &CallController::incomingCallStarted);
+        const CallSignal invite =
+            freshInvite(QStringLiteral("call-pending-replay"), room.id);
+        client.emitSignal(invite);
+        QCOMPARE(client.memberRequests, 1);
+
+        CallSignal hangup;
+        hangup.kind = CallSignal::Kind::Hangup;
+        hangup.roomId = room.id;
+        hangup.eventId = QStringLiteral("$pending-replay-hangup");
+        hangup.sender = QStringLiteral("@peer:x");
+        hangup.callId = invite.callId;
+        hangup.partyId = QStringLiteral("peer-party");
+        hangup.reason = QStringLiteral("user_hangup");
+        client.emitSignal(hangup);
+        client.flushRoomMembers();
+        QCOMPARE(started.size(), 0);
+
+        client.emitSignal(invite);
+        client.flushRoomMembers();
+        QCOMPARE(client.memberRequests, 1);
+        QCOMPARE(started.size(), 0);
+        QCOMPARE(calls.state(), CallController::State::Idle);
+    }
+
     void answerRevalidatesTheCurrentJoinedMembers()
     {
         const auto ring = [](RecordingCallClient &client,
@@ -6438,6 +6822,36 @@ true));
         QCOMPARE(calls.state(), CallController::State::Ended);
         QCOMPARE(calls.endReason(), CallController::EndReason::MediaFailed);
         QVERIFY(client.sent.isEmpty());
+    }
+
+    void anAnsweredInboundMediaProductionTimeoutEndsWithAConnectionFailure()
+    {
+        RecordingCallClient client;
+        FakeMediaBackend media;
+        CallController calls;
+        calls.setClient(&client);
+        calls.setMediaBackend(&media);
+        const auto invite = freshInvite(QStringLiteral("call-answer-media"));
+        client.storedDescriptions.insert(invite.eventId, QStringLiteral("v=0 offer"));
+        client.emitSignal(invite);
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+        QVERIFY(calls.answer());
+        QCOMPARE(media.answerRequests.size(), 1);
+
+        QSignalSpy ended(&calls, &CallController::mediaFailureEnded);
+        QVERIFY(QMetaObject::invokeMethod(&calls, "onLifetimeExpired"));
+        QCOMPARE(calls.state(), CallController::State::Ended);
+        QCOMPARE(calls.endReason(), CallController::EndReason::MediaFailed);
+        QCOMPARE(ended.count(), 1);
+        QCOMPARE(ended.first().at(0).toString(), QStringLiteral("media_connection"));
+        QCOMPARE(ended.first().at(1).toBool(), false);
+        bool announced = false;
+        for (const auto &event : client.sent)
+            if (event.kind == QLatin1String("hangup")
+                && event.callId == invite.callId
+                && event.extra == QLatin1String("user_media_failed"))
+                announced = true;
+        QVERIFY(announced);
     }
 
     void sdpStoreIsBoundedSingleShotAndClearable()
@@ -8983,8 +9397,15 @@ true);
         QCOMPARE(call.delayedRefusalReason(),
                  QStringLiteral("unrecognized"));
 
+        const quint64 firstPublish = client.lastPublishOp;
+        client.answerPublish(firstPublish, true, QStringLiteral("stale-delay"));
+        QCOMPARE(call.delayedRefusalReason(), QStringLiteral("unrecognized"));
+
+        call.setMembershipForTest(QStringLiteral("!room:example.org"),
+                                  QString());
         QVERIFY(QMetaObject::invokeMethod(&call, "refreshMembership",
                                           Qt::DirectConnection));
+        QVERIFY(client.lastPublishOp > firstPublish);
         client.answerPublish(client.lastPublishOp, true,
                              QStringLiteral("delay-9"));
         QVERIFY(call.delayedRefusalReason().isEmpty());

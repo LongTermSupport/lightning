@@ -68,6 +68,8 @@ void RtcController::setClient(MatrixClient *client)
     if (m_client) {
         connect(m_client, &MatrixClient::rtcSessionReceived, this,
                 &RtcController::onSessionReceived);
+        connect(m_client, &MatrixClient::rtcSessionReadFinished, this,
+                &RtcController::onSessionReadFinished);
         connect(m_client, &MatrixClient::rtcSessionChanged, this,
                 &RtcController::onSessionPoked);
         connect(m_client, &MatrixClient::rtcTransportsReceived, this,
@@ -578,6 +580,19 @@ void RtcController::onSessionReceived(quint64 opId,
         Q_EMIT sessionChanged(session.roomId);
     }
     scheduleExpiryReread();
+}
+
+void RtcController::onSessionReadFinished(quint64 opId, bool ok,
+                                          const QString &category)
+{
+    const auto pending = m_pendingReads.constFind(opId);
+    if (pending == m_pendingReads.cend())
+        return;
+    const PendingRead read = *pending;
+    m_pendingReads.erase(pending);
+    m_roomsBeingRead.remove(read.roomId);
+    qCInfo(lcRtc) << "session read ended without a payload"
+                  << "ok=" << ok << "category=" << category;
 }
 
 bool RtcController::expiryReadDue(const QString &roomId, qint64 expiresAtMs,
@@ -1137,6 +1152,24 @@ bool RtcController::usesLegacyFocusFor(const QString &roomId) const
             return true;
     }
     return false;
+}
+
+bool RtcController::legacyFocusAllowsFreshMembership(const QString &roomId) const
+{
+    if (!usesLegacyFocusFor(roomId))
+        return true;
+    const auto session = m_sessions.constFind(roomId);
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const auto &members = session->participants;
+    const auto isLive = [now](const RtcParticipant &member) {
+        return member.expiresAtMs == 0 || member.expiresAtMs > now;
+    };
+    const auto oldest = std::find_if(members.cbegin(), members.cend(), isLive);
+    return oldest != members.cend() && !oldest->ownDevice
+        && std::any_of(std::next(oldest), members.cend(),
+                       [&](const RtcParticipant &member) {
+                           return member.ownDevice && isLive(member);
+                       });
 }
 
 QStringList RtcController::subscriberFocusUrlsFor(const QString &roomId) const

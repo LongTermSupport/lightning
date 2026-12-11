@@ -437,17 +437,19 @@ namespace {
 void announceBlocked(SfuMediaEngine *engine, const QString &streamId,
                      const QString &reason, quint64 generation,
                      const QString &trackId, quint64 probeId,
-                     const std::shared_ptr<std::atomic<bool>> &live)
+                     const std::shared_ptr<std::atomic<bool>> &live,
+                     bool authenticatedFrame = false)
 {
     if (!engine)
         return;
     QMetaObject::invokeMethod(
         engine,
-        [engine, streamId, reason, generation, trackId, probeId, live] {
+        [engine, streamId, reason, generation, trackId, probeId, live,
+         authenticatedFrame] {
             if (!reason.isEmpty() && live && !live->load())
                 return;
             Q_EMIT engine->remoteMediaBlocked(streamId, reason, generation,
-                                              trackId, probeId);
+                trackId, probeId, authenticatedFrame && (!live || live->load()));
         },
         Qt::QueuedConnection);
 }
@@ -678,7 +680,8 @@ struct CryptoProbeCtx {
     quint64 ciphertextShaped = 0;
 };
 
-static void noteCryptoOutcome(CryptoProbeCtx *ctx, bool failed)
+static void noteCryptoOutcome(CryptoProbeCtx *ctx, bool failed,
+                              bool authenticatedFrame = false)
 {
     bool raise = false;
     const bool transitioned = ctx->blocked.note(failed, &raise);
@@ -689,7 +692,7 @@ static void noteCryptoOutcome(CryptoProbeCtx *ctx, bool failed)
             ctx->announcedReason.clear();
             announceBlocked(ctx->engine, ctx->streamId, QString(),
                             ctx->generation, ctx->trackId, ctx->probeId,
-                            ctx->live);
+                            ctx->live, authenticatedFrame);
         }
         return;
     }
@@ -1243,7 +1246,7 @@ GstPadProbeReturn cryptoProbe(GstPad *pad, GstPadProbeInfo *info,
     noteReceivedKeyframe(ctx, buffer);
     if (ctx->total)
         ctx->total->fetch_add(1);
-    noteCryptoOutcome(ctx,false);
+    noteCryptoOutcome(ctx, false, true);
     if (!ctx->encrypting) {
         ctx->run = 0;
         ctx->badIvRun = 0;
@@ -1378,7 +1381,6 @@ void SfuMediaEngine::start()
     m_cameraPublishCids.clear();
     m_handoffQuiesce = false;
     m_handoffQuiesceEmitted = false;
-    m_handoffQuiesceGeneration = 0;
     Q_EMIT connectionStateChanged(QStringLiteral("connecting"));
 }
 
@@ -1397,7 +1399,6 @@ void SfuMediaEngine::teardown(bool endOfCall)
 {
     m_handoffQuiesce = false;
     m_handoffQuiesceEmitted = false;
-    m_handoffQuiesceGeneration = 0;
     if (endOfCall)
         clearKeys();
     else
@@ -6983,6 +6984,7 @@ struct PublishTeardown {
     QString cid;
     quint64 generation = 0;
     std::shared_ptr<std::atomic<int>> outstanding;
+    std::shared_ptr<std::atomic<int>> publishOutstanding;
 };
 
 struct ReceiveTeardown {
@@ -7044,7 +7046,12 @@ void publishTeardownFree(gpointer data)
         gst_object_unref(ctx->pipeline);
     if (ctx->outstanding)
         ctx->outstanding->fetch_sub(1);
+    if (ctx->publishOutstanding)
+        ctx->publishOutstanding->fetch_sub(1);
+    SfuMediaEngine *engine = ctx->engine;
     delete ctx;
+    if (engine)
+        marshal(engine, [engine] { engine->maybeEmitHandoffQuiesced(); });
 }
 
 void publishTeardownAsync(GstElement *bin, gpointer data)
@@ -7084,7 +7091,7 @@ quint64 SfuMediaEngine::beginHandoffQuiesce()
         return m_handoffQuiesceGeneration;
     m_handoffQuiesce = true;
     m_handoffQuiesceEmitted = false;
-    m_handoffQuiesceGeneration = m_generation.load();
+    m_handoffQuiesceGeneration = ++m_handoffQuiesceCounter;
     if (!m_active) {
         maybeEmitHandoffQuiesced();
         return m_handoffQuiesceGeneration;
@@ -7100,7 +7107,6 @@ void SfuMediaEngine::cancelHandoffQuiesce()
 {
     m_handoffQuiesce = false;
     m_handoffQuiesceEmitted = false;
-    m_handoffQuiesceGeneration = 0;
 }
 
 void SfuMediaEngine::maybeEmitHandoffQuiesced()
@@ -7110,12 +7116,16 @@ void SfuMediaEngine::maybeEmitHandoffQuiesced()
         return;
     }
     if (!m_publishedBins.isEmpty() || !m_asyncStarts.isEmpty()
-        || m_pendingTeardowns->load() > 0) {
+        || m_publishTeardowns->load() > 0) {
         return;
     }
-    m_handoffQuiesceEmitted = true;
     const quint64 generation = m_handoffQuiesceGeneration;
     marshal(this, [this, generation] {
+        if (!m_handoffQuiesce || m_handoffQuiesceEmitted
+            || generation != m_handoffQuiesceGeneration) {
+            return;
+        }
+        m_handoffQuiesceEmitted = true;
         Q_EMIT handoffQuiesced(generation);
     });
 }
@@ -7167,6 +7177,7 @@ void SfuMediaEngine::unpublish(const QString &cid)
             Q_EMIT cameraPortalReleased(cid);
         if (m_cameraPublishCids.remove(cid))
             emitCameraCaptureReleased(cid);
+        maybeEmitHandoffQuiesced();
         return;
     }
     if (m_publishedMedia.load() > 0)
@@ -7191,14 +7202,16 @@ void SfuMediaEngine::unpublish(const QString &cid)
         if (m_cameraPublishCids.remove(cid))
             emitCameraCaptureReleased(cid);
         renegotiatePublisher();
+        maybeEmitHandoffQuiesced();
         return;
     }
 
     m_pendingTeardowns->fetch_add(1);
+    m_publishTeardowns->fetch_add(1);
     auto *ctx = new PublishTeardown{
         this, GST_ELEMENT(gst_object_ref(m_publisher.pipeline)),
 nullptr,nullptr, cid,
-        m_generation.load(), m_pendingTeardowns};
+        m_generation.load(), m_pendingTeardowns, m_publishTeardowns};
     if (GstPad *peer = gst_pad_get_peer(srcPad)) {
         // Set the direction to inactive: releasing the request pad drops the
         // msid but leaves the section `a=sendrecv`, which the far end renders

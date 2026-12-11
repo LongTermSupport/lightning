@@ -113,6 +113,7 @@ public:
     /// trailing slashes remain distinct. Never rewrite the advertised URL.
     static bool sameFocusUrl(const QString &left, const QString &right);
     bool usesLegacyFocusFor(const QString &roomId) const;
+    bool legacyFocusAllowsFreshMembership(const QString &roomId) const;
 
     Q_INVOKABLE JoinBlock joinBlock(const QString &roomId) const;
 
@@ -171,6 +172,8 @@ Q_SIGNALS:
 
 private Q_SLOTS:
     void onSessionReceived(quint64 opId, const RtcSessionData &session);
+    void onSessionReadFinished(quint64 opId, bool ok,
+                               const QString &category);
     void onSessionPoked(const QString &roomId);
     void onTransportsReceived(quint64 opId, bool serverAnswered,
                               const QString &category,
