@@ -275,13 +275,29 @@ private Q_SLOTS:
                     sessionContent());
         QVERIFY(!app.sharedPlaybackInvitation().isEmpty());
 
+        const auto endContent = [](const QString &revision) {
+            return QVariantMap{
+                { QStringLiteral("v"), 1 },
+                { QStringLiteral("kind"), QStringLiteral("end") },
+                { QStringLiteral("clock"), 7 },
+                { QStringLiteral("control_id"), QString(32, QLatin1Char('b')) },
+                { QStringLiteral("source_revision"), revision },
+                { QStringLiteral("m.relates_to"),
+                  QVariantMap{
+                      { QStringLiteral("rel_type"),
+                        QStringLiteral("m.reference") },
+                      { QStringLiteral("event_id"), kSession },
+                  } },
+            };
+        };
         emitProduct(app, int(MatrixClient::ProductEventKind::Playback), kRoom,
                     kSession, QStringLiteral("$end:one.example"), kBob,
-                    QVariantMap{
-                        { QStringLiteral("v"), 1 },
-                        { QStringLiteral("kind"),
-                          QStringLiteral("end") },
-                    });
+                    endContent(QString(64, QLatin1Char('c'))));
+        QVERIFY(!app.sharedPlaybackInvitation().isEmpty());
+
+        emitProduct(app, int(MatrixClient::ProductEventKind::Playback), kRoom,
+                    kSession, QStringLiteral("$end:one.example"), kBob,
+                    endContent(kRevision));
         QVERIFY(app.sharedPlaybackInvitation().isEmpty());
 
         emitProduct(app, sessionKind, kRoom, kSession, kSession, kBob,

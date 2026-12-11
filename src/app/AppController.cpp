@@ -1689,7 +1689,12 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                     && m_remotePlaybackInvitation
                                .value(QStringLiteral("sessionId"))
                                .toString()
-                           == sessionId) {
+                           == sessionId
+                    && content.value(QStringLiteral("source_revision"))
+                               .toString()
+                           == m_remotePlaybackInvitation
+                                  .value(QStringLiteral("sourceRevision"))
+                                  .toString()) {
                     m_remotePlaybackInvitation.clear();
                     m_remotePlaybackReceivedMs = 0;
                     Q_EMIT sharedPlaybackInvitationChanged();
