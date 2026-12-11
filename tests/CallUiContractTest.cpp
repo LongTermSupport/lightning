@@ -211,6 +211,7 @@ public:
     QString currentUserId() const override
     { return QStringLiteral("@me:mock.local"); }
     quint64 sessionGeneration() const override { return 7; }
+    bool supportsMatrixRtc() const override { return true; }
     quint64 rtcSession(const QString &, bool = false) override
     { return lastReadOp = ++m_readSeq; }
     bool callHandoffBegin(const CallHandoffCommand &command) override
@@ -4906,6 +4907,7 @@ Item {
 
         CallHandoffControl ready = handoffMoveControl(CallHandoffOp::Ready);
         ready.handoffId = client.sends.last().handoffId;
+        ready.targetDevice = QStringLiteral("OWNDEV");
         ready.sourceEpoch = QStringLiteral("ffeeddccbbaa99887766554433221100");
         ready.hasPreviousIntent = true;
         ready.microphone = true;
