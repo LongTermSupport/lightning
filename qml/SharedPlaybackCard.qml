@@ -295,10 +295,11 @@ Rectangle {
                 merged.roomId = root.roomId || source.roomId || ""
             if (!merged.operationId)
                 merged.operationId = source.operationId
-            if (!merged.mediaKey)
-                merged.mediaKey = source.mediaKey
-            if (!merged.revision)
-                merged.revision = source.revision
+            if (!fresh.mediaKey)
+                delete merged.mediaKey
+            if (!fresh.revision)
+                delete merged.revision
+            merged.eligible = fresh.eligible === true
             root.source = merged
         }
     }

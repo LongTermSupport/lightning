@@ -150,6 +150,9 @@ private Q_SLOTS:
         QVERIFY(invitation.contains(QStringLiteral("senderDisplayName")));
         QVERIFY(!invitation.contains(QStringLiteral("senderId")));
         QVERIFY(invitation.value(QStringLiteral("ageMs")).toLongLong() >= 0);
+        QCOMPARE(invitation.value(QStringLiteral("maxDurationMs"))
+                     .toLongLong(),
+                 3600000LL);
         QVERIFY(invitation.value(QStringLiteral("source"))
                     .toMap()
                     .isEmpty());

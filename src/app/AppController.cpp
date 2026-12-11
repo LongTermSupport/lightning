@@ -6054,6 +6054,8 @@ void AppController::handleRemotePlaybackSession(const QString &roomId,
         { QStringLiteral("senderId"), senderId },
         { QStringLiteral("senderDisplayName"),
           m_client ? m_client->displayNameFor(roomId, senderId) : senderId },
+        { QStringLiteral("maxDurationMs"),
+          QVariant::fromValue<qint64>(static_cast<qint64>(maxDurationMs)) },
     };
     m_remotePlaybackReceivedMs = QDateTime::currentMSecsSinceEpoch();
     Q_EMIT sharedPlaybackInvitationChanged();

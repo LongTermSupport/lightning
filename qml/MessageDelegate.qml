@@ -2489,6 +2489,9 @@ Item {
                                         .invitation.ageMs !== "undefined"
                                         ? sharedPlaybackInvitationLoader
                                               .invitation.ageMs : -1
+                                maxDurationMs:
+                                    sharedPlaybackInvitationLoader
+                                        .invitation.maxDurationMs || 14400000
                                 inviterName: sharedPlaybackInvitationLoader
                                              .invitation.senderDisplayName || ""
                             }

@@ -848,6 +848,7 @@ private Q_SLOTS:
             });
         QVERIFY(QMetaObject::invokeMethod(scene.card, "refreshSource"));
         QVERIFY(!scene.card->property("eligible").toBool());
+        QCOMPARE(propBool(scene.card, "canJoin"), false);
         QCOMPARE(scene.card->property("source")
                      .toMap()
                      .value(QStringLiteral("reason"))
@@ -932,6 +933,7 @@ private Q_SLOTS:
             });
         QVERIFY(QMetaObject::invokeMethod(scene.card, "refreshSource"));
         QVERIFY(!scene.card->property("eligible").toBool());
+        QCOMPARE(propBool(scene.card, "canJoin"), false);
         QCOMPARE(scene.card->property("source")
                      .toMap()
                      .value(QStringLiteral("eventId"))
