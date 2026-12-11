@@ -285,6 +285,67 @@ private slots:
         QVERIFY2(ticks >= 5,
                  "parent event loop starved while the helper hung");
     }
+
+    void helperExitAfterStartFailsExchangeAndNeverRespawnsOnSameGuard()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString record = directory.filePath(QStringLiteral("frames.txt"));
+
+        LinuxWorkerGuard guard(fixturePath(), LinuxWorkerBudget(),
+                               {QStringLiteral("exit-after-start"), record});
+        QCOMPARE(admitDocumentWorker(artifactFor(fixturePath()), &guard, &guard).state,
+                 GuardState::Ready);
+        const qint64 pid = guard.processId();
+        QVERIFY(pid > 0);
+        QCOMPARE(frameCount(record), 1);
+
+        const WorkerReply reply = guard.exchange(documentHeader("apply_change"),
+                                                 QByteArrayLiteral("document"));
+        QVERIFY(!reply.ok);
+        QVERIFY(guard.reaped());
+        QVERIFY(!processAlive(pid));
+        QCOMPARE(frameCount(record), 2);
+
+        const WorkerReply second = guard.exchange(documentHeader("apply_change", 2),
+                                                  QByteArrayLiteral("document"));
+        QVERIFY(!second.ok);
+        QCOMPARE(guard.processId(), pid);
+        QCOMPARE(frameCount(record), 2);
+        QVERIFY(!processAlive(pid));
+        QVERIFY(guard.terminateAndReap());
+    }
+
+    void terminatedGuardRefusesFurtherExchangesWithoutRespawn()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString record = directory.filePath(QStringLiteral("frames.txt"));
+
+        LinuxWorkerGuard guard(fixturePath(), LinuxWorkerBudget(),
+                               {QStringLiteral("echo"), record});
+        QCOMPARE(admitDocumentWorker(artifactFor(fixturePath()), &guard, &guard).state,
+                 GuardState::Ready);
+        const qint64 pid = guard.processId();
+        QVERIFY(pid > 0);
+        QVERIFY(guard.exchange(documentHeader("apply_change"),
+                               QByteArrayLiteral("document"))
+                    .ok);
+        QCOMPARE(frameCount(record), 2);
+
+        QVERIFY(guard.terminateAndReap());
+        QVERIFY(guard.reaped());
+        QVERIFY(!processAlive(pid));
+
+        const WorkerReply reply = guard.exchange(documentHeader("apply_change", 2),
+                                                 QByteArrayLiteral("late"));
+        QVERIFY(!reply.ok);
+        QCOMPARE(guard.processId(), pid);
+        QCOMPARE(frameCount(record), 2);
+        QVERIFY(!processAlive(pid));
+        QVERIFY(guard.terminateAndReap());
+        QVERIFY(!processAlive(pid));
+    }
 };
 
 QTEST_GUILESS_MAIN(DocumentWorkerTest)
