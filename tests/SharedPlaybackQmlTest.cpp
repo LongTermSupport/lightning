@@ -228,6 +228,8 @@ ApplicationWindow {
             return true
         }
         function sharedPlaybackSource(accountId, roomId, eventId, spoilerRevealed) {
+            if (!spoilerRevealed && sourceVerdict.spoiler === true)
+                return ({ category: "not_ready", reason: "spoiler" })
             return sourceVerdict
         }
     }
@@ -810,6 +812,10 @@ private Q_SLOTS:
         QTRY_COMPARE(h.player.fetchState(), QStringLiteral("failed"));
         QCOMPARE(stub->property("recorded").toInt(), recorded);
         QVERIFY(stub->property("lastSeekable").toBool());
+
+        h.player.failLoadForTest(QStringLiteral("nonseekable"));
+        QCOMPARE(stub->property("recorded").toInt(), recorded);
+        QVERIFY(stub->property("lastSeekable").toBool());
     }
 
     void cardRefreshAppliesLaterAvailabilityAndRefusal()
@@ -847,6 +853,65 @@ private Q_SLOTS:
                      .value(QStringLiteral("reason"))
                      .toString(),
                  QStringLiteral("nonseekable"));
+    }
+
+    void cardRecordsNonseekableOnlyForEstablishedTerminalFailure()
+    {
+        Harness h(m_wav);
+        h.resolveReady = false;
+        Scene scene;
+        QVERIFY(makeScene(h, eligibleSource(QStringLiteral("audio")), scene));
+        auto *stub = scene.timelineStub;
+        QVERIFY(stub);
+
+        QCOMPARE(callBool(scene.card, "join"), true);
+        QVERIFY(!h.player.loaded());
+        QCOMPARE(stub->property("recorded").toInt(), 0);
+
+        h.player.failLoadForTest(QStringLiteral("nonseekable"));
+        QTRY_COMPARE(h.player.fetchState(), QStringLiteral("failed"));
+        QCOMPARE(h.player.failureCategory(),
+                 QStringLiteral("nonseekable"));
+        QTRY_COMPARE(stub->property("recorded").toInt(), 1);
+        QCOMPARE(stub->property("lastSeekable").toBool(), false);
+
+        h.player.failLoadForTest(QStringLiteral("nonseekable"));
+        QCOMPARE(stub->property("recorded").toInt(), 1);
+    }
+
+    void cardRefreshKeepsSpoilerSourceAfterRecording()
+    {
+        Harness h(m_wav);
+        Scene scene;
+        QVariantMap spoilerSource = eligibleSource(QStringLiteral("audio"));
+        spoilerSource.insert(QStringLiteral("spoiler"), true);
+        QVERIFY(makeScene(h, spoilerSource, scene));
+        auto *stub = scene.timelineStub;
+        QVERIFY(stub);
+        stub->setProperty("sourceVerdict", spoilerSource);
+
+        QCOMPARE(callBool(scene.card, "join"), true);
+        QTRY_VERIFY(h.player.loaded());
+        QTRY_VERIFY(stub->property("recorded").toInt() > 0);
+        QVERIFY(stub->property("lastSeekable").toBool());
+        const QVariantMap source = scene.card->property("source").toMap();
+        QCOMPARE(source.value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral(SOURCE));
+        QVERIFY(source.value(QStringLiteral("reason")).toString()
+                    != QStringLiteral("spoiler"));
+    }
+
+    void cardExpiresAfterReceiptWithoutFurtherEmissions()
+    {
+        Harness h(m_wav);
+        Scene scene;
+        QVERIFY(makeScene(h, eligibleSource(QStringLiteral("audio")), scene));
+
+        scene.card->setProperty(
+            "invitationAgeMs",
+            static_cast<qint64>(4 * 60 * 60 * 1000 - 1500));
+        QTRY_VERIFY_WITH_TIMEOUT(scene.card->property("expired").toBool(),
+                                 5000);
     }
 
     void barLeaveReturnsKeyboardFocusToTheCard()

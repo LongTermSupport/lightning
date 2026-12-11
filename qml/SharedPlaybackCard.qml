@@ -45,7 +45,17 @@ Rectangle {
         controller && controller.sessionId ? controller.sessionId : ""
     readonly property bool joinedHere: sessionId.length > 0
                                        && joinedSession === sessionId
-    readonly property bool expired: invitationAgeMs > maxDurationMs
+    property int ageExtraMs: 0
+    readonly property real effectiveAgeMs: invitationAgeMs >= 0
+                                           ? invitationAgeMs + ageExtraMs : -1
+    readonly property bool expired: effectiveAgeMs > maxDurationMs
+    Timer {
+        interval: 1000
+        repeat: true
+        running: root.invitationAgeMs >= 0 && !root.expired
+        onTriggered: root.ageExtraMs += 1000
+    }
+    onInvitationAgeMsChanged: root.ageExtraMs = 0
     readonly property bool busy: controller && controller.stateName === "loading"
     readonly property bool canJoin: controller !== null && !busy && !expired
         && !joinedHere && sessionId.startsWith("$")
@@ -274,7 +284,7 @@ Rectangle {
             return
         const fresh = timelineModel.sharedPlaybackSource(
             source.accountId, root.roomId || source.roomId || "",
-            source.eventId, !source.spoiler)
+            source.eventId, true)
         if (fresh && (fresh.eventId || fresh.category))
             root.source = fresh
     }

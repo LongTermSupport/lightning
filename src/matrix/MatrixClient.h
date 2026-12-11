@@ -1063,8 +1063,10 @@ public:
     // Scopes incoming product events to one account view. Empty document or
     // session selects that family for the view; the returned generation must
     // be passed back to unsubscribe and rejects late events after it changes.
-    // A product_event producer stamps this value as view_generation; the bridge
-    // drops events whose stamp does not match the active subscription.
+    // A product_event producer may stamp this value as view_generation;
+    // unstamped events are accepted for the active view and filtered by
+    // room/document/session, while a stamp that does not match the active
+    // subscription is dropped.
     virtual quint64 subscribeProductEvents(const QString &roomId,
                                            const QString &documentEventId,
                                            const QString &sessionEventId)

@@ -924,6 +924,8 @@ public:
         return m_sharedPlaybackPlayer.get();
     }
     QVariantMap sharedPlaybackInvitation() const;
+    static QVariantMap remoteInvitationSource(
+        const QVariantMap &resolvedSource, const QString &expectedRevision);
     QString voicePrefetchKey() const { return m_voicePrefetchKey; }
     int voicePrefetchDropsForTest() const { return m_voicePrefetchDrops; }
     PaginationController *pagination() const { return focusedPane()->pagination(); }

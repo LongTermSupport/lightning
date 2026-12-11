@@ -1,6 +1,7 @@
 #include "app/AppController.h"
 #include "app/SettingsManager.h"
 #include "matrix/MatrixClient.h"
+#include "matrix/MockMatrixClient.h"
 #include "storage/SecretStore.h"
 
 #include <QSignalSpy>
@@ -68,6 +69,15 @@ QVariantMap sessionContent(const QVariantMap &overrides = {})
     for (auto it = overrides.constBegin(); it != overrides.constEnd(); ++it)
         content.insert(it.key(), it.value());
     return content;
+}
+
+MockMatrixClient *productMock(AppController &app)
+{
+    auto *mock = qobject_cast<MockMatrixClient *>(
+        app.findChild<MatrixClient *>());
+    QVERIFY(mock != nullptr);
+    mock->mockSupportsProductEvents = true;
+    return mock;
 }
 
 void emitProduct(AppController &app, int kind, const QString &roomId,
@@ -181,6 +191,68 @@ private Q_SLOTS:
         emitProduct(app, sessionKind, kRoom, kSession, kSession, QString(),
                     sessionContent());
         QVERIFY(app.sharedPlaybackInvitation().isEmpty());
+    }
+
+    void remoteInvitationSourceRequiresMatchingRevision()
+    {
+        const QVariantMap resolved{
+            { QStringLiteral("eventId"), kSource },
+            { QStringLiteral("revision"), kRevision },
+        };
+        QCOMPARE(AppController::remoteInvitationSource(resolved, kRevision),
+                 resolved);
+        QVERIFY(AppController::remoteInvitationSource(
+                    resolved, QString(64, QLatin1Char('b')))
+                    .isEmpty());
+        QVERIFY(AppController::remoteInvitationSource({}, kRevision)
+                    .isEmpty());
+    }
+
+    void discoveryResubscribesAfterLeaveAndRoomSwitch()
+    {
+        AppController app(AppController::MockBackend);
+        FakeSecretStore secrets;
+        app.settings()->setSecretStore(&secrets);
+        app.settings()->saveSession(kHsOne, kAlice,
+                                    QStringLiteral("ALICEDEV"),
+                                    QStringLiteral("alice-token-fixture"));
+        app.switchToAccount(kAlice);
+        QTRY_VERIFY(!app.accountSwitching());
+        MockMatrixClient *mock = productMock(app);
+
+        app.setCurrentRoomId(kRoom);
+        QVERIFY(!mock->mockProductSubscriptions.isEmpty());
+        const auto &discovery = mock->mockProductSubscriptions.last();
+        QCOMPARE(discovery.roomId, kRoom);
+        QVERIFY(discovery.sessionId.isEmpty());
+        const quint64 discoveryGeneration = discovery.generation;
+
+        const QString session2 = QStringLiteral("$session2:one.example");
+        emitProduct(app, int(MatrixClient::ProductEventKind::PlaybackSession),
+                    kRoom, kSession, kSession, kBob, sessionContent());
+        QVERIFY(!app.sharedPlaybackInvitation().isEmpty());
+
+        app.setCurrentRoomId(kOtherRoom);
+        QVERIFY(mock->mockProductUnsubscribes.contains(discoveryGeneration));
+        QCOMPARE(mock->mockProductSubscriptions.last().roomId, kOtherRoom);
+        QVERIFY(app.sharedPlaybackInvitation().isEmpty());
+
+        app.setCurrentRoomId(kRoom);
+        const quint64 gen = app.sharedPlayback()->join(
+            kRoom, kSession, kSource, kRevision, 3600000);
+        QVERIFY(gen != 0);
+        QCOMPARE(mock->mockProductSubscriptions.last().sessionId, kSession);
+
+        app.sharedPlayback()->leave();
+        QCOMPARE(mock->mockProductSubscriptions.last().roomId, kRoom);
+        QVERIFY(mock->mockProductSubscriptions.last().sessionId.isEmpty());
+
+        emitProduct(app, int(MatrixClient::ProductEventKind::PlaybackSession),
+                    kRoom, session2, session2, kBob, sessionContent());
+        QCOMPARE(app.sharedPlaybackInvitation()
+                     .value(QStringLiteral("sessionId"))
+                     .toString(),
+                 session2);
     }
 
     void endEventAndRoomSwitchClearRemoteInvitation()

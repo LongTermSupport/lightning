@@ -103,6 +103,7 @@ public:
     QVideoSink *videoSink() const { return m_videoSink.get(); }
 
     // Test seams.
+    void failLoadForTest(const QString &category) { failLoad(category); }
     quint64 loadGenerationForTest() const { return m_loadGeneration; }
     int playerStartsForTest() const { return m_playerStarts; }
     int pauseCountForTest() const { return m_pauseCount; }
