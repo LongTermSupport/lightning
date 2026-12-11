@@ -47,8 +47,8 @@ specification.
 
 ## Totals
 
-- Exported declarations: **369** (341 string/buffer-returning `char*`/`unsigned char*`, 28 handle/status/void/number returns).
-- Kinds: accepted 160, send 73, auth 35, sub 36, sync 37, control 15, job 13.
+- Exported declarations: **368** (340 string/buffer-returning `char*`/`unsigned char*`, 28 handle/status/void/number returns).
+- Kinds: accepted 160, send 73, auth 35, sub 36, sync 36, control 15, job 13.
 - Asynchronous rows without a usable correlation key: **51** (recorded per row above).
 - Ignored-return call sites in `src/matrix/RustSdkMatrixClient.cpp`: **55**
   (31 legacy-contract, 24 fire-and-forget).
@@ -226,7 +226,6 @@ mx_rust_set_keep_media	auth	setKeepMediaOnDevice	none	checked (error string)	n/a
 mx_rust_set_media_store_key	auth	applyMediaStoreKey	none	IGNORED (fire-and-forget; no terminal)	n/a (synchronous config)	lifecycle	none (no poll event)	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
 mx_rust_set_network_route	auth	applyNetworkRoute/applySignInRoute	none	checked (error string)	n/a (synchronous config)	lifecycle	none (no poll event)	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
 mx_rust_media_store_state	sync	refreshMediaKeepState	none	IGNORED (synchronous query; no terminal)	n/a (synchronous value)	none	none (no poll event)	ffi-wrapper-contract	Synchronous value; no operation identity or poll event.
-mx_rust_forget_event_media	sync	evictEventMedia	none	checked (error string)	n/a (synchronous value)	none	none (no poll event)	ffi-wrapper-contract	Synchronous value; no operation identity or poll event.
 mx_rust_media_cache_clear	accepted	clearStoredMedia	op_id	checked (error string)	media_cache_cleared	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_room_widget_write	accepted	writeRoomWidget	op_id	checked (error string)	room_widget_written	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_policy_fetch_rules	accepted	fetchPolicyRules	op_id	checked (error string)	policy_rules	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.

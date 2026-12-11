@@ -283,6 +283,7 @@ async fn the_thread_card_leaves_out_a_hidden_thread_event() {
     let shown = thread_card(&main, &room, 2).await;
     assert_eq!(shown["thread_reply_count"], 2, "{shown}");
     assert_eq!(shown["thread_latest_preview"], "reply two", "{shown}");
+    assert_eq!(shown["thread_latest_timestamp_ms"], 3000, "{shown}");
 
     let mut hidden = in_thread(json!({"type":"org.lightning.test.hidden", "event_id":"$hhidden",
         "sender":SENDER, "origin_server_ts":4000, "content":{"body":"hidden"}}));
@@ -332,6 +333,10 @@ async fn a_hidden_latest_reply_with_no_shown_reply_cached_gives_no_preview() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
     let raw_count = raw["thread_reply_count"].as_u64().unwrap();
+    let root_id = matrix_sdk::ruma::event_id!("$rroot");
+    let hidden_id = client.event_cache().unwrap().thread_info(room.room_id(), root_id)
+        .await.unwrap().unwrap().latest_event;
+    assert_eq!(hidden_id.as_deref(), Some(matrix_sdk::ruma::event_id!("$rhidden")));
     async fn annotated(room: &matrix_sdk::Room, raw: &serde_json::Value) -> serde_json::Value {
         let mut rows = [raw.clone()];
         annotate_room_gone_rows(room, &mut rows).await;

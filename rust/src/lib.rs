@@ -179,7 +179,7 @@ mod sendorder;
 /// The map is fed by the single authoritative sliding sync; this only
 /// subscribes, so no second sync client or crypto path exists.
 mod sticky_adapter {
-    use std::collections::HashSet;
+    use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
     use matrix_sdk::ruma::OwnedRoomId;
@@ -260,7 +260,7 @@ mod sticky_adapter {
         events: super::EventQueueRef,
     ) {
         let mut updates = client.subscribe_to_all_room_updates();
-        let mut subscribed: HashSet<OwnedRoomId> = HashSet::new();
+        let mut subscribed = HashMap::new();
         let mut tasks = tokio::task::JoinSet::new();
         for room in client.joined_rooms() {
             subscribe(&room, &store, generation, &events, &mut subscribed, &mut tasks);
@@ -270,8 +270,11 @@ mod sticky_adapter {
                 _ = tasks.join_next(), if !tasks.is_empty() => {}
                 update = updates.recv() => match update {
                     Ok(updates) => {
+                        for room_id in updates.left.keys() {
+                            unsubscribe(room_id, &store, generation, &events, &mut subscribed);
+                        }
                         for room_id in updates.joined.keys() {
-                            if subscribed.contains(room_id) {
+                            if subscribed.contains_key(room_id) {
                                 continue;
                             }
                             if let Some(room) = client.get_room(room_id) {
@@ -283,6 +286,12 @@ mod sticky_adapter {
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let left: Vec<_> = subscribed.keys().filter(|room_id| {
+                            !client.get_room(room_id).is_some_and(|room| room.state() == RoomState::Joined)
+                        }).cloned().collect();
+                        for room_id in left {
+                            unsubscribe(&room_id, &store, generation, &events, &mut subscribed);
+                        }
                         for room in client.joined_rooms() {
                             subscribe(&room, &store, generation, &events,
                                       &mut subscribed, &mut tasks);
@@ -295,31 +304,46 @@ mod sticky_adapter {
         tasks.shutdown().await;
     }
 
+    fn unsubscribe(
+        room_id: &OwnedRoomId,
+        store: &Mutex<StickyStore>,
+        generation: u64,
+        events: &super::EventQueueRef,
+        subscribed: &mut HashMap<OwnedRoomId, tokio::task::AbortHandle>,
+    ) {
+        let Some(task) = subscribed.remove(room_id) else { return };
+        task.abort();
+        if let Ok(mut store) = store.lock() {
+            store.retire_room(generation, room_id.as_str());
+        }
+        changed(events, room_id.as_str());
+    }
+
     fn subscribe(
         room: &Room,
         store: &Arc<Mutex<StickyStore>>,
         generation: u64,
         events: &super::EventQueueRef,
-        subscribed: &mut HashSet<OwnedRoomId>,
+        subscribed: &mut HashMap<OwnedRoomId, tokio::task::AbortHandle>,
         tasks: &mut tokio::task::JoinSet<()>,
     ) {
-        let room_id = room.room_id().to_owned();
-        if !subscribed.insert(room_id.clone()) {
+        let id = room.room_id().to_owned();
+        if subscribed.contains_key(&id) {
             return;
         }
         let sticky = room.sticky_events().clone();
         let room = room.clone();
-        let room_id = room_id.to_string();
+        let room_id = id.to_string();
         let store = Arc::clone(store);
         let events = Arc::clone(events);
         let initial_generation = store
             .lock()
             .map(|store| store.room_generation(&room_id))
             .unwrap_or(0);
-        tasks.spawn(async move {
+        let task = tasks.spawn(async move {
             let mut room_generation = initial_generation;
             let mut updates = sticky.subscribe();
-            let seeded = sticky.live();
+            let seeded = sticky.unexpired();
             for event in &seeded {
                 ingest(&store, generation, room_generation, &room_id, event);
             }
@@ -357,6 +381,7 @@ mod sticky_adapter {
                 }
             }
         });
+        subscribed.insert(id, task);
     }
 
     fn apply(
@@ -1026,28 +1051,10 @@ impl RustClient {
         enqueue(&self.events, value);
     }
 
-    pub(crate) fn sticky_room_view(
-        &self,
-        room_id: &str,
-        now_ms: u64,
-    ) -> Option<sticky::StickyView> {
-        self.sticky
-            .lock()
-            .ok()
-            .map(|mut store| store.room_view(room_id, now_ms))
-    }
-
     fn retire_sticky(&self) {
         if let Ok(mut store) = self.sticky.lock() {
             store.retire(self.sticky_generation);
         }
-    }
-
-    pub(crate) fn sticky_redacted_events(&self, room_id: &str) -> Vec<String> {
-        self.sticky
-            .lock()
-            .map(|store| store.redacted_events(room_id))
-            .unwrap_or_default()
     }
 
     fn token_sink(&self) -> sessiontokens::Sink {
@@ -10712,7 +10719,9 @@ fn sent_before(
 async fn unread_gap_events(
     room: &Room,
     since_ms: u64,
+    current: &(dyn Fn() -> bool + Send + Sync),
 ) -> Vec<matrix_sdk::deserialized_responses::TimelineEvent> {
+    use matrix_sdk_base::event_cache::store::EventCacheStore;
     use matrix_sdk::room::MessagesOptions;
     let receipt = room.read_receipts().latest_active.map(|r| r.event_id);
     let now_ms = push_verdict::now_ms();
@@ -10728,13 +10737,17 @@ async fn unread_gap_events(
         else {
             break;
         };
-        // matrix-sdk 0.20 no longer saves fetched pages into the event
-        // cache; keep them so a later room-key import can resolve them.
-        use matrix_sdk_base::event_cache::store::EventCacheStore;
-        if let Ok(state) = room.client().event_cache_store().lock().await {
-            if let Some(store) = state.as_clean() {
+        // SDK 0.20 omits gap-fetched pages from its cache; redecryption needs the missing entries.
+        if let Ok(guard) = room.client().event_cache_store().lock().await {
+            if let Some(store) = guard.as_clean() {
                 for event in &messages.chunk {
-                    let _ = store.save_event(room.room_id(), event.clone()).await;
+                    if !current() {
+                        return Vec::new();
+                    }
+                    let Some(id) = event.event_id() else { continue };
+                    if matches!(store.find_event(room.room_id(), id).await, Ok(None)) {
+                        let _ = store.save_event(room.room_id(), event.clone()).await;
+                    }
                 }
             }
         }
@@ -10771,7 +10784,7 @@ async fn enqueue_unread_gap_events(
         }));
     }
     let verdicts = push_verdict::SyncVerdicts::default();
-    for held in unread_gap_events(room, since_ms).await {
+    for held in unread_gap_events(room, since_ms, current).await {
         let Some(mut event) = held_event_json(room, &held, true, &verdicts).await else {
             continue;
         };
@@ -13360,43 +13373,50 @@ pub unsafe extern "C" fn mx_rust_rtc_sticky_view(
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
         let room_id = unsafe { cstr_arg(room_id) }?;
+        let mode = bridge.sync_mode.lock().map_err(|_| "sync unavailable")?;
+        if *mode != SyncMode::SlidingSync || bridge.bg.is_some() {
+            return Err("sticky events unavailable".to_owned());
+        }
+        let room_ref = RoomId::parse(&room_id).map_err(|_| "invalid room")?;
+        let joined = bridge.client.lock().ok().and_then(|client| {
+            client.as_ref()?.get_room(&room_ref)
+        }).is_some_and(|room| room.state() == matrix_sdk::RoomState::Joined);
+        if !joined {
+            return Err("room not joined".to_owned());
+        }
         let now = push_verdict::now_ms();
-        let view = bridge.sticky_room_view(&room_id, now);
-        let redacted_event_ids = bridge.sticky_redacted_events(&room_id);
-        let members: Vec<serde_json::Value> = view
-            .as_ref()
-            .map(|view| {
-                view.members
-                    .iter()
-                    .map(|member| {
-                        json!({
-                            "event_id": &member.event_id,
-                            "sender": &member.sender,
-                            "member_id": &member.member_id,
-                            "slot_id": &member.slot_id,
-                            "intent": member.intent.map(|intent| match intent {
-                                rtc::CallIntent::Audio => "audio",
-                                rtc::CallIntent::Video => "video",
-                            }),
-                            "ttl_ms": member.expires_at_ms.saturating_sub(now),
-                            "expires_at_ms": member.expires_at_ms,
-                            "authenticated": member.authenticated.as_ref().map(|auth| json!({
-                                "user_id": &auth.user_id,
-                                "device_id": &auth.device_id,
-                            })),
-                        })
-                    })
-                    .collect()
+        let (view, redacted_event_ids) = {
+            let mut store = bridge.sticky.lock().map_err(|_| "sticky events unavailable")?;
+            (store.room_view(&room_id, now), store.redacted_events(&room_id))
+        };
+        let members: Vec<_> = view.members.iter().map(|member| {
+            json!({
+                "event_id": &member.event_id,
+                "sender": &member.sender,
+                "member_id": &member.member_id,
+                "slot_id": &member.slot_id,
+                "intent": member.intent.map(|intent| match intent {
+                    rtc::CallIntent::Audio => "audio",
+                    rtc::CallIntent::Video => "video",
+                }),
+                "ttl_ms": member.expires_at_ms.saturating_sub(now),
+                "expires_at_ms": member.expires_at_ms,
+                "authenticated": member.authenticated.as_ref().map(|auth| json!({
+                    "user_id": &auth.user_id,
+                    "device_id": &auth.device_id,
+                })),
             })
-            .unwrap_or_default();
-        bridge.enqueue(json!({
+        }).collect();
+        let mut action = bridge.admit_correlated_action(opoutcome::Family::Calls, op_id)
+            .ok_or("operation unavailable")?;
+        let event = json!({
             "type": "rtc_sticky_view",
-            "op_id": op_id,
             "room_id": room_id,
-            "incomplete": view.as_ref().is_none_or(|view| view.incomplete),
+            "incomplete": view.incomplete,
             "members": members,
             "redacted_event_ids": redacted_event_ids,
-        }));
+        });
+        action.complete(opoutcome::Terminal::Succeeded, event.as_object().cloned());
         Ok(String::new())
     })
 }
@@ -14265,26 +14285,6 @@ pub unsafe extern "C" fn mx_rust_media_take(
         Box::into_raw(boxed) as *mut u8
     }));
     result.unwrap_or(std::ptr::null_mut())
-}
-
-/// Releases only the event-owned lookup keys, not SDK-cached payloads.
-/// SDK 0.18 has neither a complete MXC ownership query nor a targeted,
-/// pin-preserving delete. A projected timeline cannot prove either condition.
-#[no_mangle]
-pub unsafe extern "C" fn mx_rust_forget_event_media(
-    ptr: *mut c_void,
-    room_id: *const c_char,
-    event_id: *const c_char,
-) -> *mut c_char {
-    ffi_string(|| {
-        use matrix_sdk_base::media::store::MediaStore;
-
-        let bridge = unsafe { bridge(ptr)? };
-        let _room_id = unsafe { cstr_arg(room_id) }?;
-        let event_id = unsafe { cstr_arg(event_id) }?;
-        let keys = bridge.timelines.release_event_media(&event_id)?;
-        Ok(json!({ "keys": keys, "queued": 0 }).to_string())
-    })
 }
 
 #[no_mangle]
@@ -16568,6 +16568,9 @@ async fn run_authoritative_sync(
             room_list_slot, entries_slot, active_subscription,
             Arc::clone(&sync_notify), cancel
         ).await {
+            set_sync_mode(
+                &sync_mode, &events, SyncMode::ClassicSyncFallback, Some("unsupported")
+            );
             drop(sticky_adapter);
             drop(sticky_redaction);
             if sticky_live {
@@ -16577,9 +16580,6 @@ async fn run_authoritative_sync(
                     "supported": false,
                 }));
             }
-            set_sync_mode(
-                &sync_mode, &events, SyncMode::ClassicSyncFallback, Some("unsupported")
-            );
             run_classic_sync(client, events, verification_live, sync_notify, cancel).await;
         }
     } else {
@@ -22733,19 +22733,6 @@ mod room_outcome_adapter_tests {
             }
         }
         terminals
-    }
-
-    fn terminal_of_type(bridge: &RustClient, kind: &str) -> Vec<serde_json::Value> {
-        let mut found = Vec::new();
-        for queue in [&bridge.command_events, &bridge.events] {
-            for raw in queue.lock().expect("events").iter() {
-                let event: serde_json::Value = serde_json::from_str(raw).expect("event JSON");
-                if event["type"] == kind {
-                    found.push(event);
-                }
-            }
-        }
-        found
     }
 
     fn one_terminal(bridge: &RustClient, op_id: u64, kind: &str) -> serde_json::Value {
@@ -32894,6 +32881,32 @@ mod utd_recovery_tests {
             None,
             "a pending row belongs to the account that fetched it"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unread_gap_page_does_not_replace_a_cached_event() {
+        let server = MatrixMockServer::new().await;
+        let client = client_as_built(&server).await;
+        sync_encrypted_room(&client).await;
+        let mut response = v5::Response::new("gap-synced".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.timeline = vec![Raw::from_json_string(
+            gap_message("$gap-existing", "cached body", 1_700_000_000_000).to_string(),
+        ).unwrap()];
+        response.rooms.insert(gap_room().to_owned(), entry);
+        client.process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await.unwrap();
+        server.mock_room_messages()
+            .ok(RoomMessagesResponseTemplate::default().events(vec![timeline_raw(
+                gap_message("$gap-existing", "stale body", 1_700_000_000_000),
+            )]))
+            .mount().await;
+
+        let room = client.get_room(gap_room()).unwrap();
+        assert_eq!(super::unread_gap_events(&room, 0, &|| true).await.len(), 1);
+        let cached = super::cached_event(&room, event_id!("$gap-existing")).await.unwrap();
+        let content: serde_json::Value = cached.raw().get_field("content").unwrap().unwrap();
+        assert_eq!(content["body"], "cached body");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

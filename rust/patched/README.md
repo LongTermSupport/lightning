@@ -12,8 +12,7 @@ page that inserted nothing from a local start.
 
 The 0.18 package also carried upstream commit 83e14bf13 ("The EventCache
 receives RoomUpdates from the sync flow"); 0.19 and later include it, so it is
-no longer patched. Remove the pagination change and the `[patch.crates-io]`
-entry in `rust/Cargo.toml` when a matrix-sdk release includes it.
+no longer patched.
 
 `matrix-sdk-crypto-0.20.0-lightning/` is the crates.io `matrix-sdk-crypto`
 0.20.0 package with one local change: when a MatrixRTC call media key is refused
@@ -24,14 +23,20 @@ can see its type or room. `rust/src/rtc.rs` turns a receipt for the live call
 registration into that call's media-block warning and never installs a refused
 key. No cryptography changes.
 
-Remove the local changes and both `[patch.crates-io]` entries in
-`rust/Cargo.toml` when a matrix-sdk release includes the pagination
-change and the call-key receipt hook.
+Against the published crypto crate, `src/lib.rs` lines 22 and 88 declare and
+export the new receipt module. `src/error.rs` after line 95 adds the internal
+refusal variant. `src/olm/account.rs` line 1551 classifies the refused event
+after the existing trust check, and `src/machine/mod.rs` lines 1733–1747 scope
+and consume the receipt while dropping the refused event.
 
 Another local change adds `EventCache::clear_room`: it empties one room's
 events and reloads its caches without dropping the cache or its subscribers,
 the per-room equivalent of `clear_all_rooms`. `forget_room` removes the caches,
 which cannot be recreated afterwards.
+
+`send_queue/mod.rs` retains `SendHandle::abort_if_unsent` so cancelling an
+unsent queue item never schedules a redaction after the send has started.
+`test_utils/mocks/mod.rs` retains the account-data and Matrix 404 fixtures.
 
 MSC4354 sticky events are not patched here. matrix-sdk 0.20 provides the seam
 behind the `unstable-msc4354` feature, enabled through matrix-sdk-ui:
