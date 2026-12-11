@@ -26,12 +26,14 @@ struct PollRecorder : MockMatrixClient {
     QString threadRoot;
     QString question;
     QStringList answers;
+    QStringList answerIds;
     bool undisclosed = false;
     int maxSelections = 0;
 
     quint64 createPoll(const QString &roomId, const QString &threadRootId,
                        const QString &pollQuestion,
-                       const QStringList &pollAnswers, bool pollUndisclosed,
+                       const QStringList &pollAnswers,
+                       const QStringList &pollAnswerIds, bool pollUndisclosed,
                        int pollMaxSelections) override
     {
         ++calls;
@@ -39,13 +41,14 @@ struct PollRecorder : MockMatrixClient {
         threadRoot = threadRootId;
         question = pollQuestion;
         answers = pollAnswers;
+        answerIds = pollAnswerIds;
         undisclosed = pollUndisclosed;
         maxSelections = pollMaxSelections;
         if (refuse)
             return 0;
         return MockMatrixClient::createPoll(roomId, threadRootId, pollQuestion,
-                                            pollAnswers, pollUndisclosed,
-                                            pollMaxSelections);
+                                            pollAnswers, pollAnswerIds,
+                                            pollUndisclosed, pollMaxSelections);
     }
 };
 
