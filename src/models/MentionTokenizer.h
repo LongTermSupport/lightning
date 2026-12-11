@@ -38,16 +38,7 @@ struct Expansion {
     QStringList userIds;
 };
 
-Expansion expand(const QString &text, const QList<MentionRef> &refs,
-                 bool roomMentionAllowed = true);
-
-bool containsTypedRoomMention(const QString &text);
-bool containsTypedRoomMentionInHtml(const QString &html);
-
-// Rich composers already know which spans are code or links, so their typed
-// "@room" is found in the HTML; a plain body is scanned directly.
-void addTypedRoomMention(const QString &body, const QString &html,
-                         QStringList *userIds, bool roomMentionAllowed);
+Expansion expand(const QString &text, const QList<MentionRef> &refs);
 
 struct Recovery {
     QString text;

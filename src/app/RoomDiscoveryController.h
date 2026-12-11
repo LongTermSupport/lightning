@@ -21,7 +21,6 @@ class RoomDiscoveryController : public QObject
     Q_PROPERTY(RoomDirectorySearchModel* directory READ directory CONSTANT)
     Q_PROPERTY(QString resolveState READ resolveState NOTIFY resolveChanged)
     Q_PROPERTY(QVariantMap resolved READ resolved NOTIFY resolveChanged)
-    Q_PROPERTY(QString resolvedLinkRequest READ resolvedLinkRequest NOTIFY resolveChanged)
 
 public:
     explicit RoomDiscoveryController(QObject *parent = nullptr);
@@ -34,14 +33,6 @@ public:
     RoomDirectorySearchModel *directory() const { return m_directory; }
     QString resolveState() const { return m_resolveState; }
     QVariantMap resolved() const { return m_resolved; }
-    QString resolvedLinkRequest() const { return m_resolveLinkRequest; }
-
-    bool resolveForLink(const QString &input, const QString &request);
-    void cancelLinkResolution(const QString &request);
-    bool joinForLink(const QString &request, const QString &target,
-                     const QStringList &via, bool isSpace);
-    bool knockForLink(const QString &request, const QString &target,
-                      const QStringList &via, const QString &reason);
 
     Q_INVOKABLE void resolve(const QString &input);
     Q_INVOKABLE void clearResolved();
@@ -75,7 +66,6 @@ Q_SIGNALS:
     // message timeline.
     void spaceJoined(const QString &spaceId);
     void spaceJoinedInPlace(const QString &spaceId);
-    void matrixLinkJoined(const QString &request, const QString &roomId, bool isSpace);
     void joinFailed(const QString &target, const QString &message);
     void knockSent(const QString &roomId);
     void knockCancelled(const QString &roomId);
@@ -97,11 +87,8 @@ private Q_SLOTS:
 
 private:
     void setError(const QString &message);
-    bool resolveInternal(const QString &input, const QString &request);
-    bool joinInternal(const QString &target, const QStringList &via,
-                      bool isSpace, const QString &request = {});
-    bool knockInternal(const QString &target, const QStringList &via,
-                       const QString &reason, const QString &request);
+    void joinInternal(const QString &target, const QStringList &via,
+                      bool isSpace);
     void beginWaitForRoom(const QString &roomId, bool isSpace);
     void finishWaitForRoom();
 public:
@@ -114,12 +101,9 @@ private:
     quint64 m_resolveOp = 0;
     QString m_resolveState = QStringLiteral("idle");
     QVariantMap m_resolved;
-    QString m_resolveLinkRequest;
 
     quint64 m_joinOp = 0;
-    QString m_joinLinkRequest;
     quint64 m_knockOp = 0;
-    QString m_knockLinkRequest;
     quint64 m_cancelKnockOp = 0;
     QString m_errorMessage;
 

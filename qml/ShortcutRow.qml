@@ -33,48 +33,18 @@ GridLayout {
 
     property bool capturing: false
     property string captureError: ""
-    property string captureChord: ""
-    property bool captureArmed: false
-    readonly property bool twoChordCapture: !!app.shortcuts
-        && app.shortcuts.allowsTwoChordSequence(row.actionId)
 
     objectName: "shortcutRow_" + actionId
 
     function beginCapture() {
         row.captureError = ""
-        row.captureChord = ""
-        row.captureArmed = false
         row.capturing = true
         captureSink.forceActiveFocus()
         row.revealInFlickable(chip)
     }
     function endCapture() {
-        captureChordTimer.stop()
         row.capturing = false
         row.captureError = ""
-        row.captureChord = ""
-        row.captureArmed = false
-    }
-    function commitCapture(sequence) {
-        var err = app.shortcuts.setBinding(row.actionId, sequence)
-        if (err !== "") {
-            row.captureError = err
-            return false
-        }
-        row.captureError = ""
-        row.finishCapture()
-        return true
-    }
-    Timer {
-        id: captureChordTimer
-        interval: 500
-        onTriggered: {
-            var pending = row.captureChord
-            row.captureArmed = false
-            row.captureChord = ""
-            if (pending !== "")
-                row.commitCapture(pending)
-        }
     }
 
     // A capture that ends by the user's own act (Escape, a stored chord,
@@ -250,13 +220,10 @@ GridLayout {
                 id: chipLabel
                 objectName: "shortcutChipLabel_" + row.actionId
                 anchors.centerIn: parent
-                text: row.capturing
-                      ? (row.captureArmed
-                         ? app.shortcuts.displayText(row.captureChord) + "…"
-                         : qsTr("Press a key or combination…"))
-                      : (row.currentSequence !== ""
-                         ? app.shortcuts.displayText(row.currentSequence)
-                         : qsTr("Not set"))
+                text: row.capturing ? qsTr("Press a key or combination…")
+                                    : (row.currentSequence !== ""
+                                       ? app.shortcuts.displayText(row.currentSequence)
+                                       : qsTr("Not set"))
                 color: row.capturing ? AppTheme.stormText : AppTheme.stormTextSecondary
                 font.pixelSize: AppTheme.textMeta
                 font.family: AppTheme.monoFont
@@ -291,21 +258,13 @@ GridLayout {
                                                              event.modifiers)
                 if (seq === "")
                     return
-                if (row.twoChordCapture) {
-                    if (row.captureArmed) {
-                        var full = row.captureChord + ", " + seq
-                        captureChordTimer.stop()
-                        row.captureArmed = false
-                        row.captureChord = ""
-                        row.commitCapture(full)
-                        return
-                    }
-                    row.captureChord = seq
-                    row.captureArmed = true
-                    captureChordTimer.restart()
+                var err = app.shortcuts.setBinding(row.actionId, seq)
+                if (err !== "") {
+                    row.captureError = err
                     return
                 }
-                row.commitCapture(seq)
+                row.captureError = ""
+                row.finishCapture()
             }
             onActiveFocusChanged: {
                 if (!activeFocus)

@@ -3,12 +3,10 @@
 #include <QAbstractListModel>
 #include <QDateTime>
 #include <QPointer>
-#include <QTimer>
 #include <QVariantMap>
 #include <QVector>
 
 #include "matrix/MatrixClient.h"
-#include "matrix/PendingOps.h"
 
 class MediaHistoryModel : public QAbstractListModel
 {
@@ -36,9 +34,6 @@ class MediaHistoryModel : public QAbstractListModel
     Q_PROPERTY(qint64 undecryptableCount READ undecryptableCount
                    NOTIFY countsChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY stateChanged)
-    Q_PROPERTY(bool noAnswer READ noAnswer NOTIFY stateChanged)
-    Q_PROPERTY(int readDeadlineMs READ readDeadlineMs WRITE setReadDeadlineMs
-                   NOTIFY stateChanged)
     Q_PROPERTY(QStringList knownSenders READ knownSenders NOTIFY countsChanged)
     Q_PROPERTY(int sendersRevision READ sendersRevision NOTIFY sendersChanged)
 
@@ -94,16 +89,9 @@ public:
     qint64 fromBoundMs() const;
     qint64 toBoundMs() const;
 
-    bool loading() const
-    {
-        return m_pendingOp != 0
-            && m_reads.stateOf(m_pendingOp) == matrix::pending::State::Pending;
-    }
+    bool loading() const { return m_pendingOp != 0; }
     bool complete() const { return m_complete; }
     bool walking() const { return m_walking; }
-    bool noAnswer() const { return m_noAnswer; }
-    int readDeadlineMs() const { return m_readDeadlineMs; }
-    void setReadDeadlineMs(int ms);
 
     static constexpr int kMaxWalkPages = 50;
     static constexpr int kMaxFillPages = 8;
@@ -174,9 +162,6 @@ private:
     void rebuild();
     bool matches(const Entry &entry) const;
     void clearAll();
-    bool startPage(bool restart, quint64 replayOp = 0);
-    void checkPageDeadline();
-    void retireReads(bool newBridge);
 
     QPointer<MatrixClient> m_client;
     int m_sendersRevision = 0;
@@ -200,11 +185,6 @@ private:
     qint64 m_undecryptable = 0;
     QString m_lastError;
     QSet<QString> m_seen;
-    matrix::pending::PendingTracker m_reads;
-    QTimer m_readDeadline;
-    quint64 m_lifecycle = 1;
-    int m_readDeadlineMs = matrix::pending::kReadDefaultMs;
-    bool m_noAnswer = false;
     QSet<QString> m_redactedIds;
     QVector<QString> m_redactedOrder;
     static constexpr int kMaxRedactedIds = 2048;

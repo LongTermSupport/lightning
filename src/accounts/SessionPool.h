@@ -103,18 +103,6 @@ public:
     int liveHostCount() const;
     quint64 epochFor(const QString &uid) const;
 
-    // Vault lock: retire every live background host and answer Locked only
-    // after each store owner has confirmed closure. OwnersRemain means the
-    // keys must not be released; the caller keeps the account visible and
-    // retries later. This pool retires only its background hosts: the caller
-    // must have closed the foreground store (its registry record) first,
-    // otherwise the request can only answer OwnersRemain.
-    enum class VaultLockResult : quint8 { Locked, OwnersRemain, Cancelled };
-    quint64 requestVaultLock(std::function<void(VaultLockResult)> done);
-    void cancelVaultLock(quint64 ticket);
-    void resumeAfterVaultLock();
-    void setVaultLockBudgetForTest(int ms) { m_vaultLockBudgetMs = ms; }
-
     void beginQuit();
     bool waitForQuit(int budgetMs);
     static constexpr int kQuitSliceMs = 20;
@@ -125,7 +113,6 @@ public:
     static constexpr int kStoreCloseBudgetMs = 15000;
     static constexpr int kServerSignOutBudgetMs = 15000;
     static constexpr int kAdmitIntervalMs = 1000;
-    static constexpr int kVaultLockPollMs = 50;
     SessionScheduler *schedulerForTest() const { return m_scheduler; }
     KeyringWorker *keyringForTest() const { return m_keyring; }
     bool idleTimersRunningForTest() const { return m_timersRunning; }
@@ -179,10 +166,6 @@ private:
         bool answered = false;
         QDeadlineTimer deadline;
     };
-    struct VaultLock {
-        std::function<void(VaultLockResult)> done;
-        QDeadlineTimer deadline;
-    };
 
     const char *adoptionRefusal(const QString &uid) const;
     void schedule();
@@ -228,10 +211,6 @@ private:
     void onResume();
     void writeLastLiveAt();
     void checkShutdownDrained();
-    void checkVaultLocks();
-    void answerVaultLock(VaultLockResult result);
-    void answerExpiredVaultLocks();
-    bool vaultLockHeld() const { return m_vaultLockHold || !m_vaultLocks.isEmpty(); }
     void updateIdleTimers();
     bool writeParked(const QString &uid);
     void writeParkedForQuit();
@@ -282,10 +261,6 @@ private:
     QHash<QString, qint64> m_claimWaitSince;
     QHash<quint64, Release> m_releases;
     QHash<QString, Removal> m_removals;
-    QHash<quint64, VaultLock> m_vaultLocks;
-    QTimer m_vaultLockTimer;
-    bool m_vaultLockHold = false;
-    int m_vaultLockBudgetMs = kStoreCloseBudgetMs;
     quint64 m_nextTicket = 1;
     int m_writeRetryBaseMs = 30000;
 };

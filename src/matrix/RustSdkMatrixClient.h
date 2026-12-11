@@ -147,7 +147,7 @@ public:
 
     void openRoomTimeline(const QString &roomId);
     bool reloadRoomTimelineAtLive(const QString &roomId);
-    void closeRoomTimeline() override;
+    void closeRoomTimeline();
 
     void acceptVerification(const QString &flowId);
     void confirmVerification(const QString &flowId);
@@ -466,7 +466,6 @@ public:
     bool supportsThreadList() const override { return true; }
     void openThreadList(const QString &roomId) override;
     void closeThreadList() override;
-    QString threadListRoom() const override { return m_threadListRoom; }
     void paginateThreadList(const QString &roomId) override;
     void markThreadRead(const QString &roomId, const QString &rootEventId,
                         quint64 opId) override;
@@ -541,7 +540,6 @@ public:
     quint64 setRoomPowerLevelKey(const QString &roomId, const QString &key,
                                  qlonglong level) override;
     void probeDelayedEvents() override;
-    void probeReportSupport() override;
     quint64 scheduleMessage(const QString &roomId, const QString &body,
                             const QVariantMap &bodySpec,
                             const QStringList &mentionUserIds,
@@ -660,8 +658,7 @@ public:
     quint64 roomBridges(const QString &roomId, bool allowNetwork) override;
     bool supportsRoomBridges() const override { return m_rustHandle != nullptr; }
     quint64 requestMediaHistoryPage(const QString &roomId, int limit,
-                                    bool restart,
-                                    quint64 replayOp = 0) override;
+                                    bool restart) override;
     bool supportsMediaHistory() const override
     { return m_rustHandle != nullptr; }
     quint64 startRoomExport(const QString &roomId, int mode, qint64 limit,
@@ -825,10 +822,6 @@ public:
     bool supportsEventReporting() const override { return true; }
     quint64 reportMessage(const QString &roomId, const QString &eventId,
                           const QString &reason) override;
-    bool supportsRoomReporting() const override { return m_roomReportSupported; }
-    quint64 reportRoom(const QString &roomId, const QString &reason) override;
-    bool supportsUserReporting() const override { return m_userReportSupported; }
-    quint64 reportUser(const QString &userId, const QString &reason) override;
     bool supportsDeviceDeletion() const override { return true; }
     quint64 deleteDevices(const QStringList &deviceIds) override;
     bool uiaSubmitPassword(quint64 uiaId, const QString &password) override;
@@ -1346,7 +1339,6 @@ private:
     friend class BrowserSignInRollbackTest;
     friend class RoomNotificationModeTest;
     friend class RtcBridgePayloadTest;
-    friend class MessageSearchFfiTest;
     friend class SyncMessageRowTest;
     friend class E2eeBridgeTest;
     friend class NotificationProducerTest;
@@ -1600,8 +1592,6 @@ private:
     quint64 m_opCounter = 0;
     qint64 m_maxUploadSize = 0;
     bool m_uploadLimitRequested = false;
-    bool m_roomReportSupported = false;
-    bool m_userReportSupported = false;
 
 private:
     quint64 mediaUpload(bool prepareOnly, bool spoiler, const QString &roomId,

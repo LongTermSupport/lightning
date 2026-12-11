@@ -330,7 +330,7 @@ HandoffDialog { objectName: "lockHandoff" }
         handoff->deleteLater();
     }
 
-    void theRealReportDialogDropsItsDraftOnLock()
+    void theRealReportDialogKeepsItsDraftAcrossALock()
     {
         auto *moderation = m_controller->moderation();
         QVERIFY(moderation);
@@ -339,44 +339,40 @@ HandoffDialog { objectName: "lockHandoff" }
                                 QStringLiteral("$report-event"));
         QTRY_VERIFY_WITH_TIMEOUT(moderation->reportPromptActive(), 3000);
         auto *dialog = m_window->findChild<QObject *>(
-            QStringLiteral("reportDialog"));
+            QStringLiteral("reportMessageDialog"));
         QVERIFY(dialog);
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(), 3000);
         auto *reason = dialog->findChild<QQuickItem *>(
-            QStringLiteral("reportNoteField"));
+            QStringLiteral("reportReasonField"));
         QVERIFY(reason);
-        QVERIFY(dialog->setProperty("step", 3));
-        QVERIFY(reason->setProperty("text", QStringLiteral("kept report reason")));
+        reason->setProperty("text", QStringLiteral("kept report reason"));
         QCoreApplication::processEvents();
-        QCOMPARE(moderation->reportDraft().value(QStringLiteral("note")).toString(),
-                 QStringLiteral("kept report reason"));
 
         lockNow();
         QTRY_VERIFY_WITH_TIMEOUT(!dialog->property("visible").toBool(), 3000);
-        QVERIFY(!moderation->reportPromptActive());
-        QVERIFY(moderation->reportDraft().isEmpty());
+        QVERIFY(moderation->reportPromptActive());
 
         unlockNow();
-        QTest::qWait(100);
-        QVERIFY2(!dialog->property("visible").toBool(),
-                 "a report draft cleared by the lock reopened after unlock");
-        QCOMPARE(reason->property("text").toString(), QString());
-        QVERIFY(!moderation->reportPromptActive());
-        QVERIFY(moderation->reportDraft().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(), 3000);
+        QCOMPARE(reason->property("text").toString(),
+                 QStringLiteral("kept report reason"));
+        QVERIFY(moderation->reportPromptActive());
+        moderation->cancelReport();
+        QTRY_VERIFY_WITH_TIMEOUT(!dialog->property("visible").toBool(), 3000);
 
         moderation->beginReport(QStringLiteral("!report:mock.local"),
                                 QStringLiteral("$report-event-2"));
         QTRY_VERIFY_WITH_TIMEOUT(moderation->reportPromptActive(), 3000);
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("visible").toBool(), 3000);
-        QVERIFY(dialog->setProperty("step", 3));
-        QVERIFY(reason->setProperty("text", QStringLiteral("cancelled reason")));
+        reason->setProperty("text", QStringLiteral("cancelled reason"));
         lockNow();
         QTRY_VERIFY_WITH_TIMEOUT(!dialog->property("visible").toBool(), 3000);
-        QVERIFY(!moderation->reportPromptActive());
+        moderation->cancelReport();
+        QTRY_VERIFY_WITH_TIMEOUT(!moderation->reportPromptActive(), 3000);
         unlockNow();
         QTest::qWait(100);
         QVERIFY2(!dialog->property("visible").toBool(),
-                 "a prompt cleared while hidden reopened after unlock");
+                 "a prompt cancelled while hidden reopened after unlock");
         QCOMPARE(reason->property("text").toString(), QString());
     }
 

@@ -114,7 +114,6 @@ public:
     using BeforeLogout = std::function<void(std::function<void()> proceed)>;
     void setBeforeLogout(BeforeLogout hook) { m_beforeLogout = std::move(hook); }
     bool logoutPending() const { return m_logoutPending; }
-    quint64 sessionGeneration() const { return m_sessionGeneration; }
     // Asked before every sign-in; false refuses it before the server is
     // contacted. It may raise the keyring's unlock prompt.
     using KeyringReady = std::function<bool()>;

@@ -1,7 +1,6 @@
 #include "app/RoomKnowledgeController.h"
 
 #include "matrix/MatrixClient.h"
-#include "matrix/Permalink.h"
 #include "matrix/TimelineEvent.h"
 
 #include <QDateTime>
@@ -80,11 +79,14 @@ bool RoomKnowledgeController::validEventId(const QString &eventId)
 }
 
 QString RoomKnowledgeController::permalink(const QString &roomId,
-                                           const QString &eventId) const
+                                           const QString &eventId)
 {
-    const RoomInfo info = m_client ? m_client->roomInfo(roomId) : RoomInfo{};
-    return matrix::permalink::eventLink(
-        roomId, eventId, matrix::permalink::serversFor(info, roomId));
+    const auto encodeId = [](const QString &id) {
+        return QString::fromLatin1(QUrl::toPercentEncoding(
+            id, QByteArrayLiteral("!$:@")));
+    };
+    return QStringLiteral("https://matrix.to/#/%1/%2")
+        .arg(encodeId(roomId), encodeId(eventId));
 }
 
 QString RoomKnowledgeController::newId(const QString &prefix)

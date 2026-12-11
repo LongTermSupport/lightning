@@ -1,6 +1,4 @@
 #include "models/RoomListModel.h"
-
-#include "matrix/Permalink.h"
 #include <QSettings>
 
 #include "matrix/RoomUnreadRule.h"
@@ -191,7 +189,6 @@ QString membershipName(RoomInfo::Membership membership)
     case RoomInfo::Invited: return QStringLiteral("invited");
     case RoomInfo::Knocked: return QStringLiteral("knocked");
     case RoomInfo::Left: return QStringLiteral("left");
-    case RoomInfo::Banned: return QStringLiteral("banned");
     case RoomInfo::Joined: return QStringLiteral("joined");
     }
     return QStringLiteral("joined");
@@ -1627,13 +1624,12 @@ void RoomListModel::clearTagUndoHistory()
 }
 
 QString RoomListModel::roomPermalink(const QString &roomId,
-                                     const QString &canonicalAlias) const
+                                     const QString &canonicalAlias)
 {
-    if (!canonicalAlias.isEmpty())
-        return matrix::permalink::roomLink(canonicalAlias, {});
-    if (roomId.isEmpty())
+    const QString target = !canonicalAlias.isEmpty() ? canonicalAlias : roomId;
+    if (target.isEmpty())
         return {};
-    const RoomInfo info = m_client ? m_client->roomInfo(roomId) : RoomInfo{};
-    return matrix::permalink::roomLink(
-        roomId, matrix::permalink::serversFor(info, roomId));
+    return QStringLiteral("https://matrix.to/#/%1")
+        .arg(QString::fromLatin1(QUrl::toPercentEncoding(
+            target, QByteArrayLiteral("!$:@"))));
 }

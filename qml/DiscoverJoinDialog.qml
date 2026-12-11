@@ -35,7 +35,6 @@ Dialog {
     readonly property var resolved: app.discovery.resolved
     readonly property bool resolvedOk:
         app.discovery.resolveState === "resolved"
-        && app.discovery.resolvedLinkRequest === linkRequest
         && resolved.ok === true
     readonly property bool resolvedPreview:
         resolvedOk && resolved.previewOk === true
@@ -53,11 +52,9 @@ Dialog {
 
     property bool autoOpenJoined: false
     property string activatedLink: ""
-    property string linkRequest: ""
     // An event link whose event turns out to be a thread root also opens that thread, once the jump has located it.
     property string threadLinkRoom: ""
     property string threadLinkEvent: ""
-    property string threadLinkAccountUserId: ""
     Timer {
         id: threadLinkExpiry
         interval: 15000
@@ -69,9 +66,6 @@ Dialog {
             return
         root.threadLinkEvent = ""
         threadLinkExpiry.stop()
-        if (app.currentRoomId !== root.threadLinkRoom || !app.accounts
-                || app.accounts.activeUserId !== root.threadLinkAccountUserId)
-            return
         if (model.isThreadRootEvent(eventId))
             app.thread.openThread(root.threadLinkRoom, eventId)
     }
@@ -96,28 +90,19 @@ Dialog {
         Qt.callLater(focusCurrent)
     }
 
-    function openForLink(link, request) {
-        if (!app.matrixLinkCurrent(request))
-            return
+    function openForLink(link) {
         resetAll()
-        linkRequest = request
         mode = "address"
         addressText = link
         autoOpenJoined = true
         activatedLink = link
         linkResolveGrace.restart()
-        if (!app.resolveMatrixLink(request)) {
-            if (app.matrixLinkCurrent(request))
-                revealForLink()
-            else
-                finishLinkFlow()
-        }
+        app.discovery.resolve(link)
     }
 
     function revealForLink() {
         linkResolveGrace.stop()
-        if (root.autoOpenJoined && app.matrixLinkCurrent(root.linkRequest)
-            && !root.opened) {
+        if (root.autoOpenJoined && !root.visible) {
             root.open()
             Qt.callLater(focusCurrent)
         }
@@ -125,8 +110,9 @@ Dialog {
 
     function finishLinkFlow() {
         linkResolveGrace.stop()
+        var wasVisible = root.visible
         root.close()
-        if (linkRequest !== "")
+        if (!wasVisible)
             resetAll()
     }
 
@@ -138,11 +124,6 @@ Dialog {
     }
 
     function resetAll() {
-        var request = linkRequest
-        linkRequest = ""
-        autoOpenJoined = false
-        if (request !== "")
-            app.cancelMatrixLink(request)
         linkResolveGrace.stop()
         mode = "browse"
         addressText = ""
@@ -151,6 +132,7 @@ Dialog {
         knockInFlight = false
         knockedRoomIds = ({})
         addressKnockSent = false
+        autoOpenJoined = false
         activatedLink = ""
         // Browse state must not outlive the dialog: a row that was joined
         // stayed "Join" and the old query/server came back on reopen (C12-F05).
@@ -195,12 +177,9 @@ Dialog {
     function startKnock(target, via, reason) {
         if (knockInFlight || !app.discovery.supported || app.discovery.busy)
             return false
-        if (linkRequest !== "" && !app.knockMatrixLink(linkRequest, reason))
-            return false
         knockInFlight = true
         knockGuard.restart()
-        if (linkRequest === "")
-            app.discovery.knock(target, via, reason)
+        app.discovery.knock(target, via, reason)
         return true
     }
     Timer {
@@ -210,20 +189,12 @@ Dialog {
     }
     onKnockInFlightChanged: if (!knockInFlight) knockGuard.stop()
 
-    onAboutToHide: resetAll()
-
-    Connections {
-        target: app
-        function onMatrixLinkNavigationEnded(request) {
-            if (root.linkRequest === request)
-                root.finishLinkFlow()
-        }
-    }
+    onClosed: resetAll()
 
     Connections {
         target: app.discovery
-        function onRoomJoined() { if (root.linkRequest === "") root.close() }
-        function onSpaceJoined() { if (root.linkRequest === "") root.close() }
+        function onRoomJoined() { root.close() }
+        function onSpaceJoined() { root.close() }
         function onKnockSent(roomId) {
             if (root.pendingJoinRoomId !== "" || root.knockInFlight) {
                 var m = Object.assign({}, root.knockedRoomIds)
@@ -247,17 +218,16 @@ Dialog {
             }
         }
         function onResolveChanged() {
-            if (!root.autoOpenJoined
-                || app.discovery.resolvedLinkRequest !== root.linkRequest
-                || !app.matrixLinkCurrent(root.linkRequest))
-                return
-            if (app.discovery.resolveState === "failed"
+            if (root.autoOpenJoined
+                && app.discovery.resolveState === "failed"
                 && root.resolved.category === "not_a_room"
                 && root.activatedLink.indexOf("matrix.to") !== -1) {
                 app.media.openWebUrl(root.activatedLink)
                 root.finishLinkFlow()
                 return
             }
+            if (!root.autoOpenJoined)
+                return
             if (!root.resolvedOk) {
                 if (app.discovery.resolveState === "failed")
                     root.revealForLink()
@@ -268,20 +238,21 @@ Dialog {
                 return
             }
             var roomId = root.resolved.roomId || ""
-            var eventId = root.resolved.eventId || ""
-            if (eventId !== "") {
-                root.threadLinkRoom = roomId
-                root.threadLinkEvent = eventId
-                root.threadLinkAccountUserId = app.accounts
-                    ? app.accounts.activeUserId : ""
-                threadLinkExpiry.restart()
-            }
-            if (!app.completeMatrixLink(root.linkRequest)) {
-                root.threadLinkEvent = ""
-                threadLinkExpiry.stop()
+            if (roomId === "") {
                 root.revealForLink()
                 return
             }
+            var eventId = root.resolved.eventId || ""
+            app.openRoom(roomId)
+            if (eventId !== "") {
+                root.threadLinkRoom = roomId
+                root.threadLinkEvent = eventId
+                threadLinkExpiry.restart()
+                Qt.callLater(function() {
+                    app.pagination.jumpToEvent(eventId)
+                })
+            }
+            root.finishLinkFlow()
         }
     }
 
@@ -321,7 +292,6 @@ Dialog {
 
         SegmentedControl {
             Layout.fillWidth: true
-            enabled: root.linkRequest === ""
             storm: true
             model: [
                 { label: qsTr("Browse"), value: "browse" },
@@ -329,7 +299,7 @@ Dialog {
             ]
             current: root.mode
             onActivated: (value) => {
-                if (root.linkRequest !== "" || value === root.mode)
+                if (value === root.mode)
                     return
                 app.discovery.clearError()
                 root.mode = value
@@ -463,8 +433,6 @@ Dialog {
                         joined || (!knocked && !root.busy
                                    && !root.knockInFlight)
                     function activate() {
-                        if (root.linkRequest !== "")
-                            return
                         if (joined) {
                             app.openRoom(roomId)
                             root.close()
@@ -664,8 +632,7 @@ Dialog {
                     objectName: "roomAddressField"
                     Layout.fillWidth: true
                     storm: true
-                    readOnly: root.linkRequest !== ""
-                    clearButton: !readOnly
+                    clearButton: true
                     placeholderText:
                         qsTr("#room:server, !roomid:server, or a Matrix link")
                     text: root.addressText
@@ -683,15 +650,10 @@ Dialog {
                     kind: "primary"
                     enabled: root.addressText.trim().length > 0
                              && app.discovery.resolveState !== "resolving"
-                             && (root.linkRequest === ""
-                                 || (!root.busy && !root.knockInFlight))
                     text: qsTr("Look up")
                     onClicked: {
                         app.discovery.clearError()
-                        if (root.linkRequest !== "")
-                            app.resolveMatrixLink(root.linkRequest)
-                        else
-                            app.discovery.resolve(root.addressText)
+                        app.discovery.resolve(root.addressText)
                     }
                 }
             }
@@ -852,25 +814,9 @@ Dialog {
                             storm: true
                             text: qsTr("Open")
                             onClicked: {
-                                if (root.linkRequest !== "") {
-                                    app.completeMatrixLink(root.linkRequest)
-                                } else {
-                                    var roomId = root.resolved.roomId
-                                                 || root.resolved.target
-                                    var eventId = root.resolved.eventId || ""
-                                    app.openRoom(roomId)
-                                    if (eventId !== "") {
-                                        root.threadLinkRoom = roomId
-                                        root.threadLinkEvent = eventId
-                                        root.threadLinkAccountUserId = app.accounts
-                                            ? app.accounts.activeUserId : ""
-                                        threadLinkExpiry.restart()
-                                        Qt.callLater(function() {
-                                            app.pagination.jumpToEvent(eventId)
-                                        })
-                                    }
-                                    root.close()
-                                }
+                                app.openRoom(root.resolved.roomId
+                                             || root.resolved.target)
+                                root.close()
                             }
                         }
                         AppButton {
@@ -898,13 +844,10 @@ Dialog {
                                 if (root.resolvedCanKnock) {
                                     root.startKnock(target, via,
                                                     root.knockReasonText)
-                                } else if (root.linkRequest !== "") {
-                                    app.joinMatrixLink(root.linkRequest)
-                                } else {
+                                } else
                                     app.discovery.join(
                                         target, via,
                                         root.resolved.isSpace === true)
-                                }
                             }
                         }
                     }

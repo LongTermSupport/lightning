@@ -135,11 +135,6 @@ public:
     void stopSync() override {}
     ConnectionState connectionState() const override { return Syncing; }
     QList<RoomInfo> rooms() const override { return {}; }
-    QHash<QString, RoomInfo> roomInfos;
-    RoomInfo roomInfo(const QString &roomId) const override
-    {
-        return roomInfos.value(roomId);
-    }
     QList<TimelineEvent> timeline(const QString &roomId) const override
     {
         return (roomId == kRoom || (!mirrorAlias.isEmpty()
@@ -307,7 +302,6 @@ private Q_SLOTS:
     void repliesForEventRequiresItsTargetToBeLoaded();
     void clientSwitchDoesNotLeakSenderProfile();
     void messageActionsUseStableIdentityAndSafeMetadata();
-    void messagePermalinkUsesTheRoomRosterServers();
     void staleAndInapplicableMessageActionsAreRejected();
     void messageDetailValuesGoThroughTheTranslator();
     void moderatorsMayRemoveOthersMessagesButNeverEditThem();
@@ -3478,8 +3472,7 @@ void TimelineModelDiffTest::messageActionsUseStableIdentityAndSafeMetadata()
              QStringLiteral("visible text"));
     const QString link = m_model->messagePermalink(own.eventId);
     QCOMPARE(link, QStringLiteral(
-        "https://matrix.to/#/!room:example.org/$own:example.org"
-        "?via=example.org"));
+        "https://matrix.to/#/!room:example.org/$own:example.org"));
     QVERIFY(!link.contains(QStringLiteral("token"), Qt::CaseInsensitive));
     QVERIFY(m_model->canEditEvent(own.eventId));
     QVERIFY(m_model->canRedactEvent(own.eventId));
@@ -3497,25 +3490,6 @@ void TimelineModelDiffTest::messageActionsUseStableIdentityAndSafeMetadata()
     QVERIFY(!details.contains(QStringLiteral("body")));
     QVERIFY(!details.contains(QStringLiteral("mediaUrl")));
     QVERIFY(!details.contains(QStringLiteral("rawJson")));
-}
-
-void TimelineModelDiffTest::messagePermalinkUsesTheRoomRosterServers()
-{
-    auto own = makeEvent(QStringLiteral("$own:example.org"),
-                         QStringLiteral("visible text"));
-    m_client->mirror = { own };
-    Q_EMIT m_client->timelineReset(kRoom);
-    RoomInfo roster;
-    roster.id = kRoom;
-    roster.viaServers = { QStringLiteral("example.org"),
-                          QStringLiteral("chat.example"),
-                          QStringLiteral("other.example") };
-    roster.viaServersKnown = true;
-    m_client->roomInfos.insert(kRoom, roster);
-    QCOMPARE(m_model->messagePermalink(own.eventId),
-             QStringLiteral("https://matrix.to/#/!room:example.org"
-                            "/$own:example.org?via=example.org"
-                            "&via=chat.example&via=other.example"));
 }
 
 void TimelineModelDiffTest::messageDetailValuesGoThroughTheTranslator()

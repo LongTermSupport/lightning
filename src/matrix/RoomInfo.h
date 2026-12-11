@@ -19,7 +19,6 @@ struct RoomInfo {
         Invited,
         Knocked,
         Left,
-        Banned,
     };
 
     QString id;
@@ -106,10 +105,6 @@ struct RoomInfo {
     bool paginationExhausted = false;
 
     QHash<QString, MemberInfo> members;
-    // Ordered servers a matrix.to room link should name in `?via=`, already
-    // filtered by the room ACL and capped. Known only after the roster loads.
-    QStringList viaServers;
-    bool viaServersKnown = false;
 
     QStringList typingUserIds;
 
@@ -165,9 +160,7 @@ inline bool operator==(const RoomInfo &a, const RoomInfo &b)
         && a.inviteError == b.inviteError && a.spaceId == b.spaceId
         && a.prevBatchToken == b.prevBatchToken
         && a.paginationExhausted == b.paginationExhausted
-        && a.members == b.members && a.viaServers == b.viaServers
-        && a.viaServersKnown == b.viaServersKnown
-        && a.typingUserIds == b.typingUserIds
+        && a.members == b.members && a.typingUserIds == b.typingUserIds
         && a.childRoomIds == b.childRoomIds
         && a.orderedChildIds == b.orderedChildIds
         && a.childOrderKnown == b.childOrderKnown

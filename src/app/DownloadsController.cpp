@@ -280,16 +280,21 @@ DownloadsController::DownloadsController(MediaBridge *bridge,
         return dir;
     };
     if (m_bridge) {
-        connect(m_bridge, &MediaBridge::saveRequestFinished, this,
-                &DownloadsController::onSaveRequestFinished);
+        connect(m_bridge, &MediaBridge::saveCompleted, this,
+                &DownloadsController::onSaveCompleted);
+        connect(m_bridge, &MediaBridge::saveCancelled, this,
+                &DownloadsController::onSaveCancelled);
+        connect(m_bridge, &MediaBridge::saveFinished, this,
+                &DownloadsController::onSaveFinished);
         connect(m_bridge, &MediaBridge::activeSavesChanged, this, [this] {
             QTimer::singleShot(0, this, [this] {
                 if (!m_bridge)
                     return;
+                const QStringList live = m_bridge->savingKeys();
                 const qsizetype before = m_items.size();
                 m_items.removeIf([&](const Item &item) {
                     return item.state == State::Saving
-                        && !m_bridge->isSaving(item.saveId);
+                        && !live.contains(item.mediaKey);
                 });
                 if (m_items.size() != before) {
                     persistPending();
@@ -502,16 +507,14 @@ void DownloadsController::startDirect(const QString &mediaKey,
         return;
     }
     const QString leaf = savenaming::suggestedFileName(rawName, mime, msgtype);
-    const quint64 saveId = m_bridge->reserveSaveId();
-    addItem(mediaKey, rawName, mime, msgtype, false, leaf, saveId);
+    addItem(mediaKey, rawName, mime, msgtype, false, leaf);
     MediaBridge::SaveHints hints;
     hints.hasSenderMetadata = true;
     hints.useSenderName = true;
     hints.rawName = rawName;
     hints.mime = mime;
     hints.msgtype = msgtype;
-    m_bridge->saveIntoTracked(saveId, mediaKey, folder, leaf, hints);
-    Q_EMIT itemsChanged();
+    m_bridge->saveInto(mediaKey, folder, leaf, hints);
 }
 
 void DownloadsController::startAsking(const QString &mediaKey,
@@ -574,28 +577,23 @@ void DownloadsController::startAsking(const QString &mediaKey,
                                         true, QFileInfo(local).fileName());
             return;
         }
-        const quint64 saveId = self->m_bridge->reserveSaveId();
         self->addItem(mediaKey, rawName, mime, msgtype, true,
-                      QFileInfo(local).fileName(), saveId);
+                      QFileInfo(local).fileName());
         MediaBridge::SaveHints hints;
         hints.hasSenderMetadata = true;
         hints.rawName = rawName;
         hints.mime = mime;
         hints.msgtype = msgtype;
-        self->m_bridge->saveAsTracked(saveId, mediaKey, QUrl::fromLocalFile(local), hints);
-        if (self)
-            Q_EMIT self->itemsChanged();
+        self->m_bridge->saveAs(mediaKey, QUrl::fromLocalFile(local), hints);
     });
 }
 
 int DownloadsController::addItem(const QString &mediaKey, const QString &rawName,
                                  const QString &mime, const QString &msgtype,
-                                 bool asked, const QString &fileName,
-                                 quint64 saveId)
+                                 bool asked, const QString &fileName)
 {
     Item item;
     item.id = m_nextId++;
-    item.saveId = saveId;
     item.mediaKey = mediaKey;
     item.rawName = rawName;
     item.mime = mime;
@@ -605,8 +603,7 @@ int DownloadsController::addItem(const QString &mediaKey, const QString &rawName
     item.accountKey = m_accountKey;
     m_items.append(item);
     persistPending();
-    if (saveId == 0)
-        Q_EMIT itemsChanged();
+    Q_EMIT itemsChanged();
     return item.id;
 }
 
@@ -651,46 +648,66 @@ const DownloadsController::Item *DownloadsController::itemById(int id) const
     return nullptr;
 }
 
-void DownloadsController::onSaveRequestFinished(quint64 saveId, bool ok,
-                                                bool cancelled,
-                                                const QString &message,
-                                                const QString &path)
+DownloadsController::Item *DownloadsController::oldestSaving(
+    const QString &mediaKey)
 {
-    for (qsizetype i = 0; i < m_items.size(); ++i) {
-        Item &item = m_items[i];
-        if (item.state != State::Saving || item.saveId != saveId)
-            continue;
-        if (cancelled) {
-            m_items.removeAt(i);
-            persistPending();
-            Q_EMIT itemsChanged();
-            return;
-        }
-        item.state = ok && !path.isEmpty() ? State::Done : State::Failed;
-        item.message = message;
-        const int id = item.id;
-        if (item.state == State::Done) {
-            item.path = path;
-            item.fileName = QFileInfo(path).fileName();
-            item.hostPath.clear();
-        }
-        trim();
-        persistPending();
-        QPointer<DownloadsController> self(this);
-        Q_EMIT itemsChanged();
-        if (!self || !m_launcher || !ok || !savenaming::isDocumentPortalPath(path))
-            return;
-        m_launcher->resolveHostPath(path, [self, id, path](const QString &host) {
-            if (!self || host.isEmpty())
-                return;
-            Item *resolved = self->itemById(id);
-            if (!resolved || resolved->path != path)
-                return;
-            resolved->hostPath = host;
-            Q_EMIT self->itemsChanged();
-        });
-        return;
+    for (Item &item : m_items) {
+        if (item.state == State::Saving && item.mediaKey == mediaKey)
+            return &item;
     }
+    return nullptr;
+}
+
+void DownloadsController::onSaveCompleted(const QString &mediaKey,
+                                          const QString &path)
+{
+    Item *item = oldestSaving(mediaKey);
+    if (!item)
+        return;
+    item->path = path;
+    item->fileName = QFileInfo(path).fileName();
+    item->hostPath.clear();
+    if (!m_launcher || !savenaming::isDocumentPortalPath(path))
+        return;
+    const int id = item->id;
+    QPointer<DownloadsController> self(this);
+    m_launcher->resolveHostPath(path, [self, id, path](const QString &host) {
+        if (!self || host.isEmpty())
+            return;
+        Item *resolved = self->itemById(id);
+        if (!resolved || resolved->path != path)
+            return;
+        resolved->hostPath = host;
+        if (resolved->state != State::Saving)
+            Q_EMIT self->itemsChanged();
+    });
+}
+
+void DownloadsController::onSaveCancelled(const QString &mediaKey)
+{
+    const qsizetype before = m_items.size();
+    m_items.removeIf([&](const Item &item) {
+        return item.state == State::Saving && item.mediaKey == mediaKey;
+    });
+    if (m_items.size() != before) {
+        persistPending();
+        Q_EMIT itemsChanged();
+    }
+}
+
+void DownloadsController::onSaveFinished(bool ok, const QString &message,
+                                         const QString &mediaKey)
+{
+    Item *item = oldestSaving(mediaKey);
+    if (!item)
+        return;
+    if (ok && item->path.isEmpty())
+        ok = false;
+    item->state = ok ? State::Done : State::Failed;
+    item->message = message;
+    trim();
+    persistPending();
+    Q_EMIT itemsChanged();
 }
 
 void DownloadsController::trim()
@@ -736,7 +753,6 @@ QVariantList DownloadsController::items() const
             {QStringLiteral("fileName"), item.fileName},
             {QStringLiteral("folderName"), folderName},
             {QStringLiteral("state"), state},
-            {QStringLiteral("asked"), item.asked},
             {QStringLiteral("message"), item.message},
             {QStringLiteral("risky"),
              savenaming::isRiskyToOpen(item.fileName, item.mime)},
@@ -783,7 +799,7 @@ void DownloadsController::cancel(int id)
     const Item *item = itemById(id);
     if (!item || item->state != State::Saving || !m_bridge)
         return;
-    m_bridge->cancelSaveRequest(item->saveId);
+    m_bridge->cancelSave(item->mediaKey);
 }
 
 void DownloadsController::retry(int id)

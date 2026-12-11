@@ -49,8 +49,6 @@ ColumnLayout {
             LocalAiCapabilityCard { capability: "ocr" }
             LocalAiCapabilityCard { capability: "translation" }
             LocalAiCapabilityCard { capability: "dictation" }
-            LocalAiCapabilityCard { capability: "summarization";
-                                    objectName: "localAiCard_summarization" }
         }
     }
 

@@ -1114,8 +1114,8 @@ ApplicationWindow {
         lockPreserveDraft: true
     }
 
-    ReportDialog {
-        id: reportDialog
+    ReportMessageDialog {
+        id: reportMessageDialog
         parent: Overlay.overlay
         lockPreserveDraft: true
     }

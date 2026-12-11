@@ -54,7 +54,7 @@ class TimelineModel : public QAbstractListModel
                    NOTIFY threadPresentationChanged)
     Q_PROPERTY(QString threadFilterRootId READ threadFilterRootId
                    WRITE setThreadFilterRootId
-                   NOTIFY threadFilterRootIdChanged)
+                   NOTIFY threadPresentationChanged)
     Q_PROPERTY(bool hideThreadReplies READ hideThreadReplies
                    WRITE setHideThreadReplies
                    NOTIFY threadPresentationChanged)
@@ -430,7 +430,6 @@ Q_SIGNALS:
     void showMembershipEventsChanged();
     void showProfileChangeEventsChanged();
     void threadPresentationChanged();
-    void threadFilterRootIdChanged();
 
 private Q_SLOTS:
     void onEventAppended(const QString &roomId, const TimelineEvent &event);

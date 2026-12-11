@@ -217,7 +217,6 @@ void ThreadController::setClient(MatrixClient *client)
         m_client->disconnect(this);
     ++m_dropGeneration;
     close();
-    closeListSubscription();
     discardAllAttachments();
     m_pendingThreadReads.clear();
     m_threadReadThroughMs.clear();
@@ -275,7 +274,7 @@ void ThreadController::setClient(MatrixClient *client)
         // model has not loaded the root row.
         connect(m_client, &MatrixClient::eventChangedAt, this,
                 [this](const QString &roomId, int, const TimelineEvent &event) {
-                    if (!m_listRoomId.isEmpty() && roomId == m_listRoomId)
+                    if (m_listOpen && roomId == m_listRoomId)
                         refreshListUnread(event);
                     if (roomId != m_roomId || event.eventId != m_rootEventId)
                         return;
@@ -357,7 +356,7 @@ void ThreadController::setClient(MatrixClient *client)
         connect(m_client, &MatrixClient::threadListUpdated, this,
                 [this](const QString &roomId, const QVariantList &threads,
                        bool endReached, bool failed) {
-                    if (m_listRoomId.isEmpty() || roomId != m_listRoomId)
+                    if (!m_listOpen || roomId != m_listRoomId)
                         return;
                     // Servers that bundle no latest reply leave latestTimestamp
                     // null, so activity falls back to the root and ties are broken.
@@ -422,7 +421,7 @@ void ThreadController::setClient(MatrixClient *client)
                     m_pendingThreadReads.clear();
                     m_threadReadThroughMs.clear();
                     close();
-                    closeListSubscription();
+                    closeList();
                     discardAllAttachments();
                 });
         connect(m_client, &MatrixClient::threadReadMarkerAdvanced, this,
@@ -475,7 +474,6 @@ void ThreadController::openThread(const QString &roomId,
         && m_state != Failed)
         return;
 
-    Q_EMIT aboutToOpenThread(roomId, rootEventId);
     m_draftDebounce.stop();
     saveDraftNow();
 
@@ -563,8 +561,7 @@ void ThreadController::sendTextInternal(const QString &body, bool allowCommands)
     if (!m_client || m_state == Closed || m_roomId.isEmpty()
         || m_rootEventId.isEmpty())
         return;
-    const mention::Expansion expansion =
-        mention::expand(m_text, m_mentionRefs, m_roomMentionAllowed);
+    const mention::Expansion expansion = mention::expand(m_text, m_mentionRefs);
     QString outBody = expansion.body.trimmed();
     if (outBody.isEmpty())
         outBody = body.trimmed();
@@ -641,12 +638,7 @@ void ThreadController::sendTextInternal(const QString &body, bool allowCommands)
 
     // The text rides on an attachment this send owns (MSC2530); raw bytes
     // need a backend whose thread bytes send carries a caption.
-    const bool hasUserMention =
-        std::any_of(mentionIds.cbegin(), mentionIds.cend(),
-                    [](const QString &id) {
-                        return id != QLatin1String("@room");
-                    });
-    if (m_sendTextAsCaption && !outBody.isEmpty() && !hasUserMention) {
+    if (m_sendTextAsCaption && !outBody.isEmpty() && mentionIds.isEmpty()) {
         const bool bytesCaption = m_client->supportsCaptionedAttachmentBytes();
         for (auto &entry : m_attachments->entries()) {
             if (entry.state != QLatin1String("queued") || entry.sendRequested
@@ -1396,8 +1388,8 @@ void ThreadController::handleCurrentRoomChanged(const QString &currentRoomId)
 {
     m_currentRoomId = currentRoomId;
     refreshRoomThreadUnread();
-    if (!m_listRoomId.isEmpty() && currentRoomId != m_listRoomId)
-        closeListSubscription();
+    if (m_listOpen && currentRoomId != m_listRoomId)
+        closeList();
     if (m_state == Closed)
         return;
     if (currentRoomId != m_roomId)
@@ -1490,7 +1482,7 @@ bool ThreadController::threadUnreadHint(const QString &rootEventId) const
 {
     if (!m_client || rootEventId.isEmpty())
         return false;
-    const QString roomId = m_listRoomId.isEmpty() ? m_roomId : m_listRoomId;
+    const QString roomId = m_listOpen ? m_listRoomId : m_roomId;
     const auto events = m_client->timeline(roomId);
     for (const auto &event : events) {
         if (event.eventId != rootEventId)
@@ -1519,7 +1511,7 @@ void ThreadController::noteThreadReadThrough(const QString &roomId,
 {
     qint64 &through = m_threadReadThroughMs[threadReadKey(roomId, rootEventId)];
     through = std::max(through, timestampMs);
-    if (roomId != m_listRoomId || !m_client)
+    if (!m_listOpen || roomId != m_listRoomId || !m_client)
         return;
     const auto events = m_client->timeline(roomId);
     for (const auto &event : events) {
@@ -1551,31 +1543,8 @@ void ThreadController::openList(const QString &roomId)
 {
     if (!m_client || !m_client->supportsThreadList() || roomId.isEmpty())
         return;
-    if (!m_listRoomId.isEmpty() && m_listRoomId != roomId)
-        closeListSubscription();
-    m_listOpen = true;
-    startList(roomId);
-}
-
-void ThreadController::requestComposerList(const QString &roomId)
-{
-    if (!m_client || !m_client->supportsThreadList() || roomId.isEmpty()
-        || roomId != m_currentRoomId)
-        return;
-    if (!m_listRoomId.isEmpty() && m_listRoomId != roomId)
-        closeListSubscription();
-    m_composerListRequested = true;
-    startList(roomId);
-}
-
-void ThreadController::startList(const QString &roomId)
-{
-    if (m_listRoomId == roomId && !m_listFailed && m_client
-        && m_client->threadListRoom() == roomId) {
-        Q_EMIT listStateChanged();
-        return;
-    }
     m_listRoomId = roomId;
+    m_listOpen = true;
     m_listLoading = true;
     m_listFailed = false;
     m_listEndReached = false;
@@ -1588,31 +1557,9 @@ void ThreadController::closeList()
 {
     if (!m_listOpen)
         return;
-    m_listOpen = false;
-    if (!m_composerListRequested)
-        closeListSubscription();
-    else
-        Q_EMIT listStateChanged();
-}
-
-void ThreadController::closeComposerList()
-{
-    if (!m_composerListRequested)
-        return;
-    m_composerListRequested = false;
-    if (!m_listOpen)
-        closeListSubscription();
-}
-
-void ThreadController::closeListSubscription()
-{
-    if (m_listRoomId.isEmpty())
-        return;
-    // Another pane may have moved the client's single list to its room.
-    if (m_client && m_client->threadListRoom() == m_listRoomId)
+    if (m_client)
         m_client->closeThreadList();
     m_listOpen = false;
-    m_composerListRequested = false;
     m_listLoading = false;
     m_listFailed = false;
     m_listEndReached = false;

@@ -4,7 +4,6 @@
 #include "models/RoomExport.h"
 #include "models/RoomExportHtml.h"
 
-#include <QFileDevice>
 #include <QList>
 #include <QObject>
 #include <QPointer>
@@ -16,7 +15,6 @@
 class MatrixClient;
 class FileLauncher;
 class QSaveFile;
-class QTemporaryDir;
 
 class RoomExportController : public QObject
 {
@@ -138,17 +136,10 @@ private:
                       const QString &message);
     void onMediaReady(quint64 opId, const QByteArray &bytes);
     void onMediaFailed(quint64 opId);
-    void onOperationCancelled(quint64 opId);
-    void requestBackendCancel();
-    void finishCancel(bool announce);
-    void forceCancel();
-    void retireForClientChange();
 
     void beginWriting();
     void writeTextOrJson();
     bool openSaveFile();
-    bool commitSaveFile();
-    QString publishPartial();
     void scheduleStep();
     void step();
     void writeRowChunked(const TimelineEvent &event,
@@ -166,9 +157,10 @@ private:
     QString journalPath() const;
     void loadJournal();
     void saveJournal();
-    void writeJournalEntry(const QString &state, const QString &partialPath = {});
+    void writeJournalEntry(const QString &state);
+    void setJournalPartial(const QString &partialPath);
     void dropJournalEntry(const QString &account, const QString &roomId,
-                          const QString &filePath);
+                          bool removePartial);
     void refreshResumable();
 
     QPointer<MatrixClient> m_client;
@@ -181,21 +173,15 @@ private:
     QString m_resultPath;
     FileLauncher *m_launcher = nullptr;
     quint64 m_generation = 0;
-    quint64 m_clientGeneration = 0;
 
     quint64 m_walkOp = 0;
     quint64 m_handleOp = 0;
-    bool m_cancelPending = false;
     QList<TimelineEvent> m_newestFirst;
     QString m_stopReason;
     qint64 m_editsUnresolved = 0;
 
     QList<TimelineEvent> m_events;
-    std::unique_ptr<QTemporaryDir> m_stagingDir;
     std::unique_ptr<QSaveFile> m_file;
-    QString m_stagingPath;
-    QString m_finalPath;
-    QFileDevice::Permissions m_finalPermissions;
     std::unique_ptr<roomexport::HtmlWriter> m_writer;
     qsizetype m_index = 0;
     int m_written = 0;

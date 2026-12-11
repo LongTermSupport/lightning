@@ -41,8 +41,11 @@ class MessageComposer : public QObject
     Q_PROPERTY(QString threadRootId READ threadRootId NOTIFY threadStateChanged)
     Q_PROPERTY(QString threadPreview READ threadPreview NOTIFY threadStateChanged)
     Q_PROPERTY(bool inThread READ inThread NOTIFY threadStateChanged)
-    // Inline style: persistent send destination, independent of the timeline
-    // filter unless narrowed. Replies to inline replies retain their own root.
+    // Inline thread style: while the room timeline is filtered to one thread,
+    // everything this composer sends goes into that thread through the SDK
+    // thread path (CLAUDE.md §8), never as an ordinary room send. Persistent
+    // until cleared (unlike the one-shot beginThreadReply), so it survives
+    // every send and reply. Set by AppController from the timeline filter.
     Q_PROPERTY(QString threadTargetRootId READ threadTargetRootId
                    WRITE setThreadTargetRootId NOTIFY threadStateChanged)
     Q_PROPERTY(QString sendThreadRootId READ sendThreadRootId
@@ -125,8 +128,6 @@ public:
 
     bool sendTextAsCaption() const { return m_sendTextAsCaption; }
     void setSendTextAsCaption(bool on);
-    bool roomMentionAllowed() const { return m_roomMentionAllowed; }
-    void setRoomMentionAllowed(bool allowed) { m_roomMentionAllowed = allowed; }
 
     QString imageMetadataMode() const { return m_imageMetadataMode; }
     void setImageMetadataMode(const QString &mode);
@@ -262,6 +263,8 @@ public:
                                 const QStringList &answers,
                                 bool undisclosed,
                                 int maxSelections);
+    Q_INVOKABLE void sendImageFromPath(const QString &localPath);
+    Q_INVOKABLE void sendFileFromPath(const QString &localPath);
     Q_INVOKABLE void sendVoiceMessage(const QString &localPath,
                                       const QString &mime,
                                       qreal durationMs,
@@ -334,7 +337,6 @@ private Q_SLOTS:
                                    bool accepted, const QString &transactionId);
 
 private:
-    friend class AttachmentQueueTest;
     void onEventRedacted(const QString &roomId, const QString &eventId);
     void dropRemovedTarget(const QString &eventId);
     void updateCanSend();
@@ -394,7 +396,6 @@ private:
     VimKeymap *m_vim = nullptr;
     VimKeymap *m_threadVim = nullptr;
     bool m_sendTextAsCaption = false;
-    bool m_roomMentionAllowed = true;
     QString m_imageMetadataMode = QStringLiteral("location");
     ImageSendPrep m_imagePrep;
     QString m_text;
