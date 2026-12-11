@@ -55,6 +55,7 @@ Dialog {
     property bool _bufferOverflow: false
     property bool _openedHere: false
     property bool _closeReleased: false
+    property bool _releasing: false
     readonly property int _maxBufferedRemote: 64
 
     signal saveVersionRequested(string label)
@@ -113,7 +114,7 @@ Dialog {
     }
 
     function announceStatus() {
-        if (!root.visible)
+        if (!root.visible || root._releasing)
             return
         var text = statusText()
         var detail = detailText()
@@ -238,14 +239,18 @@ Dialog {
         var local = root.spanBetween(areaStart, area.text)
         if (local.deleteCount === 0 && local.inserted.length === 0) {
             root.syncFromController()
-            if (overflow)
+            if (overflow) {
                 root._bufferOverflow = false
+                root.lastAnnouncement = ""
+            }
             return
         }
         if (overflow || !root._canEdit) {
             root.syncFromController()
-            if (overflow)
+            if (overflow) {
                 root._bufferOverflow = false
+                root.lastAnnouncement = ""
+            }
             return
         }
         var current = _activeController.text || ""
@@ -290,10 +295,12 @@ Dialog {
         root._lastControllerText = ""
         root._syncPending = false
         root._bufferOverflow = false
+        root.lastAnnouncement = ""
+        root._releasing = true
         var captured = _activeController
+        root._capturedController = null
         if (captured && typeof captured.close === "function")
             captured.close()
-        root._capturedController = null
     }
 
     function openEditor() {
@@ -306,6 +313,8 @@ Dialog {
         root._compositionBaseText = ""
         root._lastControllerText = ""
         root._syncPending = false
+        root.lastAnnouncement = ""
+        root._releasing = false
         root._capturedController = controller
         root._openedHere = true
         root._closeReleased = false

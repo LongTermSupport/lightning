@@ -1397,6 +1397,8 @@ private Q_SLOTS:
         Fixture::settle();
         QVERIFY(!f.editor()->property("visible").toBool());
         QCOMPARE(f.controller->property("closeCalls").toInt(), 1);
+        QCOMPARE(f.editor()->property("lastAnnouncement").toString(),
+                 QString());
 
         f.setController("shared", "", true, QStringLiteral("again"));
         QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
@@ -1541,6 +1543,17 @@ private Q_SLOTS:
         Fixture f;
         QVERIFY(f.create());
         f.setController("shared", "", true);
+        QQmlComponent localizationComponent(f.engine.get());
+        localizationComponent.setData(
+            QByteArray("import QtQuick\n"
+                       "QtObject { property bool rightToLeft: true }\n"),
+            QUrl());
+        QObject *localization = localizationComponent.create();
+        QVERIFY(localization);
+        localization->setParent(f.engine.get());
+        QVERIFY(f.app->setProperty(
+            "localization",
+            QVariant::fromValue(static_cast<QObject *>(localization))));
         QVERIFY(f.open(kSheetWindowQml));
         QVERIFY(QMetaObject::invokeMethod(f.sheet(), "openSheet"));
         Fixture::settle();
@@ -1561,6 +1574,7 @@ private Q_SLOTS:
         QVERIFY(sheetItem && createButton && titleField);
         const QRectF sheetRect = sceneRect(sheetItem);
         const QRectF createRect = sceneRect(createButton);
+        const QRectF titleRect = sceneRect(titleField);
         const qreal titleWidth = titleField->width();
         QQmlExpression resetScale(qmlContext(f.sheet()), f.sheet(),
                                   QStringLiteral("AppTheme.textScale = 1.0"));
@@ -1570,6 +1584,11 @@ private Q_SLOTS:
         QVERIFY(createRect.right() <= sheetRect.right() + 1);
         QVERIFY(titleWidth > 24);
         QVERIFY(createRect.width() > 0);
+        QVERIFY(createRect.left() >= sheetRect.left() - 1);
+        QVERIFY(titleRect.left() >= sheetRect.left() - 1);
+        QVERIFY(titleRect.right() <= sheetRect.right() + 1);
+        QVERIFY2(createRect.left() < titleRect.left(),
+                 "the create row did not mirror for RTL");
         QVERIFY2(realWarnings(f.warnings).isEmpty(),
                  qPrintable(realWarnings(f.warnings).join('\n')));
     }
@@ -1622,6 +1641,42 @@ private Q_SLOTS:
         QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
         QTRY_COMPARE(area->property("text").toString(), expected);
         QTRY_COMPARE(detail->property("text").toString(), QString());
+        QCOMPARE(f.editor()->property("lastAnnouncement").toString(),
+                 QString());
+
+        QQmlExpression selectEnd(qmlContext(area), area,
+                                 QStringLiteral("select(length, length)"));
+        selectEnd.evaluate();
+        QVERIFY(!selectEnd.hasError());
+        Fixture::settle();
+        QVERIFY(QGuiApplication::focusObject() == area);
+        QVERIFY(sendInputMethod(area, QStringLiteral("e"), QString()));
+        QTest::qWait(50);
+        QCoreApplication::processEvents();
+        QString remote2 = expected;
+        for (int i = 0; i < 65; ++i) {
+            remote2 += QLatin1Char('y');
+            QVERIFY(QMetaObject::invokeMethod(
+                f.controller, "remotePatch", Q_ARG(QVariant, remote2)));
+        }
+        Fixture::settle();
+        QCOMPARE(detail->property("text").toString(),
+                 QStringLiteral("Too many remote changes arrived while "
+                                "composing, so the composed text was not "
+                                "applied."));
+        QCOMPARE(f.editor()->property("lastAnnouncement").toString(),
+                 QStringLiteral("Shared. Too many remote changes arrived "
+                                "while composing, so the composed text was "
+                                "not applied."));
+        QVERIFY(sendInputMethod(area, QString(), committed));
+        Fixture::settle();
+        const QString expected2 = expected + QString(65, QLatin1Char('y'));
+        QCOMPARE(f.controller->property("text").toString(), expected2);
+        QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
+        QTRY_COMPARE(area->property("text").toString(), expected2);
+        QTRY_COMPARE(detail->property("text").toString(), QString());
+        QCOMPARE(f.editor()->property("lastAnnouncement").toString(),
+                 QString());
         QVERIFY2(realWarnings(f.warnings).isEmpty(),
                  qPrintable(realWarnings(f.warnings).join('\n')));
     }
