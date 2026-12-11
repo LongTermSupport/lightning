@@ -8959,10 +8959,10 @@ fn utd_sessions_in<'a>(
         let MsgLikeKind::UnableToDecrypt(encrypted) = &msg_like.kind else {
             continue;
         };
-        if let EncryptedMessage::MegolmV1AesSha2 { session_id, cause, .. } = encrypted
-            && *cause != UtdCause::Malformed && !out.contains(session_id)
-        {
-            out.push(session_id.clone());
+        if let EncryptedMessage::MegolmV1AesSha2 { session_id, cause, .. } = encrypted {
+            if *cause != UtdCause::Malformed && !out.contains(session_id) {
+                out.push(session_id.clone());
+            }
         }
     }
     out
