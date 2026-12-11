@@ -64,7 +64,7 @@ public:
     QString status() const { return m_status; }
     bool canEdit() const;
     QString error() const { return m_error; }
-    int pendingBatches() const { return int(m_batches.size()); }
+    int pendingBatches() const;
     quint64 viewGeneration() const { return m_viewGeneration; }
     DocumentVersionsModel *versions() const { return m_versions; }
     QString versionText() const { return m_versionText; }
@@ -153,11 +153,15 @@ private:
         BatchState state = BatchState::Saving;
         QString label;
         QStringList heads;
+        QStringList changes;
+        bool admitted = false;
     };
 
     static constexpr int kMaxBatchChanges = 8;
     static constexpr int kMaxBatchBytes = 32 * 1024;
     static constexpr int kMaxBufferedChanges = 1024;
+    // Well below the SDK queue's 512-request cap.
+    static constexpr int kMaxInFlightBatches = 32;
     static constexpr int kMaxPendingSpans = 1024;
     static constexpr int kMaxTextUtf8Bytes = 64 * 1024;
     static constexpr int kMaxHeads = 256;
@@ -171,6 +175,7 @@ private:
                                 const QString &eventId,
                                 const QString &category);
     void flushBuffered();
+    int bufferedBatchCount() const;
     void updateStatus();
     void setStatus(const QString &status, const QString &error = QString());
     void clearScope();
@@ -231,6 +236,7 @@ private:
     QString m_pendingRestoreCheckpoint;
     QHash<quint64, Batch> m_batches;
     QStringList m_buffer;
+    bool m_bufferFailed = false;
     QTimer m_idleTimer;
     QTimer m_maxTimer;
     QMetaObject::Connection m_finished;

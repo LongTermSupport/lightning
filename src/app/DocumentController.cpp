@@ -59,6 +59,19 @@ bool DocumentController::canEdit() const
         && m_status != QLatin1String("creating");
 }
 
+int DocumentController::pendingBatches() const
+{
+    return int(m_batches.size()) + bufferedBatchCount();
+}
+
+int DocumentController::bufferedBatchCount() const
+{
+    if (m_buffer.isEmpty())
+        return 0;
+    QVector<QStringList> batches;
+    return splitBatches(m_buffer, &batches) ? int(batches.size()) : 1;
+}
+
 bool DocumentController::createDocument(const QString &roomId,
                                         const QString &title,
                                         const QString &initChangeBase64)
@@ -156,6 +169,7 @@ bool DocumentController::appendEdits(const QStringList &base64Changes)
     m_idleTimer.start(300);
     if (!m_maxTimer.isActive())
         m_maxTimer.start(2000);
+    updateStatus();
     return true;
 }
 
@@ -694,6 +708,7 @@ bool DocumentController::dedupHeads(QStringList *heads)
 
 void DocumentController::close()
 {
+    flushBuffered();
     clearScope();
 }
 
@@ -715,6 +730,7 @@ void DocumentController::clearScope()
     m_rootOp = 0;
     m_batches.clear();
     m_buffer.clear();
+    m_bufferFailed = false;
     m_accountId.clear();
     m_roomId.clear();
     m_docUuid.clear();
@@ -844,12 +860,20 @@ void DocumentController::flushBuffered()
         return;
     QVector<QStringList> batches;
     if (!splitBatches(m_buffer, &batches)) {
+        m_bufferFailed = true;
         setStatus(QStringLiteral("failed"), QStringLiteral("change_too_large"));
         return;
     }
     QStringList remaining;
     bool failed = false;
-    for (const QStringList &batch : std::as_const(batches)) {
+    for (int index = 0; index < batches.size(); ++index) {
+        if (m_batches.size() >= kMaxInFlightBatches) {
+            for (int rest = index; rest < batches.size(); ++rest)
+                remaining += batches.at(rest);
+            m_idleTimer.start(300);
+            break;
+        }
+        const QStringList &batch = batches.at(index);
         const quint64 op = m_client->sendDocumentChanges(
             m_roomId, m_documentId, m_docUuid, m_actorNonce, batch,
             m_viewGeneration);
@@ -858,13 +882,23 @@ void DocumentController::flushBuffered()
             remaining += batch;
             continue;
         }
-        m_batches.insert(op, Batch{ BatchKind::Change, BatchState::Saving });
+        Batch record;
+        record.kind = BatchKind::Change;
+        record.state = BatchState::Saving;
+        record.changes = batch;
+        m_batches.insert(op, record);
     }
     m_buffer = remaining;
-    if (failed)
+    if (failed) {
+        m_bufferFailed = true;
         setStatus(QStringLiteral("failed"), QStringLiteral("queue_write_failed"));
-    else
+    } else {
+        if (m_buffer.isEmpty())
+            m_bufferFailed = false;
+        else if (m_batches.size() >= kMaxInFlightBatches)
+            m_idleTimer.start(300);
         updateStatus();
+    }
 }
 
 void DocumentController::onProductEventFinished(
@@ -880,11 +914,13 @@ void DocumentController::onProductEventFinished(
     if (m_viewGeneration != 0 && viewGeneration != 0
         && viewGeneration != m_viewGeneration)
         return;
-    if (!documentId.isEmpty() && documentId != m_documentId
-        && documentId != m_docUuid)
-        return;
     auto it = m_batches.find(opId);
     if (it == m_batches.end())
+        return;
+    const QString expectedId =
+        it->kind == BatchKind::Root ? m_docUuid : m_documentId;
+    if (!documentId.isEmpty() && !expectedId.isEmpty()
+        && documentId != expectedId)
         return;
     if (stage == QLatin1String("sent")) {
         if (!ok || eventId.isEmpty()) {
@@ -915,11 +951,13 @@ void DocumentController::onProductEventFinished(
             Q_EMIT textChanged();
         }
         updateStatus();
-        if (batchKind == BatchKind::Root && !m_buffer.isEmpty())
+        if (!m_buffer.isEmpty())
             flushBuffered();
         return;
     }
     if (stage == QLatin1String("queued")) {
+        it->admitted = true;
+        it->changes.clear();
         it->state = BatchState::SavedLocally;
         updateStatus();
         return;
@@ -927,6 +965,21 @@ void DocumentController::onProductEventFinished(
     if (stage == QLatin1String("saving") || stage == QLatin1String("retry")) {
         it->state = BatchState::Saving;
         updateStatus();
+        return;
+    }
+    const bool preAdmission =
+        it->kind == BatchKind::Change && !it->admitted
+        && (stage == QLatin1String("refused")
+            || (stage == QLatin1String("failed")
+                && (category == QLatin1String("rejected")
+                    || category == QLatin1String("queue_unavailable"))));
+    if (preAdmission) {
+        const QStringList restored = it->changes;
+        m_batches.erase(it);
+        m_buffer = restored + m_buffer;
+        m_bufferFailed = true;
+        setStatus(QStringLiteral("failed"),
+                  category.isEmpty() ? stage : category);
         return;
     }
     it->state = BatchState::Failed;
@@ -958,6 +1011,16 @@ void DocumentController::updateStatus()
     }
     if (anyFailed) {
         setStatus(QStringLiteral("failed"), m_error);
+        return;
+    }
+    if (!m_buffer.isEmpty()) {
+        if (m_bufferFailed) {
+            setStatus(QStringLiteral("failed"),
+                      m_error.isEmpty() ? QStringLiteral("queue_write_failed")
+                                        : m_error);
+        } else {
+            setStatus(QStringLiteral("saving"));
+        }
         return;
     }
     const auto root = m_batches.find(m_rootOp);
