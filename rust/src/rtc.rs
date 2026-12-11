@@ -10667,6 +10667,7 @@ mod tests {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         let server = MatrixMockServer::new().await;
         server.mock_crypto_endpoints_preset().await;
+        server.mock_send_to_device().ok().mount().await;
         let user = matrix_sdk::ruma::UserId::parse("@alice:localhost")
             .expect("user")
             .to_owned();
@@ -10700,6 +10701,7 @@ mod tests {
                 "room_id": "!stable-enc:localhost",
                 "event_id": "$member-alice",
                 "origin_server_ts": 1_700_000_000_000_u64,
+                "unsigned": { "age": 0 },
                 "content": {
                     "membership": "join",
                     "displayname": "Alice",
