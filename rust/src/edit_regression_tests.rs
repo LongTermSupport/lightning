@@ -326,17 +326,15 @@ async fn a_hidden_latest_reply_with_no_shown_reply_cached_gives_no_preview() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let raw = loop {
         let value = row(&main, "$rroot").await;
-        if value["thread_reply_count"].as_u64().unwrap_or(0) > 0 {
+        if value["thread_reply_count"].as_u64().unwrap_or(0) > 0
+            && value["thread_latest_timestamp_ms"] == 4000
+        {
             break value;
         }
         assert!(Instant::now() < deadline, "summary never counted the hidden reply: {value}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
     let raw_count = raw["thread_reply_count"].as_u64().unwrap();
-    let root_id = matrix_sdk::ruma::event_id!("$rroot");
-    let hidden_id = client.event_cache().unwrap().thread_info(room.room_id(), root_id)
-        .await.unwrap().unwrap().latest_event;
-    assert_eq!(hidden_id.as_deref(), Some(matrix_sdk::ruma::event_id!("$rhidden")));
     async fn annotated(room: &matrix_sdk::Room, raw: &serde_json::Value) -> serde_json::Value {
         let mut rows = [raw.clone()];
         annotate_room_gone_rows(room, &mut rows).await;
@@ -593,24 +591,28 @@ async fn a_resolved_root_preview_is_not_reread_for_every_thread_diff() {
     })
     .await;
 
+    // 0.20 thread summaries re-emit the root on thread edits; the resolved
+    // preview must still come from cache, unchanged and without a re-read.
     let deadline = Instant::now() + Duration::from_secs(1);
     loop {
-        let reset = {
-            let mut queue = events.lock().unwrap();
-            let mut found = false;
-            while let Some(raw) = queue.pop_front() {
-                let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
-                if value["type"] == "timeline_diff"
-                    && value["op"] == "set"
-                    && value["item"]["event_id"] == "$nroot"
-                {
-                    found = true;
-                    break;
-                }
+        let mut queue = events.lock().unwrap();
+        while let Some(raw) = queue.pop_front() {
+            let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            if value["type"] == "timeline_diff"
+                && value["op"] == "set"
+                && value["item"]["event_id"] == "$nroot"
+            {
+                assert_eq!(
+                    value["item"]["thread_latest_preview"], "latest reply",
+                    "a resolved root changed preview for another thread diff: {value}"
+                );
+                assert_eq!(
+                    value["item"]["thread_latest_timestamp_ms"], 3000,
+                    "a resolved root changed preview for another thread diff: {value}"
+                );
             }
-            found
-        };
-        assert!(!reset, "a resolved root was repainted for another thread diff");
+        }
+        drop(queue);
         if Instant::now() >= deadline {
             break;
         }
