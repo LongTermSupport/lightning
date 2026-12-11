@@ -266,6 +266,126 @@ private Q_SLOTS:
         QCOMPARE(client.sendCalls, 1);
     }
 
+    void refusedUnavailableRootCanBeRetried()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        QVERIFY(controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                          change("init")));
+        const QString firstUuid = client.lastDocUuid;
+        const QString firstNonce = client.createNonce;
+
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      false, false, QStringLiteral("refused"), QString(),
+                      QStringLiteral("unavailable"));
+        QCOMPARE(controller.status(), QStringLiteral("failed"));
+        QCOMPARE(controller.error(), QStringLiteral("unavailable"));
+        QVERIFY(controller.documentId().isEmpty());
+        QCOMPARE(controller.pendingBatches(), 0);
+
+        QVERIFY(controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                          change("init")));
+        QCOMPARE(client.createCalls, 2);
+        QCOMPARE(client.lastDocUuid, firstUuid);
+        QCOMPARE(client.createNonce, firstNonce);
+        QCOMPARE(client.lastTitle, QStringLiteral("Notes"));
+        QCOMPARE(client.lastInit, change("init"));
+
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+        QVERIFY(controller.canEdit());
+        QCOMPARE(controller.documentId(), kRoot);
+    }
+
+    void refusedUnavailableRestoresChanges()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                  change("init"));
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+        QVERIFY(controller.appendEdits({ change("one") }));
+        QTRY_COMPARE_WITH_TIMEOUT(client.sendCalls, 1, 2000);
+
+        client.finish(client.sendOp,
+                      MatrixClient::ProductEventKind::DocumentChange, false,
+                      false, QStringLiteral("refused"), QString(),
+                      QStringLiteral("unavailable"));
+        QCOMPARE(controller.status(), QStringLiteral("failed"));
+        QCOMPARE(controller.error(), QStringLiteral("unavailable"));
+        QVERIFY(!controller.canEdit());
+        QCOMPARE(controller.pendingBatches(), 1);
+        QCOMPARE(controller.m_buffer, QStringList{ change("one") });
+        QCOMPARE(client.sendCalls, 1);
+    }
+
+    void refusedChangeFlushesAfterRegain()
+    {
+        {
+            FakeDocumentClient client;
+            DocumentController controller;
+            controller.setClient(&client);
+            controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                      change("init"));
+            client.finish(client.createOp,
+                          MatrixClient::ProductEventKind::Document, true,
+                          true, QStringLiteral("sent"), kRoot);
+            QVERIFY(controller.appendEdits({ change("one") }));
+            QTRY_COMPARE_WITH_TIMEOUT(client.sendCalls, 1, 2000);
+
+            client.finish(client.sendOp,
+                          MatrixClient::ProductEventKind::DocumentChange,
+                          false, false, QStringLiteral("refused"), QString(),
+                          QStringLiteral("forbidden"));
+            QCOMPARE(controller.status(), QStringLiteral("blocked"));
+            QCOMPARE(controller.m_buffer, QStringList{ change("one") });
+
+            controller.flush();
+            QCOMPARE(client.sendCalls, 2);
+            QCOMPARE(client.batches.last(), QStringList{ change("one") });
+            QVERIFY(controller.status() != QStringLiteral("blocked"));
+            QCOMPARE(controller.pendingBatches(), 1);
+            QVERIFY(controller.m_buffer.isEmpty());
+
+            client.finish(client.sendOp,
+                          MatrixClient::ProductEventKind::DocumentChange,
+                          true, false, QStringLiteral("queued"));
+            QCOMPARE(controller.status(), QStringLiteral("saved_locally"));
+        }
+        {
+            FakeDocumentClient client;
+            DocumentController controller;
+            controller.setClient(&client);
+            controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                      change("init"));
+            client.finish(client.createOp,
+                          MatrixClient::ProductEventKind::Document, true,
+                          true, QStringLiteral("sent"), kRoot);
+            QVERIFY(controller.appendEdits({ change("one") }));
+            QTRY_COMPARE_WITH_TIMEOUT(client.sendCalls, 1, 2000);
+
+            client.finish(client.sendOp,
+                          MatrixClient::ProductEventKind::DocumentChange,
+                          false, false, QStringLiteral("refused"), QString(),
+                          QStringLiteral("forbidden"));
+            QCOMPARE(controller.status(), QStringLiteral("blocked"));
+
+            controller.flush();
+            QCOMPARE(client.sendCalls, 2);
+            client.finish(client.sendOp,
+                          MatrixClient::ProductEventKind::DocumentChange,
+                          false, false, QStringLiteral("refused"), QString(),
+                          QStringLiteral("forbidden"));
+            QCOMPARE(controller.status(), QStringLiteral("blocked"));
+            QCOMPARE(controller.m_buffer, QStringList{ change("one") });
+            QCOMPARE(controller.pendingBatches(), 0);
+            QCOMPARE(client.sendCalls, 2);
+        }
+    }
+
     void refusedRootCanBeRetriedAfterRegain()
     {
         FakeDocumentClient client;

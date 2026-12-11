@@ -30,7 +30,11 @@ public:
     QString status() const { return m_status; }
     bool canEdit() const;
     QString error() const { return m_error; }
-    int pendingBatches() const { return int(m_batches.size()); }
+    int pendingBatches() const
+    {
+        return int(m_batches.size())
+            + (!m_blocked && m_restoredPending && !m_buffer.isEmpty() ? 1 : 0);
+    }
 
     Q_INVOKABLE bool createDocument(const QString &roomId,
                                     const QString &title,
@@ -82,6 +86,7 @@ private:
     QString m_status = QStringLiteral("unavailable");
     QString m_error;
     bool m_blocked = false;
+    bool m_restoredPending = false;
     quint64 m_rootOp = 0;
     QHash<quint64, Batch> m_batches;
     QStringList m_buffer;

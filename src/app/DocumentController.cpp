@@ -127,6 +127,8 @@ bool DocumentController::appendEdits(const QStringList &base64Changes)
 
 void DocumentController::flush()
 {
+    if (m_blocked && m_restoredPending && !m_documentId.isEmpty())
+        m_blocked = false;
     flushBuffered();
 }
 
@@ -147,6 +149,7 @@ void DocumentController::close()
     m_status = QStringLiteral("unavailable");
     m_error.clear();
     m_blocked = false;
+    m_restoredPending = false;
     Q_EMIT changed();
 }
 
@@ -206,8 +209,10 @@ void DocumentController::flushBuffered()
     m_buffer = remaining;
     if (failed)
         setStatus(QStringLiteral("failed"), QStringLiteral("queue_write_failed"));
-    else
+    else {
+        m_restoredPending = false;
         updateStatus();
+    }
 }
 
 void DocumentController::onProductEventFinished(
@@ -261,7 +266,7 @@ void DocumentController::onProductEventFinished(
     }
     const bool denied = category == QLatin1String("forbidden")
         || category == QLatin1String("not_joined");
-    if (stage == QLatin1String("refused") && denied) {
+    if (stage == QLatin1String("refused")) {
         // Never admitted to the SDK queue, so the bytes stay ours to retry.
         const QStringList deniedChanges = it->changes;
         const BatchKind kind = it->kind;
@@ -269,9 +274,15 @@ void DocumentController::onProductEventFinished(
         if (kind == BatchKind::Root) {
             m_rootOp = 0;
             m_rootRefused = true;
+        } else if (!deniedChanges.isEmpty()) {
+            m_restoredPending = true;
         }
         m_buffer = deniedChanges + m_buffer;
-        setBlocked(category);
+        if (denied)
+            setBlocked(category);
+        else
+            setStatus(QStringLiteral("failed"),
+                      category.isEmpty() ? stage : category);
         return;
     }
     it->state = BatchState::Failed;
