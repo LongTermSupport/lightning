@@ -21,6 +21,7 @@ Rectangle {
     property int maxDurationMs: 4 * 60 * 60 * 1000
     property string localError: ""
     property bool pendingFollowFocus: false
+    property string seekabilityRecordedFor: ""
 
     readonly property string kind: source && source.kind ? source.kind : ""
     readonly property bool video: kind === "video"
@@ -247,17 +248,23 @@ Rectangle {
         if (!timelineModel || !source || !source.operationId || !player
                 || !player.loaded || player.duration <= 0)
             return
-        timelineModel.recordSharedPlaybackSeekability(
-            source.eventId || "", source.operationId,
-            player.seekable === true)
+        if (timelineModel.recordSharedPlaybackSeekability(
+                source.eventId || "", source.operationId,
+                player.seekable === true) !== false)
+            root.seekabilityRecordedFor = source.operationId
         root.refreshSource()
     }
 
     function recordSeekabilityFailure() {
-        if (!timelineModel || !source || !source.operationId)
+        if (!timelineModel || !source || !source.operationId || !player)
             return
-        timelineModel.recordSharedPlaybackSeekability(
-            source.eventId || "", source.operationId, false)
+        if (root.seekabilityRecordedFor === source.operationId
+                || player.failureCategory !== "nonseekable")
+            return
+        if (timelineModel.recordSharedPlaybackSeekability(
+                source.eventId || "", source.operationId,
+                false) !== false)
+            root.seekabilityRecordedFor = source.operationId
         root.refreshSource()
     }
 
@@ -268,7 +275,7 @@ Rectangle {
         const fresh = timelineModel.sharedPlaybackSource(
             source.accountId, root.roomId || source.roomId || "",
             source.eventId, !source.spoiler)
-        if (fresh && fresh.eventId)
+        if (fresh && (fresh.eventId || fresh.category))
             root.source = fresh
     }
 

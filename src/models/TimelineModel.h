@@ -419,6 +419,7 @@ Q_SIGNALS:
     void eventSourceReceived(const QString &eventId, bool ok,
                              const QString &json, const QVariantMap &encryption);
     void roomIdChanged();
+    void sharedPlaybackSeekabilityRecorded(const QString &eventId);
     void countChanged();
     void firstUnreadShownChanged();
     void latestCallEventIdChanged();

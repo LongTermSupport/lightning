@@ -1892,6 +1892,8 @@ private:
     std::unique_ptr<SharedPlaybackPlayer> m_sharedPlaybackPlayer;
     QVariantMap m_sharedPlaybackInvitation;
     QVariantMap m_remotePlaybackInvitation;
+    qint64 m_remotePlaybackReceivedMs = 0;
+    QMetaObject::Connection m_invitationSeekabilityConnection;
     quint64 m_playbackDiscoveryGeneration = 0;
     QString m_playbackDiscoveryRoomId;
     void subscribePlaybackDiscovery();

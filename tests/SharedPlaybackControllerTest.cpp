@@ -1955,6 +1955,23 @@ private Q_SLOTS:
         QCOMPARE(h.releases.last().at(0).toULongLong(), quint64(VIEW + 1));
     }
 
+    void leaveReleasesSubscriptionAfterSessionCleared()
+    {
+        Harness h;
+        h.joinReady();
+        QStringList seenAtRelease;
+        connect(&h.controller,
+                &SharedPlaybackController::subscriptionReleased, this,
+                [&] { seenAtRelease << h.controller.sessionId(); });
+
+        h.controller.leave();
+
+        QCOMPARE(seenAtRelease.size(), 1);
+        QVERIFY(seenAtRelease.constFirst().isEmpty());
+        QCOMPARE(h.releases.count(), 1);
+        QCOMPARE(h.releases.last().at(0).toULongLong(), quint64(VIEW));
+    }
+
     void malformedFieldsAreRejectedWithoutStateChange()
     {
         Harness h;

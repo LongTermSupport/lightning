@@ -152,6 +152,10 @@ quint64 SharedPlaybackPlayer::load(quint64 joinGeneration,
         return m_loadGeneration;
     }
     unload();
+    if (!m_failureCategory.isEmpty()) {
+        m_failureCategory.clear();
+        Q_EMIT failureCategoryChanged();
+    }
     m_joinGeneration = joinGeneration;
     m_mediaKey = mediaKey;
     m_loadGeneration = ++m_nextLoadGeneration;
@@ -404,6 +408,10 @@ bool SharedPlaybackPlayer::startSource(const QString &url)
 void SharedPlaybackPlayer::failLoad(const QString &category)
 {
     const quint64 join = m_joinGeneration;
+    if (m_failureCategory != category) {
+        m_failureCategory = category;
+        Q_EMIT failureCategoryChanged();
+    }
     unload();
     if (join != 0 && m_shared)
         m_shared->sourceFailed(join, category);
@@ -588,7 +596,7 @@ void SharedPlaybackPlayer::onMediaStatus(int status)
         return;
     }
     if (status == int(QMediaPlayer::InvalidMedia))
-        failLoad(QStringLiteral("decode"));
+        failLoad(terminalErrorCategory());
 }
 
 void SharedPlaybackPlayer::onPlayerError(int error)
@@ -596,5 +604,13 @@ void SharedPlaybackPlayer::onPlayerError(int error)
     if (error == int(QMediaPlayer::NoError) || !m_loaded)
         return;
     qCWarning(lcSharedPlaybackPlayer) << "player error" << error;
-    failLoad(QStringLiteral("decode"));
+    failLoad(terminalErrorCategory());
+}
+
+QString SharedPlaybackPlayer::terminalErrorCategory() const
+{
+    if (m_loaded && m_player && m_player->duration() > 0
+        && !m_player->isSeekable())
+        return QStringLiteral("nonseekable");
+    return QStringLiteral("decode");
 }

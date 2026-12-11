@@ -1579,6 +1579,14 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 if (!m_sharedPlayback || !m_sharedPlaybackPlayer
                     || MatrixClient::isContextTimelineId(timelineId))
                     return;
+                const QString remoteSource = m_remotePlaybackInvitation
+                                               .value(QStringLiteral(
+                                                   "sourceEventId"))
+                                               .toString();
+                if (!remoteSource.isEmpty()
+                    && (event.eventId == remoteSource
+                        || event.replacesEventId == remoteSource))
+                    Q_EMIT sharedPlaybackInvitationChanged();
                 const QString source = m_sharedPlayback->sourceEventId();
                 if (source.isEmpty() || (event.eventId != source
                                          && event.replacesEventId != source))
@@ -1675,12 +1683,45 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 }
                 if (kind != int(MatrixClient::ProductEventKind::Playback))
                     return;
+                if (content.value(QStringLiteral("kind")).toString()
+                        == QLatin1String("end")
+                    && !m_remotePlaybackInvitation.isEmpty()
+                    && m_remotePlaybackInvitation
+                               .value(QStringLiteral("sessionId"))
+                               .toString()
+                           == sessionId) {
+                    m_remotePlaybackInvitation.clear();
+                    m_remotePlaybackReceivedMs = 0;
+                    Q_EMIT sharedPlaybackInvitationChanged();
+                }
                 m_sharedPlayback->handlePlaybackEvent(
                     roomId, sessionId, eventId, senderId, content, false,
                     false, viewGeneration);
             });
     connect(this, &AppController::currentRoomIdChanged, this, [this] {
+        if (!m_remotePlaybackInvitation.isEmpty()
+            && m_remotePlaybackInvitation
+                       .value(QStringLiteral("roomId"))
+                       .toString()
+                   != currentRoomId()) {
+            m_remotePlaybackInvitation.clear();
+            m_remotePlaybackReceivedMs = 0;
+        }
         subscribePlaybackDiscovery();
+        if (m_invitationSeekabilityConnection)
+            disconnect(m_invitationSeekabilityConnection);
+        if (TimelineModel *model = timeline()) {
+            m_invitationSeekabilityConnection = connect(
+                model, &TimelineModel::sharedPlaybackSeekabilityRecorded,
+                this, [this](const QString &eventId) {
+                    const QString remoteSource = m_remotePlaybackInvitation
+                                                     .value(QStringLiteral(
+                                                         "sourceEventId"))
+                                                     .toString();
+                    if (!remoteSource.isEmpty() && eventId == remoteSource)
+                        Q_EMIT sharedPlaybackInvitationChanged();
+                });
+        }
         Q_EMIT sharedPlaybackInvitationChanged();
     });
     connect(m_client.get(), &MatrixClient::loginSucceeded, this,
@@ -5929,6 +5970,11 @@ QVariantMap AppController::sharedPlaybackInvitation() const
         }
     }
     invitation.insert(QStringLiteral("source"), source);
+    invitation.insert(QStringLiteral("ageMs"),
+                      m_remotePlaybackReceivedMs > 0
+                          ? qMax<qint64>(0, QDateTime::currentMSecsSinceEpoch()
+                                                - m_remotePlaybackReceivedMs)
+                          : -1);
     return invitation;
 }
 
@@ -5994,6 +6040,7 @@ void AppController::handleRemotePlaybackSession(const QString &roomId,
         { QStringLiteral("senderDisplayName"),
           m_client ? m_client->displayNameFor(roomId, senderId) : senderId },
     };
+    m_remotePlaybackReceivedMs = QDateTime::currentMSecsSinceEpoch();
     Q_EMIT sharedPlaybackInvitationChanged();
 }
 
@@ -6004,6 +6051,7 @@ void AppController::clearSharedPlaybackInvitation()
         || !m_remotePlaybackInvitation.isEmpty();
     m_sharedPlaybackInvitation.clear();
     m_remotePlaybackInvitation.clear();
+    m_remotePlaybackReceivedMs = 0;
     if (hadInvitation)
         Q_EMIT sharedPlaybackInvitationChanged();
 }

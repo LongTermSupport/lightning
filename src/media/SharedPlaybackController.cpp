@@ -271,8 +271,10 @@ void SharedPlaybackController::clearLease()
 
 void SharedPlaybackController::clearSession()
 {
-    if (!m_sessionId.isEmpty() && m_viewGeneration != 0)
-        Q_EMIT subscriptionReleased(m_viewGeneration);
+    const quint64 releasedGeneration =
+        (!m_sessionId.isEmpty() && m_viewGeneration != 0)
+            ? m_viewGeneration
+            : 0;
     m_roomId.clear();
     m_sessionId.clear();
     m_sourceEventId.clear();
@@ -318,6 +320,8 @@ void SharedPlaybackController::clearSession()
         m_timer->stop();
     if (hadController)
         Q_EMIT controllerChanged();
+    if (releasedGeneration != 0)
+        Q_EMIT subscriptionReleased(releasedGeneration);
 }
 
 quint64 SharedPlaybackController::join(const QString &roomId,
