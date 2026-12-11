@@ -38,6 +38,11 @@ which cannot be recreated afterwards.
 unsent queue item never schedules a redaction after the send has started.
 `test_utils/mocks/mod.rs` retains the account-data and Matrix 404 fixtures.
 
+`matrix-sdk-sqlite-0.20.0-lightning/` carries the SQLCipher connection-key and
+plaintext-copy patches from main. Each connection receives its key before
+the 0.20 runtime pragmas, including when a store reopens its pool. The SDK's
+value cipher remains independent. See the crate's `PROVENANCE.md`.
+
 MSC4354 sticky events are not patched here. matrix-sdk 0.20 provides the seam
 behind the `unstable-msc4354` feature, enabled through matrix-sdk-ui:
 `Room::sticky_events()`, `StickyEvents`, `Room::send_raw(..).with_sticky_duration`
