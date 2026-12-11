@@ -318,8 +318,8 @@ bool DocumentController::saveVersion(const QString &label)
         setVersionError(QStringLiteral("unavailable"));
         return false;
     }
-    m_batches.insert(op,
-                     Batch{ BatchKind::Version, BatchState::Saving, label, m_heads });
+    m_batches.insert(op, Batch{ BatchKind::Version, BatchState::Saving,
+                               .label = label, .heads = m_heads });
     setVersionError(QString());
     updateStatus();
     return true;
@@ -876,7 +876,8 @@ void DocumentController::flushBuffered()
             remaining += batch;
             continue;
         }
-        m_batches.insert(op, Batch{ BatchKind::Change, BatchState::Saving, batch });
+        m_batches.insert(op, Batch{ BatchKind::Change, BatchState::Saving,
+                                   .changes = batch });
     }
     m_buffer = remaining;
     if (failed)

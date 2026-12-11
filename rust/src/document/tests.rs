@@ -417,10 +417,10 @@ fn document_pending_at_cap_accepted_next_unresolved_rejected_then_drains() {
     ));
     assert_eq!(reader.pending_changes(), 0);
     assert_eq!(reader.current_text().expect("text").len(), 257);
-    assert_eq!(
+    assert!(matches!(
         reader.ingest(&changes[257], &author),
         IngestOutcome::Applied { .. }
-    );
+    ));
     assert_eq!(reader.current_text().expect("text").len(), 258);
 }
 
