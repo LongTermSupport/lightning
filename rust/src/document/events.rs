@@ -2448,13 +2448,26 @@ mod tests {
         assert_eq!(applies.load(Ordering::SeqCst), 0);
     }
 
-    async fn attach_permitted_power_levels(room: &Room) {
+    async fn joined_permitted_room(
+        client: &matrix_sdk::Client,
+        room_id: &RoomId,
+    ) -> Room {
         use matrix_sdk::ruma::{api::client::sync::sync_events::v5, serde::Raw};
 
-        let own = room.own_user_id().to_string();
+        let own = client.user_id().expect("mock user").to_string();
         let mut response = v5::Response::new("permitted-pos".to_owned());
         let mut entry = v5::response::Room::default();
-        entry.timeline = vec![
+        entry.required_state = vec![
+            Raw::from_json_string(json!({
+                "type": "m.room.create", "state_key": "",
+                "event_id": "$create:localhost", "sender": own.clone(),
+                "origin_server_ts": 1, "content": { "room_version": "11" },
+            }).to_string()).unwrap(),
+            Raw::from_json_string(json!({
+                "type": "m.room.member", "state_key": own.clone(),
+                "event_id": "$join:localhost", "sender": own.clone(),
+                "origin_server_ts": 2, "content": { "membership": "join" },
+            }).to_string()).unwrap(),
             Raw::from_json_string(json!({
                 "type": "m.room.power_levels", "state_key": "",
                 "event_id": "$levels:localhost", "sender": own.clone(),
@@ -2467,14 +2480,15 @@ mod tests {
                 },
             }).to_string()).unwrap(),
         ];
-        response.rooms.insert(room.room_id().to_owned(), entry);
-        room.client()
+        response.rooms.insert(room_id.to_owned(), entry);
+        client
             .process_sliding_sync_test_helper(
                 &response,
                 &matrix_sdk_base::RequestedRequiredStates::default(),
             )
             .await
             .unwrap();
+        client.get_room(room_id).expect("synced room")
     }
 
     #[tokio::test]
@@ -2490,8 +2504,7 @@ mod tests {
         server.mock_room_state_encryption().plain().mount().await;
         let client = server.client_builder().build().await;
         let room_id = RoomId::parse(ROOM).unwrap();
-        let room = server.sync_joined_room(&client, &room_id).await;
-        attach_permitted_power_levels(&room).await;
+        let room = joined_permitted_room(&client, &room_id).await;
         let root_id = EventId::parse(ROOT_ID).unwrap();
         let (root, creator, init) = root_payload();
         server
@@ -2665,22 +2678,26 @@ mod tests {
             let client = server.client_builder().build().await;
             let own = client.user_id().expect("mock user").to_string();
             let room_id = RoomId::parse(ROOM).unwrap();
+            if !joined {
+                let room = server.sync_joined_room(&client, &room_id).await;
+                server.mock_room_leave().ok(&room_id).mount().await;
+                room.leave().await.unwrap();
+                let room = client.get_room(&room_id).expect("left room");
+                assert_ne!(room.state(), matrix_sdk::RoomState::Joined);
+                return (server, room);
+            }
             let mut required_state = vec![
                 Raw::from_json_string(json!({
                     "type": "m.room.create", "state_key": "",
                     "event_id": "$create:localhost", "sender": own.clone(),
                     "origin_server_ts": 1, "content": { "room_version": "11" },
                 }).to_string()).unwrap(),
+                Raw::from_json_string(json!({
+                    "type": "m.room.member", "state_key": own.clone(),
+                    "event_id": "$join:localhost", "sender": own.clone(),
+                    "origin_server_ts": 2, "content": { "membership": "join" },
+                }).to_string()).unwrap(),
             ];
-            if joined {
-                required_state.push(
-                    Raw::from_json_string(json!({
-                        "type": "m.room.member", "state_key": own.clone(),
-                        "event_id": "$join:localhost", "sender": own.clone(),
-                        "origin_server_ts": 2, "content": { "membership": "join" },
-                    }).to_string()).unwrap(),
-                );
-            }
             let events = if denied {
                 json!({ "org.lightning.document.change": 50 })
             } else {
@@ -2711,25 +2728,6 @@ mod tests {
                 )
                 .await
                 .unwrap();
-            if !joined {
-                let mut leave = v5::Response::new("leave-pos".to_owned());
-                let mut leave_entry = v5::response::Room::default();
-                leave_entry.timeline = vec![
-                    Raw::from_json_string(json!({
-                        "type": "m.room.member", "state_key": own.clone(),
-                        "event_id": "$leave:localhost", "sender": own.clone(),
-                        "origin_server_ts": 4, "content": { "membership": "leave" },
-                    }).to_string()).unwrap(),
-                ];
-                leave.rooms.insert(room_id.clone(), leave_entry);
-                client
-                    .process_sliding_sync_test_helper(
-                        &leave,
-                        &matrix_sdk_base::RequestedRequiredStates::default(),
-                    )
-                    .await
-                    .unwrap();
-            }
             let room = client.get_room(&room_id).expect("synced room");
             (server, room)
         }
@@ -2743,6 +2741,13 @@ mod tests {
                 8,
                 TestSink::default(),
             );
+            if joined {
+                assert_eq!(
+                    input.with_scope(|s| s.reducer.can_send()),
+                    Some(true),
+                    "joined room must seed permitted at activation"
+                );
+            }
             let (root, _creator, _init) = root_payload();
             assert_eq!(
                 input.admit(
@@ -2752,14 +2757,33 @@ mod tests {
                 ),
                 Delivery::Accepted(Accepted::Root)
             );
-            input.set_can_send(document_can_send(&room).await);
+            if !joined {
+                assert_eq!(
+                    input.with_scope(|s| s.reducer.can_send()),
+                    Some(false),
+                    "non-joined room must be non-permitted right after activation"
+                );
+                assert_eq!(
+                    input.with_scope(|s| s.reducer.editable(ROOT_ID)),
+                    Some(false)
+                );
+                continue;
+            }
+            input.attach(tokio::spawn(input.clone().watch_room(room.clone())).abort_handle());
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while input.with_scope(|s| s.reducer.can_send()) != Some(expected) {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("watcher scan must settle permission");
             assert_eq!(
-                input.with_scope(|s| s.reducer.editable(ROOT_ID)),
+                input.with_scope(|s| s.reducer.can_send()),
                 Some(expected),
                 "joined={joined} denied={denied}"
             );
             assert_eq!(
-                input.with_scope(|s| s.reducer.can_send()),
+                input.with_scope(|s| s.reducer.editable(ROOT_ID)),
                 Some(expected),
                 "joined={joined} denied={denied}"
             );
@@ -2781,8 +2805,7 @@ mod tests {
         client.encryption().wait_for_e2ee_initialization_tasks().await;
         client.event_cache().subscribe().unwrap();
         let room_id = RoomId::parse(ROOM).unwrap();
-        let room = server.sync_joined_room(&client, &room_id).await;
-        attach_permitted_power_levels(&room).await;
+        let room = joined_permitted_room(&client, &room_id).await;
         let root_id = EventId::parse(ROOT_ID).unwrap();
         let (root, _creator, _init) = root_payload();
 

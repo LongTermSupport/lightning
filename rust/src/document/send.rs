@@ -944,7 +944,7 @@ mod tests {
     }
 
     #[test]
-    fn send_durable_refuses_denied_power_and_unjoined_without_queueing() {
+    fn send_durable_refuses_denied_power_async_and_unjoined_at_dispatch_without_queueing() {
         use matrix_sdk::{
             ruma::{api::client::sync::sync_events::v5, serde::Raw, RoomId},
             test_utils::mocks::MatrixMockServer,
@@ -1061,5 +1061,14 @@ mod tests {
                 .is_ok_and(|value| value["type"] == "product_event_result" && value["op_id"] == 42)
         });
         assert!(!leaked, "unjoined dispatch produced a result event");
+        let echoes = bridge
+            .runtime
+            .block_on(async { client.send_queue().local_echoes().await.expect("echoes") });
+        assert!(
+            echoes
+                .iter()
+                .all(|(room, list)| room.as_str() != "!elsewhere:localhost" || list.is_empty()),
+            "unjoined dispatch left a queue entry"
+        );
     }
 }
