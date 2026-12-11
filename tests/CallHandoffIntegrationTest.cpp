@@ -421,10 +421,10 @@ struct Pair {
 
     void pump() { transport.pump(); }
 
-    void tick(Endpoint *ep)
+    void tick(Endpoint *)
     {
-        QMetaObject::invokeMethod(ep->call.get(), "tickHandoff",
-                                  Qt::DirectConnection);
+        // tickHandoff is a plain method on a 250 ms timer, not a slot.
+        QTest::qWait(300);
         pump();
     }
 
@@ -758,6 +758,9 @@ void CallHandoffIntegrationTest::oldReplayAfterNewCallIsIgnored()
     QVERIFY(pair.quiesce());
     QVERIFY(pair.targetJoinTransport());
     QVERIFY(!pair.src->call->active());
+    pair.tgt->call->leave();
+    pair.pump();
+    QVERIFY(!pair.tgt->publishing());
 
     pair.src->call->setMembershipForTest(pair.room, QString());
     pair.src->call->setCallStateForTest(SfuCallController::State::Connected);
