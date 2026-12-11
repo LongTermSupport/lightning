@@ -16552,11 +16552,11 @@ async fn run_authoritative_sync(
         "room_id": "",
         "supported": sticky_live,
     }));
-    let _sticky_redaction = sticky_live.then(|| {
+    let sticky_redaction = sticky_live.then(|| {
         sticky_adapter::register_redaction(
             &client, Arc::clone(&sticky), sticky_generation, Arc::clone(&events))
     });
-    let _sticky_adapter = sticky_live.then(|| {
+    let sticky_adapter = sticky_live.then(|| {
         sticky_adapter::spawn(
             client.clone(), Arc::clone(&sticky), sticky_generation,
             Arc::clone(&events))
@@ -16568,6 +16568,15 @@ async fn run_authoritative_sync(
             room_list_slot, entries_slot, active_subscription,
             Arc::clone(&sync_notify), cancel
         ).await {
+            drop(sticky_adapter);
+            drop(sticky_redaction);
+            if sticky_live {
+                enqueue(&events, json!({
+                    "type": "rtc_sticky_support",
+                    "room_id": "",
+                    "supported": false,
+                }));
+            }
             set_sync_mode(
                 &sync_mode, &events, SyncMode::ClassicSyncFallback, Some("unsupported")
             );
@@ -31974,6 +31983,19 @@ mod sync_probe_selection_tests {
                 "a 503 was not retried before the capability answer: {events:?}");
         assert_eq!(mode, SyncMode::ClassicSyncFallback, "{events:?}");
         assert!(seen.classic_syncs.load(Ordering::SeqCst) >= 1, "{events:?}");
+    }
+
+    #[test]
+    fn sticky_support_is_withdrawn_when_sliding_sync_is_refused() {
+        let (events, mode, _) = run(
+            Versions::Sticky, true, Want::ClassicServed, Duration::from_secs(40),
+        );
+        assert_eq!(mode, SyncMode::ClassicSyncFallback);
+        let support: Vec<_> = events.iter()
+            .filter(|event| event["type"] == "rtc_sticky_support")
+            .map(|event| event["supported"].as_bool())
+            .collect();
+        assert_eq!(support, [Some(true), Some(false)]);
     }
 
     #[test]
