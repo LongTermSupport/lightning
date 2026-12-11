@@ -71,12 +71,12 @@ public:
                            const QString &initChange,
                            quint64 viewGeneration) override
     {
+        Q_UNUSED(viewGeneration);
+        ++createCalls;
         if (failNextCreate) {
             failNextCreate = false;
             return 0;
         }
-        Q_UNUSED(viewGeneration);
-        ++createCalls;
         lastRoom = roomId;
         lastDocUuid = docUuid;
         lastTitle = title;

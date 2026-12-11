@@ -317,8 +317,15 @@ fn document_actors_at_cap_accepted_next_actor_rejected_unchanged() {
     let mut changes: Vec<(ActorId, Vec<u8>)> = Vec::new();
     for index in 0..=512usize {
         let author = derived(&format!("@user{index}:localhost"), OLD_NONCE);
-        let mut writer = DocumentEngine::open(&init, &creator, author.clone())
-            .expect("per-actor writer");
+        let mut writer = open_with(
+            &init,
+            &creator,
+            &author,
+            Limits {
+                max_actors: 4096,
+                ..Limits::default()
+            },
+        );
         for (prev_actor, prev_change) in &changes {
             assert!(matches!(
                 writer.ingest(prev_change, prev_actor),
