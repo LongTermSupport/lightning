@@ -29,9 +29,12 @@ Dialog {
     property bool confirmCloseVisible: false
     readonly property bool undoBlocked: true
 
-    readonly property bool _canEdit: !!_activeController && _activeController.canEdit === true
-    readonly property string _status: _activeController ? (_activeController.status || "") : "unavailable"
-    readonly property string _error: _activeController ? (_activeController.error || "") : ""
+    readonly property bool _canEdit: !!_activeController && root.scopeMatches()
+                                     && _activeController.canEdit === true
+    readonly property string _status: _activeController && root.scopeMatches()
+                                      ? (_activeController.status || "") : "unavailable"
+    readonly property string _error: _activeController && root.scopeMatches()
+                                     ? (_activeController.error || "") : ""
     readonly property bool _appOffline: {
         if (typeof app === "undefined" || !app
                 || app.connectionStatus === undefined || app.connectionStatus === "")
@@ -59,6 +62,7 @@ Dialog {
     property string _openedAccountId: ""
     property string _openedRoomId: ""
     property string _openedDocumentId: ""
+    property string _openedDocUuid: ""
     property var _openedGeneration: 0
     readonly property int _maxBufferedRemote: 64
 
@@ -118,7 +122,7 @@ Dialog {
     }
 
     function announceStatus() {
-        if (!root.visible || root._releasing)
+        if (!root.visible || root._releasing || !root.scopeMatches())
             return
         var text = statusText()
         var detail = detailText()
@@ -162,6 +166,14 @@ Dialog {
         var c = _activeController
         if (!c)
             return false
+        var hasGeneration = root._openedGeneration !== 0
+                && root._openedGeneration !== undefined
+                && root._openedGeneration !== null
+        if (root._openedHere && root._openedAccountId.length === 0
+                && root._openedRoomId.length === 0
+                && root._openedDocumentId.length === 0
+                && root._openedDocUuid.length === 0 && !hasGeneration)
+            return false
         if (root._openedAccountId.length > 0
                 && (c.accountId || "") !== root._openedAccountId)
             return false
@@ -171,7 +183,10 @@ Dialog {
         if (root._openedDocumentId.length > 0
                 && (c.documentId || "") !== root._openedDocumentId)
             return false
-        if (root._openedGeneration !== 0 && root._openedGeneration !== undefined
+        if (root._openedDocUuid.length > 0
+                && (c.docUuid || "") !== root._openedDocUuid)
+            return false
+        if (hasGeneration
                 && c.viewGeneration !== undefined && c.viewGeneration !== null
                 && Number(c.viewGeneration) !== Number(root._openedGeneration))
             return false
@@ -222,8 +237,8 @@ Dialog {
     }
 
     function reportSelection() {
-        if (root._syncing || !_activeController || root._compositionActive
-                || area.inputMethodComposing)
+        if (root._syncing || !_activeController || !root.scopeMatches()
+                || root._compositionActive || area.inputMethodComposing)
             return
         if (typeof _activeController.setSelection !== "function")
             return
@@ -323,6 +338,7 @@ Dialog {
         root._openedAccountId = ""
         root._openedRoomId = ""
         root._openedDocumentId = ""
+        root._openedDocUuid = ""
         root._openedGeneration = 0
         root.lastAnnouncement = ""
         root._releasing = true
@@ -350,6 +366,7 @@ Dialog {
         root._openedAccountId = (controller && controller.accountId) || ""
         root._openedRoomId = (controller && controller.roomId) || ""
         root._openedDocumentId = (controller && controller.documentId) || ""
+        root._openedDocUuid = (controller && controller.docUuid) || ""
         root._openedGeneration = controller && controller.viewGeneration !== undefined
                                  ? controller.viewGeneration : 0
         open()
@@ -378,6 +395,10 @@ Dialog {
     }
 
     function saveAndClose() {
+        if (!root.scopeMatches()) {
+            root.finishClose()
+            return
+        }
         if (_activeController && typeof _activeController.flush === "function")
             _activeController.flush()
         if (_activeController && _activeController.status === "failed") {
@@ -541,7 +562,7 @@ Dialog {
                     root.finishComposition()
             }
             onTextChanged: {
-                if (root._syncing || !_activeController)
+                if (root._syncing || !_activeController || !root.scopeMatches())
                     return
                 if (area.inputMethodComposing) {
                     root.beginCompositionCapture()

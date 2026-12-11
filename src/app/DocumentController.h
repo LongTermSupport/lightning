@@ -22,6 +22,7 @@ class DocumentController : public QObject
     Q_PROPERTY(QString accountId READ accountId NOTIFY scopeChanged)
     Q_PROPERTY(QString roomId READ roomId NOTIFY scopeChanged)
     Q_PROPERTY(QString documentId READ documentId NOTIFY scopeChanged)
+    Q_PROPERTY(QString docUuid READ docUuid NOTIFY scopeChanged)
     Q_PROPERTY(quint64 viewGeneration READ viewGeneration NOTIFY scopeChanged)
     Q_PROPERTY(QString text READ text NOTIFY textChanged)
     Q_PROPERTY(int selectionStart READ selectionStart NOTIFY textChanged)
@@ -57,6 +58,7 @@ public:
     QString accountId() const { return m_accountId; }
     QString roomId() const { return m_roomId; }
     QString documentId() const { return m_documentId; }
+    QString docUuid() const { return m_docUuid; }
     QString text() const { return m_text; }
     int selectionStart() const { return m_selectionStart; }
     int selectionEnd() const { return m_selectionEnd; }

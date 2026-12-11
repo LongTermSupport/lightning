@@ -33,10 +33,11 @@ QtObject {
     property var heads: []
     property int pendingLocalEdits: 0
     property int pendingBatches: 0
-    property string accountId: ""
-    property string roomId: ""
-    property string documentId: ""
-    property int viewGeneration: 0
+    property string accountId: "@me:example.org"
+    property string roomId: "!room:example.org"
+    property string documentId: "$root:example.org"
+    property string docUuid: "0123456789abcdef0123456789abcdef"
+    property int viewGeneration: 1
     property int localEditCalls: 0
     property int lastSpanStart: -1
     property int lastSpanDelete: -1
@@ -206,11 +207,24 @@ QtObject {
         accountId = "@second:example.org"
         roomId = "!second:example.org"
         documentId = "$second:example.org"
+        docUuid = "fedcba9876543210fedcba9876543210"
         viewGeneration = 2
         text = newText
         selectionStart = newText.length
         selectionEnd = newText.length
-        status = "shared"
+        status = "saving"
+        canEdit = true
+        textChanged()
+        changed()
+    }
+    function retargetSameRoom(newText) {
+        documentId = "$second:example.org"
+        docUuid = "fedcba9876543210fedcba9876543210"
+        viewGeneration = 2
+        text = newText
+        selectionStart = newText.length
+        selectionEnd = newText.length
+        status = "saving"
         canEdit = true
         textChanged()
         changed()
@@ -370,10 +384,11 @@ private:
 
         void setController(const char *status, const char *error, bool canEdit,
                            const QString &text = QString(),
-                           const QString &accountId = QString(),
-                           const QString &roomId = QString(),
-                           const QString &documentId = QString(),
-                           int viewGeneration = 0)
+                           const QString &accountId = QStringLiteral("@me:example.org"),
+                           const QString &roomId = QStringLiteral("!room:example.org"),
+                           const QString &documentId = QStringLiteral("$root:example.org"),
+                           int viewGeneration = 1,
+                           const QString &docUuid = QStringLiteral("0123456789abcdef0123456789abcdef"))
         {
             controller->setProperty("status", QString::fromLatin1(status));
             controller->setProperty("error", QString::fromLatin1(error));
@@ -385,6 +400,7 @@ private:
             controller->setProperty("roomId", roomId);
             controller->setProperty("documentId", documentId);
             controller->setProperty("viewGeneration", viewGeneration);
+            controller->setProperty("docUuid", docUuid);
             QMetaObject::invokeMethod(controller, "textChanged");
             QMetaObject::invokeMethod(controller, "changed");
             settle();
@@ -1541,9 +1557,17 @@ private Q_SLOTS:
         QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
         Fixture::settle();
         auto *area = f.item(QStringLiteral("documentEditorArea"));
-        QVERIFY(area);
+        auto *status = f.item(QStringLiteral("documentStatusLabel"));
+        QVERIFY(area && status);
         QTRY_COMPARE(area->property("text").toString(),
                      QStringLiteral("first text"));
+
+        QVERIFY(QMetaObject::invokeMethod(
+            f.controller, "remotePatch",
+            Q_ARG(QVariant, QStringLiteral("first text"))));
+        Fixture::settle();
+        QCOMPARE(f.editor()->property("lastAnnouncement").toString(),
+                 QStringLiteral("Shared"));
 
         QVERIFY(QMetaObject::invokeMethod(
             f.controller, "retarget",
@@ -1551,6 +1575,10 @@ private Q_SLOTS:
         Fixture::settle();
         QCOMPARE(area->property("text").toString(),
                  QStringLiteral("first text"));
+        QCOMPARE(status->property("text").toString(),
+                 QStringLiteral("Unavailable"));
+        QCOMPARE(f.editor()->property("lastAnnouncement").toString(),
+                 QStringLiteral("Shared"));
 
         QVERIFY(QMetaObject::invokeMethod(
             f.controller, "remotePatch",
@@ -1558,14 +1586,86 @@ private Q_SLOTS:
         Fixture::settle();
         QCOMPARE(area->property("text").toString(),
                  QStringLiteral("first text"));
-        QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
 
-        QVERIFY(QMetaObject::invokeMethod(f.editor(), "close"));
+        QVERIFY(area->setProperty("text", QStringLiteral("first text!")));
+        Fixture::settle();
+        QQmlExpression selectExpr(qmlContext(area), area,
+                                  QStringLiteral("select(0, 2)"));
+        selectExpr.evaluate();
+        QVERIFY(!selectExpr.hasError());
+        Fixture::settle();
+        QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
+        QCOMPARE(f.controller->property("setSelectionCalls").toInt(), 0);
+        QCOMPARE(f.controller->property("text").toString(),
+                 QStringLiteral("second edited"));
+        QCOMPARE(f.editor()->property("lastAnnouncement").toString(),
+                 QStringLiteral("Shared"));
+
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "saveAndClose"));
         Fixture::settle();
         QVERIFY(!f.editor()->property("visible").toBool());
+        QCOMPARE(f.controller->property("flushCalls").toInt(), 0);
         QCOMPARE(f.controller->property("closeCalls").toInt(), 0);
         QCOMPARE(f.controller->property("text").toString(),
                  QStringLiteral("second edited"));
+        QVERIFY2(realWarnings(f.warnings).isEmpty(),
+                 qPrintable(realWarnings(f.warnings).join('\n')));
+    }
+
+    void editorIgnoresSameRoomRetargetWhileCreatePending()
+    {
+        Fixture f;
+        QVERIFY(f.create());
+        f.setController("creating", "", false, QString(),
+                        QStringLiteral("@me:example.org"),
+                        QStringLiteral("!room:example.org"), QString(), 0,
+                        QStringLiteral("0123456789abcdef0123456789abcdef"));
+        QVERIFY(f.open(kEditorWindowQml));
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
+        Fixture::settle();
+        auto *area = f.item(QStringLiteral("documentEditorArea"));
+        QVERIFY(area);
+        QCOMPARE(area->property("text").toString(), QString());
+
+        QVERIFY(QMetaObject::invokeMethod(
+            f.controller, "retargetSameRoom",
+            Q_ARG(QVariant, QStringLiteral("second text"))));
+        Fixture::settle();
+        QCOMPARE(area->property("text").toString(), QString());
+        QCOMPARE(f.controller->property("text").toString(),
+                 QStringLiteral("second text"));
+
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "close"));
+        Fixture::settle();
+        QCOMPARE(f.controller->property("closeCalls").toInt(), 0);
+        QVERIFY2(realWarnings(f.warnings).isEmpty(),
+                 qPrintable(realWarnings(f.warnings).join('\n')));
+    }
+
+    void editorIgnoresRetargetAfterFailedOpenEmptyIdentity()
+    {
+        Fixture f;
+        QVERIFY(f.create());
+        f.setController("unavailable", "unsupported", false, QString(),
+                        QString(), QString(), QString(), 0, QString());
+        QVERIFY(f.open(kEditorWindowQml));
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
+        Fixture::settle();
+        auto *area = f.item(QStringLiteral("documentEditorArea"));
+        QVERIFY(area);
+        const QString before = area->property("text").toString();
+
+        QVERIFY(QMetaObject::invokeMethod(
+            f.controller, "retargetSameRoom",
+            Q_ARG(QVariant, QStringLiteral("second text"))));
+        Fixture::settle();
+        QCOMPARE(area->property("text").toString(), before);
+        QCOMPARE(f.controller->property("text").toString(),
+                 QStringLiteral("second text"));
+
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "close"));
+        Fixture::settle();
+        QCOMPARE(f.controller->property("closeCalls").toInt(), 0);
         QVERIFY2(realWarnings(f.warnings).isEmpty(),
                  qPrintable(realWarnings(f.warnings).join('\n')));
     }
