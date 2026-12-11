@@ -767,7 +767,7 @@ private Q_SLOTS:
         h.resolvedUrl = QStringLiteral("https://example.invalid/clip.wav");
         Scene scene;
         QVERIFY(makeScene(h, eligibleSource(QStringLiteral("audio")), scene));
-        auto *stub = named(scene, QStringLiteral("timelineStub"));
+        auto *stub = scene.timelineStub;
         QVERIFY(stub);
 
         QCOMPARE(callBool(scene.card, "join"), true);
