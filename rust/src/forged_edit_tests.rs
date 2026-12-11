@@ -303,7 +303,7 @@ async fn the_unread_fetch_pages_past_thirty_events_to_a_mention() {
     server.mock_room_messages().match_from("p1").ok(messages_page(&newest_first[30..])).mount().await;
 
     let room = client.get_room(room()).unwrap();
-    let tail = unread_gap_events(&room, 0).await;
+    let tail = unread_gap_events(&room, 0, &|| true).await;
     let ids: Vec<String> = tail.iter().map(|e| e.event_id().unwrap().to_string()).collect();
     assert_eq!(ids.len(), 36, "{ids:?}");
     assert_eq!((ids[0].as_str(), ids[35].as_str()), ("$g0", "$g35"));
@@ -312,7 +312,8 @@ async fn the_unread_fetch_pages_past_thirty_events_to_a_mention() {
     assert_eq!((mention["event_id"].as_str(), mention["mentions_me"].as_bool()), (Some("$g2"), Some(true)));
     assert_eq!(mention["is_decrypted"], true);
 
-    let recent = unread_gap_events(&room, 2020 + syncnotify::TIMESTAMP_ALLOWANCE_MS).await;
+    let recent = unread_gap_events(&room, 2020 + syncnotify::TIMESTAMP_ALLOWANCE_MS,
+                                   &|| true).await;
     assert_eq!(recent.len(), 16);
     assert_eq!(recent[0].event_id().unwrap().as_str(), "$g20");
 }
