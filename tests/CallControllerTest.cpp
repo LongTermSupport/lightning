@@ -2474,6 +2474,70 @@ private Q_SLOTS:
         QCOMPARE(f.call.inboundKeyInstallsForTest(), 1);
     }
 
+    void everyArrivalOrderOfMemberKeyAndJoinInstallsTheKeyOnce()
+    {
+        const QStringList orders = {
+            QStringLiteral("SEK"), QStringLiteral("ESK"),
+            QStringLiteral("SKE"), QStringLiteral("KSE")};
+        for (const QString &order : orders) {
+            StableKeyCall f;
+            const RtcParticipant member = StableKeyCall::member(
+                QStringLiteral("BOBDEV"), QStringLiteral("member-1"));
+            for (const QChar step : order) {
+                if (step == QLatin1Char('S'))
+                    f.session({member});
+                else if (step == QLatin1Char('E'))
+                    f.enter();
+                else
+                    f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+                          QStringLiteral("member-1"));
+            }
+            f.call.applyParkedKeysForTest();
+            QVERIFY2(f.call.inboundKeyInstallsForTest() == 1,
+                     qPrintable(QStringLiteral("arrival order %1 installed "
+                                               "%2 keys")
+                                    .arg(order)
+                                    .arg(f.call.inboundKeyInstallsForTest())));
+            QCOMPARE(f.call.inboundRingCountForTest(), 1);
+            QCOMPARE(f.call.parkedKeyCountForTest(), 0);
+            const QString ring = f.call.inboundRingNamesForTest().constFirst();
+            QCOMPARE(f.call.inboundKeyForTest(ring, 0), QByteArray(32, 'a'));
+        }
+    }
+
+    void signOutClearsInstalledAndWaitingKeysForTheNextAccount()
+    {
+        StableKeyCall f;
+        f.session({StableKeyCall::member(QStringLiteral("BOBDEV"),
+                                         QStringLiteral("member-old"))});
+        f.enter();
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+              QStringLiteral("member-old"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 1);
+
+        f.client.emitLoggedOut();
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 0);
+        QCOMPARE(f.call.inboundRingCountForTest(), 0);
+        QCOMPARE(f.call.parkedKeyCountForTest(), 0);
+        QCOMPARE(f.rtc.participantCount(f.room), 0);
+
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+              QStringLiteral("member-old"));
+        QCOMPARE(f.call.parkedKeyCountForTest(), 0);
+
+        f.session({StableKeyCall::member(QStringLiteral("BOBDEV"),
+                                         QStringLiteral("member-new"))});
+        f.enter();
+        f.call.applyParkedKeysForTest();
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 0);
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+              QStringLiteral("member-old"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 0);
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'b',
+              QStringLiteral("member-new"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 1);
+    }
+
     void hashedSessionIdentityResolvesTheTileAndKeyTarget()
     {
         KeyLaneCall c({});
