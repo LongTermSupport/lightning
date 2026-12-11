@@ -3878,6 +3878,7 @@ struct PublicationLane {
     stable: StableOwnMembership,
     legacy_until_ms: u64,
     legacy_pending: bool,
+    legacy_pending_op: u64,
 }
 
 static PUBLICATION_LANES: Mutex<BTreeMap<String, PublicationLane>> =
@@ -3895,7 +3896,7 @@ fn stable_publish_key(room_id: &str, user_id: &str, device_id: &str) -> String {
 /// Claim the one publication mode for this lane; false while the other mode is live, pending or unresolved.
 fn claim_publication_mode(
     room_id: &str, user_id: &str, device_id: &str, mode: PublicationMode,
-    now_ms: u64,
+    now_ms: u64, op_id: u64,
 ) -> bool {
     let key = publication_lane_key(room_id, user_id, device_id);
     let Ok(mut lanes) = PUBLICATION_LANES.lock() else { return false };
@@ -3904,6 +3905,7 @@ fn claim_publication_mode(
         stable: StableOwnMembership::default(),
         legacy_until_ms: 0,
         legacy_pending: false,
+        legacy_pending_op: 0,
     });
     if lane.mode != mode {
         let other_active = match lane.mode {
@@ -3919,29 +3921,35 @@ fn claim_publication_mode(
         lane.stable = StableOwnMembership::default();
         lane.legacy_until_ms = 0;
         lane.legacy_pending = false;
+        lane.legacy_pending_op = 0;
     }
     if mode == PublicationMode::Legacy {
         lane.legacy_pending = true;
+        lane.legacy_pending_op = op_id;
     }
     true
 }
 
 fn note_legacy_settled(
-    room_id: &str, user_id: &str, device_id: &str,
+    room_id: &str, user_id: &str, device_id: &str, op_id: u64,
     ok: bool, indeterminate: bool, now_ms: u64,
 ) {
     let key = publication_lane_key(room_id, user_id, device_id);
     if let Ok(mut lanes) = PUBLICATION_LANES.lock() {
         if let Some(lane) = lanes.get_mut(&key) {
-            if lane.mode != PublicationMode::Legacy {
+            if lane.mode != PublicationMode::Legacy
+                || lane.legacy_pending_op != op_id
+            {
                 return;
             }
             if ok {
                 lane.legacy_until_ms =
                     now_ms.saturating_add(MEMBERSHIP_EXPIRY_MS);
                 lane.legacy_pending = false;
+                lane.legacy_pending_op = 0;
             } else if !indeterminate {
                 lane.legacy_pending = false;
+                lane.legacy_pending_op = 0;
             }
         }
     }
@@ -3970,6 +3978,7 @@ fn begin_stable_publish(
         stable: StableOwnMembership::default(),
         legacy_until_ms: 0,
         legacy_pending: false,
+        legacy_pending_op: 0,
     });
     if lane.mode == PublicationMode::Legacy {
         if lane.legacy_pending || now_ms < lane.legacy_until_ms {
@@ -3979,6 +3988,7 @@ fn begin_stable_publish(
         lane.stable = StableOwnMembership::default();
         lane.legacy_until_ms = 0;
         lane.legacy_pending = false;
+        lane.legacy_pending_op = 0;
     }
     let mut mint = mint_stable_member_id;
     Some(lane.stable.begin_publish(fresh_session, now_ms, &mut mint))
@@ -4375,6 +4385,7 @@ pub(crate) fn publish_membership(
         .to_string();
     if !claim_publication_mode(
         &room_id, &user_id, &device_id, PublicationMode::Legacy, now_ms(),
+        op_id,
     ) {
         let lifecycle = bridge.timelines.lifecycle();
         enqueue(&bridge.events, membership_published_event(
@@ -4421,6 +4432,8 @@ pub(crate) fn publish_membership(
     if !accept_membership_operation(
         &bridge.rtc_membership_operations, &publish_key, op_id, write)
     {
+        note_legacy_settled(
+            &room_id, &user_id, &device_id, op_id, false, false, now_ms());
         enqueue(&bridge.events,
                 cancelled_publish_event(lifecycle, &room_id, op_id));
         return Ok(());
@@ -4432,7 +4445,11 @@ pub(crate) fn publish_membership(
     let timelines = Arc::clone(&bridge.timelines);
 
     bridge.spawn_room_action(async move {
-        if !timelines.lifecycle_current(lifecycle) { return; }
+        if !timelines.lifecycle_current(lifecycle) {
+            note_legacy_settled(
+                &room_id, &user_id, &device_id, op_id, false, false, now_ms());
+            return;
+        }
         let selection = if multi_sfu {
             FocusSelection::MultiSfu
         } else {
@@ -4440,7 +4457,11 @@ pub(crate) fn publish_membership(
         };
 
         let mut registry = delays.lock().await;
-        if !timelines.lifecycle_current(lifecycle) { return; }
+        if !timelines.lifecycle_current(lifecycle) {
+            note_legacy_settled(
+                &room_id, &user_id, &device_id, op_id, false, false, now_ms());
+            return;
+        }
         let is_refresh = membership_published_in_this_process(&publish_key);
         if !membership_operation_current(&operations, &publish_key, op_id) {
             enqueue(&events,
@@ -4458,6 +4479,9 @@ pub(crate) fn publish_membership(
             Ok(id) => id,
             Err(category) => {
                 let indeterminate = publish_failure_is_indeterminate(&category);
+                note_legacy_settled(
+                    &room_id, &user_id, &device_id, op_id,
+                    false, indeterminate, now_ms());
                 enqueue_membership_result(&operations, &events, &publish_key,
                     op_id, membership_published_event(
                         lifecycle, &room_id, op_id, false, &category,
@@ -4492,7 +4516,15 @@ pub(crate) fn publish_membership(
                     // The server state could not be established, so neither
                     // the old local echo nor the fresh identity is safe to
                     // write.
-                    if !timelines.lifecycle_current(lifecycle) { return; }
+                    if !timelines.lifecycle_current(lifecycle) {
+                        note_legacy_settled(
+                            &room_id, &user_id, &device_id, op_id,
+                            false, false, now_ms());
+                        return;
+                    }
+                    note_legacy_settled(
+                        &room_id, &user_id, &device_id, op_id,
+                        false, false, now_ms());
                     enqueue_membership_result(
                         &operations, &events, &publish_key, op_id,
                         cancelled_publish_event(lifecycle, &room_id, op_id),
@@ -4523,7 +4555,15 @@ pub(crate) fn publish_membership(
                     // The accepted fresh event is not in the local state and
                     // the server did not answer: writing the stale echo would
                     // restore the identity the repair replaced.
-                    if !timelines.lifecycle_current(lifecycle) { return; }
+                    if !timelines.lifecycle_current(lifecycle) {
+                        note_legacy_settled(
+                            &room_id, &user_id, &device_id, op_id,
+                            false, false, now_ms());
+                        return;
+                    }
+                    note_legacy_settled(
+                        &room_id, &user_id, &device_id, op_id,
+                        false, false, now_ms());
                     enqueue_membership_result(
                         &operations, &events, &publish_key, op_id,
                         cancelled_publish_event(lifecycle, &room_id, op_id),
@@ -4561,7 +4601,11 @@ pub(crate) fn publish_membership(
             &device_id, &user_id, focus.as_ref(), selection, intent, created_ts,
             expires_ms);
 
-        if !timelines.lifecycle_current(lifecycle) { return; }
+        if !timelines.lifecycle_current(lifecycle) {
+            note_legacy_settled(
+                &room_id, &user_id, &device_id, op_id, false, false, now_ms());
+            return;
+        }
         if !membership_operation_current(&operations, &publish_key, op_id) {
             enqueue(&events,
                     cancelled_publish_event(lifecycle, &room_id, op_id));
@@ -4575,6 +4619,8 @@ pub(crate) fn publish_membership(
         .await;
 
         if !timelines.lifecycle_current(lifecycle) {
+            note_legacy_settled(
+                &room_id, &user_id, &device_id, op_id, false, false, now_ms());
             return;
         }
 
@@ -4702,11 +4748,13 @@ pub(crate) fn publish_membership(
         }
 
         if !timelines.lifecycle_current(lifecycle) {
+            note_legacy_settled(
+                &room_id, &user_id, &device_id, op_id, false, false, now_ms());
             return;
         }
         let indeterminate = !ok && publish_failure_is_indeterminate(&category);
         note_legacy_settled(
-            &room_id, &user_id, &device_id, ok, indeterminate, now_ms());
+            &room_id, &user_id, &device_id, op_id, ok, indeterminate, now_ms());
         enqueue_membership_result(&operations, &events, &publish_key, op_id,
             membership_published_event(
                 lifecycle, &room_id, op_id, ok, &category, &event_id,
@@ -10401,7 +10449,7 @@ mod tests {
         bridge: &crate::RustClient,
         op_id: u64,
     ) -> serde_json::Value {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
         loop {
             let found = bridge.events.lock().unwrap().iter().find_map(|raw| {
                 let value: serde_json::Value = serde_json::from_str(raw).ok()?;
@@ -10424,7 +10472,7 @@ mod tests {
         bridge: &crate::RustClient,
         op_id: u64,
     ) -> serde_json::Value {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
         loop {
             let found = bridge.events.lock().unwrap().iter().find_map(|raw| {
                 let value: serde_json::Value = serde_json::from_str(raw).ok()?;
@@ -10692,9 +10740,10 @@ mod tests {
             .ok()
             .mount()
             .await;
+        // First fetch outlasts the 15 s capability timeout; op712 then fetches the persistent sticky mock.
         server
             .mock_versions()
-            .with_delay(std::time::Duration::from_millis(1_500))
+            .with_delay(std::time::Duration::from_secs(20))
             .ok()
             .mock_once()
             .mount()
@@ -12227,8 +12276,8 @@ mod tests {
         let (user, device) = ("@lane-a:x", "LANEA");
         let t = 5_000_000_u64;
         assert!(claim_publication_mode(
-            room, user, device, PublicationMode::Legacy, t));
-        note_legacy_settled(room, user, device, true, false, t);
+            room, user, device, PublicationMode::Legacy, t, 1));
+        note_legacy_settled(room, user, device, 1, true, false, t);
         assert!(begin_stable_publish(room, user, device, false, t).is_none(),
                 "stable must refuse while legacy is live");
         let later = t + MEMBERSHIP_EXPIRY_MS + 1;
@@ -12236,17 +12285,17 @@ mod tests {
             .expect("stable allowed after legacy expiry");
         assert_eq!(kind, StablePublishKind::Join);
         assert!(!claim_publication_mode(
-            room, user, device, PublicationMode::Legacy, later),
+            room, user, device, PublicationMode::Legacy, later, 2),
             "legacy must refuse while stable is pending");
         note_stable_publish_result(room, user, device, &id, true, false, later);
         assert!(!claim_publication_mode(
-            room, user, device, PublicationMode::Legacy, later + 1_000));
+            room, user, device, PublicationMode::Legacy, later + 1_000, 3));
         assert_eq!(begin_stable_leave(room, user, device), Some(id.clone()));
         note_stable_leave_result(room, user, device, &id, true, false);
         clear_publication_lane(room, user, device, PublicationMode::Stable);
         assert!(claim_publication_mode(
-            room, user, device, PublicationMode::Legacy, later + 2_000));
-        note_legacy_settled(room, user, device, true, false, later + 2_000);
+            room, user, device, PublicationMode::Legacy, later + 2_000, 4));
+        note_legacy_settled(room, user, device, 4, true, false, later + 2_000);
         assert!(begin_stable_publish(room, user, device, false, later + 2_000)
             .is_none());
         forget_account_memberships_published(user, device);
@@ -12261,13 +12310,16 @@ mod tests {
         let (user, device) = ("@pend:x", "PENDDEV");
         let t = 9_000_000_u64;
         assert!(claim_publication_mode(
-            room, user, device, PublicationMode::Legacy, t));
+            room, user, device, PublicationMode::Legacy, t, 10));
         assert!(begin_stable_publish(room, user, device, false, t).is_none(),
                 "a claimed-but-unsettled legacy publish blocks stable");
-        note_legacy_settled(room, user, device, false, true, t);
+        note_legacy_settled(room, user, device, 9, false, false, t);
+        assert!(begin_stable_publish(room, user, device, false, t).is_none(),
+                "a stale op's settle must not release the successor's claim");
+        note_legacy_settled(room, user, device, 10, false, true, t);
         assert!(begin_stable_publish(room, user, device, false, t).is_none(),
                 "an indeterminate legacy outcome keeps the lane blocked");
-        note_legacy_settled(room, user, device, false, false, t);
+        note_legacy_settled(room, user, device, 10, false, false, t);
         assert!(begin_stable_publish(room, user, device, false, t).is_some(),
                 "a determinate legacy refusal releases the lane");
     }
