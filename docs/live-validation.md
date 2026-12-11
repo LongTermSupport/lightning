@@ -17,12 +17,13 @@ record exists. scripted: an automated or headless run; maintainer: run by hand
 | Live SFU audio source switching | 0.10.7+git20261201.1af80d1 Flatpak (fork pipeline 3139181946) | Linux Wayland (headless), Flatpak and direct lanes | Two Lightning peers | PASS (scripted) | physical devices, busy device, legacy lane, Windows, macOS | 2026-12-01 |
 | Live camera source switching | same Flatpak | Linux Wayland (headless), Flatpak and direct lanes | Two Lightning peers and mock camera portal | NOT TESTED | physical cameras, camera-to-camera switch, far-end video render, legacy lane, Windows, macOS | 2026-12-01 |
 | Encrypted VP9 screen-share receive from a real sender | none | none | none | NOT TESTED | single-layer and SVC/multi-layer receive, packet-loss keyframe recovery, join/leave beside an AV1-only track, audio continuity | 2026-12-09 |
-| MatrixRTC legacy lane: encrypted + plain rooms, mixed driver peer, rotation, faults | `57b11fdc`, source build | Linux, headless sway, private Continuwuity + LiveKit netns | Two Lightning peers; churn driver (legacy, 16-byte keys) | PASS (scripted) | stable-lane publishing (gated off), Element Call, packages | 2026-12-11 |
+| MatrixRTC legacy lane: encrypted + plain rooms, mixed driver peer, rotation, faults | `57b11fdc`, source build | Linux, headless sway, private Continuwuity 26.9.1 + LiveKit 1.13.11 netns | Two Lightning peers; churn driver (legacy, 16-byte keys; node + matrix-js-sdk 39.4.0) | PASS (scripted) | stable-lane publishing (gated off), Element Call, packages | 2026-12-11 |
 
 ## 2026-12-11 — PJ-RTC-10: legacy-lane MatrixRTC qualification, stable lane gated
 
-An agent's run on a private copy of the rtcrig netns (Continuwuity, LiveKit,
-lk-jwt-service; the shared rig was lock-held). Source build `32d38205` of the
+An agent's run on a private copy of the rtcrig netns (Continuwuity 26.9.1,
+LiveKit 1.13.11, lk-jwt-service, churn driver on node + matrix-js-sdk 39.4.0;
+the shared rig was lock-held). Source build `32d38205` of the
 merged pj-rtc-15/16 + med-7 tree, sha256 `9676ac99…`; no packaged artifact
 exists for this tree: the flatpak lane fails at `matrix-sdk 0.20 requires
 rustc 1.96` against the pinned 1.93 toolchain. Build identity for the

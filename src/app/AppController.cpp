@@ -3649,11 +3649,7 @@ true, ringSeconds, acceptOffered,
             [this](const QString &roomId, const QString &loss,
                    const QString &roomName) {
                 const bool wasOpen = !roomId.isEmpty() && roomId == m_currentRoomId;
-                if (wasOpen)
-                    closeCurrentRoomNoLongerIn(roomId);
-                else if (m_voicePlayback->active()
-                         && m_voicePlayback->roomId() == roomId)
-                    m_voicePlayback->stop();
+                closeCurrentRoomNoLongerIn(roomId);
                 const QString notice =
                     lightning::rooms::membershipLostNotice(loss, roomName, wasOpen);
                 if (!notice.isEmpty())
@@ -6954,8 +6950,12 @@ void AppController::closeCurrentRoomNoLongerIn(const QString &roomId)
     if (m_groupCall && m_groupCall->active()
         && m_groupCall->roomId() == roomId)
         m_groupCall->leave();
-    if (m_calls && m_calls->activeRoomId() == roomId)
-        m_calls->hangup();
+    if (m_calls && m_calls->activeRoomId() == roomId) {
+        if (m_calls->state() == CallController::State::Ringing)
+            m_calls->rejectIncoming();
+        else
+            m_calls->hangup();
+    }
     if (m_currentRoomId == roomId) {
         qCInfo(lcApp) << "open room closed: no longer joined or invited";
 #ifdef ENABLE_RUST_SDK_BACKEND

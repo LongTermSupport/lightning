@@ -615,6 +615,43 @@ private Q_SLOTS:
         QCOMPARE(rtcClient.retractedRooms, QStringList{ kRoom });
     }
 
+    void leavingTheRoomDeclinesItsRingingCall()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller));
+        auto *client = mock(controller);
+        QVERIFY(client);
+
+        client->emitCallSignalForTest(invite(QStringLiteral("call-1")));
+        QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
+                                  CallController::State::Ringing,
+                                  kSignalTimeoutMs);
+
+        Q_EMIT controller.roomInfo()->roomLeft(kRoom);
+        QVERIFY(controller.calls()->activeRoomId().isEmpty());
+        QCOMPARE(controller.calls()->state(), CallController::State::Ended);
+    }
+
+    void membershipLostInBackgroundRoomLeavesItsGroupCall()
+    {
+        RetractingClient rtcClient;
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller));
+        SfuCallController *call = controller.groupCall();
+        call->setClient(&rtcClient);
+        call->setMembershipForTest(kRoom, QString());
+        call->setCallStateForTest(SfuCallController::State::Connected);
+        QVERIFY(call->active());
+        QVERIFY(controller.currentRoomId() != kRoom);
+
+        auto *client = mock(controller);
+        QVERIFY(client);
+        Q_EMIT client->roomMembershipLost(
+            kRoom, QStringLiteral("kicked"), QStringLiteral("pj10 stable"));
+        QVERIFY(!call->active());
+        QCOMPARE(rtcClient.retractedRooms, QStringList{ kRoom });
+    }
+
     void signOutDuringACallIsBoundedWhenTheServerNeverAnswers()
     {
         RetractingClient rtcClient;
