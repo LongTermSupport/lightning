@@ -336,6 +336,11 @@ public:
     /// encrypted and media E2EE is unavailable, when no focus is known, or
     /// without a media engine.
     Q_INVOKABLE bool join(const QString &roomId, bool withVideo = false);
+    /// Join as a handoff target: the publishing fence is armed with the
+    /// explicit local mic/camera choice before membership is published, so
+    /// no engine start or device callback can publish first.
+    Q_INVOKABLE bool joinForHandoff(const QString &roomId, bool microphone,
+                                   bool camera);
     Q_INVOKABLE void leave();
     bool membershipWritesPending() const;
     void abandonOutstandingMembershipWrites();
@@ -443,6 +448,48 @@ public:
     Q_INVOKABLE void toggleScreenSharePaused();
     Q_INVOKABLE void setScreenSharePaused(bool paused);
     void applyShareQualityToLiveShare();
+    /// Handoff publishing fence. Captures mic/camera/share intent, stops local
+    /// capture and publishing, and emits sourceQuiesced only after the media
+    /// engine confirms no outbound track can publish another frame.
+    bool pauseForHandoff();
+    /// Call once ready may have reached the target: the previous intent is
+    /// discarded and only teardown clears the fence.
+    void commitHandoffPause();
+    /// Restores mic/camera intent after a failure before ready could be sent.
+    /// A screen share is never restarted.
+    void restoreHandoffPublishing();
+    bool handoffPauseActive() const
+    {
+        return m_handoffFence != HandoffFence::None;
+    }
+    bool handoffQuiesced() const { return m_handoffQuiesced; }
+    bool handoffReadyMayHaveBeenSent() const
+    {
+        return m_handoffReadyMayHaveBeenSent;
+    }
+    /// Arm the target publishing fence with the explicit local choice and
+    /// stop any current local publishing. Returns the join token (0 when a
+    /// source fence is active); the token scopes every later release, stop
+    /// and failure for this target join.
+    quint64 beginHandoffTargetJoin(bool microphone, bool camera);
+    bool handoffTargetFenceHeld() const
+    {
+        return m_handoffFence == HandoffFence::Target;
+    }
+    quint64 handoffTargetToken() const { return m_handoffTargetToken; }
+    /// Release the fence for the intersection of the explicit local choice,
+    /// the source's previous intent and local camera permission. Before the
+    /// SFU join lands the release is held pending and applies at join.
+    bool releaseHandoffTargetFence(quint64 token, bool priorMicrophone,
+                                   bool priorCamera,
+                                   bool cameraPermitted = false);
+    /// Stop local target publishing without ending the join.
+    bool stopHandoffTargetPublishing(quint64 token);
+    /// The target join is over: ordinary publishing continues.
+    void completeHandoffTargetJoin(quint64 token);
+    /// Stop publishing, emit handoffTargetCancelRequested, then tear down
+    /// (which retracts the temporary membership).
+    void failHandoffTargetJoin(quint64 token);
     Q_INVOKABLE void setHandRaised(bool raised);
     Q_INVOKABLE void toggleHandRaised();
     Q_INVOKABLE void sendCallReaction(const QString &emoji,
@@ -594,6 +641,7 @@ public:
         m_cameraCid = cid;
         m_cameraOn = !cid.isEmpty();
     }
+    void setScreenCidForTest(const QString &cid) { m_screenCid = cid; }
     void setCameraRouteForTest(bool viaPortal, bool portalReportedCamera,
                                bool deviceNodeVisible)
     {
@@ -666,6 +714,18 @@ public:
         m_maxReconnectEpisodes = maxEpisodes > 0 ? maxEpisodes : 1;
         m_reconnectEpisodeWindowMs = windowMs > 0 ? windowMs : 1;
     }
+    void setHandoffQuiesceHookForTest(std::function<quint64()> hook)
+    {
+        m_handoffQuiesceHookForTest = std::move(hook);
+    }
+    bool confirmHandoffQuiescedForTest(quint64 generation)
+    {
+        return acceptHandoffQuiesced(generation);
+    }
+    quint64 handoffQuiesceGenerationForTest() const
+    {
+        return m_handoffEngineGeneration;
+    }
 
 Q_SIGNALS:
     void streamInfoChanged();
@@ -686,6 +746,8 @@ Q_SIGNALS:
     void shareAudioStatusChanged();
     void shareAudioCapabilityChanged();
     void screenShareSourcesAvailable();
+    void sourceQuiesced();
+    void handoffTargetCancelRequested(quint64 token);
     void callFailed(const QString &message);
 
 private Q_SLOTS:
@@ -796,6 +858,22 @@ private:
     void giveUpReconnect(const QString &error);
     void stopReconnect();
     void onReconnectSfuState(const QString &state, const QString &category);
+    enum class HandoffFence { None, Quiescing, Paused, Target };
+    struct HandoffIntentState {
+        bool microphone = false;
+        bool camera = false;
+        bool screenShare = false;
+    };
+    bool acceptHandoffQuiesced(quint64 generation);
+    void clearHandoffFence();
+    bool joinRoom(const QString &roomId, bool withVideo, bool forHandoffTarget,
+                  bool targetMicrophone = false, bool targetCamera = false);
+    void stopLocalPublishingForHandoff();
+    void applyHandoffTargetRelease(const HandoffIntentState &intent);
+    HandoffIntentState effectiveHandoffTargetIntent(bool priorMicrophone,
+                                                    bool priorCamera,
+                                                    bool cameraPermitted) const;
+    void clearHandoffTargetJoin();
     ReconnectPhase m_reconnectPhase = ReconnectPhase::None;
     int m_reconnectAttempts = 0;
     int m_reconnectFirstBackoffMs = 0;
@@ -819,6 +897,21 @@ private:
     QElapsedTimer m_episodeClock;
     int m_maxReconnectEpisodes = 0;
     qint64 m_reconnectEpisodeWindowMs = 0;
+    HandoffFence m_handoffFence = HandoffFence::None;
+    HandoffIntentState m_handoffIntent;
+    quint64 m_handoffEngineGeneration = 0;
+    bool m_handoffQuiesced = false;
+    bool m_handoffReadyMayHaveBeenSent = false;
+    quint64 m_handoffTargetToken = 0;
+    quint64 m_handoffTargetSerial = 0;
+    HandoffIntentState m_targetLocalIntent;
+    HandoffIntentState m_targetPendingIntent;
+    bool m_targetPendingPriorMicrophone = false;
+    bool m_targetPendingPriorCamera = false;
+    bool m_targetPendingCameraPermitted = false;
+    bool m_targetReleasePending = false;
+    bool m_targetTransportReady = false;
+    std::function<quint64()> m_handoffQuiesceHookForTest;
     void startRetraction(const QString &roomId, const QString &delayId,
                          qint64 acceptedAtMs, bool longExpiry = false);
     void dispatchRetraction();
