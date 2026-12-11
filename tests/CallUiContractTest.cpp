@@ -4867,6 +4867,7 @@ Item {
                                RtcController &rtc,
                                const QString &room)
     {
+        rtc.setClient(&client);
         rtc.setCurrentRoom(room, true);
         rtc.refresh(room);
         Q_EMIT client.rtcSessionReceived(
