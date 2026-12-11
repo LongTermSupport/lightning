@@ -8294,6 +8294,45 @@ true);
         QCOMPARE(client.delayedRestarts.size(), 0);
     }
 
+    void stickyUnsupportedAtJoinFallsBackToLegacyOnce()
+    {
+        RecordingCallClient client;
+        RtcController rtc;
+        rtc.setClient(&client);
+        const QString room = QStringLiteral("!stable-fallback:example.org");
+        const QString focus = QStringLiteral("wss://livekit.example.org");
+        rtc.discover(room);
+        client.answerTransports({});
+        RtcSessionData session;
+        session.roomId = room;
+        session.focusServiceUrl = focus;
+        RtcParticipant stablePeer;
+        stablePeer.rtcIdentity = QStringLiteral("@peer:example.org:DEV");
+        stablePeer.protocol = QStringLiteral("stable4143");
+        stablePeer.protocolMemberId = QStringLiteral("peer-member");
+        stablePeer.focusServiceUrl = focus;
+        stablePeer.expiresAtMs = std::numeric_limits<qint64>::max();
+        session.participants = {stablePeer};
+        rtc.refresh(room);
+        client.answerSession(client.lastSessionOp, session);
+
+        SfuCallController call;
+        call.setClient(&client);
+        call.setRtcController(&rtc);
+        const quint64 op = call.beginMembershipPublishForTest(room, focus);
+        QCOMPARE(client.publishedProtocols,
+                 QStringList({QStringLiteral("stable4143")}));
+        client.refusePublish(op, QStringLiteral("sticky_unsupported"));
+        QCOMPARE(client.publishedProtocols,
+                 QStringList({QStringLiteral("stable4143"),
+                              QStringLiteral("legacy3401")}));
+        QVERIFY(call.active());
+        QCOMPARE(static_cast<int>(call.state()),
+                 static_cast<int>(SfuCallController::State::Preparing));
+        client.answerPublish(client.lastPublishOp, true, QString());
+        QVERIFY(call.active());
+    }
+
     void publicationModeDefaultsToLegacyWithoutStableParticipants()
     {
         RecordingCallClient client;

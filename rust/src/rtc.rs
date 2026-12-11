@@ -3877,6 +3877,7 @@ struct PublicationLane {
     mode: PublicationMode,
     stable: StableOwnMembership,
     legacy_until_ms: u64,
+    legacy_pending: bool,
 }
 
 static PUBLICATION_LANES: Mutex<BTreeMap<String, PublicationLane>> =
@@ -3902,30 +3903,45 @@ fn claim_publication_mode(
         mode,
         stable: StableOwnMembership::default(),
         legacy_until_ms: 0,
+        legacy_pending: false,
     });
-    if lane.mode == mode {
-        return true;
+    if lane.mode != mode {
+        let other_active = match lane.mode {
+            PublicationMode::Legacy => {
+                lane.legacy_pending || now_ms < lane.legacy_until_ms
+            }
+            PublicationMode::Stable => lane.stable.lane_active(now_ms),
+        };
+        if other_active {
+            return false;
+        }
+        lane.mode = mode;
+        lane.stable = StableOwnMembership::default();
+        lane.legacy_until_ms = 0;
+        lane.legacy_pending = false;
     }
-    let other_active = match lane.mode {
-        PublicationMode::Legacy => now_ms < lane.legacy_until_ms,
-        PublicationMode::Stable => lane.stable.lane_active(now_ms),
-    };
-    if other_active {
-        return false;
+    if mode == PublicationMode::Legacy {
+        lane.legacy_pending = true;
     }
-    lane.mode = mode;
-    lane.stable = StableOwnMembership::default();
-    lane.legacy_until_ms = 0;
     true
 }
 
-fn note_legacy_published(room_id: &str, user_id: &str, device_id: &str, now_ms: u64) {
+fn note_legacy_settled(
+    room_id: &str, user_id: &str, device_id: &str,
+    ok: bool, indeterminate: bool, now_ms: u64,
+) {
     let key = publication_lane_key(room_id, user_id, device_id);
     if let Ok(mut lanes) = PUBLICATION_LANES.lock() {
         if let Some(lane) = lanes.get_mut(&key) {
-            if lane.mode == PublicationMode::Legacy {
+            if lane.mode != PublicationMode::Legacy {
+                return;
+            }
+            if ok {
                 lane.legacy_until_ms =
                     now_ms.saturating_add(MEMBERSHIP_EXPIRY_MS);
+                lane.legacy_pending = false;
+            } else if !indeterminate {
+                lane.legacy_pending = false;
             }
         }
     }
@@ -3953,14 +3969,16 @@ fn begin_stable_publish(
         mode: PublicationMode::Stable,
         stable: StableOwnMembership::default(),
         legacy_until_ms: 0,
+        legacy_pending: false,
     });
     if lane.mode == PublicationMode::Legacy {
-        if now_ms < lane.legacy_until_ms {
+        if lane.legacy_pending || now_ms < lane.legacy_until_ms {
             return None;
         }
         lane.mode = PublicationMode::Stable;
         lane.stable = StableOwnMembership::default();
         lane.legacy_until_ms = 0;
+        lane.legacy_pending = false;
     }
     let mut mint = mint_stable_member_id;
     Some(lane.stable.begin_publish(fresh_session, now_ms, &mut mint))
@@ -4245,17 +4263,19 @@ fn publish_stable_membership(
             _ => stable_capability(None),
         };
         if capability != StableCapability::Supported {
-            let category = match capability {
-                StableCapability::Unsupported => STICKY_UNSUPPORTED_CATEGORY,
-                _ => "network",
-            };
+            if !timelines.lifecycle_current(lifecycle) { return; }
+            if !membership_operation_current(&operations, &publish_key, op_id) {
+                enqueue(&events,
+                        cancelled_publish_event(lifecycle, &room_id, op_id));
+                return;
+            }
             note_stable_publish_result(
                 &room_id, &user_id, &device_id, &member_id,
                 false, false, now_ms());
-            if !timelines.lifecycle_current(lifecycle) { return; }
             enqueue_membership_result(&operations, &events, &publish_key,
                 op_id, stable_published_event(
-                    lifecycle, &room_id, op_id, false, category,
+                    lifecycle, &room_id, op_id, false,
+                    STICKY_UNSUPPORTED_CATEGORY,
                     "", "", "", false, &member_id),
                 cancelled_publish_event(lifecycle, &room_id, op_id));
             return;
@@ -4685,9 +4705,8 @@ pub(crate) fn publish_membership(
             return;
         }
         let indeterminate = !ok && publish_failure_is_indeterminate(&category);
-        if ok {
-            note_legacy_published(&room_id, &user_id, &device_id, now_ms());
-        }
+        note_legacy_settled(
+            &room_id, &user_id, &device_id, ok, indeterminate, now_ms());
         enqueue_membership_result(&operations, &events, &publish_key, op_id,
             membership_published_event(
                 lifecycle, &room_id, op_id, ok, &category, &event_id,
@@ -10663,6 +10682,155 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stable_superseded_capability_failure_keeps_the_reserved_id() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        server
+            .mock_versions()
+            .with_sticky_events()
+            .ok()
+            .mount()
+            .await;
+        server
+            .mock_versions()
+            .with_delay(std::time::Duration::from_millis(1_500))
+            .ok()
+            .mock_once()
+            .mount()
+            .await;
+        client.reset_supported_versions().await.expect("versions reset");
+        server.mock_room_state_encryption().plain().mount().await;
+        server.sync_joined_room(
+            &client,
+            matrix_sdk::ruma::RoomId::parse("!stable-supersede:localhost")
+                .unwrap()
+                .to_owned(),
+        )
+        .await;
+        server
+            .mock_room_send()
+            .ok(matrix_sdk::ruma::event_id!("$stable-event"))
+            .mount()
+            .await;
+        let bridge = crate::RustClient::new_with(
+            std::path::PathBuf::new(),
+            Some(&call_key_profile(false)),
+        )
+        .expect("stable bridge");
+        *bridge.client.lock().unwrap() = Some(client);
+        let (user_id, device_id) = {
+            let guard = bridge.client.lock().unwrap();
+            let client = guard.as_ref().expect("client");
+            (
+                client.user_id().expect("user").to_string(),
+                client.device_id().expect("device").to_string(),
+            )
+        };
+
+        let publish = |op_id: u64| {
+            publish_membership(
+                &bridge,
+                "!stable-supersede:localhost".to_owned(),
+                "wss://livekit.example.org".to_owned(),
+                "audio".to_owned(),
+                false,
+                false,
+                RTC_PROTOCOL_STABLE,
+                op_id,
+            )
+            .expect("stable publish accepted");
+        };
+        publish(711);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let seen = server
+                .received_requests()
+                .await
+                .expect("requests")
+                .iter()
+                .any(|request| request.url.path().ends_with("/versions"));
+            if seen {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "versions never fetched");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        publish(712);
+
+        let first = wait_membership_outcome(&bridge, 711).await;
+        assert_eq!(first["ok"], json!(false), "{first}");
+        assert_eq!(first["category"], json!("cancelled"),
+                   "a superseded capability failure must not settle as a refusal");
+
+        let second = wait_membership_outcome(&bridge, 712).await;
+        assert_eq!(second["ok"], json!(true), "{second}");
+        let confirmed = second["member_id"].as_str().expect("member id").to_owned();
+        let lane_key = publication_lane_key(
+            "!stable-supersede:localhost", &user_id, &device_id);
+        let active = {
+            let lanes = PUBLICATION_LANES.lock().unwrap();
+            lanes.get(&lane_key)
+                .and_then(|lane| lane.stable.active_member_id().map(str::to_owned))
+        };
+        assert_eq!(active.as_deref(), Some(confirmed.as_str()),
+                   "the current op confirms the reserved id");
+
+        publish(713);
+        let third = wait_membership_outcome(&bridge, 713).await;
+        assert_eq!(third["ok"], json!(true), "{third}");
+        assert_eq!(third["member_id"], json!(confirmed));
+        drop_bridge(bridge);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stable_publish_versions_failure_is_sticky_unsupported() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        server.mock_versions().error500().mount().await;
+        client.reset_supported_versions().await.expect("versions reset");
+        server.mock_room_state_encryption().plain().mount().await;
+        server.sync_joined_room(
+            &client,
+            matrix_sdk::ruma::RoomId::parse("!stable-capfail:localhost")
+                .unwrap()
+                .to_owned(),
+        )
+        .await;
+        server
+            .mock_room_send()
+            .ok(matrix_sdk::ruma::event_id!("$stable-event"))
+            .mount()
+            .await;
+        let bridge = crate::RustClient::new_with(
+            std::path::PathBuf::new(),
+            Some(&call_key_profile(false)),
+        )
+        .expect("stable bridge");
+        *bridge.client.lock().unwrap() = Some(client);
+
+        publish_membership(
+            &bridge,
+            "!stable-capfail:localhost".to_owned(),
+            "wss://livekit.example.org".to_owned(),
+            "audio".to_owned(),
+            false,
+            false,
+            RTC_PROTOCOL_STABLE,
+            721,
+        )
+        .expect("stable publish accepted");
+        let outcome = wait_membership_outcome(&bridge, 721).await;
+        assert_eq!(outcome["ok"], json!(false), "{outcome}");
+        assert_eq!(outcome["category"], json!("sticky_unsupported"), "{outcome}");
+        assert_eq!(outcome["indeterminate"], json!(false), "{outcome}");
+        assert!(captured_sends(&server).await.is_empty(),
+                "a failed capability answer must send nothing");
+        drop_bridge(bridge);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn stable_publish_in_an_encrypted_room_sends_ciphertext() {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         let server = MatrixMockServer::new().await;
@@ -12060,7 +12228,7 @@ mod tests {
         let t = 5_000_000_u64;
         assert!(claim_publication_mode(
             room, user, device, PublicationMode::Legacy, t));
-        note_legacy_published(room, user, device, t);
+        note_legacy_settled(room, user, device, true, false, t);
         assert!(begin_stable_publish(room, user, device, false, t).is_none(),
                 "stable must refuse while legacy is live");
         let later = t + MEMBERSHIP_EXPIRY_MS + 1;
@@ -12078,13 +12246,30 @@ mod tests {
         clear_publication_lane(room, user, device, PublicationMode::Stable);
         assert!(claim_publication_mode(
             room, user, device, PublicationMode::Legacy, later + 2_000));
-        note_legacy_published(room, user, device, later + 2_000);
+        note_legacy_settled(room, user, device, true, false, later + 2_000);
         assert!(begin_stable_publish(room, user, device, false, later + 2_000)
             .is_none());
         forget_account_memberships_published(user, device);
         assert!(begin_stable_publish(room, user, device, false, later + 2_000)
             .is_some(),
             "account switch drops the lane");
+    }
+
+    #[test]
+    fn legacy_pending_blocks_stable_until_the_legacy_publish_settles() {
+        let room = "!lane-pending:localhost";
+        let (user, device) = ("@pend:x", "PENDDEV");
+        let t = 9_000_000_u64;
+        assert!(claim_publication_mode(
+            room, user, device, PublicationMode::Legacy, t));
+        assert!(begin_stable_publish(room, user, device, false, t).is_none(),
+                "a claimed-but-unsettled legacy publish blocks stable");
+        note_legacy_settled(room, user, device, false, true, t);
+        assert!(begin_stable_publish(room, user, device, false, t).is_none(),
+                "an indeterminate legacy outcome keeps the lane blocked");
+        note_legacy_settled(room, user, device, false, false, t);
+        assert!(begin_stable_publish(room, user, device, false, t).is_some(),
+                "a determinate legacy refusal releases the lane");
     }
 
     #[test]
