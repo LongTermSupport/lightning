@@ -7805,6 +7805,14 @@ void SfuCallController::tickHandoff()
         pumpHandoffCommands();
     else
         refreshHandoffUiState();
+    if (m_handoffSource && m_handoffSource->tombstoned()
+        && m_handoffSource->state() == SourceState::Paused && m_client
+        && !m_handoffBoundId.isEmpty()
+        && m_handoffBoundId == m_handoffSource->activeHandoffId()) {
+        m_handoffSourceDoneIds.insert(m_handoffBoundId);
+        m_client->callHandoffFinish(m_handoffBoundId);
+        m_handoffBoundId.clear();
+    }
 }
 
 void SfuCallController::restoreHandoffPausedFence()

@@ -5010,6 +5010,32 @@ Item {
         QCOMPARE(call.handoffState(), QStringLiteral("paused"));
     }
 
+    void aPausedSourceDeadlineFinishesItsBindingAndARetryGetsAPromptReject()
+    {
+        FakeHandoffClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        qint64 now = 1000;
+        call.setHandoffClockForTest([&now] { return now; });
+        driveHandoffSourcePaused(client, call, 9);
+        const QString firstId = client.sends.last().handoffId;
+
+        now += 20000;
+        QTRY_VERIFY_WITH_TIMEOUT(client.finishes.contains(firstId), 3000);
+
+        CallHandoffControl retry =
+            handoffMoveControl(CallHandoffOp::Request);
+        retry.handoffId =
+            QStringLiteral("22223333444455556666777788889999");
+        retry.sourceDevice = QStringLiteral("OWNDEV");
+        client.emitControl(retry);
+        QCOMPARE(int(client.sends.last().op), int(CallHandoffOp::Reject));
+        QCOMPARE(client.sends.last().handoffId, retry.handoffId);
+        QCOMPARE(int(client.sends.last().reason),
+                 int(CallHandoffReason::Busy));
+        QCOMPARE(call.handoffState(), QStringLiteral("paused"));
+    }
+
     void aSourceRequestWithARefusedBindingIsNotAccepted()
     {
         FakeHandoffClient client;
