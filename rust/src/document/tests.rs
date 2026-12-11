@@ -15,7 +15,9 @@ use base64::Engine as _;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::document::engine::{DocumentEngine, IngestOutcome};
+use crate::document::engine::{
+    DocumentEngine, IngestOutcome, LimitKind, Limits, RejectReason,
+};
 use crate::document_events::derive_actor;
 use crate::document_send::{
     decode_changes, encoded_change_content, pack_changes, ServerRoot,
@@ -235,6 +237,378 @@ fn document_restart_lost_history_is_incomplete_until_dependency_arrives() {
     assert!(matches!(reader.ingest(&base, &alice), IngestOutcome::Applied { .. }));
     assert_eq!(reader.pending_changes(), 0);
     assert_eq!(heads_text(&reader), complete);
+}
+
+fn open_with(
+    init: &[u8],
+    creator: &ActorId,
+    local: &ActorId,
+    limits: Limits,
+) -> DocumentEngine {
+    DocumentEngine::open_with_limits(init, creator, local.clone(), limits).expect("open")
+}
+
+fn chain_changes(count: usize, piece: &str, limits: Limits) -> (Vec<u8>, Vec<Vec<u8>>) {
+    let creator = actor("aa");
+    let init = init_bytes(&creator);
+    let author = derived(ALICE, OLD_NONCE);
+    let mut writer = open_with(&init, &creator, &author, limits);
+    let changes = (0..count).map(|_| splice(&mut writer, piece)).collect();
+    (init, changes)
+}
+
+#[test]
+fn document_default_limits_match_the_reviewed_budgets() {
+    let limits = Limits::default();
+    assert_eq!(limits.max_rendered_utf8, 64 * 1024);
+    assert_eq!(limits.max_change_bytes, 4 * 1024 * 1024);
+    assert_eq!(limits.max_changes, 20_000);
+    assert_eq!(limits.max_actors, 512);
+    assert_eq!(limits.max_heads, 256);
+    assert_eq!(limits.max_unresolved_changes, 256);
+    assert_eq!(limits.max_unresolved_bytes, 1024 * 1024);
+}
+
+#[test]
+fn document_rendered_text_at_cap_accepted_over_cap_rejected_unchanged() {
+    let creator = actor("aa");
+    let init = init_bytes(&creator);
+    let author = derived(ALICE, OLD_NONCE);
+    let big = Limits {
+        max_rendered_utf8: 1024 * 1024,
+        ..Limits::default()
+    };
+    let mut writer = open_with(&init, &creator, &author, big);
+    let at_cap = splice(&mut writer, &"a".repeat(64 * 1024));
+    let over_cap = splice(&mut writer, "a");
+
+    let mut reader = DocumentEngine::open(&init, &creator, derived(BOB, BOB_NONCE))
+        .expect("reader with default limits");
+    let started = StdInstant::now();
+    assert!(matches!(
+        reader.ingest(&at_cap, &author),
+        IngestOutcome::Applied { .. }
+    ));
+    let elapsed = started.elapsed();
+    eprintln!("pjdoc17 rendered-at-cap ingest: {elapsed:?}");
+    assert!(elapsed < StdDuration::from_secs(10), "64 KiB ingest took {elapsed:?}");
+    assert_eq!(reader.current_text().expect("text").len(), 64 * 1024);
+    let heads_before = reader.heads().expect("heads");
+
+    assert_eq!(
+        reader.ingest(&over_cap, &author),
+        IngestOutcome::Rejected(RejectReason::LimitExceeded(LimitKind::RenderedText))
+    );
+    assert_eq!(reader.current_text().expect("text").len(), 64 * 1024);
+    assert_eq!(reader.heads().expect("heads"), heads_before);
+
+    let end = reader.current_text().expect("text").encode_utf16().count();
+    assert_eq!(
+        reader.splice_utf16(end, 0, "a"),
+        Err(RejectReason::LimitExceeded(LimitKind::RenderedText))
+    );
+    assert_eq!(reader.current_text().expect("text").len(), 64 * 1024);
+}
+
+#[test]
+fn document_actors_at_cap_accepted_next_actor_rejected_unchanged() {
+    let creator = actor("aa");
+    let init = init_bytes(&creator);
+    let mut changes: Vec<(ActorId, Vec<u8>)> = Vec::new();
+    let mut previous: Option<(ActorId, Vec<u8>)> = None;
+    for index in 0..=512usize {
+        let author = derived(&format!("@user{index}:localhost"), OLD_NONCE);
+        let mut writer = DocumentEngine::open(&init, &creator, author.clone())
+            .expect("per-actor writer");
+        if let Some((prev_actor, prev_change)) = &previous {
+            assert!(matches!(
+                writer.ingest(prev_change, prev_actor),
+                IngestOutcome::Applied { .. }
+            ));
+        }
+        let change = splice(&mut writer, "x");
+        previous = Some((author.clone(), change.clone()));
+        changes.push((author, change));
+    }
+
+    let mut reader =
+        DocumentEngine::open(&init, &creator, derived(BOB, BOB_NONCE)).expect("reader");
+    let started = StdInstant::now();
+    for (author, change) in &changes[..512] {
+        assert!(
+            matches!(reader.ingest(change, author), IngestOutcome::Applied { .. }),
+            "actor change at or under the cap was refused"
+        );
+    }
+    let elapsed = started.elapsed();
+    eprintln!("pjdoc17 actors-at-cap ingest: {elapsed:?}");
+    assert!(elapsed < StdDuration::from_secs(10), "512 actor ingests took {elapsed:?}");
+    assert_eq!(reader.current_text().expect("text").len(), 512);
+
+    let (extra_author, extra_change) = &changes[512];
+    assert_eq!(
+        reader.ingest(extra_change, extra_author),
+        IngestOutcome::Rejected(RejectReason::LimitExceeded(LimitKind::Actors))
+    );
+    assert_eq!(reader.current_text().expect("text").len(), 512);
+    assert_eq!(reader.heads().expect("heads").len(), 1);
+}
+
+#[test]
+fn document_heads_at_cap_accepted_next_head_rejected_unchanged() {
+    let creator = actor("aa");
+    let init = init_bytes(&creator);
+    let mut changes: Vec<(ActorId, Vec<u8>)> = Vec::new();
+    for index in 0..=256usize {
+        let author = derived(&format!("@head{index}:localhost"), OLD_NONCE);
+        let mut writer =
+            DocumentEngine::open(&init, &creator, author.clone()).expect("per-head writer");
+        changes.push((author.clone(), splice(&mut writer, "x")));
+    }
+
+    let mut reader =
+        DocumentEngine::open(&init, &creator, derived(BOB, BOB_NONCE)).expect("reader");
+    for (author, change) in &changes[..256] {
+        assert!(matches!(
+            reader.ingest(change, author),
+            IngestOutcome::Applied { .. }
+        ));
+    }
+    assert_eq!(reader.heads().expect("heads").len(), 256);
+    assert_eq!(reader.current_text().expect("text").len(), 256);
+
+    let (extra_author, extra_change) = &changes[256];
+    assert_eq!(
+        reader.ingest(extra_change, extra_author),
+        IngestOutcome::Rejected(RejectReason::LimitExceeded(LimitKind::Heads))
+    );
+    assert_eq!(reader.heads().expect("heads").len(), 256);
+    assert_eq!(reader.current_text().expect("text").len(), 256);
+}
+
+#[test]
+fn document_pending_at_cap_accepted_next_unresolved_rejected_then_drains() {
+    let (init, changes) = chain_changes(258, "x", Limits::default());
+    let creator = actor("aa");
+    let author = derived(ALICE, OLD_NONCE);
+    let mut reader =
+        DocumentEngine::open(&init, &creator, derived(BOB, BOB_NONCE)).expect("reader");
+
+    for change in &changes[1..=256] {
+        assert!(matches!(
+            reader.ingest(change, &author),
+            IngestOutcome::Unresolved { .. }
+        ));
+    }
+    assert_eq!(reader.pending_changes(), 256);
+
+    assert_eq!(
+        reader.ingest(&changes[257], &author),
+        IngestOutcome::Rejected(RejectReason::LimitExceeded(
+            LimitKind::UnresolvedChanges
+        ))
+    );
+    assert_eq!(reader.pending_changes(), 256);
+    assert_eq!(reader.current_text().expect("text"), "");
+
+    assert!(matches!(
+        reader.ingest(&changes[0], &author),
+        IngestOutcome::Applied { .. }
+    ));
+    assert_eq!(reader.pending_changes(), 0);
+    assert_eq!(reader.current_text().expect("text").len(), 257);
+    assert_eq!(
+        reader.ingest(&changes[257], &author),
+        IngestOutcome::Applied { .. }
+    );
+    assert_eq!(reader.current_text().expect("text").len(), 258);
+}
+
+#[test]
+fn document_pending_bytes_rejected_before_the_count_cap() {
+    let big = Limits {
+        max_rendered_utf8: 4 * 1024 * 1024,
+        ..Limits::default()
+    };
+    let (init, changes) = chain_changes(140, &"a".repeat(8192), big);
+    let creator = actor("aa");
+    let author = derived(ALICE, OLD_NONCE);
+    let mut reader =
+        DocumentEngine::open(&init, &creator, derived(BOB, BOB_NONCE)).expect("reader");
+
+    let started = StdInstant::now();
+    let mut accepted_bytes = 0usize;
+    let mut rejected = None;
+    for change in &changes[1..] {
+        match reader.ingest(change, &author) {
+            IngestOutcome::Unresolved { .. } => accepted_bytes += change.len(),
+            IngestOutcome::Rejected(reason) => {
+                rejected = Some((reason, change.len()));
+                break;
+            }
+            other => panic!("unexpected outcome for a pending change: {other:?}"),
+        }
+    }
+    let elapsed = started.elapsed();
+    eprintln!("pjdoc17 pending-bytes: {elapsed:?}, accepted {accepted_bytes} bytes");
+    assert!(elapsed < StdDuration::from_secs(20), "pending ingest took {elapsed:?}");
+    let (reason, rejected_len) = rejected.expect("the byte cap must refuse a change");
+    assert_eq!(
+        reason,
+        RejectReason::LimitExceeded(LimitKind::UnresolvedBytes)
+    );
+    assert!(accepted_bytes <= 1024 * 1024);
+    assert!(accepted_bytes + rejected_len > 1024 * 1024);
+    assert!(
+        reader.pending_changes() < 256,
+        "the byte cap must fire before the count cap"
+    );
+    assert!(reader.pending_changes() * 8192 <= accepted_bytes);
+}
+
+#[test]
+fn document_change_count_at_reduced_cap_accepted_next_rejected_unchanged() {
+    let (init, changes) = chain_changes(34, "x", Limits::default());
+    let creator = actor("aa");
+    let author = derived(ALICE, OLD_NONCE);
+    let mut reader = open_with(
+        &init,
+        &creator,
+        &derived(BOB, BOB_NONCE),
+        Limits {
+            max_changes: 32,
+            ..Limits::default()
+        },
+    );
+    for change in &changes[..32] {
+        assert!(matches!(
+            reader.ingest(change, &author),
+            IngestOutcome::Applied { .. }
+        ));
+    }
+    assert_eq!(
+        reader.ingest(&changes[32], &author),
+        IngestOutcome::Rejected(RejectReason::LimitExceeded(LimitKind::Changes))
+    );
+    assert_eq!(reader.current_text().expect("text").len(), 32);
+}
+
+#[test]
+fn document_total_change_bytes_at_cap_accepted_next_change_rejected_unchanged() {
+    let (init, changes) = chain_changes(10, &"a".repeat(64), Limits::default());
+    let cap: usize = changes[..6].iter().map(Vec::len).sum();
+    let creator = actor("aa");
+    let author = derived(ALICE, OLD_NONCE);
+    let mut reader = open_with(
+        &init,
+        &creator,
+        &derived(BOB, BOB_NONCE),
+        Limits {
+            max_change_bytes: cap,
+            max_rendered_utf8: 1024 * 1024,
+            ..Limits::default()
+        },
+    );
+    for change in &changes[..6] {
+        assert!(matches!(
+            reader.ingest(change, &author),
+            IngestOutcome::Applied { .. }
+        ));
+    }
+    let heads_before = reader.heads().expect("heads");
+    assert_eq!(
+        reader.ingest(&changes[6], &author),
+        IngestOutcome::Rejected(RejectReason::LimitExceeded(LimitKind::ChangeBytes))
+    );
+    assert_eq!(reader.heads().expect("heads"), heads_before);
+    assert_eq!(reader.current_text().expect("text").len(), 64 * 6);
+
+    let mut fresh = open_with(
+        &init,
+        &creator,
+        &derived(BOB, BOB_NONCE),
+        Limits {
+            max_change_bytes: changes[0].len() - 1,
+            ..Limits::default()
+        },
+    );
+    assert_eq!(
+        fresh.ingest(&changes[0], &author),
+        IngestOutcome::Rejected(RejectReason::LimitExceeded(LimitKind::ChangeBytes))
+    );
+}
+
+#[test]
+fn document_hostile_garbage_changes_are_rejected_without_state_change() {
+    let creator = actor("aa");
+    let init = init_bytes(&creator);
+    let author = derived(ALICE, OLD_NONCE);
+    let mut writer = DocumentEngine::open(&init, &creator, author.clone()).expect("writer");
+    let good = splice(&mut writer, &"x".repeat(1000));
+    let truncated = good[..good.len() / 2].to_vec();
+
+    let mut reader =
+        DocumentEngine::open(&init, &creator, derived(BOB, BOB_NONCE)).expect("reader");
+    for hostile in [vec![0xffu8; 4096], vec![0u8; 4096], truncated] {
+        let started = StdInstant::now();
+        assert_eq!(
+            reader.ingest(&hostile, &author),
+            IngestOutcome::Rejected(RejectReason::Malformed)
+        );
+        assert!(
+            started.elapsed() < StdDuration::from_secs(5),
+            "hostile input took too long to refuse"
+        );
+        assert_eq!(reader.current_text().expect("text"), "");
+        assert_eq!(reader.pending_changes(), 0);
+    }
+    assert!(matches!(
+        DocumentEngine::open(&[0xffu8; 128], &creator, author.clone()),
+        Err(RejectReason::Malformed)
+    ));
+    assert!(matches!(
+        reader.ingest(&good, &author),
+        IngestOutcome::Applied { .. }
+    ));
+    assert_eq!(reader.current_text().expect("text").len(), 1000);
+}
+
+#[test]
+fn document_dependency_heavy_change_waits_for_every_head() {
+    let creator = actor("aa");
+    let init = init_bytes(&creator);
+    let mut genesis: Vec<(ActorId, Vec<u8>)> = Vec::new();
+    for index in 0..256usize {
+        let author = derived(&format!("@dep{index}:localhost"), OLD_NONCE);
+        let mut writer =
+            DocumentEngine::open(&init, &creator, author.clone()).expect("dep writer");
+        genesis.push((author.clone(), splice(&mut writer, "x")));
+    }
+    let finisher = derived(ALICE, OLD_NONCE);
+    let mut assembled = DocumentEngine::open(&init, &creator, finisher.clone()).expect("assemble");
+    for (author, change) in &genesis {
+        assert!(matches!(
+            assembled.ingest(change, author),
+            IngestOutcome::Applied { .. }
+        ));
+    }
+    let heavy = splice(&mut assembled, "tail");
+
+    let mut reader =
+        DocumentEngine::open(&init, &creator, derived(BOB, BOB_NONCE)).expect("reader");
+    match reader.ingest(&heavy, &finisher) {
+        IngestOutcome::Unresolved { missing } => assert_eq!(missing.len(), 256),
+        other => panic!("expected 256 missing deps, got {other:?}"),
+    }
+    for (author, change) in &genesis {
+        assert!(matches!(
+            reader.ingest(change, author),
+            IngestOutcome::Applied { .. }
+        ));
+    }
+    assert_eq!(reader.pending_changes(), 0);
+    assert_eq!(reader.current_text().expect("text").len(), 256 + 4);
+    assert_eq!(reader.heads().expect("heads").len(), 1);
 }
 
 mod crash {
