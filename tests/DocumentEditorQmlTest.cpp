@@ -1600,9 +1600,14 @@ private Q_SLOTS:
         QCOMPARE(f.editor()->property("lastAnnouncement").toString(),
                  QStringLiteral("Shared"));
 
-        QVERIFY(QMetaObject::invokeMethod(f.editor(), "saveAndClose"));
+        QVERIFY(f.controller->setProperty("pendingLocalEdits", 1));
+        Fixture::settle();
+        QCOMPARE(f.editor()->property("hasUnsavedChanges").toBool(), false);
+
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "requestClose"));
         Fixture::settle();
         QVERIFY(!f.editor()->property("visible").toBool());
+        QCOMPARE(f.editor()->property("confirmCloseVisible").toBool(), false);
         QCOMPARE(f.controller->property("flushCalls").toInt(), 0);
         QCOMPARE(f.controller->property("closeCalls").toInt(), 0);
         QCOMPARE(f.controller->property("text").toString(),

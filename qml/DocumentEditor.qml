@@ -43,7 +43,7 @@ Dialog {
             return false
         return app.connectionStatus !== qsTr("Connected")
     }
-    readonly property bool hasUnsavedChanges: !!_activeController
+    readonly property bool hasUnsavedChanges: !!_activeController && root.scopeMatches()
         && (_activeController.pendingLocalEdits || 0) > 0
     readonly property bool _busy: _status === "creating" || _status === "loading"
                                   || _status === "saving"
@@ -648,7 +648,7 @@ Dialog {
                     Layout.minimumWidth: 0
                     text: qsTr("Save and close")
                     storm: true
-                    enabled: !!root._activeController
+                    enabled: !!root._activeController && root.scopeMatches()
                     Accessible.name: qsTr("Save and close")
                     onClicked: root.saveAndClose()
                 }
