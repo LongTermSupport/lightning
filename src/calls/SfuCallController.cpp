@@ -7523,8 +7523,7 @@ void SfuCallController::refreshHandoffUiState()
         if (m_handoffTarget->state() != TargetState::JoiningMuted)
             m_handoffReverseJoin = false;
     } else if (m_handoffSource) {
-        if (role != QLatin1String("target"))
-            role = QStringLiteral("source");
+        role = QStringLiteral("source");
         switch (m_handoffSource->state()) {
         case SourceState::Idle:
             break;

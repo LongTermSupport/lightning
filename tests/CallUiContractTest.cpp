@@ -5229,6 +5229,7 @@ Item {
         QVERIFY(call.microphoneMuted());
         QVERIFY(!call.cameraOn());
         QCOMPARE(call.handoffState(), QStringLiteral("paused"));
+        QCOMPARE(call.handoffRole(), QStringLiteral("source"));
         QVERIFY(!call.handoffJoinAnywayAvailable());
 
         call.leave();
