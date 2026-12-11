@@ -285,7 +285,8 @@ void DocumentController::flush()
 
 bool DocumentController::saveVersion(const QString &label)
 {
-    if (!m_client || !m_client->supportsProductEvents()
+    if (!m_client || !m_client->supportsProductEvents() || m_blocked
+        || m_status == QLatin1String("blocked")
         || m_documentId.isEmpty() || m_rootOp != 0
         || m_status == QLatin1String("loading")
         || m_status == QLatin1String("creating")
@@ -952,7 +953,8 @@ void DocumentController::onProductEventFinished(
     }
     const bool denied = category == QLatin1String("forbidden")
         || category == QLatin1String("not_joined");
-    if (stage == QLatin1String("refused") && denied) {
+    if (stage == QLatin1String("refused") && denied
+        && it->kind != BatchKind::Version) {
         // Never admitted to the SDK queue, so the bytes stay ours to retry.
         const QStringList deniedChanges = it->changes;
         const BatchKind kind = it->kind;

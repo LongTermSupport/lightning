@@ -4524,17 +4524,24 @@ passcode or preserving the local encryption identity.
   budget is a finite `limit_*` refusal with the prior state unchanged, never
   truncation labelled complete. Limits are never inferred from input byte
   size alone.
-- Measured on the Linux CI runner (GitLab `saas-linux-2xlarge-amd64`, Rust
-  backend tree, 2026-12-11): a 64 KiB rendered change and the full
-  512-actor budget (init actor plus 511 ingested) each completed within the
-  asserted 10 s bound; 12 repeated
+- Asserted bounds observed on the Linux CI runner (GitLab
+  `saas-linux-2xlarge-amd64`, Rust backend tree): a 64 KiB rendered ingest
+  and the full 512-actor budget (init actor plus 511 ingested) each
+  completed within the asserted 10 s bound; 12 repeated
   helper admit/exchange/terminate cycles (echo, over-memory and hanging
   fixtures) left no helper process alive and parent `VmRSS` growth within
-  16 MiB of the post-warmup baseline; a hanging helper exchange returned at
-  its 800 ms deadline while the parent event loop kept ticking. Gates:
+  the asserted 16 MiB of the post-warmup baseline; a hanging helper exchange
+  run on an offloaded thread returned at its asserted 800 ms deadline with
+  the helper reaped and its pid dead. That is bounded cancellation in the
+  configuration production uses (`DocumentWorker` is owned by the Rust
+  coordinator's background thread, `rust/src/document/worker.rs`), not a
+  measured GUI-thread property of the guard. These figures are asserted
+  bounds passed on that runner, not distributions. Helper CPU time and
+  helper peak RSS were not measured in this card; guard CPU/memory
+  enforcement evidence is `document-worker-linux-limits` (pj-doc-21). Gates:
   `document-worker` (`frameCapsAcceptAtTheCapAndRefuseOneByteOver`,
   `repeatedCyclesLeaveNoHelperAndNoParentGrowth`,
-  `hangingHelperKeepsParentEventLoopResponsive`), the Rust tests
+  `hangingHelperExchangeReturnsAtDeadlineAndIsReaped`), the Rust tests
   `document_rendered_text_at_cap_accepted_over_cap_rejected_unchanged`,
   `document_actors_at_cap_accepted_next_actor_rejected_unchanged`,
   `document_heads_at_cap_accepted_next_head_rejected_unchanged`,

@@ -224,7 +224,7 @@ private slots:
                  "parent RSS grew across repeated helper cycles");
     }
 
-    void hangingHelperKeepsParentEventLoopResponsive()
+    void hangingHelperExchangeReturnsAtDeadlineAndIsReaped()
     {
         std::atomic<qint64> helperPid{0};
         std::atomic<bool> exchangeDone{false};
@@ -275,7 +275,7 @@ private slots:
         watchdog.stop();
         worker.join();
 
-        qInfo("pjdoc17 hang: %d event-loop ticks in %lld ms", ticks, elapsed);
+        qInfo("pjdoc17 hang: %d parent timer ticks in %lld ms", ticks, elapsed);
         QVERIFY2(exchangeDone.load(), "hanging exchange never returned");
         QVERIFY(!exchangeOk.load());
         QVERIFY(reaped.load());
@@ -283,7 +283,7 @@ private slots:
         QVERIFY(!processAlive(helperPid.load()));
         QVERIFY(elapsed < 8000);
         QVERIFY2(ticks >= 5,
-                 "parent event loop starved while the helper hung");
+                 "parent timer starved while an offloaded exchange hung");
     }
 };
 

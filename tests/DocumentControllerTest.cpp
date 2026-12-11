@@ -618,6 +618,43 @@ private Q_SLOTS:
         QCOMPARE(controller.heads(), heads);
     }
 
+    void saveVersionWhileBlockedSendsNothingAndStaysBlocked()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        controller.createDocument(kRoom, QStringLiteral("Notes"), change("init"));
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+        QVERIFY(controller.appendEdits({ change("one") }));
+
+        client.loseMembership(kRoom);
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QVERIFY(!controller.saveVersion(QStringLiteral("Checkpoint")));
+        QCOMPARE(client.versionCalls, 0);
+        QCOMPARE(controller.versionError(), QStringLiteral("unavailable"));
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+    }
+
+    void refusedForbiddenVersionBatchIsRetainedFailedAndBlocked()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        const QStringList heads{ head64(QLatin1Char('a')) };
+        QVERIFY(openWithHeads(controller, QStringLiteral("current"), heads));
+        QVERIFY(controller.saveVersion(QStringLiteral("Checkpoint")));
+        QCOMPARE(controller.pendingBatches(), 1);
+
+        client.finish(client.versionOp,
+                      MatrixClient::ProductEventKind::DocumentVersion, false,
+                      false, QStringLiteral("refused"), QString(),
+                      QStringLiteral("forbidden"));
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QCOMPARE(controller.pendingBatches(), 1);
+        QVERIFY(controller.m_buffer.isEmpty());
+    }
+
     void versionEventPopulatesModelWithoutTouchingCurrent()
     {
         FakeDocumentClient client;
