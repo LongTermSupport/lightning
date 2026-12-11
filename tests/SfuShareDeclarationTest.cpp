@@ -512,6 +512,7 @@ private slots:
         session.roomId = f.room;
         session.source = QStringLiteral("server");
         session.participants = {member};
+        f.rtc.refresh(f.room);
         f.deliverSession(session);
 
         const QByteArray raw(32, 's');
@@ -566,6 +567,7 @@ private slots:
         session.roomId = f.room;
         session.source = QStringLiteral("server");
         session.participants = {member};
+        f.rtc.refresh(f.room);
         f.deliverSession(session);
 
         for (int index = 0; index <= 20; ++index) {
@@ -625,6 +627,7 @@ private slots:
         session.roomId = f.room;
         session.source = QStringLiteral("server");
         session.participants = {member};
+        f.rtc.refresh(f.room);
         f.deliverSession(session);
         f.stableKey(member.userId, member.deviceId, member.memberInstance, 0,
                     QByteArray(32, 's'));
