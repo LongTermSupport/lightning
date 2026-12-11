@@ -1545,15 +1545,20 @@ OpenID token's expiry.
   LiveKit, published as the legacy `org.matrix.msc3401.call.member` state
   event, with `multi_sfu` or `oldest_membership` focus selection, and a Jitsi
   widget, which is a room widget opened in the browser and not a call this
-  app places, so the menu does not list it. The accepted MatrixRTC
-  specification (MSC4143, the MSC4196 `m.call` application, the MSC4195
-  `m.livekit` transport and MSC4354 sticky events) uses stable
-  `m.rtc.member`/`m.rtc.slot` identifiers and
-  `GET /_matrix/client/v1/rtc/transports`. Lightning neither publishes nor
-  observes those: only the unstable `org.matrix.msc4143.rtc.member` form is
-  parsed, and it is never sent, because matrix-sdk 0.18 cannot send sticky
-  events. Stable MatrixRTC support is therefore incomplete until the SDK
-  seam, writer and live compatibility gates land.
+  app places, so the menu does not list it. **Stable MatrixRTC is not
+  published by this build.** The full mode × peer × server matrix, the
+  precise unsupported cases and the evidence keyed to exact SHAs are in
+  `docs/matrixrtc.md` ("Implemented matrix"); in short at `28ad6d93`:
+  stable publication is refused, the production sender uses the legacy
+  16-byte key policy (legacy receive {16, 32} bytes; the stable policy —
+  send 32, receive 32–64, indices 0–255 — exists in the cryptor and
+  fixtures but is never selected for sending), stable slot/membership
+  state is read per lane (an encrypted stable lane stays closed because
+  no sender device is authenticated in production), a stable slot is
+  written only into Lightning-created private/DM rooms on a server
+  advertising MSC4143, discovery tries the stable then unstable transports
+  endpoint before the well-known, and the MSC4195 token client is
+  fail-closed for want of a published stable tuple.
 - **Call preflight.** The call menu's "Check camera and microphone…" opens a
   pre-join panel: the room's call lane and an on-demand homeserver discovery
   read, the existing microphone level/loopback test and output test sound,
@@ -1636,12 +1641,20 @@ OpenID token's expiry.
   and retention design.
 
 Live status, and do not inflate it: **audio, camera and screen share are
-live-confirmed** — against Element on Linux, and on a packaged Windows build
-(2026-08-27). That evidence is for the legacy membership lane; stable
-MatrixRTC has no live evidence. An answered legacy 1:1 call is scripted-live
-PASS against Element Web (`docs/live-validation.md`, 2026-10-31). Group-call
-behaviour on macOS and most failure branches are **NOT TESTED**. The full
-inventory is at the end of §16.
+live-confirmed on the legacy membership lane** — against Element on Linux
+(2026-08-24/25, historical) and on a packaged Windows build (2026-08-27,
+historical), and re-qualified at `32d38205`/`57b11fdc` on 2026-12-11:
+Lightning↔Lightning encrypted and plain group calls (measured tones both
+ways, rotation past key index 15, crash and token-denial faults) and a
+mixed legacy test-driver peer, on a private Continuwuity/LiveKit rig whose
+server had no MSC4140 delayed events (5-minute membership fallback
+exercised). Stable MatrixRTC has no live evidence at any SHA; Element Call
+was not re-run in the 2026-12-11 round, no package was built from that
+tree (flatpak lane failed on the rustc pin), and group-call behaviour on
+macOS is **NOT TESTED**. An answered legacy 1:1 call is scripted-live PASS
+against Element Web (`docs/live-validation.md`, 2026-10-31). The full
+inventory is at the end of §16, and the mode × peer × server matrix with
+per-SHA evidence is at the top of `docs/matrixrtc.md`.
 
 ### Notifications
 
