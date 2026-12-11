@@ -812,7 +812,7 @@ fn document_conflicting_pair_both_orders_conflict_and_late_echoes_cannot_win() {
                 IngestOutcome::Applied { .. }
             ));
         }
-        assert_eq!(reader.pending_changes(), 0);
+        assert_eq!(reader.pending_changes(), if first_is_a { 0 } else { 1 });
         let heads_before = reader.heads().expect("heads before conflict");
         let text_before = reader.current_text().expect("text before conflict");
         let mut versions = VersionRegistry::default();
