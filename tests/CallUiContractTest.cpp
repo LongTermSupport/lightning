@@ -5289,6 +5289,39 @@ Item {
         QVERIFY(client.sends.isEmpty());
     }
 
+    void aSecondUntrustedFailureInAnotherRoomEmitsHandoffStateChanged()
+    {
+        FakeHandoffClient client;
+        RtcController rtc;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setRtcController(&rtc);
+        call.setHandoffTrustResolver([](const QString &device) {
+            return device == QStringLiteral("OWNDEV");
+        });
+        rtc.setDeviceTrustResolver(
+            [](const QString &, const QString &) { return true; });
+        call.setHandoffJoinHookForTest(
+            [](const QString &, bool, bool) { return true; });
+
+        const QString roomA = QStringLiteral("!handoff-a:mock.local");
+        const QString roomB = QStringLiteral("!handoff-b:mock.local");
+        seedHandoffTargetRoom(client, rtc, roomA);
+        QVERIFY(!call.moveCallHere(roomA, QStringLiteral("SOURCEDEV"), true,
+                                   false));
+        QCOMPARE(call.handoffRoom(), roomA);
+        QCOMPARE(call.handoffState(), QStringLiteral("failed"));
+
+        QSignalSpy changed(&call, &SfuCallController::handoffStateChanged);
+        seedHandoffTargetRoom(client, rtc, roomB);
+        QVERIFY(!call.moveCallHere(roomB, QStringLiteral("SOURCEDEV"), true,
+                                   false));
+        QVERIFY2(changed.count() > 0,
+                 "the second room's failure never emitted handoffStateChanged");
+        QCOMPARE(call.handoffRoom(), roomB);
+        QCOMPARE(call.handoffReason(), QStringLiteral("untrusted"));
+    }
+
     QQuickItem *buildHandoffStage(QQmlApplicationEngine &engine, QObject &app)
     {
         engine.rootContext()->setContextProperty(

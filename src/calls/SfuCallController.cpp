@@ -7556,11 +7556,13 @@ void SfuCallController::refreshHandoffUiState()
     if (!timerWanted && m_handoffTickTimer.isActive())
         m_handoffTickTimer.stop();
     if (state != m_handoffUiState || reason != m_handoffUiReason
-        || role != m_handoffUiRole || joinAnyway != m_handoffUiJoinAnyway) {
+        || role != m_handoffUiRole || joinAnyway != m_handoffUiJoinAnyway
+        || m_handoffJoinAnywayRoom != m_handoffUiRoom) {
         m_handoffUiState = state;
         m_handoffUiReason = reason;
         m_handoffUiRole = role;
         m_handoffUiJoinAnyway = joinAnyway;
+        m_handoffUiRoom = m_handoffJoinAnywayRoom;
         Q_EMIT handoffStateChanged();
     }
 }

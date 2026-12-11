@@ -998,6 +998,7 @@ private:
     QString m_handoffUiState = QStringLiteral("idle");
     QString m_handoffUiReason;
     QString m_handoffUiRole;
+    QString m_handoffUiRoom;
     bool m_handoffUiFailed = false;
     QString m_handoffFailedReason;
     bool m_handoffUiJoinAnyway = false;

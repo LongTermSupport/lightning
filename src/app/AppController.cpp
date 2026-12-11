@@ -2141,6 +2141,16 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_rtc->setClient(m_client.get());
     m_groupCall->setClient(m_client.get());
     m_groupCall->setRtcController(m_rtc.get());
+    m_rtc->setDeviceTrustResolver(
+        [this](const QString &, const QString &deviceId) {
+            return m_crypto
+                && m_crypto->isOwnDeviceHandoffEligible(deviceId);
+        });
+    m_groupCall->setHandoffTrustResolver(
+        [this](const QString &deviceId) {
+            return m_crypto
+                && m_crypto->isOwnDeviceHandoffEligible(deviceId);
+        });
     // SfuCallController reads the microphone gain and per-participant volumes
     // through the settings; without this every volume control is inert.
     m_groupCall->setSettings(m_settings.get());
