@@ -373,6 +373,8 @@ Dialog {
             spacing: AppTheme.spacing8
             AppButton {
                 storm: true
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 objectName: "pollTextModeButton"
                 text: qsTr("Text options")
                 checkable: true
@@ -382,6 +384,8 @@ Dialog {
             }
             AppButton {
                 storm: true
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 objectName: "pollDateModeButton"
                 text: qsTr("Date and time options")
                 checkable: true
@@ -389,7 +393,6 @@ Dialog {
                 Accessible.name: qsTr("Date and time poll options")
                 onClicked: root.dateMode = true
             }
-            Item { Layout.fillWidth: true }
         }
 
         Flickable {
@@ -688,9 +691,11 @@ Dialog {
                             spacing: AppTheme.spacing12
                             ColumnLayout {
                                 Layout.fillWidth: true
+                                Layout.minimumWidth: 0
                                 spacing: 1
                                 Label {
                                     objectName: "pollUndisclosedLabel"
+                                    Layout.minimumWidth: 0
                                     text: qsTr("Hide results until the poll ends")
                                     color: AppTheme.stormText
                                     font.pixelSize: AppTheme.textBody
@@ -700,6 +705,7 @@ Dialog {
                                     wrapMode: Text.Wrap
                                 }
                                 Label {
+                                    Layout.minimumWidth: 0
                                     text: qsTr("Votes are still visible to everyone's apps in this room. This is not an anonymous poll.")
                                     color: AppTheme.stormTextMuted
                                     font.pixelSize: AppTheme.textMeta
@@ -721,6 +727,7 @@ Dialog {
                             Layout.fillWidth: true
                             spacing: AppTheme.spacing12
                             Label {
+                                Layout.minimumWidth: 0
                                 objectName: "pollMultipleLabel"
                                 text: qsTr("Allow choosing multiple answers")
                                 color: AppTheme.stormText
@@ -743,8 +750,10 @@ Dialog {
                             spacing: AppTheme.spacing12
                             ColumnLayout {
                                 Layout.fillWidth: true
+                                Layout.minimumWidth: 0
                                 spacing: 1
                                 Label {
+                                    Layout.minimumWidth: 0
                                     text: qsTr("Close the poll at a set time")
                                     color: AppTheme.stormText
                                     font.pixelSize: AppTheme.textBody
@@ -754,6 +763,7 @@ Dialog {
                                     wrapMode: Text.Wrap
                                 }
                                 Label {
+                                    Layout.minimumWidth: 0
                                     text: qsTr("The close time is added to the question, "
                                                + "because polls have no close field.")
                                     color: AppTheme.stormTextMuted

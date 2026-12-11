@@ -700,6 +700,7 @@ private Q_SLOTS:
         fakeTarget.reset(makeRecordingTarget());
         QVERIFY(fakeTarget);
         dialog->setProperty("target", QVariant::fromValue(fakeTarget.get()));
+        eval(QStringLiteral("targetAtOpen = target"));
         eval(QStringLiteral("target.acceptPoll = true"));
         const QVariant ready = eval(QStringLiteral(
             "questionField.text = 'Lunch?';"
@@ -762,12 +763,15 @@ private Q_SLOTS:
         fakeTarget.reset(makeRecordingTarget());
         QVERIFY(fakeTarget);
         dialog->setProperty("target", QVariant::fromValue(fakeTarget.get()));
+        eval(QStringLiteral("targetAtOpen = target"));
         const QVariant ready = eval(QStringLiteral(
             "dateMode = true;"
             "questionField.text = 'Lunch?';"
-            "answerModel.setProperty(0,'dateText','2026-12-01');"
+            "answerModel.setProperty(0,'dateText',"
+            " Qt.formatDate(new Date(Date.now() + 86400000), 'yyyy-MM-dd'));"
             "answerModel.setProperty(0,'timeText','18:00');"
-            "answerModel.setProperty(1,'dateText','2026-12-02');"
+            "answerModel.setProperty(1,'dateText',"
+            " Qt.formatDate(new Date(Date.now() + 172800000), 'yyyy-MM-dd'));"
             "answerModel.setProperty(1,'timeText','09:30');"
             "var c = new Date(Date.now() + 86400000);"
             "closeSwitch.checked = true;"
@@ -798,9 +802,11 @@ private Q_SLOTS:
             "dateMode = true;"
             "questionField.text = 'When?';"
             "tzBox.currentIndex = 0;"
-            "answerModel.setProperty(0,'dateText','2026-12-01');"
+            "answerModel.setProperty(0,'dateText',"
+            " Qt.formatDate(new Date(Date.now() + 86400000), 'yyyy-MM-dd'));"
             "answerModel.setProperty(0,'timeText','25:00');"
-            "answerModel.setProperty(1,'dateText','2026-12-02');"
+            "answerModel.setProperty(1,'dateText',"
+            " Qt.formatDate(new Date(Date.now() + 172800000), 'yyyy-MM-dd'));"
             "answerModel.setProperty(1,'timeText','09:30');"
             "bumpAnswerRevision()"));
         settle(50);
@@ -809,7 +815,8 @@ private Q_SLOTS:
         QVERIFY(eval(QStringLiteral("dateErrorText()")).toString()
                     .contains(QStringLiteral("does not exist")));
         eval(QStringLiteral(
-            "answerModel.setProperty(0,'dateText','2026-12-01');"
+            "answerModel.setProperty(0,'dateText',"
+            " Qt.formatDate(new Date(Date.now() + 86400000), 'yyyy-MM-dd'));"
             "answerModel.setProperty(0,'timeText','18:00');"
             "answerModel.setProperty(1,'dateText','2099-12-02');"
             "bumpAnswerRevision()"));
@@ -818,9 +825,12 @@ private Q_SLOTS:
         QVERIFY(eval(QStringLiteral("dateErrorText()")).toString()
                     .contains(QStringLiteral("five years")));
         eval(QStringLiteral(
-            "answerModel.setProperty(1,'dateText','2026-12-02');"
+            "answerModel.setProperty(1,'dateText',"
+            " Qt.formatDate(new Date(Date.now() + 172800000), 'yyyy-MM-dd'));"
             "for (var i=2;i<maxAnswers;++i) answerModel.append({"
-            " answerText:'', dateText:'2026-12-'+(i+1 < 10 ? '0' : '')+(i+1),"
+            " answerText:'',"
+            " dateText: Qt.formatDate(new Date(Date.now() + (i+1)*86400000),"
+            "  'yyyy-MM-dd'),"
             " timeText:'10:00', durationIndex:3 });"
             "bumpAnswerRevision()"));
         QCOMPARE(eval(QStringLiteral("dateOptions().length")).toInt(), 20);
