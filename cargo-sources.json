@@ -3655,19 +3655,6 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/matrix-sdk-crypto/matrix-sdk-crypto-0.20.0.crate",
-        "sha256": "bd0e813e43b1fae639f7907702a3f65a963e2deac86b31ba56351469af91ba31",
-        "dest": "cargo/vendor/matrix-sdk-crypto-0.20.0"
-    },
-    {
-        "type": "inline",
-        "contents": "{\"package\": \"bd0e813e43b1fae639f7907702a3f65a963e2deac86b31ba56351469af91ba31\", \"files\": {}}",
-        "dest": "cargo/vendor/matrix-sdk-crypto-0.20.0",
-        "dest-filename": ".cargo-checksum.json"
-    },
-    {
-        "type": "archive",
-        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/matrix-sdk-indexeddb/matrix-sdk-indexeddb-0.20.0.crate",
         "sha256": "bbc77a521bc84677bfa8179efb3779581cb4a9cc145f01f21fb327fec334797d",
         "dest": "cargo/vendor/matrix-sdk-indexeddb-0.20.0"

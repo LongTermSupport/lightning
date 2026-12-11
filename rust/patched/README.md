@@ -15,6 +15,19 @@ receives RoomUpdates from the sync flow"); 0.19 and later include it, so it is
 no longer patched. Remove the pagination change and the `[patch.crates-io]`
 entry in `rust/Cargo.toml` when a matrix-sdk release includes it.
 
+`matrix-sdk-crypto-0.20.0-lightning/` is the crates.io `matrix-sdk-crypto`
+0.20.0 package with one local change: when a MatrixRTC call media key is refused
+because its sender device does not meet the trust requirement, the crypto layer
+reports the authenticated room, sender and device to a receipt hook the app
+registers, without exposing the key. Upstream drops the event before any handler
+can see its type or room. `rust/src/rtc.rs` turns a receipt for the live call
+registration into that call's media-block warning and never installs a refused
+key. No cryptography changes.
+
+Remove the local changes and both `[patch.crates-io]` entries in
+`rust/Cargo.toml` when a matrix-sdk release includes the pagination
+change and the call-key receipt hook.
+
 Another local change adds `EventCache::clear_room`: it empties one room's
 events and reloads its caches without dropping the cache or its subscribers,
 the per-room equivalent of `clear_all_rooms`. `forget_room` removes the caches,
