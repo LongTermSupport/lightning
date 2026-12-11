@@ -10406,13 +10406,19 @@ async fn cache_missing_sdk_events(
     use matrix_sdk_base::event_cache::store::EventCacheStore;
 
     let client = room.client();
-    if let Ok(guard) = client.event_cache_store().lock().await {
-        match guard.as_clean() {
+    match client.event_cache_store().lock().await {
+        Err(_) => {
+            eprintln!(
+                "lightning: event cache store lock failed; skipped caching {} missing events",
+                events.len()
+            );
+        }
+        Ok(guard) => match guard.as_clean() {
             Some(store) => {
                 let mut failed = 0u64;
                 for event in events {
                     if !current() {
-                        return false;
+                        break;
                     }
                     let Some(id) = event.event_id() else { continue };
                     if matches!(store.find_event(room.room_id(), id).await, Ok(None)) && current() {
@@ -10433,7 +10439,7 @@ async fn cache_missing_sdk_events(
                     events.len()
                 );
             }
-        }
+        },
     }
     current()
 }
