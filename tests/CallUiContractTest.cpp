@@ -208,6 +208,8 @@ public:
 
     QString currentDeviceId() const override
     { return QStringLiteral("OWNDEV"); }
+    QString currentUserId() const override
+    { return QStringLiteral("@me:mock.local"); }
     quint64 sessionGeneration() const override { return 7; }
     quint64 rtcSession(const QString &, bool = false) override
     { return lastReadOp = ++m_readSeq; }
@@ -4903,6 +4905,7 @@ Item {
                  "the target claimed Moved before any ready arrived");
 
         CallHandoffControl ready = handoffMoveControl(CallHandoffOp::Ready);
+        ready.handoffId = client.sends.last().handoffId;
         ready.sourceEpoch = QStringLiteral("ffeeddccbbaa99887766554433221100");
         ready.hasPreviousIntent = true;
         ready.microphone = true;
@@ -5022,6 +5025,7 @@ Item {
         QCOMPARE(client.sends.last().role, QStringLiteral("target"));
 
         CallHandoffControl ready = handoffMoveControl(CallHandoffOp::Ready);
+        ready.handoffId = client.sends.last().handoffId;
         ready.sourceMember = handoffMoveControl(CallHandoffOp::Request).targetMember;
         ready.targetMember = handoffMoveControl(CallHandoffOp::Request).sourceMember;
         ready.sourceDevice = QStringLiteral("TARGETDEV");
