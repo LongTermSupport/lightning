@@ -855,7 +855,7 @@ private Q_SLOTS:
                  QStringLiteral("nonseekable"));
     }
 
-    void cardRecordsNonseekableOnlyForEstablishedTerminalFailure()
+    void cardRecordsNonseekableForNonseekableTerminalFailure()
     {
         Harness h(m_wav);
         h.resolveReady = false;

@@ -75,7 +75,8 @@ MockMatrixClient *productMock(AppController &app)
 {
     auto *mock = qobject_cast<MockMatrixClient *>(
         app.findChild<MatrixClient *>());
-    QVERIFY(mock != nullptr);
+    if (!mock)
+        return nullptr;
     mock->mockSupportsProductEvents = true;
     return mock;
 }
@@ -219,6 +220,7 @@ private Q_SLOTS:
         app.switchToAccount(kAlice);
         QTRY_VERIFY(!app.accountSwitching());
         MockMatrixClient *mock = productMock(app);
+        QVERIFY(mock != nullptr);
 
         app.setCurrentRoomId(kRoom);
         QVERIFY(!mock->mockProductSubscriptions.isEmpty());

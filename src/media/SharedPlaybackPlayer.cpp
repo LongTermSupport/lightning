@@ -607,10 +607,18 @@ void SharedPlaybackPlayer::onPlayerError(int error)
     failLoad(terminalErrorCategory());
 }
 
-QString SharedPlaybackPlayer::terminalErrorCategory() const
+QString SharedPlaybackPlayer::terminalCategoryFor(bool loaded, bool hasPlayer,
+                                                  qint64 durationMs,
+                                                  bool seekable)
 {
-    if (m_loaded && m_player && m_player->duration() > 0
-        && !m_player->isSeekable())
+    if (loaded && hasPlayer && durationMs > 0 && !seekable)
         return QStringLiteral("nonseekable");
     return QStringLiteral("decode");
+}
+
+QString SharedPlaybackPlayer::terminalErrorCategory() const
+{
+    return terminalCategoryFor(m_loaded, m_player != nullptr,
+                               m_player ? m_player->duration() : 0,
+                               m_player && m_player->isSeekable());
 }

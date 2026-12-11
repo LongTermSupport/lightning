@@ -96,6 +96,8 @@ public:
     bool seekable() const;
     QString fetchState() const { return m_fetchState; }
     QString failureCategory() const { return m_failureCategory; }
+    static QString terminalCategoryFor(bool loaded, bool hasPlayer,
+                                       qint64 durationMs, bool seekable);
     QString mediaKey() const { return m_mediaKey; }
     QString ownerKey() const;
     QMediaPlayer *player() const { return m_player.get(); }
