@@ -61,7 +61,6 @@ int frameCount(const QString &path)
     return int(file.readAll().count('\n'));
 }
 
-// VmRSS of this test process in KiB, or -1 when unavailable.
 qint64 parentRssKiB()
 {
     QFile file(QStringLiteral("/proc/self/status"));

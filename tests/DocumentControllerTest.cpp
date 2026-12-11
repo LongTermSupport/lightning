@@ -634,6 +634,17 @@ private Q_SLOTS:
         QCOMPARE(client.versionCalls, 0);
         QCOMPARE(controller.versionError(), QStringLiteral("unavailable"));
         QCOMPARE(controller.status(), QStringLiteral("blocked"));
+
+        FakeDocumentClient headedClient;
+        DocumentController headed;
+        headed.setClient(&headedClient);
+        QVERIFY(openWithHeads(headed, QStringLiteral("current"),
+                              { head64(QLatin1Char('a')) }));
+        headedClient.loseMembership(kRoom);
+        QCOMPARE(headed.status(), QStringLiteral("blocked"));
+        QVERIFY(!headed.saveVersion(QStringLiteral("Checkpoint")));
+        QCOMPARE(headedClient.versionCalls, 0);
+        QCOMPARE(headed.status(), QStringLiteral("blocked"));
     }
 
     void refusedForbiddenVersionBatchIsRetainedFailedAndBlocked()
