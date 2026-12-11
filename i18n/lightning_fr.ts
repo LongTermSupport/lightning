@@ -12528,7 +12528,7 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
     </message>
     <message>
         <location line="+2"/>
-        <location filename="../qml/MessageDelegate.qml" line="+6275"/>
+        <location filename="../qml/MessageDelegate.qml" line="+6279"/>
         <source>Image %1 of %2</source>
         <translation>Image %1 sur %2</translation>
     </message>
@@ -16529,7 +16529,7 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
 <context>
     <name>MessageDelegate</name>
     <message>
-        <location filename="../qml/MessageDelegate.qml" line="-4707"/>
+        <location filename="../qml/MessageDelegate.qml" line="-4710"/>
         <source>Today</source>
         <translation>Aujourd&apos;hui</translation>
     </message>
@@ -16577,14 +16577,14 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
     </message>
     <message>
         <location line="+91"/>
-        <location line="+1026"/>
+        <location line="+1029"/>
         <location line="+1373"/>
         <location line="+1566"/>
         <source>Reply</source>
         <translation>Répondre</translation>
     </message>
     <message>
-        <location line="-3950"/>
+        <location line="-3953"/>
         <source>(original message not loaded)</source>
         <translation>(message d&apos;origine non chargé)</translation>
     </message>
@@ -16608,7 +16608,7 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>Cette session ne peut pas déverrouiller les messages chiffrés</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+6"/>
         <source>Sent before you joined</source>
         <translation>Envoyé avant votre arrivée</translation>
     </message>
@@ -16623,8 +16623,8 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>En attente des clés…</translation>
     </message>
     <message>
-        <location line="-1149"/>
-        <location line="+1158"/>
+        <location line="-1151"/>
+        <location line="+1161"/>
         <source>Retry decryption</source>
         <translation>Réessayer le déchiffrement</translation>
     </message>
@@ -16634,17 +16634,17 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>Paramètres de sécurité</translation>
     </message>
     <message>
-        <location line="-2231"/>
+        <location line="-2235"/>
         <source>Link</source>
         <translation>Lien</translation>
     </message>
     <message>
-        <location line="+1538"/>
+        <location line="+1539"/>
         <source>Open this thread</source>
         <translation>Ouvrir ce fil</translation>
     </message>
     <message>
-        <location line="+763"/>
+        <location line="+766"/>
         <source>Show the link preview again</source>
         <translation>Afficher à nouveau l&apos;aperçu du lien</translation>
     </message>
@@ -16812,7 +16812,7 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>Répondre dans un fil</translation>
     </message>
     <message>
-        <location line="-4493"/>
+        <location line="-4497"/>
         <source>sending…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16827,12 +16827,17 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation type="unfinished">Copié</translation>
     </message>
     <message>
-        <location line="+1317"/>
+        <location line="+1318"/>
         <source>Original message removed</source>
         <translation>Message d&apos;origine supprimé</translation>
     </message>
     <message>
-        <location line="+500"/>
+        <location line="+498"/>
+        <source>Unable to decrypt this message</source>
+        <translation type="unfinished">Impossible de déchiffrer ce message</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Lightning&apos;s policy couldn&apos;t verify the sender&apos;s session</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16842,7 +16847,7 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+169"/>
+        <location line="+170"/>
         <source>%1 • not sent: you&apos;re no longer in this room</source>
         <translation>%1 • non envoyé : vous ne faites plus partie de ce salon</translation>
     </message>
@@ -17241,7 +17246,7 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>Modifier</translation>
     </message>
     <message>
-        <location line="-4258"/>
+        <location line="-4262"/>
         <source>%1 B</source>
         <translation>%1 o</translation>
     </message>
@@ -17257,45 +17262,45 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
     </message>
     <message>
         <location line="+19"/>
-        <location line="+688"/>
+        <location line="+689"/>
         <source>Sticker</source>
         <translation>Autocollant</translation>
     </message>
     <message>
-        <location line="-685"/>
+        <location line="-686"/>
         <source>Voice message</source>
         <translation>Message vocal</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+682"/>
+        <location line="+683"/>
         <source>Audio</source>
         <translation>Audio</translation>
     </message>
     <message>
-        <location line="-680"/>
-        <location line="+678"/>
-        <location line="+4243"/>
+        <location line="-681"/>
+        <location line="+679"/>
+        <location line="+4246"/>
         <location line="+468"/>
         <location line="+801"/>
         <source>GIF</source>
         <translation>GIF</translation>
     </message>
     <message>
-        <location line="-6190"/>
+        <location line="-6194"/>
         <location line="+53"/>
-        <location line="+624"/>
-        <location line="+5136"/>
+        <location line="+625"/>
+        <location line="+5139"/>
         <source>Image</source>
         <translation>Image</translation>
     </message>
     <message>
-        <location line="-5811"/>
+        <location line="-5815"/>
         <source>Attachment</source>
         <translation>Pièce jointe</translation>
     </message>
     <message numerus="yes">
-        <location line="+661"/>
+        <location line="+662"/>
         <source>%n image(s)</source>
         <translation>
             <numerusform>%n image</numerusform>
@@ -17326,8 +17331,8 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>Retour au salon</translation>
     </message>
     <message>
-        <location line="-1920"/>
-        <location line="+1943"/>
+        <location line="-1921"/>
+        <location line="+1944"/>
         <source>in thread</source>
         <translation>dans le fil</translation>
     </message>
@@ -17342,7 +17347,7 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>Message supprimé</translation>
     </message>
     <message>
-        <location line="+530"/>
+        <location line="+533"/>
         <source>%1 • not sent: connection problem</source>
         <translation>%1 • non envoyé : problème de connexion</translation>
     </message>
@@ -17352,8 +17357,8 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>%1 • non envoyé : le serveur l&apos;a refusé</translation>
     </message>
     <message>
-        <location line="-2758"/>
-        <location line="+2765"/>
+        <location line="-2762"/>
+        <location line="+2769"/>
         <source>(edited)</source>
         <translation>(modifié)</translation>
     </message>
@@ -17616,10 +17621,10 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>Échec du chargement de l&apos;autocollant — cliquez pour réessayer</translation>
     </message>
     <message>
-        <location line="-6608"/>
+        <location line="-6612"/>
         <location line="+57"/>
-        <location line="+627"/>
-        <location line="+5134"/>
+        <location line="+628"/>
+        <location line="+5137"/>
         <location line="+1069"/>
         <location line="+93"/>
         <source>Video</source>
@@ -17632,9 +17637,9 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>vidéo</translation>
     </message>
     <message>
-        <location line="-6991"/>
-        <location line="+680"/>
-        <location line="+5238"/>
+        <location line="-6995"/>
+        <location line="+681"/>
+        <location line="+5241"/>
         <location line="+1272"/>
         <location line="+2"/>
         <location line="+29"/>

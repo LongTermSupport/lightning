@@ -44,7 +44,7 @@ use matrix_sdk::{
             },
             AnyMessageLikeEventContent, Mentions,
         },
-        EventId, OwnedEventId, OwnedTransactionId, OwnedUserId, RoomId,
+        EventId, OwnedDeviceId, OwnedEventId, OwnedRoomId, OwnedTransactionId, OwnedUserId, RoomId,
         TransactionId, UserId,
     },
     Client,
@@ -4784,7 +4784,7 @@ async fn open_thread_task(
         }),
     );
     if shows_thread_reply(items.iter(), &root_event_id)
-        && forget_hidden_thread_replies(&root_event_id)
+        && forget_hidden_thread_replies(&room, &root_event_id)
     {
         registry.request_hidden_reply_refresh(&room_id, &root_event_id);
     }
@@ -4898,7 +4898,7 @@ async fn open_thread_task(
                 if !polls_seen.is_empty() {
                     poll_view.refresh(&mut stable_polls, &polls_seen, &tail).await;
                 }
-                if shows_reply && forget_hidden_thread_replies(&root_event_id) {
+                if shows_reply && forget_hidden_thread_replies(&room, &root_event_id) {
                     registry.request_hidden_reply_refresh(&room_id, &root_event_id);
                 }
                 // The room's event cache was cleared under us (the own-join
@@ -6263,18 +6263,39 @@ const HIDDEN_THREAD_REPLIES_KEPT: usize = 256;
 /// A shown reply can reach the store without changing the summary (the thread
 /// panel's pagination), so an answer that found none is re-read after this.
 const UNRESOLVED_THREAD_REPLY_TTL: std::time::Duration = std::time::Duration::from_secs(5);
-type KeptHiddenReplies = (String, ThreadSummaryKey, Arc<HiddenReplies>, Option<std::time::Instant>);
+#[derive(PartialEq, Eq)]
+struct HiddenReplySource {
+    user: OwnedUserId,
+    device: OwnedDeviceId,
+    room: OwnedRoomId,
+    root: String,
+}
+
+impl HiddenReplySource {
+    fn new(room: &matrix_sdk::Room, root: &str) -> Option<Self> {
+        let client = room.client();
+        Some(Self {
+            user: client.user_id()?.to_owned(),
+            device: client.device_id()?.to_owned(),
+            room: room.room_id().to_owned(),
+            root: root.to_owned(),
+        })
+    }
+}
+
+type KeptHiddenReplies = (HiddenReplySource, ThreadSummaryKey, Arc<HiddenReplies>, Option<std::time::Instant>);
 static HIDDEN_THREAD_REPLIES: Mutex<VecDeque<KeptHiddenReplies>> = Mutex::new(VecDeque::new());
 #[cfg(test)]
 pub(crate) static HIDDEN_THREAD_REPLY_READS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Removes only count-only answers; returns whether any were removed.
-fn forget_hidden_thread_replies(root: &str) -> bool {
+fn forget_hidden_thread_replies(room: &matrix_sdk::Room, root: &str) -> bool {
+    let Some(source) = HiddenReplySource::new(room, root) else { return false };
     let Ok(mut kept) = HIDDEN_THREAD_REPLIES.lock() else {
         return false;
     };
     let before = kept.len();
-    kept.retain(|(id, _, _, until)| id != root || until.is_none());
+    kept.retain(|(known, _, _, until)| *known != source || until.is_none());
     kept.len() != before
 }
 
@@ -6329,9 +6350,10 @@ async fn hidden_thread_replies(
     latest_ts: Option<u64>,
 ) -> Option<Arc<HiddenReplies>> {
     use matrix_sdk::ruma::events::relation::RelationType;
+    let source = HiddenReplySource::new(room, root.as_str())?;
     let now = std::time::Instant::now();
-    if let Some(known) = HIDDEN_THREAD_REPLIES.lock().ok()?.iter().find_map(|(id, k, v, until)| {
-        (id == root.as_str() && *k == key && until.map_or(true, |until| now < until))
+    if let Some(known) = HIDDEN_THREAD_REPLIES.lock().ok()?.iter().find_map(|(known, k, v, until)| {
+        (*known == source && *k == key && until.map_or(true, |until| now < until))
             .then(|| Arc::clone(v))
     }) {
         return Some(known);
@@ -6411,11 +6433,11 @@ async fn hidden_thread_replies(
         .then(|| now + UNRESOLVED_THREAD_REPLY_TTL);
     let answer = Arc::new(HiddenReplies { hidden, latest });
     if let Ok(mut kept) = HIDDEN_THREAD_REPLIES.lock() {
-        kept.retain(|(id, _, _, _)| id != root.as_str());
+        kept.retain(|(known, _, _, _)| *known != source);
         if kept.len() >= HIDDEN_THREAD_REPLIES_KEPT {
             kept.pop_front();
         }
-        kept.push_back((root.to_string(), key, Arc::clone(&answer), until));
+        kept.push_back((source, key, Arc::clone(&answer), until));
     }
     Some(answer)
 }
@@ -8926,6 +8948,8 @@ fn content_preview_capped(content: &TimelineItemContent, max: usize) -> String {
 fn utd_sessions_in<'a>(
     items: impl Iterator<Item = &'a Arc<TimelineItem>>,
 ) -> Vec<String> {
+    use matrix_sdk_base::crypto::types::events::UtdCause;
+
     let mut out: Vec<String> = Vec::new();
     for item in items {
         let TimelineItemKind::Event(event) = item.kind() else { continue };
@@ -8935,10 +8959,10 @@ fn utd_sessions_in<'a>(
         let MsgLikeKind::UnableToDecrypt(encrypted) = &msg_like.kind else {
             continue;
         };
-        if let EncryptedMessage::MegolmV1AesSha2 { session_id, .. } = encrypted {
-            if !out.contains(session_id) {
-                out.push(session_id.clone());
-            }
+        if let EncryptedMessage::MegolmV1AesSha2 { session_id, cause, .. } = encrypted
+            && *cause != UtdCause::Malformed && !out.contains(session_id)
+        {
+            out.push(session_id.clone());
         }
     }
     out
@@ -9167,22 +9191,7 @@ fn still_undecryptable(wanted: Vec<String>, undecryptable_now: &[String]) -> Vec
 }
 
 async fn utd_session_ids(timeline: &Timeline) -> Vec<String> {
-    let mut session_ids = Vec::new();
-    for item in timeline.items().await.iter() {
-        let TimelineItemKind::Event(event) = item.kind() else { continue };
-        let TimelineItemContent::MsgLike(msg_like) = event.content() else {
-            continue;
-        };
-        let MsgLikeKind::UnableToDecrypt(encrypted) = &msg_like.kind else {
-            continue;
-        };
-        if let EncryptedMessage::MegolmV1AesSha2 { session_id, .. } = encrypted {
-            if !session_ids.contains(session_id) {
-                session_ids.push(session_id.clone());
-            }
-        }
-    }
-    session_ids
+    utd_sessions_in(timeline.items().await.iter())
 }
 
 #[cfg(test)]
@@ -9250,6 +9259,7 @@ fn utd_category(encrypted: &EncryptedMessage) -> &'static str {
     use matrix_sdk_base::crypto::types::events::UtdCause;
     match encrypted {
         EncryptedMessage::MegolmV1AesSha2 { cause, .. } => match cause {
+            UtdCause::Malformed => "malformed",
             UtdCause::SentBeforeWeJoined => "membership",
             UtdCause::VerificationViolation => "sender_identity_changed",
             UtdCause::UnsignedDevice | UtdCause::UnknownDevice => "sender_unverified_device",
@@ -13251,10 +13261,11 @@ pub unsafe extern "C" fn mx_rust_send_text_acked(
 
 #[cfg(test)]
 mod hidden_event_tests {
-    use super::{event_item_to_json, shown_by_filter, TimelineRegistry};
+    use super::{event_item_to_json, hidden_thread_replies, shown_by_filter,
+        HiddenReplies, HiddenReplySource, TimelineRegistry, HIDDEN_THREAD_REPLIES};
     use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
     use matrix_sdk::ruma::events::AnySyncTimelineEvent;
-    use matrix_sdk::ruma::room_id;
+    use matrix_sdk::ruma::{device_id, event_id, room_id, user_id};
     use matrix_sdk::ruma::room_version_rules::RoomVersionRules;
     use matrix_sdk::ruma::serde::Raw;
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
@@ -13264,6 +13275,47 @@ mod hidden_event_tests {
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn a_cached_thread_preview_cannot_cross_accounts() {
+        let server = MatrixMockServer::new().await;
+        let first = server.client_builder().build().await;
+        let second = server.client_builder()
+            .logged_in_with_token(
+                "synthetic-preview-session".to_owned(),
+                user_id!("@other:localhost").to_owned(),
+                device_id!("SECOND").to_owned(),
+            )
+            .build().await;
+        let room_id = room_id!("!preview-scope:localhost");
+        let first_room = server.sync_joined_room(&first, room_id).await;
+        let second_room = server.sync_joined_room(&second, room_id).await;
+        let root = event_id!("$preview-scope");
+        let key = (1, 0, String::new());
+        let answer = Arc::new(HiddenReplies {
+            hidden: 0,
+            latest: Some(serde_json::Map::from_iter([(
+                "thread_latest_preview".to_owned(), "private result".into(),
+            )])),
+        });
+        HIDDEN_THREAD_REPLIES.lock().unwrap().push_back((
+            HiddenReplySource::new(&first_room, root.as_str()).unwrap(),
+            key.clone(),
+            answer,
+            None,
+        ));
+
+        let first = hidden_thread_replies(&first_room, root, key.clone(), None).await;
+        let second = hidden_thread_replies(&second_room, root, key, None).await;
+        HIDDEN_THREAD_REPLIES.lock().unwrap().retain(|(source, _, _, _)| {
+            source.root != root.as_str()
+        });
+        assert_eq!(
+            first.unwrap().latest.as_ref().unwrap()["thread_latest_preview"],
+            "private result"
+        );
+        assert!(second.is_none());
+    }
 
     const ROOT: &str = "$root:hidden.example";
 
@@ -13461,6 +13513,7 @@ mod hidden_event_tests {
         }
 
         for (cause, expected) in [
+            (UtdCause::Malformed, "malformed"),
             (UtdCause::Unknown, "no_key"),
             (UtdCause::SentBeforeWeJoined, "membership"),
             (UtdCause::VerificationViolation, "sender_identity_changed"),
