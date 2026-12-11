@@ -2405,8 +2405,9 @@ char *mx_rust_rtc_read_hands(void *client,
  * MSC4140 and cleanup falls back to `expires` alone.
  *
  * protocol is "legacy3401" (or "") for the active legacy lane; "stable4143"
- * is refused with category unsupported_protocol because the stable writer is
- * not implemented. fresh_session skips inheriting the previous created_ts,
+ * publishes an encrypted sticky membership when the homeserver advertises
+ * MSC4354, else refused with category sticky_unsupported. fresh_session
+ * skips inheriting the previous created_ts,
  * so the server assigns this device a new membership instance; a plain
  * refresh is refused while that repair is in flight, and a leave supersedes
  * it. An unjoined room is a known-session refusal queued with category

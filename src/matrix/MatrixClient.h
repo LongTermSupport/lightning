@@ -1304,9 +1304,10 @@ public:
     { Q_UNUSED(roomId); Q_UNUSED(preferServer); return 0; }
     virtual quint64 rtcTransports(const QString &roomId)
     { Q_UNUSED(roomId); return 0; }
-    /// protocol is "legacy3401" (empty means legacy) or "stable4143"; the
-    /// stable writer is not implemented and is refused. freshSession asks for
-    /// a new membership instance instead of inheriting created_ts.
+    /// protocol is "legacy3401" (empty means legacy) or "stable4143"; stable
+    /// is capability-checked in Rust and refused as sticky_unsupported when
+    /// the homeserver lacks MSC4354. freshSession asks for a new membership
+    /// instance instead of inheriting created_ts.
     virtual quint64 rtcPublishMembership(const QString &roomId,
                                          const QString &focusUrl,
                                          const QString &intent,

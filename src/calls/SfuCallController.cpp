@@ -139,10 +139,24 @@ constexpr int kRetractRetryMaxDelayMs = 60 * 1000;
 constexpr int kUseKeyDelayMs = 5000;
 constexpr int kKeySwitchFallbackMs = 15000;
 constexpr int kJoinKeyGraceMs = 10000;
-/// This sender is on the legacy lane until stable publication is enabled; the
-/// length and index cycle come from the same explicit policy the cryptor
-/// enforces rather than a constant that could drift from it.
 constexpr auto kMediaKeyProtocol = CallFrameCryptor::MediaKeyProtocol::Legacy;
+
+// The one publication-mode gate: stable only for a room other participants
+// already publish stably on and a CS LiveKit focus; legacy otherwise. Rust
+// re-checks the server sticky capability before sending.
+QString publicationProtocolFor(const RtcController *rtc, const QString &roomId,
+                               const QString &focusUrl)
+{
+    if (rtc && rtc->hasStableParticipants(roomId)
+        && focusUrl.startsWith(QStringLiteral("wss://")))
+        return QStringLiteral("stable4143");
+    return QStringLiteral("legacy3401");
+}
+
+bool stablePublicationLatched(const QString &protocol)
+{
+    return protocol == QLatin1String("stable4143");
+}
 constexpr int kMaxParticipants = 64;
 constexpr int kMaxPendingAnnotations = kMaxParticipants;
 
@@ -1939,6 +1953,8 @@ bool SfuCallController::join(const QString &roomId, bool withVideo)
     ++m_callGeneration;
     m_callGenerationArmed = true;
     m_publishFallbackTried = false;
+    m_publicationProtocol.clear();
+    m_stableFallbackTried = false;
     m_sfuGeneration = 0;
     m_connectionFocusUrls.clear();
     clearSubscriberEngines();
@@ -1953,12 +1969,15 @@ bool SfuCallController::join(const QString &roomId, bool withVideo)
     m_announceIntent = withVideo ? QStringLiteral("video")
                                  : QStringLiteral("audio");
 
+    m_publicationProtocol =
+        publicationProtocolFor(m_rtc.data(), roomId, m_focusUrl);
     m_publishOp = m_client->rtcPublishMembership(
         roomId, m_focusUrl, withVideo ? QStringLiteral("video")
                                       : QStringLiteral("audio"),
         !m_rtc->ownFocusUrlFor().isEmpty()
             && RtcController::sameFocusUrl(m_focusUrl, m_rtc->ownFocusUrlFor())
-            && (!m_rtc->usesLegacyFocusFor(roomId) || m_publishFallbackTried));
+            && (!m_rtc->usesLegacyFocusFor(roomId) || m_publishFallbackTried),
+        false, m_publicationProtocol);
     qCInfo(lcSfuCall) << "membership publish op=" << m_publishOp;
     if (m_publishOp == 0) {
         teardown(State::Failed, tr("Couldn't announce you in the call."));
@@ -1974,6 +1993,8 @@ QString membershipRefusalCategory(const QString &category)
 {
     if (category == QLatin1String("forbidden"))
         return QStringLiteral("membership_forbidden");
+    if (category == QLatin1String("sticky_unsupported"))
+        return QStringLiteral("unrecognized");
     return category;
 }
 }
@@ -2070,6 +2091,25 @@ void SfuCallController::onMembershipPublished(quint64 opId, bool ok,
     if (m_state != State::Preparing)
         return;
     if (!ok) {
+        if (category == QLatin1String("sticky_unsupported")
+            && stablePublicationLatched(m_publicationProtocol)
+            && !m_stableFallbackTried && eventId.isEmpty() && m_client) {
+            // Nothing was sent on the stable lane, so this call can still
+            // join on legacy without dual-publishing.
+            m_stableFallbackTried = true;
+            m_publicationProtocol = QStringLiteral("legacy3401");
+            m_publishOp = m_client->rtcPublishMembership(
+                m_roomId, m_focusUrl, m_announceIntent,
+                m_rtc && !m_rtc->ownFocusUrlFor().isEmpty()
+                    && RtcController::sameFocusUrl(m_focusUrl,
+                                                   m_rtc->ownFocusUrlFor())
+                    && (!m_rtc->usesLegacyFocusFor(m_roomId)
+                        || m_publishFallbackTried),
+                false, m_publicationProtocol);
+            if (m_publishOp != 0)
+                return;
+            m_publishOp = 0;
+        }
         const QString reported = membershipRefusalCategory(category);
         qCWarning(lcSfuCall)
             << "membership REFUSED by the homeserver category=" << category
@@ -4751,16 +4791,18 @@ void SfuCallController::rotateMediaKey(const QList<KeyTarget> &targets,
 
     // From the system CSPRNG; never the generic PRNG for keys. A multiple of
     // 4, as generate() fills whole quint32s.
-    constexpr int keyBytes = CallFrameCryptor::sendKeyBytes(kMediaKeyProtocol);
-    static_assert(keyBytes % 4 == 0);
+    const auto keyProtocol = stablePublicationLatched(m_publicationProtocol)
+        ? CallFrameCryptor::MediaKeyProtocol::Stable
+        : kMediaKeyProtocol;
+    const int keyBytes = CallFrameCryptor::sendKeyBytes(keyProtocol);
     QByteArray key(keyBytes, Qt::Uninitialized);
     QRandomGenerator::system()->generate(
         reinterpret_cast<quint32 *>(key.data()),
         reinterpret_cast<quint32 *>(key.data() + key.size()));
-    m_keyCursor = CallFrameCryptor::nextSendKeyIndex(kMediaKeyProtocol,
+    m_keyCursor = CallFrameCryptor::nextSendKeyIndex(keyProtocol,
                                                      m_keyCursor);
     if (m_adoptedKeySerial != 0 && m_keyCursor == m_adoptedKeyIndex)
-        m_keyCursor = CallFrameCryptor::nextSendKeyIndex(kMediaKeyProtocol,
+        m_keyCursor = CallFrameCryptor::nextSendKeyIndex(keyProtocol,
                                                          m_keyCursor);
 
     m_useKeyTimer.stop();
@@ -5018,7 +5060,8 @@ void SfuCallController::refreshMembership()
 {
     if (!active() || !m_client || m_roomId.isEmpty())
         return;
-    if (!m_delayId.isEmpty()) {
+    if (!m_delayId.isEmpty()
+        && !stablePublicationLatched(m_publicationProtocol)) {
         m_delayedRestartOp = m_client->rtcRestartDelayedLeave(m_delayId);
         return;
     }
@@ -5041,7 +5084,10 @@ void SfuCallController::republishMembership()
         m_withVideo ? QStringLiteral("video") : QStringLiteral("audio"),
         m_rtc && !m_rtc->ownFocusUrlFor().isEmpty()
             && RtcController::sameFocusUrl(m_focusUrl, m_rtc->ownFocusUrlFor())
-            && (!m_rtc->usesLegacyFocusFor(m_roomId) || m_publishFallbackTried));
+            && (!m_rtc->usesLegacyFocusFor(m_roomId) || m_publishFallbackTried),
+        false,
+        m_publicationProtocol.isEmpty() ? QStringLiteral("legacy3401")
+                                        : m_publicationProtocol);
     if (m_refreshOp == 0) {
         qCWarning(lcSfuCall)
             << "membership refresh could not be dispatched — this device may "
@@ -5307,6 +5353,7 @@ void SfuCallController::teardown(State finalState, const QString &error)
     m_publishOp = 0;
     m_refreshOp = 0;
     m_delayedRestartOp = 0;
+    m_publicationProtocol.clear();
     m_lastPublishMs = 0;
     m_announceOp = 0;
     m_announceEventId.clear();
@@ -7475,11 +7522,13 @@ quint64 SfuCallController::beginMembershipPublishForTest(
     m_announceOnPublish = announce;
     m_announceIntent = QStringLiteral("audio");
     setState(State::Preparing);
+    m_publicationProtocol = publicationProtocolFor(m_rtc.data(), roomId, focusUrl);
     m_publishOp = m_client->rtcPublishMembership(roomId, focusUrl,
         QStringLiteral("audio"),
         m_rtc && !m_rtc->ownFocusUrlFor().isEmpty()
             && RtcController::sameFocusUrl(focusUrl, m_rtc->ownFocusUrlFor())
-            && !m_rtc->usesLegacyFocusFor(roomId));
+            && !m_rtc->usesLegacyFocusFor(roomId),
+        false, m_publicationProtocol);
     return m_publishOp;
 }
 
