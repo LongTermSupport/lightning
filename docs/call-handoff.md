@@ -454,6 +454,27 @@ Root cause of the Move failure, in order:
    real call. The Rust-side recheck on send/receive remains authoritative
    whenever the UI does offer a move.
 
+### Amendment: candidate trust rule (PJ-HO-12 review)
+
+`RtcController::ownOtherDeviceCandidates` now sets `trusted` from the
+device-trust resolver alone (owner cross-signing per the SDK device list,
+fail-closed with no resolver). The previous `encrypted && authenticated`
+participant conditions are dropped: the Rust session payload never sets
+those flags for legacy members, and legacy membership events may be
+published unencrypted, so the conditions could never hold in a real call.
+This does not weaken authorisation, because no content claim authenticates
+anything: every handoff send and receive is rechecked in Rust
+(`rust/src/handoff.rs`), which requires an Olm-encrypted message whose
+SDK-authenticated sender device exactly matches the envelope endpoint for
+its direction, an exact binding/member-instance match, and both devices
+cross-signed by the owner (`is_cross_signed_by_owner`) before anything is
+sent or admitted. A spoofed membership content `device_id` can therefore
+at most make the UI offer a move; the source still rejects unless the
+Olm-authenticated sender is that cross-signed target device, and the
+target still rejects a ready from anyone else. `RtcParticipant::
+authenticated` stays false for legacy members and is never derived from
+content.
+
 Also observed: validate-flatpak failed on `lightning-doc-worker` GNU_STACK
 alignment (Rust binary built without `-z noexecstack`); fixed via a
 Linux-only `rustc-link-arg-bins` in `rust/build.rs` with a layout-test
