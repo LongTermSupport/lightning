@@ -242,12 +242,14 @@ mod crash {
     use matrix_sdk::{
         cross_process_lock::CrossProcessLockConfig,
         ruma::{
-            event_id, events::AnyMessageLikeEventContent, room_id, serde::Raw, EventId, RoomId,
+            api::client::sync::sync_events::v5, event_id, events::AnyMessageLikeEventContent,
+            room_id, serde::Raw, EventId, RoomId,
         },
         send_queue::{LocalEcho, LocalEchoContent, RoomSendQueueUpdate},
         test_utils::{client::MockClientBuilder, mocks::MatrixMockServer},
-        Client, Room,
+        Client, Room, RoomState,
     };
+    use matrix_sdk_base::RequestedRequiredStates;
     use tokio::sync::broadcast::Receiver;
 
     const KEY: [u8; 32] = [0x5C; 32];
@@ -327,7 +329,41 @@ mod crash {
 
     async fn seed(server: &MatrixMockServer, server_url: &str, store: &Path, rid: &RoomId) {
         let client = open(server_url, store).await;
+        client.event_cache().subscribe().unwrap();
         server.sync_joined_room(&client, rid).await;
+        let mut response = v5::Response::new("1".to_owned());
+        let mut room_entry = v5::response::Room::default();
+        room_entry.timeline = vec![Raw::from_json_string(
+            serde_json::json!({
+                "type": "m.room.message",
+                "event_id": "$seeded15",
+                "sender": "@alice:localhost",
+                "origin_server_ts": 1_700_000_000_000u64,
+                "content": { "msgtype": "m.text", "body": "seeded timeline event" },
+            })
+            .to_string(),
+        )
+        .unwrap()];
+        response.rooms.insert(rid.to_owned(), room_entry);
+        client
+            .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await
+            .unwrap();
+        let room = client.get_room(rid).expect("the seeded room");
+        assert_eq!(room.state(), RoomState::Joined);
+        let (cache, _handles) = room.event_cache().await.expect("event cache");
+        let seeded_id = EventId::parse("$seeded15").expect("seeded event id");
+        let deadline = StdInstant::now() + StdDuration::from_secs(20);
+        loop {
+            if cache.find_event(&seeded_id).await.unwrap().is_some() {
+                break;
+            }
+            assert!(
+                StdInstant::now() < deadline,
+                "the seeded event never reached the event cache"
+            );
+            tokio::time::sleep(StdDuration::from_millis(10)).await;
+        }
         server.mock_room_state_encryption().plain().mount().await;
         drop(client);
         tokio::time::sleep(StdDuration::from_millis(100)).await;
@@ -516,6 +552,7 @@ mod crash {
         let client = open(&url, &store).await;
         client.send_queue().set_enabled(false).await;
         let room = client.get_room(&rid).expect("the seeded room is loaded");
+        client.event_cache().subscribe().unwrap();
         let (_init, _creator, _alice, change) = crash_document();
         let encoded = base64::engine::general_purpose::STANDARD.encode(&change);
         match mode {
