@@ -337,9 +337,10 @@ For the approved 0.20 upgrade (done on fu167):
   new lock.
 * Enable `unstable-msc4354` in `matrix-sdk-ui` (its chain reaches
   `ruma/unstable-msc4480`); do not enable it on a crate the app does not link.
-* Rebase or drop `rust/patched/matrix-sdk-0.18.0-lightning`: update
-  `rust/patched/README.md`, `rust/Cargo.toml`'s `[patch.crates-io]` entry and
-  the version-specific reasons in `packaging-ci/advisories/triage.toml`.
+* Dropped `rust/patched/matrix-sdk-0.18.0-lightning` for
+  `rust/patched/matrix-sdk-0.20.0-lightning`; `rust/patched/README.md`,
+  `rust/Cargo.toml`'s `[patch.crates-io]` entry and the version-specific
+  reasons in `packaging-ci/advisories/triage.toml` were updated with it.
 * Re-run the Flathub offline build path; a new registry version must appear in
   the regenerated `cargo-sources.json`, while path crates do not.
 
