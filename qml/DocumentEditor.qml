@@ -415,7 +415,6 @@ Dialog {
             font.pixelSize: AppTheme.textTitle
             font.weight: AppTheme.weightStrong
             elide: Label.ElideRight
-            horizontalAlignment: LayoutMirroring.enabled ? Text.AlignRight : Text.AlignLeft
         }
         RowLayout {
             Layout.fillWidth: true
@@ -435,7 +434,6 @@ Dialog {
                 font.pixelSize: AppTheme.textMeta
                 Layout.minimumWidth: 0
                 elide: Text.ElideRight
-                horizontalAlignment: LayoutMirroring.enabled ? Text.AlignRight : Text.AlignLeft
                 Accessible.role: Accessible.StaticText
                 Accessible.name: root.statusText()
                                  + (root.detailText().length > 0
@@ -508,7 +506,6 @@ Dialog {
                 else
                     root.finishComposition()
             }
-            horizontalAlignment: LayoutMirroring.enabled ? TextEdit.AlignRight : TextEdit.AlignLeft
             onTextChanged: {
                 if (root._syncing || !_activeController)
                     return

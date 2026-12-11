@@ -1518,13 +1518,21 @@ private Q_SLOTS:
         auto *editorItem = qobject_cast<QQuickItem *>(
             f.editor()->property("contentItem").value<QObject *>());
         auto *area = f.item(QStringLiteral("documentEditorArea"));
+        auto *title = f.item(QStringLiteral("documentEditorTitle"));
+        auto *status = f.item(QStringLiteral("documentStatusLabel"));
         auto *versions = f.item(QStringLiteral("documentVersionsButton"));
         auto *closeButton = f.item(QStringLiteral("documentCloseButton"));
-        QVERIFY(editorItem && area && versions && closeButton);
+        QVERIFY(editorItem && area && title && status && versions
+                && closeButton);
         const QRectF editorRect = sceneRect(editorItem);
         const QRectF versionsRect = sceneRect(versions);
         const QRectF closeRect = sceneRect(closeButton);
-        const int alignment = area->property("horizontalAlignment").toInt();
+        const int alignment =
+            area->property("effectiveHorizontalAlignment").toInt();
+        const int titleAlignment =
+            title->property("effectiveHorizontalAlignment").toInt();
+        const int statusAlignment =
+            status->property("effectiveHorizontalAlignment").toInt();
         const qreal areaWidth = area->width();
         QQmlExpression resetScale(qmlContext(f.editor()), f.editor(),
                                   QStringLiteral("AppTheme.textScale = 1.0"));
@@ -1532,6 +1540,8 @@ private Q_SLOTS:
         Fixture::settle();
 
         QCOMPARE(alignment, int(Qt::AlignRight));
+        QCOMPARE(titleAlignment, int(Qt::AlignRight));
+        QCOMPARE(statusAlignment, int(Qt::AlignRight));
         QVERIFY2(versionsRect.left() > closeRect.left(),
                  "the status row did not mirror for RTL");
         QVERIFY(closeRect.right() <= editorRect.right() + 1);
