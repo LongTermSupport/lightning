@@ -607,6 +607,8 @@ class HandoffStageApp : public QObject
     Q_PROPERTY(QObject *appLock READ appLock CONSTANT)
     Q_PROPERTY(QObject *settings READ settings CONSTANT)
     Q_PROPERTY(QObject *roomList READ roomList CONSTANT)
+    Q_PROPERTY(QString emojiFontFamily READ emojiFontFamily CONSTANT)
+    Q_PROPERTY(bool softwareRenderer READ softwareRenderer CONSTANT)
     Q_PROPERTY(QString currentRoomId READ currentRoomId CONSTANT)
 public:
     HandoffStageApp(QObject *groupCall, QObject *rtc, QObject *parent = nullptr);
@@ -617,6 +619,10 @@ public:
     QObject *appLock() const { return m_appLock; }
     QObject *settings() const { return m_settings; }
     QObject *roomList() const { return m_roomList; }
+    QString emojiFontFamily() const { return {}; }
+    bool softwareRenderer() const { return false; }
+    Q_INVOKABLE void openRoom(const QString &) {}
+    Q_INVOKABLE void showSettingsSection(const QString &) {}
     QString currentRoomId() const
     { return QStringLiteral("!handoff:mock.local"); }
 
