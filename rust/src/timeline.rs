@@ -12324,7 +12324,7 @@ mod thread_utd_tests {
         assert_eq!(row["event_id"], REPLY);
         assert_eq!(
             row["thread_root_id"], ROOT,
-            "the room timeline row must name the thread it belongs to"
+            "the thread timeline row must name the thread it belongs to"
         );
 
         let live = TimelineBuilder::new(&room)

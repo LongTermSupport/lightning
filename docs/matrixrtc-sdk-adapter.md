@@ -6,23 +6,22 @@ patched by this record.
 
 ## Decision
 
-Lightning's pinned matrix-sdk 0.18.0 has **no supported seam** for MSC4354
-sticky events. The supported implementation exists upstream in matrix-sdk
-0.20.0. Stable encrypted MatrixRTC membership is therefore **blocked on a
-reviewed SDK upgrade to matrix-sdk 0.20.0 or later**; 0.18 is not downported.
+Lightning is pinned to matrix-sdk 0.20.0 (fu167), which carries the
+supported MSC4354 seam behind `unstable-msc4354` (enabled on matrix-sdk-ui;
+chain in the pinned graph below). 0.18 had no such seam and was not
+downported; the "Why 0.18 has no seam" section below is the rejected-state
+evidence.
 
-* Receive: do not add a sticky path to 0.18. `Room::sticky_events`,
-  `StickyEvents`, `StickyEvent` and `Client::supports_sticky_events` do not
-  exist, and the typed sync response cannot carry the MSC4480 extension.
-* Send: do not add a sticky path to 0.18. `Room::send_raw` has no
-  `with_sticky_duration`, and ruma 0.24's send request has no
-  `sticky_duration_ms` field.
-* Until the upgrade lands, Lightning keeps publishing and reading only the
+* Receive: use `Room::sticky_events()` / `StickyEvents` from matrix-sdk
+  0.20.0 (see "Supported seam"). Do not add a sticky path of our own.
+* Send: use `Room::send_raw(..).with_sticky_duration(..)` after checking
+  `Client::supports_sticky_events()`.
+* Until PJ-RTC-11 wires the adapter, Lightning publishes and reads only the
   legacy `org.matrix.msc3401.call.member` state event. It must not advertise
   stable membership, must not emit `m.rtc.member`, and must not attempt to
   decrypt or key-share from sticky membership.
-* The 0.18 parser in `rust/src/rtc.rs` and the store in `rust/src/sticky.rs`
-  stay as tested input validation; they are fed by no production path.
+* The parser in `rust/src/rtc.rs` and the store in `rust/src/sticky.rs`
+  stay as tested input validation; they are fed by no production path yet.
 
 This is a dependency decision, not a new product decision: MSC4354/MSC4480 and
 the SDK entry points below are the reviewed protocol.
@@ -32,18 +31,20 @@ the SDK entry points below are the reviewed protocol.
 | Crate | Version | Source / checksum |
 |---|---|---|
 | matrix-client-rust | 0.10.7 | workspace |
-| matrix-sdk | 0.18.0 | path `rust/patched/matrix-sdk-0.18.0-lightning` |
-| matrix-sdk-base | 0.18.0 | registry `e09a917eb1f7643d9d9a06b2f131e2ceb39df6910a7b830dac18bfd6db37a1f5` |
-| matrix-sdk-common | 0.18.0 | registry `2b9d1e0fee0f090180ef9457034adc547e80de9e6e3eb2e63aaac68a8476f836` |
-| matrix-sdk-ui | 0.18.0 | registry `6d1f2b8a8cf57164d7cee4eb61c0b9f074b2e11d766a9391b7db0b9f2cbd83d8` |
-| ruma | 0.16.0 | registry `ee4fe5bfacdb0e95e733da3b6c37d98edf46447a4a8e8dea824e0da266d8ad59` |
-| ruma-client-api | 0.24.0 | registry `bf7ca43a888ca569168d7e3901f4dd14a777b860bb19f4c08e35414162eb261c` |
-| ruma-events | 0.34.0 | registry `85d2f90830fc131691349b96a69ff53444eb6c3e8dc7869c77961b43cfaf3344` |
-| ruma-common | 0.19.0 | registry `2c3b4f00112791b490acce57df1ce3eb3f88899b045bebcff8a29f75369640cc` |
+| matrix-sdk | 0.20.0 | path `rust/patched/matrix-sdk-0.20.0-lightning` |
+| matrix-sdk-base | 0.20.0 | registry `a267449937fe6d4bf51c9d99140d38bd112b0c92436f1d918c67996a5715c69e` |
+| matrix-sdk-common | 0.20.0 | registry `e63a6bd9d8e582bd0e7e4805de56293e095bde4de832b1252eb93e05ee93eb52` |
+| matrix-sdk-ui | 0.20.0 | registry `2de4c2f1f9c2c72714ef6cb1667bf516bf297e3ddda0db97a13d96ce17785907` |
+| matrix-sdk-crypto | 0.20.0 | path `rust/patched/matrix-sdk-crypto-0.20.0-lightning` |
+| ruma | 0.18.0 | registry `7b23460f628d871a98817fb3464137a0ca4fe3ca0eb4c208af763e8197ceb46b` |
+| ruma-client-api | 0.26.0 | registry `2b5683c0721fbb60a312a3800750a5fcd771989ae114a1c7db9057d5aa5520b0` |
+| ruma-events | 0.36.0 | registry `1d67250468a5e7395ec8f24ab0f7e582ac1c7405272a6c0bbdc387f7172684e9` |
+| ruma-common | 0.21.0 | registry `74abf470717970204715ca459e6262bfa2914661742a1b76666d393c302a67b7` |
 
-The vendored matrix-sdk is crates.io 0.18.0 plus upstream commit
-`83e14bf13` and the local "known page after its gap" pagination change
-(`rust/patched/README.md`). It does not carry MSC4354.
+The vendored matrix-sdk is crates.io 0.20.0 plus the local changes in
+`rust/patched/README.md` (pagination gap fix, back-pagination count); it
+carries MSC4354 unpatched behind `unstable-msc4354`, which `rust/Cargo.toml`
+enables on matrix-sdk-ui (`=0.20.0` pin).
 
 Reference implementation: matrix-rust-sdk commit
 `2997e7c7ba05d1d154c957fb5a6ef2ce5b17fce3` (2026-09-09, "feat(sticky events):
@@ -175,8 +176,8 @@ before choosing the stable lane.
 
 These are the request/response shapes from the ruma-client-api 0.26.0 types
 used by matrix-sdk 0.20.0, and the assertions the later isolated fixture must
-run on that dependency. The current card is documentation-only and the 0.18
-dependency remains blocked, so nothing here is an executed result.
+run on that dependency. The 0.20.0 pin has landed (fu167); the fixture
+itself is still PJ-RTC-11's to run, so nothing here is an executed result.
 
 The sliding sync position and poll timeout are query parameters, not body
 fields (`#[ruma_api(query)]` on `Request::pos` and `Request::timeout`; the
@@ -323,11 +324,11 @@ needed beyond that.
 
 ## Packaging consequences
 
-None in this record: `rust/Cargo.lock`, `cargo-sources.json`, the Flatpak
-manifest and `packaging-ci/` are unchanged. `rust/patched/README.md` only gains
-the note that MSC4354/MSC4480 is not patched into the 0.18 vendor.
+The 0.20 upgrade landed on fu167: `rust/Cargo.lock` and `cargo-sources.json`
+moved with it, and `rust/patched/README.md` records that MSC4354/MSC4480 is
+provided by 0.20 behind `unstable-msc4354`, not patched into the vendor.
 
-For the approved 0.20 upgrade:
+For the approved 0.20 upgrade (done on fu167):
 
 * Move matrix-sdk, matrix-sdk-base, matrix-sdk-common, matrix-sdk-crypto and
   matrix-sdk-ui to 0.20.0, and ruma/ruma-* to the 0.20.0 lock versions.
@@ -349,12 +350,12 @@ all need a separate reviewed change.
 
 ## Follow-ups
 
-* A dependency card owns the SDK 0.18 -> 0.20 upgrade and its full test/packaging
-  evidence.
+* The SDK 0.18 -> 0.20 upgrade landed on fu167; its full test/packaging
+  evidence is that card's landing run.
 * PJ-RTC-11 implements the receive adapter against the approved 0.20 symbols
   above, not against 0.18. It must not claim stable support while the adapter
   is absent.
 * PJ-RTC-09/stable writer and any trusted-device handoff remain blocked until
-  both receive and send symbols exist and the bridge proves device
-  authentication.
+  PJ-RTC-11 wires the receive adapter and the bridge proves device
+  authentication; the 0.20.0 send/receive symbols above are available.
 * Legacy MatrixRTC and legacy 1:1 calls continue unchanged.
