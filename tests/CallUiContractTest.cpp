@@ -5075,6 +5075,58 @@ Item {
         QCOMPARE(client.sends.last().sourceEpoch, ready.sourceEpoch);
     }
 
+    void aMoveCallHereWithTwoLiveSourceInstancesTargetsTheNewest()
+    {
+        FakeHandoffClient client;
+        RtcController rtc;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setRtcController(&rtc);
+        call.setHandoffTrustResolver([](const QString &device) {
+            return device == QStringLiteral("OWNDEV")
+                || device == QStringLiteral("SOURCEDEV");
+        });
+        rtc.setDeviceTrustResolver(
+            [](const QString &, const QString &device) {
+                return device == QStringLiteral("SOURCEDEV");
+            });
+        const QString room = QStringLiteral("!handoff:mock.local");
+        rtc.setCurrentRoom(room, true);
+        rtc.refresh(room);
+        Q_EMIT client.rtcSessionReceived(
+            client.lastReadOp,
+            handoffSession(room,
+                           { handoffParticipant(QStringLiteral("SOURCEDEV"),
+                                                QStringLiteral("old-instance"),
+                                                false, 1000),
+                             handoffParticipant(QStringLiteral("SOURCEDEV"),
+                                                QStringLiteral("new-instance"),
+                                                false, 2000) }));
+        QCOMPARE(rtc.ownOtherDeviceCandidates(room).size(), 2);
+        call.setHandoffJoinHookForTest(
+            [](const QString &, bool, bool) { return true; });
+
+        QVERIFY(call.moveCallHere(room, QStringLiteral("SOURCEDEV"), true,
+                                  false));
+        rtc.refresh(room);
+        Q_EMIT client.rtcSessionReceived(
+            client.lastReadOp,
+            handoffSession(room,
+                           { handoffParticipant(QStringLiteral("SOURCEDEV"),
+                                                QStringLiteral("new-instance"),
+                                                false, 2000),
+                             handoffParticipant(QStringLiteral("OWNDEV"),
+                                                QStringLiteral("target-instance"),
+                                                true, 3000) }));
+        settle();
+        QCOMPARE(call.handoffState(), QStringLiteral("waiting"));
+        QCOMPARE(client.sends.size(), 1);
+        QCOMPARE(int(client.sends.first().op), int(CallHandoffOp::Request));
+        QCOMPARE(client.sends.first().sourceMember.memberId,
+                 QStringLiteral("new-instance"));
+        QCOMPARE(client.sends.first().sourceMember.joinedAtMs, qint64(2000));
+    }
+
     void aTargetMoveTimesOutAndOffersJoinAnywayMuted()
     {
         FakeHandoffClient client;

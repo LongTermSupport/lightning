@@ -7900,6 +7900,21 @@ bool SfuCallController::ensureHandoffSource(const CallHandoffControl &control)
     m_handoffSourcePeerDevice = control.targetDevice;
     m_handoffSourcePeerMember = handoffMemberFromHandle(control.targetMember);
     m_handoffSource.emplace(config);
+    if (m_handoffBoundId != control.handoffId) {
+        CallHandoffCommand begin;
+        begin.role = QStringLiteral("source");
+        begin.handoffId = control.handoffId;
+        begin.roomId = control.roomId;
+        begin.slotId = control.slotId;
+        begin.sourceDevice = control.sourceDevice;
+        begin.targetDevice = control.targetDevice;
+        begin.sourceMember = handoffMemberFromHandle(localMember);
+        begin.targetMember = handoffMemberFromHandle(m_handoffSourcePeerMember);
+        begin.op = CallHandoffOp::Request;
+        if (!m_client->callHandoffBegin(begin))
+            return false;
+        m_handoffBoundId = control.handoffId;
+    }
     if (m_handoffUiRole != QLatin1String("target"))
         m_handoffUiRole = QStringLiteral("source");
     if (!m_handoffTickTimer.isActive())
@@ -8015,10 +8030,13 @@ bool SfuCallController::moveCallHere(const QString &roomId,
     bool found = false;
     for (const QVariant &rowValue : m_rtc->ownOtherDeviceCandidates(roomId)) {
         const QVariantMap row = rowValue.toMap();
-        if (row.value(QStringLiteral("deviceId")).toString() == sourceDevice) {
-            sourceMember = handoffMemberFromVariant(row);
-            found = sourceMember.valid();
-            break;
+        if (row.value(QStringLiteral("deviceId")).toString() != sourceDevice)
+            continue;
+        const auto candidate = handoffMemberFromVariant(row);
+        if (candidate.valid()
+            && (!found || candidate.joinedAtMs > sourceMember.joinedAtMs)) {
+            sourceMember = candidate;
+            found = true;
         }
     }
     if (!found)
