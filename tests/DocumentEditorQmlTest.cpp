@@ -1433,15 +1433,14 @@ private Q_SLOTS:
         QVERIFY(area->setProperty(
             "text", QStringLiteral("hello") + committed
                         + QStringLiteral(" world")));
+        f.setController("unavailable", "left_room", false,
+                        QStringLiteral(">> hello world"));
         Fixture::settle();
         QCOMPARE(area->property("text").toString(),
                  QStringLiteral("hello") + committed
                      + QStringLiteral(" world"));
         QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
 
-        f.setController("unavailable", "left_room", false,
-                        QStringLiteral(">> hello world"));
-        Fixture::settle();
         QVERIFY(QMetaObject::invokeMethod(f.editor(), "finishComposition"));
         Fixture::settle();
         QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);

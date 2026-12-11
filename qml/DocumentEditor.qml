@@ -35,6 +35,8 @@ Dialog {
                                       ? (_activeController.status || "") : "unavailable"
     readonly property string _error: _activeController && root.scopeMatches()
                                      ? (_activeController.error || "") : ""
+    readonly property bool _rtl: (typeof app !== "undefined" && app && app.localization)
+                                 ? app.localization.rightToLeft : false
     readonly property bool _appOffline: {
         if (typeof app === "undefined" || !app
                 || app.connectionStatus === undefined || app.connectionStatus === "")
@@ -56,6 +58,7 @@ Dialog {
     property string _lastControllerText: ""
     property var _bufferedRemote: []
     property bool _bufferOverflow: false
+    property int _finishSeq: 0
     property bool _openedHere: false
     property bool _closeReleased: false
     property bool _releasing: false
@@ -199,9 +202,12 @@ Dialog {
         var wanted = _activeController.text || ""
         if (root._compositionActive && !root._canEdit) {
             root._compositionAborted = true
+            ++root._finishSeq
             root.finishComposition()
             return
         }
+        if (root._compositionAborted && !root._canEdit)
+            return
         if (!root._compositionAborted
                 && (area.inputMethodComposing || root._compositionActive)) {
             var span = root.spanBetween(root._lastControllerText, wanted)
@@ -262,6 +268,7 @@ Dialog {
 
     function finishComposition() {
         if (!root._compositionActive) {
+            root._compositionAborted = false
             root.syncFromController()
             return
         }
@@ -285,7 +292,8 @@ Dialog {
             return
         }
         if (overflow || !root._canEdit) {
-            root.syncFromController()
+            if (!root._compositionAborted)
+                root.syncFromController()
             if (overflow) {
                 root._bufferOverflow = false
                 root.lastAnnouncement = ""
@@ -455,8 +463,7 @@ Dialog {
     contentItem: ColumnLayout {
         Accessible.role: Accessible.Dialog
         Accessible.name: qsTr("Document editor")
-        LayoutMirroring.enabled: (typeof app !== "undefined" && app && app.localization)
-                                 ? app.localization.rightToLeft : false
+        LayoutMirroring.enabled: root._rtl
         LayoutMirroring.childrenInherit: true
         spacing: AppTheme.spacing12
 
@@ -464,6 +471,7 @@ Dialog {
             objectName: "documentEditorTitle"
             Layout.fillWidth: true
             text: root.titleText.length > 0 ? root.titleText : qsTr("Document")
+            horizontalAlignment: root._rtl ? Text.AlignRight : Text.AlignLeft
             textFormat: Text.PlainText
             color: AppTheme.stormText
             font.family: AppTheme.uiFont
@@ -483,6 +491,7 @@ Dialog {
                 id: statusLabel
                 objectName: "documentStatusLabel"
                 text: root.statusText()
+                horizontalAlignment: root._rtl ? Text.AlignRight : Text.AlignLeft
                 textFormat: Text.PlainText
                 color: AppTheme.stormTextMuted
                 font.family: AppTheme.uiFont
@@ -520,6 +529,7 @@ Dialog {
             visible: text.length > 0
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
+            horizontalAlignment: root._rtl ? Text.AlignRight : Text.AlignLeft
             text: root.detailText()
             textFormat: Text.PlainText
             color: AppTheme.stormDanger
@@ -532,6 +542,7 @@ Dialog {
             Layout.fillWidth: true
             Layout.fillHeight: true
             textFormat: TextEdit.PlainText
+            horizontalAlignment: root._rtl ? Text.AlignRight : Text.AlignLeft
             wrapMode: TextArea.Wrap
             readOnly: !root._canEdit
             Accessible.name: qsTr("Document text")
@@ -556,13 +567,23 @@ Dialog {
             onSelectionStartChanged: root.reportSelection()
             onSelectionEndChanged: root.reportSelection()
             onInputMethodComposingChanged: {
-                if (area.inputMethodComposing)
+                if (area.inputMethodComposing) {
                     root.beginCompositionCapture()
-                else
+                } else if (root._compositionActive && root._syncPending
+                           && area.text === root._compAreaStartText) {
+                    // Programmatic text resets deliver the new text after this signal.
+                    var seq = root._finishSeq
+                    Qt.callLater(function () {
+                        if (seq === root._finishSeq)
+                            root.finishComposition()
+                    })
+                } else {
                     root.finishComposition()
+                }
             }
             onTextChanged: {
-                if (root._syncing || !_activeController || !root.scopeMatches())
+                if (root._syncing || !_activeController || root._closeReleased
+                        || !root.scopeMatches())
                     return
                 if (area.inputMethodComposing) {
                     root.beginCompositionCapture()
