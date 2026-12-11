@@ -6310,7 +6310,7 @@ async fn clear_media<M: MediaCacheClear>(
     kept_ok: bool,
     media_on_disk: bool,
 ) -> ClearReport {
-    let empty = matrix_sdk::media::MediaRetentionPolicy::new()
+    let empty = matrix_sdk::media::MediaRetentionPolicy::empty()
         .with_max_cache_size(Some(0))
         .with_max_file_size(Some(0));
     let clean_ok = media.set_retention_policy(empty).await && media.clean().await;

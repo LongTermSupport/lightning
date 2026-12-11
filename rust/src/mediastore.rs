@@ -2341,8 +2341,6 @@ mod tests {
     mod rel_s01 {
         use super::*;
 
-        /// The same three SDK calls as `rooms::clear_kept_media`; a `Client` is
-        /// not needed to observe what they do to pinned rows.
         #[tokio::test]
         async fn queued_attachment_pin_survives_sdk_clean() {
             let store = Store::new("rel-s01-pin-clean");
@@ -2353,7 +2351,9 @@ mod tests {
             let (media, _) = open_media(&store.0, &plain).await.unwrap();
             let OpenedMedia::Sqlite(media) = media else { panic!("not opened on disk") };
             media
-                .set_media_retention_policy(crate::rooms::media_retention_policy())
+                .set_media_retention_policy(
+                    crate::rooms::media_retention_policy().with_cleanup_frequency(None),
+                )
                 .await
                 .unwrap();
             media
@@ -2372,7 +2372,7 @@ mod tests {
                 )
                 .await
                 .unwrap();
-            let empty = matrix_sdk::media::MediaRetentionPolicy::new()
+            let empty = matrix_sdk::media::MediaRetentionPolicy::empty()
                 .with_max_cache_size(Some(0))
                 .with_max_file_size(Some(0));
             assert!(media.set_media_retention_policy(empty).await.is_ok());
