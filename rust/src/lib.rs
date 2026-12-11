@@ -10078,7 +10078,9 @@ fn sent_before(
 async fn unread_gap_events(
     room: &Room,
     since_ms: u64,
+    current: &(dyn Fn() -> bool + Send + Sync),
 ) -> Vec<matrix_sdk::deserialized_responses::TimelineEvent> {
+    use matrix_sdk_base::event_cache::store::EventCacheStore;
     use matrix_sdk::room::MessagesOptions;
     let receipt = room.read_receipts().latest_active.map(|r| r.event_id);
     let now_ms = push_verdict::now_ms();
@@ -10094,6 +10096,20 @@ async fn unread_gap_events(
         else {
             break;
         };
+        // SDK 0.20 omits gap-fetched pages from its cache; redecryption needs the missing entries.
+        if let Ok(guard) = room.client().event_cache_store().lock().await {
+            if let Some(store) = guard.as_clean() {
+                for event in &messages.chunk {
+                    if !current() {
+                        return Vec::new();
+                    }
+                    let Some(id) = event.event_id() else { continue };
+                    if matches!(store.find_event(room.room_id(), id).await, Ok(None)) {
+                        let _ = store.save_event(room.room_id(), event.clone()).await;
+                    }
+                }
+            }
+        }
         let reached = messages.chunk.last().is_none_or(|oldest| sent_before(oldest, since_ms, now_ms))
             || messages.chunk.iter().any(|event| is_unread_stop(event, receipt.as_deref(), room.own_user_id()));
         newest_first.extend(messages.chunk);
@@ -10127,7 +10143,7 @@ async fn enqueue_unread_gap_events(
         }));
     }
     let verdicts = push_verdict::SyncVerdicts::default();
-    for held in unread_gap_events(room, since_ms).await {
+    for held in unread_gap_events(room, since_ms, current).await {
         let Some(mut event) = held_event_json(room, &held, true, &verdicts).await else {
             continue;
         };
@@ -13568,26 +13584,6 @@ pub unsafe extern "C" fn mx_rust_media_take(
         Box::into_raw(boxed) as *mut u8
     }));
     result.unwrap_or(std::ptr::null_mut())
-}
-
-/// Releases only the event-owned lookup keys, not SDK-cached payloads.
-/// SDK 0.18 has neither a complete MXC ownership query nor a targeted,
-/// pin-preserving delete. A projected timeline cannot prove either condition.
-#[no_mangle]
-pub unsafe extern "C" fn mx_rust_forget_event_media(
-    ptr: *mut c_void,
-    room_id: *const c_char,
-    event_id: *const c_char,
-) -> *mut c_char {
-    ffi_string(|| {
-        use matrix_sdk_base::media::store::MediaStore;
-
-        let bridge = unsafe { bridge(ptr)? };
-        let _room_id = unsafe { cstr_arg(room_id) }?;
-        let event_id = unsafe { cstr_arg(event_id) }?;
-        let keys = bridge.timelines.release_event_media(&event_id)?;
-        Ok(json!({ "keys": keys, "queued": 0 }).to_string())
-    })
 }
 
 #[no_mangle]
@@ -22006,19 +22002,6 @@ mod room_outcome_adapter_tests {
             }
         }
         terminals
-    }
-
-    fn terminal_of_type(bridge: &RustClient, kind: &str) -> Vec<serde_json::Value> {
-        let mut found = Vec::new();
-        for queue in [&bridge.command_events, &bridge.events] {
-            for raw in queue.lock().expect("events").iter() {
-                let event: serde_json::Value = serde_json::from_str(raw).expect("event JSON");
-                if event["type"] == kind {
-                    found.push(event);
-                }
-            }
-        }
-        found
     }
 
     fn one_terminal(bridge: &RustClient, op_id: u64, kind: &str) -> serde_json::Value {
@@ -32024,6 +32007,32 @@ mod utd_recovery_tests {
             None,
             "a pending row belongs to the account that fetched it"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unread_gap_page_does_not_replace_a_cached_event() {
+        let server = MatrixMockServer::new().await;
+        let client = client_as_built(&server).await;
+        sync_encrypted_room(&client).await;
+        let mut response = v5::Response::new("gap-synced".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.timeline = vec![Raw::from_json_string(
+            gap_message("$gap-existing", "cached body", 1_700_000_000_000).to_string(),
+        ).unwrap()];
+        response.rooms.insert(gap_room().to_owned(), entry);
+        client.process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await.unwrap();
+        server.mock_room_messages()
+            .ok(RoomMessagesResponseTemplate::default().events(vec![timeline_raw(
+                gap_message("$gap-existing", "stale body", 1_700_000_000_000),
+            )]))
+            .mount().await;
+
+        let room = client.get_room(gap_room()).unwrap();
+        assert_eq!(super::unread_gap_events(&room, 0, &|| true).await.len(), 1);
+        let cached = super::cached_event(&room, event_id!("$gap-existing")).await.unwrap();
+        let content: serde_json::Value = cached.raw().get_field("content").unwrap().unwrap();
+        assert_eq!(content["body"], "cached body");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

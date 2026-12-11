@@ -15,7 +15,7 @@ class WorkspacePresets : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
-    QML_UNCREATABLE("WorkspacePresets is exposed via app.workspacePresets")
+    QML_UNCREATABLE("WorkspacePresets is exposed via app.workspaces")
     Q_PROPERTY(QVariantList presets READ presets NOTIFY changed)
     Q_PROPERTY(int accentCount READ accentCount CONSTANT)
 

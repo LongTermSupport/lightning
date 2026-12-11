@@ -465,12 +465,7 @@ struct MediaRegistry {
 
 impl MediaRegistry {
     fn with_cap(cap: usize) -> Self {
-        Self {
-            entries: HashMap::new(),
-            order: VecDeque::new(),
-            clock: 0,
-            cap: cap.max(1),
-        }
+        Self { entries: HashMap::new(), order: VecDeque::new(), clock: 0, cap: cap.max(1) }
     }
 
     fn stamp(&mut self, key: &str) -> u64 {
@@ -1219,27 +1214,6 @@ impl TimelineRegistry {
             }
             marks.pending.insert(key, room_id.to_owned());
         }
-    }
-
-    pub(crate) fn release_event_media(&self, event_id: &str) -> Result<usize, String> {
-        if event_id.is_empty() {
-            return Ok(0);
-        }
-        let owned = |key: &str| {
-            key == event_id
-                || key.strip_prefix(event_id).is_some_and(|rest| rest.starts_with('#'))
-        };
-        let mut sources = self.media_sources.lock()
-            .map_err(|_| "media registry unavailable".to_owned())?;
-        let mut marks = self.encrypted_room_media.lock()
-            .map_err(|_| "media registry unavailable".to_owned())?;
-        let before = sources.entries.len();
-        sources.entries.retain(|key, _| !owned(key));
-        sources.order.retain(|(_, key)| !owned(key));
-        marks.pending.retain(|key, _| !owned(key));
-        marks.private.retain(|key| !owned(key));
-        marks.public.retain(|key| !owned(key));
-        Ok(before - sources.entries.len())
     }
 
     pub fn media_source(
@@ -4443,7 +4417,6 @@ send queue owes nothing for them: {in_flight:?}"
     let mut members_fetched = false;
     loop {
         tokio::select! {
-            biased;
             _ = &mut fetch_members, if !members_fetched => {
                 members_fetched = true;
             }
@@ -11887,195 +11860,6 @@ mod gallery_tests {
             assert!(registry.order.len() <= 4 * 4 + 1, "{}", registry.order.len());
         }
         assert!(registry.contains("k0") && registry.contains("k3"));
-    }
-
-    fn media_at(mxc: &str) -> StoredMedia {
-        StoredMedia {
-            source: MediaSource::Plain(mxc.into()),
-            thumbnail: None,
-            filename: "x".to_owned(),
-            mimetype: None,
-            declared_size: None,
-        }
-    }
-
-    #[test]
-    fn event_media_release_drops_only_owned_lookup_keys() {
-        let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
-        let uri = "mxc://sable.example/shared";
-        for key in ["$a", "$a#item1", "$a#edit:$edit", "$ab", "$b"] {
-            registry.remember_media("!media:localhost", key.to_owned(), media_at(uri));
-            registry.mark_media_from_encrypted_room(key);
-        }
-        assert_eq!(registry.release_event_media("$a").unwrap(), 3);
-        assert_eq!(registry.release_event_media("$a").unwrap(), 0);
-        for key in ["$a", "$a#item1", "$a#edit:$edit"] {
-            assert!(registry.media_source(key, false).is_none());
-            assert!(!registry.encrypted_room_media.lock().unwrap().private.contains(key));
-        }
-        for key in ["$ab", "$b"] {
-            assert!(registry.media_source(key, false).is_some());
-            assert!(registry.encrypted_room_media.lock().unwrap().private.contains(key));
-        }
-    }
-
-    #[test]
-    fn event_media_release_keeps_export_lookup_keys() {
-        let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
-        let uri = "mxc://sable.example/exported";
-        registry.remember_media("!media:localhost", "$a".to_owned(), media_at(uri));
-        assert!(registry.remember_export_media("export:1".to_owned(), media_at(uri), false));
-        assert_eq!(registry.release_event_media("$a").unwrap(), 1);
-        assert!(registry.export_media.lock().unwrap().contains_key("export:1"));
-    }
-
-    fn with_event_media_store(
-        label: &str,
-        test: impl FnOnce(&crate::RustClient, &matrix_sdk::Client),
-    ) {
-        use matrix_sdk::test_utils::mocks::MatrixMockServer;
-
-        let dir = std::env::temp_dir()
-            .join(format!("lightning-event-media-{label}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let bridge = crate::RustClient::new(dir.clone()).unwrap();
-        let (server, client) = bridge.runtime.block_on(async {
-            let server = MatrixMockServer::new().await;
-            let client = server.client_builder()
-                .on_builder(|builder| builder.sqlite_store(&dir, None))
-                .build().await;
-            (server, client)
-        });
-        *bridge.client.lock().unwrap() = Some(client.clone());
-        test(&bridge, &client);
-        drop(client);
-        drop(bridge);
-        drop(server);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    fn release_via_ffi(bridge: &crate::RustClient, event: &str) -> Value {
-        use std::ffi::{CStr, CString};
-
-        let room = CString::new("!media:sable.example").unwrap();
-        let event = CString::new(event).unwrap();
-        let ptr = unsafe {
-            crate::mx_rust_forget_event_media(
-                (bridge as *const crate::RustClient).cast_mut().cast(),
-                room.as_ptr(), event.as_ptr(),
-            )
-        };
-        assert!(!ptr.is_null());
-        let result = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_owned();
-        unsafe { crate::mx_rust_free_cstring(ptr) };
-        serde_json::from_str(&result).unwrap()
-    }
-
-    fn media_request(uri: &str) -> matrix_sdk::media::MediaRequestParameters {
-        use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
-        MediaRequestParameters {
-            source: MediaSource::Plain(uri.into()),
-            format: MediaFormat::File,
-        }
-    }
-
-    fn seed_media(
-        bridge: &crate::RustClient, client: &matrix_sdk::Client, uri: &str, pinned: bool,
-    ) {
-        use matrix_sdk_base::media::store::IgnoreMediaRetentionPolicy;
-        let pin = if pinned { IgnoreMediaRetentionPolicy::Yes }
-                  else { IgnoreMediaRetentionPolicy::No };
-        bridge.runtime.block_on(async {
-            let store = client.media_store().lock().await.unwrap();
-            store.add_media_content(&media_request(uri), b"attachment".to_vec(), pin)
-                .await.unwrap();
-        });
-    }
-
-    fn assert_media_retained(bridge: &crate::RustClient, client: &matrix_sdk::Client, uri: &str) {
-        bridge.runtime.block_on(async {
-            let store = client.media_store().lock().await.unwrap();
-            assert_eq!(store.get_media_content(&media_request(uri)).await.unwrap(),
-                       Some(b"attachment".to_vec()));
-        });
-    }
-
-    #[test]
-    fn event_media_unprojected_live_owner_keeps_sdk_bytes() {
-        use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, event_id, room_id, serde::Raw};
-        use matrix_sdk_base::RequestedRequiredStates;
-
-        with_event_media_store("unprojected", |bridge, client| {
-            let uri = "mxc://sable.example/shared";
-            seed_media(bridge, client, uri, false);
-            bridge.runtime.block_on(async {
-                let room = room_id!("!media:sable.example");
-                let mut response = v5::Response::new("pos-1".to_owned());
-                let mut entry = v5::response::Room::default();
-                entry.timeline = vec![Raw::from_json_string(json!({
-                    "type": "m.room.message", "event_id": "$outside",
-                    "sender": "@bob:sable.example", "origin_server_ts": 1,
-                    "content": { "msgtype": "m.image", "body": "x.png", "url": uri }
-                }).to_string()).unwrap()];
-                response.rooms.insert(room.to_owned(), entry);
-                client.process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
-                    .await.unwrap();
-                let room = client.get_room(room).unwrap();
-                let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
-                assert!(cache.find_event(event_id!("$outside")).await.unwrap().is_some());
-            });
-            bridge.timelines.remember_media("!media:sable.example", "$a".to_owned(), media_at(uri));
-            assert!(bridge.timelines.media_source("$outside", false).is_none());
-            let report = release_via_ffi(bridge, "$a");
-            assert_eq!(report, json!({ "keys": 1, "queued": 0 }));
-            assert!(bridge.timelines.media_source("$a", false).is_none());
-            assert_media_retained(bridge, client, uri);
-        });
-    }
-
-    #[test]
-    fn event_media_aged_out_live_owner_keeps_sdk_bytes() {
-        with_event_media_store("aged-out", |bridge, client| {
-            let uri = "mxc://sable.example/aged";
-            seed_media(bridge, client, uri, false);
-            *bridge.timelines.media_sources.lock().unwrap() = MediaRegistry::with_cap(1);
-            bridge.timelines.remember_media("!media:sable.example", "$outside".to_owned(), media_at(uri));
-            bridge.timelines.remember_media("!media:sable.example", "$a".to_owned(), media_at(uri));
-            assert!(bridge.timelines.media_source("$outside", false).is_none());
-            assert_eq!(release_via_ffi(bridge, "$a"), json!({ "keys": 1, "queued": 0 }));
-            assert_media_retained(bridge, client, uri);
-        });
-    }
-
-    #[test]
-    fn event_media_pinned_store_entry_is_not_evicted() {
-        with_event_media_store("pinned", |bridge, client| {
-            for (event, uri) in [("$remote", "mxc://sable.example/pinned"),
-                                 ("$local", "mxc://send-queue.localhost/txn1")] {
-                seed_media(bridge, client, uri, true);
-                bridge.timelines.remember_media("!media:sable.example", event.to_owned(), media_at(uri));
-                assert_eq!(release_via_ffi(bridge, event), json!({ "keys": 1, "queued": 0 }));
-                assert!(bridge.timelines.media_source(event, false).is_none());
-                assert_media_retained(bridge, client, uri);
-            }
-        });
-    }
-
-    #[test]
-    fn event_media_repeated_release_after_new_owner_keeps_sdk_bytes() {
-        with_event_media_store("retry", |bridge, client| {
-            let uri = "mxc://sable.example/retry";
-            seed_media(bridge, client, uri, false);
-            bridge.timelines.remember_media("!media:sable.example", "$a".to_owned(), media_at(uri));
-            let first = release_via_ffi(bridge, "$a");
-            bridge.timelines.remember_media("!media:sable.example", "$b".to_owned(), media_at(uri));
-            let retried = release_via_ffi(bridge, "$a");
-            assert_eq!(first, json!({ "keys": 1, "queued": 0 }));
-            assert_eq!(retried, json!({ "keys": 0, "queued": 0 }));
-            assert!(bridge.timelines.media_source("$b", false).is_some());
-            assert_media_retained(bridge, client, uri);
-        });
     }
 
     #[test]

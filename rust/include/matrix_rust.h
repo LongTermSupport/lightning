@@ -2887,15 +2887,6 @@ unsigned char *mx_rust_media_take(void *client,
                                   unsigned long long op_id,
                                   size_t *out_len);
 void mx_rust_media_free(unsigned char *data, size_t len);
-/*
- * Release event-owned media lookup keys (including gallery and edit keys).
- * SDK-cached bytes remain under SDK retention: neither exclusive event
- * ownership nor pin-safe targeted deletion can be established. Returns
- * immediately with JSON {"keys":n,"queued":0}.
- */
-char *mx_rust_forget_event_media(void *client,
-                                 const char *room_id,
-                                 const char *event_id);
 
 /* Emits one upload_limit event with the server's m.upload.size. */
 char *mx_rust_fetch_upload_limit(void *client);
