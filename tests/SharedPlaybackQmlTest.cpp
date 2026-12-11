@@ -774,8 +774,7 @@ private Q_SLOTS:
         QTRY_COMPARE(h.player.fetchState(), QStringLiteral("failed"));
         QVERIFY(!h.player.loaded());
         QTRY_COMPARE(stub->property("recorded").toInt(), 1);
-        QCOMPARE(stub->property("lastEvent").toString(),
-                 QStringLiteral(SOURCE));
+        QCOMPARE(stub->property("lastEvent").toString(), SOURCE);
         QCOMPARE(stub->property("lastSeekable").toBool(), false);
     }
 
