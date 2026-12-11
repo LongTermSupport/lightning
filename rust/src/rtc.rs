@@ -3644,6 +3644,7 @@ fn protocol_supports_publication(protocol: RtcProtocol) -> bool {
     matches!(protocol, RtcProtocol::Legacy3401 | RtcProtocol::Stable4143)
 }
 
+#[allow(dead_code)]
 fn unsupported_protocol_category(value: &str) -> Option<&'static str> {
     match parse_rtc_protocol(value) {
         Ok(protocol) if protocol_supports_publication(protocol) => None,
@@ -3681,6 +3682,7 @@ fn publish_failure_is_indeterminate(category: &str) -> bool {
 /// Finite sticky lifetime of one stable membership event (the C++ 60 s re-publish cadence refreshes inside it).
 pub(crate) const STABLE_MEMBERSHIP_TTL_MS: u64 = 5 * 60 * 1000;
 /// Mirrors `kMembershipRepublishIntervalMs` in SfuCallController.cpp.
+#[allow(dead_code)]
 pub(crate) const STABLE_REFRESH_CADENCE_MS: u64 = 60 * 1000;
 pub(crate) const STICKY_UNSUPPORTED_CATEGORY: &str = "sticky_unsupported";
 pub(crate) const PUBLICATION_CONFLICT_CATEGORY: &str = "publication_conflict";
@@ -4318,12 +4320,12 @@ pub(crate) fn publish_membership(
     op_id: u64,
 ) -> Result<(), String> {
     let parsed_protocol = match parse_rtc_protocol(protocol) {
-        Ok(parsed) => parsed,
-        Err(category) => {
+        Ok(parsed) if protocol_supports_publication(parsed) => parsed,
+        _ => {
             let lifecycle = bridge.timelines.lifecycle();
             enqueue(&bridge.events, membership_published_event(
-                lifecycle, &room_id, op_id, false, category,
-                "", "", "", false));
+                lifecycle, &room_id, op_id, false,
+                UNSUPPORTED_PROTOCOL_CATEGORY, "", "", "", false));
             return Ok(());
         }
     };
@@ -10666,9 +10668,7 @@ mod tests {
         let user = matrix_sdk::ruma::UserId::parse("@alice:localhost")
             .expect("user")
             .to_owned();
-        let device = matrix_sdk::ruma::DeviceId::parse("TESTDEVICE")
-            .expect("device")
-            .to_owned();
+        let device = matrix_sdk::ruma::OwnedDeviceId::from("TESTDEVICE");
         let client = server
             .client_builder_for_crypto_end_to_end(&user, &device)
             .build()
