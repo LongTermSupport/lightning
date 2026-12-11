@@ -410,3 +410,57 @@ file.
 | fence.no-target-publish-before-ready | Target microphone, camera and screen share stay off until a valid ready |
 | cooperative.single-transmitter | Independent publisher count stays at most one on cooperative automatic paths |
 | join-anyway.starts-muted | Explicit join-anyway starts muted and camera-off, warns, and is not a success |
+
+## Live acceptance run (PJ-HO-12, 2026-12-11, rtcrig)
+
+Binary: flatpak build job 18896496913 (package pipeline 3187407124) at
+f4998972, version 0.10.7+git20261211.f499897; Qt 6.11.3 (app log). Rig:
+Continuwuity homeserver, LiveKit SFU and JWT service in a private namespace,
+private PulseAudio null sinks, headless sway per instance. Devices: two
+Lightning devices of the disposable rig account (source and target) plus a
+third disposable peer in the same encrypted room.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Encrypted call joins (source + peer) | PASS | sfu joined inCall=2 both sides; frames decrypted count=86000 both ways at run end |
+| Own-device SAS verification (source signs target session) | PASS | Both GUIs showed identical seven SAS emojis; both reported verification complete |
+| Move call here offered on target | FAIL | Target banner showed Join only. Root cause below |
+| Source stop before target publish; peer continuity | NOT TESTED | Move unreachable, so no fence/ready exchange occurred |
+| Mic-muted / camera-off / share-active moves | NOT TESTED | Move unreachable |
+| Loss, partition, timeout, revoke, target crash, source disconnect, sleep/wake | NOT TESTED | Move unreachable |
+| Reverse move with fresh handshake | NOT TESTED | Move unreachable |
+| Explicit join-anyway after failure | NOT TESTED | Move unreachable |
+| Keyboard-only cancellation; captions opt-in; share not restarted | NOT TESTED | Move unreachable |
+| Ordinary independent join by target device | PASS | Target Join produced a third participant; this is not a handoff and both own devices then publish |
+
+Root cause of the Move failure, in order:
+
+1. `RtcMember` never carried its protocol member id to C++:
+   `rust/src/rtc.rs` computed it in `parse_session_membership` and used it
+   only for the identity hash; `to_json` omitted it and
+   `RustSdkMatrixClient` never filled `RtcParticipant::protocolMemberId`.
+   `RtcController::membershipHandleFor` therefore returned no handle for
+   every real participant and `ownOtherDeviceCandidates` was always empty
+   outside test fixtures. Fixed by carrying `protocol_member_id` through
+   the session payload (Rust unit assertion added).
+2. Even with candidates, the banner's Move button requires
+   `candidate.trusted`, which requires participant `encrypted` and
+   `authenticated` flags that the Rust session payload never sets (always
+   false in C++). Legacy membership events are also published unencrypted
+   in this rig (verified in server state), so no Olm device authentication
+   exists to plumb for them. Until authenticated device identity is
+   carried for legacy memberships (or the trusted-candidate rule is
+   amended by review), handoff cannot be offered on the legacy lane in a
+   real call. The Rust-side recheck on send/receive remains authoritative
+   whenever the UI does offer a move.
+
+Also observed: validate-flatpak failed on `lightning-doc-worker` GNU_STACK
+alignment (Rust binary built without `-z noexecstack`); fixed via a
+Linux-only `rustc-link-arg-bins` in `rust/build.rs` with a layout-test
+check. The flatpak build job itself succeeded.
+
+Re-run owed once (1) is in a new binary and (2) is resolved: success move
+with publisher-stop measurement at the peer, then the loss, partition,
+revocation, permission-denial and reverse-move cases above. Until then no
+live handoff claim stands; timeout or partition must never be reported as
+a successful move.
