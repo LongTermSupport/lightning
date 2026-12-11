@@ -35640,7 +35640,12 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
         <translation>Atur penandatanganan silang dan pemulihan…</translation>
     </message>
     <message>
-        <location line="-958"/>
+        <location line="+1378"/>
+        <source>Matrix engine: matrix-sdk 0.20.0 / matrix-sdk-ui 0.20.0 (Rust)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-2336"/>
         <location line="+959"/>
         <source>Set up recovery and backup</source>
         <translation>Atur pemulihan dan cadangan</translation>
@@ -35989,12 +35994,7 @@ Catatan: mengimpor kunci tidak memverifikasi sesi ini.</translation>
         <translation>Klien Matrix desktop asli C++/Qt. Tanpa Electron, tanpa tampilan web.</translation>
     </message>
     <message>
-        <location line="+13"/>
-        <source>Matrix engine: matrix-sdk 0.18.0 / matrix-sdk-ui 0.18.0 (Rust)</source>
-        <translation>Mesin Matrix: matrix-sdk 0.18.0 / matrix-sdk-ui 0.18.0 (Rust)</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="+22"/>
         <source>License: GPL-3.0-or-later</source>
         <translation>Lisensi: GPL-3.0-or-later</translation>
     </message>

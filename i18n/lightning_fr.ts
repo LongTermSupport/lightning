@@ -35789,7 +35789,12 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
         <translation>Configurer la signature croisée et la récupération…</translation>
     </message>
     <message>
-        <location line="-958"/>
+        <location line="+1378"/>
+        <source>Matrix engine: matrix-sdk 0.20.0 / matrix-sdk-ui 0.20.0 (Rust)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-2336"/>
         <location line="+959"/>
         <source>Set up recovery and backup</source>
         <translation>Configurer la récupération et la sauvegarde</translation>
@@ -36138,12 +36143,7 @@ Remarque : importer des clés ne vérifie pas cette session.</translation>
         <translation>Un client Matrix de bureau natif en C++/Qt. Pas d&apos;Electron, pas de vue web.</translation>
     </message>
     <message>
-        <location line="+13"/>
-        <source>Matrix engine: matrix-sdk 0.18.0 / matrix-sdk-ui 0.18.0 (Rust)</source>
-        <translation>Moteur Matrix : matrix-sdk 0.18.0 / matrix-sdk-ui 0.18.0 (Rust)</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="+22"/>
         <source>License: GPL-3.0-or-later</source>
         <translation>Licence : GPL-3.0-or-later</translation>
     </message>

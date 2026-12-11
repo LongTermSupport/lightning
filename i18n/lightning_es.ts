@@ -35789,7 +35789,12 @@ Escape y algunas teclas que usa el propio Lightning están reservadas. Una tecla
         <translation>Configurar la firma cruzada y la recuperación…</translation>
     </message>
     <message>
-        <location line="-958"/>
+        <location line="+1378"/>
+        <source>Matrix engine: matrix-sdk 0.20.0 / matrix-sdk-ui 0.20.0 (Rust)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-2336"/>
         <location line="+959"/>
         <source>Set up recovery and backup</source>
         <translation>Configurar la recuperación y la copia de seguridad</translation>
@@ -36138,12 +36143,7 @@ Nota: importar claves no verifica esta sesión.</translation>
         <translation>Un cliente de escritorio Matrix nativo en C++/Qt. Sin Electron, sin vista web.</translation>
     </message>
     <message>
-        <location line="+13"/>
-        <source>Matrix engine: matrix-sdk 0.18.0 / matrix-sdk-ui 0.18.0 (Rust)</source>
-        <translation>Motor Matrix: matrix-sdk 0.18.0 / matrix-sdk-ui 0.18.0 (Rust)</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="+22"/>
         <source>License: GPL-3.0-or-later</source>
         <translation>Licencia: GPL-3.0-or-later</translation>
     </message>

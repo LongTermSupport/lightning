@@ -36383,8 +36383,8 @@ Uwaga: import kluczy nie weryfikuje tej sesji.</translation>
     </message>
     <message>
         <location line="+13"/>
-        <source>Matrix engine: matrix-sdk 0.18.0 / matrix-sdk-ui 0.18.0 (Rust)</source>
-        <translation>Silnik Matrix: matrix-sdk 0.18.0 / matrix-sdk-ui 0.18.0 (Rust)</translation>
+        <source>Matrix engine: matrix-sdk 0.20.0 / matrix-sdk-ui 0.20.0 (Rust)</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+9"/>

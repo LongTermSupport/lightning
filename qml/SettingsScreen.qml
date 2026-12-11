@@ -12749,7 +12749,7 @@ Item {
                                     lineHeightMode: Text.ProportionalHeight
                                     color: AppTheme.stormTextMuted
                                     font.pixelSize: AppTheme.settingsHintSize
-                                    text: qsTr("Matrix engine: matrix-sdk 0.18.0 / matrix-sdk-ui 0.18.0 (Rust)")
+                                    text: qsTr("Matrix engine: matrix-sdk 0.20.0 / matrix-sdk-ui 0.20.0 (Rust)")
                                 }
                                 Label {
                                     Layout.fillWidth: true

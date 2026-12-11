@@ -35640,7 +35640,12 @@ Esc 以及 Lightning 自身使用的少数按键为保留键。另一个操作�
         <translation>设置交叉签名和恢复…</translation>
     </message>
     <message>
-        <location line="-958"/>
+        <location line="+1378"/>
+        <source>Matrix engine: matrix-sdk 0.20.0 / matrix-sdk-ui 0.20.0 (Rust)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-2336"/>
         <location line="+959"/>
         <source>Set up recovery and backup</source>
         <translation>设置恢复和备份</translation>
@@ -35989,12 +35994,7 @@ Note: importing keys does not verify this session.</source>
         <translation>原生 C++/Qt Matrix 桌面客户端。没有 Electron，没有网页视图。</translation>
     </message>
     <message>
-        <location line="+13"/>
-        <source>Matrix engine: matrix-sdk 0.18.0 / matrix-sdk-ui 0.18.0 (Rust)</source>
-        <translation>Matrix 引擎：matrix-sdk 0.18.0 / matrix-sdk-ui 0.18.0（Rust）</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="+22"/>
         <source>License: GPL-3.0-or-later</source>
         <translation>许可证：GPL-3.0-or-later</translation>
     </message>
