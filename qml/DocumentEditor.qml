@@ -333,8 +333,8 @@ Dialog {
         if (!root._openedHere || root._closeReleased)
             return
         root._closeReleased = true
-        root._openedHere = false
         var stillMine = root.scopeMatches()
+        root._openedHere = false
         root._compositionActive = false
         root._compositionAborted = false
         root._bufferedRemote = []
@@ -471,7 +471,7 @@ Dialog {
             objectName: "documentEditorTitle"
             Layout.fillWidth: true
             text: root.titleText.length > 0 ? root.titleText : qsTr("Document")
-            horizontalAlignment: root._rtl ? Text.AlignRight : Text.AlignLeft
+            horizontalAlignment: Text.AlignLeft
             textFormat: Text.PlainText
             color: AppTheme.stormText
             font.family: AppTheme.uiFont
@@ -491,7 +491,7 @@ Dialog {
                 id: statusLabel
                 objectName: "documentStatusLabel"
                 text: root.statusText()
-                horizontalAlignment: root._rtl ? Text.AlignRight : Text.AlignLeft
+                horizontalAlignment: Text.AlignLeft
                 textFormat: Text.PlainText
                 color: AppTheme.stormTextMuted
                 font.family: AppTheme.uiFont
@@ -529,7 +529,7 @@ Dialog {
             visible: text.length > 0
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
-            horizontalAlignment: root._rtl ? Text.AlignRight : Text.AlignLeft
+            horizontalAlignment: Text.AlignLeft
             text: root.detailText()
             textFormat: Text.PlainText
             color: AppTheme.stormDanger
@@ -542,7 +542,7 @@ Dialog {
             Layout.fillWidth: true
             Layout.fillHeight: true
             textFormat: TextEdit.PlainText
-            horizontalAlignment: root._rtl ? Text.AlignRight : Text.AlignLeft
+            horizontalAlignment: Text.AlignLeft
             wrapMode: TextArea.Wrap
             readOnly: !root._canEdit
             Accessible.name: qsTr("Document text")
