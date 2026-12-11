@@ -10458,6 +10458,7 @@ mod tests {
             .ok()
             .mount()
             .await;
+        client.reset_supported_versions().await.expect("versions reset");
         server.mock_room_state_encryption().plain().mount().await;
         server.sync_joined_room(
             &client,
@@ -10605,6 +10606,7 @@ mod tests {
             .ok()
             .mount()
             .await;
+        client.reset_supported_versions().await.expect("versions reset");
         server.mock_room_state_encryption().plain().mount().await;
         server.sync_joined_room(
             &client,
@@ -10679,6 +10681,7 @@ mod tests {
             .ok()
             .mount()
             .await;
+        client.reset_supported_versions().await.expect("versions reset");
         server.mock_room_state_encryption().encrypted().mount().await;
         server.sync_joined_room(
             &client,
@@ -10758,6 +10761,7 @@ mod tests {
             .ok()
             .mount()
             .await;
+        client.reset_supported_versions().await.expect("versions reset");
         server.mock_room_state_encryption().plain().mount().await;
         for room in ["!conflict-a:localhost", "!conflict-b:localhost"] {
             server.sync_joined_room(
