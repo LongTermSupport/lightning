@@ -123,15 +123,10 @@ fn handle_names(handle: &matrix_sdk::send_queue::SendHandle, txn: &matrix_sdk::r
     handle.transaction_id() == txn
 }
 
-// Same shortcut, for a handle whose transaction id was not chosen here.
 pub(crate) fn handle_transaction_id(
     handle: &matrix_sdk::send_queue::SendHandle,
 ) -> Option<matrix_sdk::ruma::OwnedTransactionId> {
-    let debug = format!("{handle:?}");
-    let rest = debug.split("transaction_id: ").nth(1)?;
-    let rest = rest.strip_prefix('"')?;
-    let value = &rest[..rest.find('"')?];
-    Some(matrix_sdk::ruma::OwnedTransactionId::from(value))
+    Some(handle.transaction_id().to_owned())
 }
 
 fn is_ours(
@@ -654,7 +649,7 @@ mod tests {
         assert_eq!(
             handle_transaction_id(&handle),
             Some(echo.transaction_id.clone()),
-            "SendHandle's Debug output changed: {handle:?}"
+            "the accessor transaction id must match the local echo"
         );
         assert!(!handle_names(&handle, matrix_sdk::ruma::TransactionId::new().as_ref()));
     }
