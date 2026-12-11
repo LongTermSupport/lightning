@@ -94,6 +94,10 @@ public:
     Q_INVOKABLE QVariantList ownOtherDeviceCandidates(
         const QString &roomId) const;
 
+    /// This device's own live membership instance in the room (protocol,
+    /// memberId, joinedAtMs, deviceId), or an empty map when none is known.
+    QVariantMap ownMembership(const QString &roomId) const;
+
     QString mediaKeyTargetsJson(const QString &roomId) const;
 
     QString sessionFocusFor(const QString &roomId) const;
