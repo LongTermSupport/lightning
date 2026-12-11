@@ -642,6 +642,8 @@ private Q_SLOTS:
         client.resetTimelineForTest(MatrixClient::threadTimelineId(room, root),
                                     {poll}, 0);
         QCOMPARE(AppController::pollVoterRows(&client, room, root, event).size(), 2);
+    }
+
     void aPendingVoteIsCheckedAndAnnouncedBeforeTheEchoArrives()
     {
         AppController app(AppController::MockBackend);

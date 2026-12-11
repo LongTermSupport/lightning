@@ -855,6 +855,8 @@ private Q_SLOTS:
                  "a close time in the past was accepted");
         eval(QStringLiteral("submit()"));
         QCOMPARE(eval(QStringLiteral("target.dateCalls")).toInt(), 0);
+    }
+
     void narrowWindowsStackThePreviewUnderTheEditor()
     {
         setup();
