@@ -4758,6 +4758,16 @@ Item {
                      && !blockWords.contains(QStringLiteral("livekit")),
                  "banner wording carries a raw endpoint");
 
+        for (const auto *path : { QML_DIR "/CallFormatMenu.qml",
+                                  QML_DIR "/CallPreflightPanel.qml" }) {
+            const QString surface = read(QString::fromUtf8(path));
+            QVERIFY2(surface.contains(
+                         QStringLiteral("case \"unresolved_trust\":")),
+                     qPrintable(QStringLiteral(
+                         "%1 has no unresolved_trust wording")
+                     .arg(QString::fromUtf8(path))));
+        }
+
         const QString stage = normalized(
             read(QStringLiteral(QML_DIR "/CallStage.qml")));
         QVERIFY(!stage.isEmpty());
