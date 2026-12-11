@@ -1711,7 +1711,8 @@ private Q_SLOTS:
         Q_EMIT fixture.client.rtcMediaKeyReceived(
             fixture.room, QStringLiteral("@alice:example.org"),
             QStringLiteral("ALICEDEV"), 0,
-            QString::fromLatin1(QByteArray(16, 'e').toBase64()));
+            QString::fromLatin1(QByteArray(16, 'e').toBase64()),
+            QStringLiteral("legacy3401"), QString());
         QVERIFY(!call.remoteMediaBlocked());
 
         // The producer released a refusal captured for the previous call.
@@ -1740,7 +1741,8 @@ private Q_SLOTS:
         Q_EMIT fixture.client.rtcMediaKeyReceived(
             fixture.room, QStringLiteral("@alice:example.org"),
             QStringLiteral("ALICEDEV"), 0,
-            QString::fromLatin1(QByteArray(16, 'e').toBase64()));
+            QString::fromLatin1(QByteArray(16, 'e').toBase64()),
+            QStringLiteral("legacy3401"), QString());
         QVERIFY(!call.remoteMediaBlocked());
         QVERIFY(mediaBlockReason(call, kBlockedAlice).isEmpty());
     }
