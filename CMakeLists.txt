@@ -2066,6 +2066,7 @@ if(ENABLE_RUST_SDK_BACKEND)
                 ${LIGHTNING_CARGO_FEATURE_ARGS}
                 --manifest-path ${_rust_dir}/Cargo.toml
         DEPENDS ${_rust_sources}
+                ${_rust_dir}/build.rs
                 ${_rust_dir}/include/matrix_rust.h
                 ${_rust_dir}/Cargo.toml
                 ${_rust_dir}/Cargo.lock
