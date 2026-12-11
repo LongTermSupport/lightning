@@ -56,6 +56,10 @@ Dialog {
     property bool _openedHere: false
     property bool _closeReleased: false
     property bool _releasing: false
+    property string _openedAccountId: ""
+    property string _openedRoomId: ""
+    property string _openedDocumentId: ""
+    property var _openedGeneration: 0
     readonly property int _maxBufferedRemote: 64
 
     signal saveVersionRequested(string label)
@@ -154,8 +158,28 @@ Dialog {
         }
     }
 
+    function scopeMatches() {
+        var c = _activeController
+        if (!c)
+            return false
+        if (root._openedAccountId.length > 0
+                && (c.accountId || "") !== root._openedAccountId)
+            return false
+        if (root._openedRoomId.length > 0
+                && (c.roomId || "") !== root._openedRoomId)
+            return false
+        if (root._openedDocumentId.length > 0
+                && (c.documentId || "") !== root._openedDocumentId)
+            return false
+        if (root._openedGeneration !== 0 && root._openedGeneration !== undefined
+                && c.viewGeneration !== undefined && c.viewGeneration !== null
+                && Number(c.viewGeneration) !== Number(root._openedGeneration))
+            return false
+        return true
+    }
+
     function syncFromController() {
-        if (!_activeController)
+        if (!_activeController || !root.scopeMatches())
             return
         var wanted = _activeController.text || ""
         if (root._compositionActive && !root._canEdit) {
@@ -234,7 +258,7 @@ Dialog {
         root._compAreaStartText = ""
         root._bufferedRemote = []
         root._syncPending = false
-        if (!_activeController)
+        if (!_activeController || !root.scopeMatches())
             return
         var local = root.spanBetween(areaStart, area.text)
         if (local.deleteCount === 0 && local.inserted.length === 0) {
@@ -287,6 +311,7 @@ Dialog {
             return
         root._closeReleased = true
         root._openedHere = false
+        var stillMine = root.scopeMatches()
         root._compositionActive = false
         root._compositionAborted = false
         root._bufferedRemote = []
@@ -295,11 +320,15 @@ Dialog {
         root._lastControllerText = ""
         root._syncPending = false
         root._bufferOverflow = false
+        root._openedAccountId = ""
+        root._openedRoomId = ""
+        root._openedDocumentId = ""
+        root._openedGeneration = 0
         root.lastAnnouncement = ""
         root._releasing = true
         var captured = _activeController
         root._capturedController = null
-        if (captured && typeof captured.close === "function")
+        if (stillMine && captured && typeof captured.close === "function")
             captured.close()
     }
 
@@ -318,6 +347,11 @@ Dialog {
         root._capturedController = controller
         root._openedHere = true
         root._closeReleased = false
+        root._openedAccountId = (controller && controller.accountId) || ""
+        root._openedRoomId = (controller && controller.roomId) || ""
+        root._openedDocumentId = (controller && controller.documentId) || ""
+        root._openedGeneration = controller && controller.viewGeneration !== undefined
+                                 ? controller.viewGeneration : 0
         open()
         root.syncFromController()
         Qt.callLater(function () {

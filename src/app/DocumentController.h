@@ -22,6 +22,7 @@ class DocumentController : public QObject
     Q_PROPERTY(QString accountId READ accountId NOTIFY scopeChanged)
     Q_PROPERTY(QString roomId READ roomId NOTIFY scopeChanged)
     Q_PROPERTY(QString documentId READ documentId NOTIFY scopeChanged)
+    Q_PROPERTY(quint64 viewGeneration READ viewGeneration NOTIFY scopeChanged)
     Q_PROPERTY(QString text READ text NOTIFY textChanged)
     Q_PROPERTY(int selectionStart READ selectionStart NOTIFY textChanged)
     Q_PROPERTY(int selectionEnd READ selectionEnd NOTIFY textChanged)
