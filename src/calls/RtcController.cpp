@@ -1056,8 +1056,8 @@ QVariantList RtcController::ownOtherDeviceCandidates(const QString &roomId) cons
         candidate.userId = participant.userId;
         candidate.deviceId = participant.deviceId;
         candidate.displayName = participant.displayName;
-        candidate.trusted = participant.encrypted && participant.authenticated
-            && m_deviceTrustResolver
+        // Content-claimed device ids never authenticate; Rust rechecks the Olm sender and cross-signing on every handoff send/receive.
+        candidate.trusted = m_deviceTrustResolver
             && m_deviceTrustResolver(participant.userId, participant.deviceId);
         newest.insert(key, candidate);
     }

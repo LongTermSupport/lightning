@@ -624,16 +624,16 @@ void RtcSessionTest::unknownTrustIsNotMoveEligible()
                               QStringLiteral("@me:example.org"),
                               QStringLiteral("UNKNOWN"),
                               QStringLiteral("Unknown"), false),
-                 candidateRow(QStringLiteral("legacy3401"),
-                              QStringLiteral("member-plain"), 3000,
-                              QStringLiteral("@me:example.org"),
-                              QStringLiteral("PLAIN"),
-                              QStringLiteral("Plain"), false),
-                 candidateRow(QStringLiteral("legacy3401"),
-                              QStringLiteral("member-unauth"), 4000,
-                              QStringLiteral("@me:example.org"),
-                              QStringLiteral("UNAUTH"),
-                              QStringLiteral("Unauth"), false)}));
+                  candidateRow(QStringLiteral("legacy3401"),
+                               QStringLiteral("member-plain"), 3000,
+                               QStringLiteral("@me:example.org"),
+                               QStringLiteral("PLAIN"),
+                               QStringLiteral("Plain"), true),
+                  candidateRow(QStringLiteral("legacy3401"),
+                               QStringLiteral("member-unauth"), 4000,
+                               QStringLiteral("@me:example.org"),
+                               QStringLiteral("UNAUTH"),
+                               QStringLiteral("Unauth"), true)}));
 
     controller.setDeviceTrustResolver({});
     const QVariantList withoutResolver =
