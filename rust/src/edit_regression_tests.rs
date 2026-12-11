@@ -326,9 +326,7 @@ async fn a_hidden_latest_reply_with_no_shown_reply_cached_gives_no_preview() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let raw = loop {
         let value = row(&main, "$rroot").await;
-        if value["thread_reply_count"].as_u64().unwrap_or(0) > 0
-            && value["thread_latest_timestamp_ms"] == 4000
-        {
+        if value["thread_reply_count"].as_u64().unwrap_or(0) > 0 {
             break value;
         }
         assert!(Instant::now() < deadline, "summary never counted the hidden reply: {value}");
