@@ -3877,9 +3877,11 @@ struct PublicationLane {
     mode: PublicationMode,
     stable: StableOwnMembership,
     legacy_until_ms: u64,
-    legacy_pending: bool,
-    legacy_pending_op: u64,
+    // In-flight legacy publish ops; a successor settling must not release a predecessor still in flight.
+    legacy_pending_ops: BTreeSet<u64>,
 }
+
+const MAX_LEGACY_PENDING_OPS: usize = 16;
 
 static PUBLICATION_LANES: Mutex<BTreeMap<String, PublicationLane>> =
     Mutex::new(BTreeMap::new());
@@ -3904,13 +3906,13 @@ fn claim_publication_mode(
         mode,
         stable: StableOwnMembership::default(),
         legacy_until_ms: 0,
-        legacy_pending: false,
-        legacy_pending_op: 0,
+        legacy_pending_ops: BTreeSet::new(),
     });
     if lane.mode != mode {
         let other_active = match lane.mode {
             PublicationMode::Legacy => {
-                lane.legacy_pending || now_ms < lane.legacy_until_ms
+                !lane.legacy_pending_ops.is_empty()
+                    || now_ms < lane.legacy_until_ms
             }
             PublicationMode::Stable => lane.stable.lane_active(now_ms),
         };
@@ -3920,12 +3922,15 @@ fn claim_publication_mode(
         lane.mode = mode;
         lane.stable = StableOwnMembership::default();
         lane.legacy_until_ms = 0;
-        lane.legacy_pending = false;
-        lane.legacy_pending_op = 0;
+        lane.legacy_pending_ops.clear();
     }
     if mode == PublicationMode::Legacy {
-        lane.legacy_pending = true;
-        lane.legacy_pending_op = op_id;
+        if lane.legacy_pending_ops.len() >= MAX_LEGACY_PENDING_OPS {
+            if let Some(oldest) = lane.legacy_pending_ops.iter().next().copied() {
+                lane.legacy_pending_ops.remove(&oldest);
+            }
+        }
+        lane.legacy_pending_ops.insert(op_id);
     }
     true
 }
@@ -3938,18 +3943,16 @@ fn note_legacy_settled(
     if let Ok(mut lanes) = PUBLICATION_LANES.lock() {
         if let Some(lane) = lanes.get_mut(&key) {
             if lane.mode != PublicationMode::Legacy
-                || lane.legacy_pending_op != op_id
+                || !lane.legacy_pending_ops.contains(&op_id)
             {
                 return;
             }
             if ok {
                 lane.legacy_until_ms =
                     now_ms.saturating_add(MEMBERSHIP_EXPIRY_MS);
-                lane.legacy_pending = false;
-                lane.legacy_pending_op = 0;
+                lane.legacy_pending_ops.remove(&op_id);
             } else if !indeterminate {
-                lane.legacy_pending = false;
-                lane.legacy_pending_op = 0;
+                lane.legacy_pending_ops.remove(&op_id);
             }
         }
     }
@@ -3977,18 +3980,18 @@ fn begin_stable_publish(
         mode: PublicationMode::Stable,
         stable: StableOwnMembership::default(),
         legacy_until_ms: 0,
-        legacy_pending: false,
-        legacy_pending_op: 0,
+        legacy_pending_ops: BTreeSet::new(),
     });
     if lane.mode == PublicationMode::Legacy {
-        if lane.legacy_pending || now_ms < lane.legacy_until_ms {
+        if !lane.legacy_pending_ops.is_empty()
+            || now_ms < lane.legacy_until_ms
+        {
             return None;
         }
         lane.mode = PublicationMode::Stable;
         lane.stable = StableOwnMembership::default();
         lane.legacy_until_ms = 0;
-        lane.legacy_pending = false;
-        lane.legacy_pending_op = 0;
+        lane.legacy_pending_ops.clear();
     }
     let mut mint = mint_stable_member_id;
     Some(lane.stable.begin_publish(fresh_session, now_ms, &mut mint))
@@ -4464,6 +4467,8 @@ pub(crate) fn publish_membership(
         }
         let is_refresh = membership_published_in_this_process(&publish_key);
         if !membership_operation_current(&operations, &publish_key, op_id) {
+            note_legacy_settled(
+                &room_id, &user_id, &device_id, op_id, false, false, now_ms());
             enqueue(&events,
                     cancelled_publish_event(lifecycle, &room_id, op_id));
             return;
@@ -4607,6 +4612,8 @@ pub(crate) fn publish_membership(
             return;
         }
         if !membership_operation_current(&operations, &publish_key, op_id) {
+            note_legacy_settled(
+                &room_id, &user_id, &device_id, op_id, false, false, now_ms());
             enqueue(&events,
                     cancelled_publish_event(lifecycle, &room_id, op_id));
             return;
@@ -4617,12 +4624,6 @@ pub(crate) fn publish_membership(
                                       content.clone()),
         )
         .await;
-
-        if !timelines.lifecycle_current(lifecycle) {
-            note_legacy_settled(
-                &room_id, &user_id, &device_id, op_id, false, false, now_ms());
-            return;
-        }
 
         let (mut ok, mut category, mut event_id) = match result {
             Ok(Ok(response)) => (true, String::new(), response.event_id.to_string()),
@@ -4635,6 +4636,12 @@ pub(crate) fn publish_membership(
         };
         let write_indeterminate =
             !ok && publish_failure_is_indeterminate(&category);
+        if !timelines.lifecycle_current(lifecycle) {
+            note_legacy_settled(
+                &room_id, &user_id, &device_id, op_id,
+                ok, write_indeterminate, now_ms());
+            return;
+        }
 
         let fresh_origin = if fresh_session {
             if !event_id.is_empty() {
@@ -4660,6 +4667,9 @@ pub(crate) fn publish_membership(
             clear_membership_fresh_identity(&operations, &publish_key, op_id);
         }
         if !membership_operation_current(&operations, &publish_key, op_id) {
+            note_legacy_settled(
+                &room_id, &user_id, &device_id, op_id,
+                ok, write_indeterminate, now_ms());
             enqueue(&events,
                     cancelled_publish_event(lifecycle, &room_id, op_id));
             return;
@@ -4747,12 +4757,13 @@ pub(crate) fn publish_membership(
             }
         }
 
+        let indeterminate = !ok && publish_failure_is_indeterminate(&category);
         if !timelines.lifecycle_current(lifecycle) {
             note_legacy_settled(
-                &room_id, &user_id, &device_id, op_id, false, false, now_ms());
+                &room_id, &user_id, &device_id, op_id,
+                ok, indeterminate, now_ms());
             return;
         }
-        let indeterminate = !ok && publish_failure_is_indeterminate(&category);
         note_legacy_settled(
             &room_id, &user_id, &device_id, op_id, ok, indeterminate, now_ms());
         enqueue_membership_result(&operations, &events, &publish_key, op_id,
@@ -5152,6 +5163,10 @@ pub(crate) fn retract_membership(
         };
         if ok {
             clear_membership_fresh_identity(&operations, &publish_key, op_id);
+            clear_publication_lane(
+                &room_id, &user_id, &device_id, PublicationMode::Legacy);
+        } else if !publish_failure_is_indeterminate(&category) {
+            // The user left; a refused retraction leaves cleanup to expiry, not another call's lane.
             clear_publication_lane(
                 &room_id, &user_id, &device_id, PublicationMode::Legacy);
         }
@@ -10805,6 +10820,7 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "versions never fetched");
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         publish(712);
 
         let first = wait_membership_outcome(&bridge, 711).await;
@@ -10876,6 +10892,111 @@ mod tests {
         assert_eq!(outcome["indeterminate"], json!(false), "{outcome}");
         assert!(captured_sends(&server).await.is_empty(),
                 "a failed capability answer must send nothing");
+        drop_bridge(bridge);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stable_publish_succeeds_after_superseded_legacy_and_failed_retract() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        server
+            .mock_versions()
+            .with_sticky_events()
+            .ok()
+            .mount()
+            .await;
+        client.reset_supported_versions().await.expect("versions reset");
+        server.mock_room_state_encryption().plain().mount().await;
+        server.sync_joined_room(
+            &client,
+            matrix_sdk::ruma::RoomId::parse("!legacy-supersede:localhost")
+                .unwrap()
+                .to_owned(),
+        )
+        .await;
+        server
+            .mock_room_send_state()
+            .respond_with_code_and_json(
+                403,
+                json!({ "errcode": "M_FORBIDDEN", "error": "Forbidden" }),
+            )
+            .mount()
+            .await;
+        server
+            .mock_room_send_state()
+            .with_delay(std::time::Duration::from_secs(3))
+            .ok(matrix_sdk::ruma::event_id!("$legacy-event"))
+            .mock_once()
+            .mount()
+            .await;
+        server
+            .mock_room_send()
+            .ok(matrix_sdk::ruma::event_id!("$stable-event"))
+            .mount()
+            .await;
+        let bridge = crate::RustClient::new_with(
+            std::path::PathBuf::new(),
+            Some(&call_key_profile(false)),
+        )
+        .expect("stable bridge");
+        *bridge.client.lock().unwrap() = Some(client);
+
+        publish_membership(
+            &bridge,
+            "!legacy-supersede:localhost".to_owned(),
+            "https://sfu.example.org".to_owned(),
+            "audio".to_owned(),
+            false,
+            false,
+            "",
+            801,
+        )
+        .expect("legacy publish accepted");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let seen = server
+                .received_requests()
+                .await
+                .expect("requests")
+                .iter()
+                .any(|request| request.url.path().contains("/state/"));
+            if seen {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "state send never started");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        retract_membership(
+            &bridge,
+            "!legacy-supersede:localhost".to_owned(),
+            String::new(),
+            802,
+        )
+        .expect("retract accepted");
+
+        let publish_outcome = wait_membership_outcome(&bridge, 801).await;
+        assert_eq!(publish_outcome["ok"], json!(false), "{publish_outcome}");
+        assert_eq!(publish_outcome["category"], json!("cancelled"),
+                   "{publish_outcome}");
+        let retracted = wait_retract_outcome(&bridge, 802).await;
+        assert_eq!(retracted["ok"], json!(false), "{retracted}");
+        assert_eq!(retracted["category"], json!("forbidden"), "{retracted}");
+
+        publish_membership(
+            &bridge,
+            "!legacy-supersede:localhost".to_owned(),
+            "wss://livekit.example.org".to_owned(),
+            "audio".to_owned(),
+            false,
+            false,
+            RTC_PROTOCOL_STABLE,
+            803,
+        )
+        .expect("stable publish accepted");
+        let stable = wait_membership_outcome(&bridge, 803).await;
+        assert_eq!(stable["ok"], json!(true),
+                   "stable must not conflict after the superseded legacy call: {stable}");
         drop_bridge(bridge);
     }
 
@@ -12316,6 +12437,11 @@ mod tests {
         note_legacy_settled(room, user, device, 9, false, false, t);
         assert!(begin_stable_publish(room, user, device, false, t).is_none(),
                 "a stale op's settle must not release the successor's claim");
+        assert!(claim_publication_mode(
+            room, user, device, PublicationMode::Legacy, t, 11));
+        note_legacy_settled(room, user, device, 11, false, false, t);
+        assert!(begin_stable_publish(room, user, device, false, t).is_none(),
+                "the predecessor Fresh op is still in flight");
         note_legacy_settled(room, user, device, 10, false, true, t);
         assert!(begin_stable_publish(room, user, device, false, t).is_none(),
                 "an indeterminate legacy outcome keeps the lane blocked");
