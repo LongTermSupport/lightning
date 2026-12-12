@@ -151,8 +151,14 @@ public:
         lastOp = ++counter;
         return lastOp;
     }
+    quint64 requestBackupProgress() override
+    {
+        ++progressRequests;
+        return 0;
+    }
 
     int ackCalls = 0;
+    int progressRequests = 0;
     QString ackedKeyId;
     QStringList actions;
     quint64 lastOp = 0;
@@ -452,8 +458,8 @@ private Q_SLOTS:
         });
         scheduler.hold(QStringLiteral("backup"), [&] {
             Q_EMIT backupA.backupActionFinished(
-                ackOpA, QStringLiteral("ack_recovery_key"), true, QString(),
-                QString());
+                ackOpA, QStringLiteral("ack_recovery_key"), false, QString(),
+                QStringLiteral("rejected"));
         });
         scheduler.hold(QStringLiteral("playback"),
                        [&] { playback->sourceReady(joinGenA); });
@@ -477,6 +483,7 @@ private Q_SLOTS:
         QCOMPARE(summary.lastJob(), summaryJobA);
         QCOMPARE(summary.controller.state(), QStringLiteral("running"));
         const int summaryRevision = summary.controller.revision();
+        const int backupProgressBefore = backupA.progressRequests;
 
         scheduler.releaseReverse();
         QCOMPARE(scheduler.pending(), 0);
@@ -492,6 +499,7 @@ private Q_SLOTS:
         QVERIFY(backup.recoveryKey().isEmpty());
         QVERIFY(backup.error().isEmpty());
         QCOMPARE(backupA.ackCalls, 1);
+        QCOMPARE(backupA.progressRequests, backupProgressBefore);
         QCOMPARE(playback->accountId(), kBob);
         QCOMPARE(playback->state(), SharedPlaybackController::State::Idle);
         QVERIFY(playback->sessionId().isEmpty());
