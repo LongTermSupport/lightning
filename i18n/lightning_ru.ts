@@ -10891,12 +10891,12 @@ Size: %3</source>
 <context>
     <name>DocumentEditor</name>
     <message>
-        <location filename="../qml/DocumentEditor.qml" line="+36"/>
+        <location filename="../qml/DocumentEditor.qml" line="+46"/>
         <source>Connected</source>
         <translation type="unfinished">Подключено</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+33"/>
         <source>Shared</source>
         <translation type="unfinished"></translation>
     </message>
@@ -10938,7 +10938,12 @@ Size: %3</source>
         <translation type="unfinished">Недоступно</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+6"/>
+        <source>Too many remote changes arrived while composing, so the composed text was not applied.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Documents are not available in this build.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -10983,23 +10988,23 @@ Size: %3</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+192"/>
+        <location line="+349"/>
         <source>Document editor</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>Document</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+39"/>
         <location line="+3"/>
         <source>Versions</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>Close</source>
         <translation type="unfinished">Закрыть</translation>
     </message>
@@ -11009,7 +11014,7 @@ Size: %3</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+25"/>
         <source>Document text</source>
         <translation type="unfinished"></translation>
     </message>
@@ -11019,7 +11024,7 @@ Size: %3</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+53"/>
+        <location line="+63"/>
         <source>Undo is unavailable for shared documents; use Versions to restore an earlier version.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -11029,19 +11034,19 @@ Size: %3</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+12"/>
         <location line="+2"/>
         <source>Keep editing</source>
         <translation type="unfinished">Продолжить правку</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <location line="+3"/>
         <source>Save and close</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+7"/>
         <location line="+3"/>
         <source>Discard changes</source>
         <translation type="unfinished"></translation>
@@ -11174,7 +11179,7 @@ Size: %3</source>
     <name>DocumentsSheet</name>
     <message>
         <location filename="../qml/DocumentsSheet.qml" line="+56"/>
-        <location line="+7"/>
+        <location line="+10"/>
         <location line="+38"/>
         <source>Documents</source>
         <translation type="unfinished">Документы</translation>
@@ -11206,7 +11211,7 @@ Size: %3</source>
     </message>
     <message>
         <location line="+12"/>
-        <location line="+23"/>
+        <location line="+24"/>
         <location line="+4"/>
         <source>New document</source>
         <translation type="unfinished"></translation>
