@@ -210,6 +210,23 @@ private Q_SLOTS:
                     .isEmpty());
         QVERIFY(AppController::remoteInvitationSource({}, kRevision)
                     .isEmpty());
+
+        const QVariantMap other{
+            { QStringLiteral("eventId"), kSource },
+            { QStringLiteral("revision"), QString(64, QLatin1Char('b')) },
+        };
+        QCOMPARE(AppController::remoteInvitationSource(
+                     QList<QVariantMap>{ other, resolved }, kRevision),
+                 resolved);
+        QCOMPARE(AppController::remoteInvitationSource(
+                     QList<QVariantMap>{ resolved, other }, kRevision),
+                 resolved);
+        QVERIFY(AppController::remoteInvitationSource(
+                    QList<QVariantMap>{ other }, kRevision)
+                    .isEmpty());
+        QVERIFY(AppController::remoteInvitationSource(
+                    QList<QVariantMap>{}, kRevision)
+                    .isEmpty());
     }
 
     void discoveryResubscribesAfterLeaveAndRoomSwitch()

@@ -926,6 +926,9 @@ public:
     QVariantMap sharedPlaybackInvitation() const;
     static QVariantMap remoteInvitationSource(
         const QVariantMap &resolvedSource, const QString &expectedRevision);
+    static QVariantMap remoteInvitationSource(
+        const QList<QVariantMap> &resolvedSources,
+        const QString &expectedRevision);
     QString voicePrefetchKey() const { return m_voicePrefetchKey; }
     int voicePrefetchDropsForTest() const { return m_voicePrefetchDrops; }
     PaginationController *pagination() const { return focusedPane()->pagination(); }
@@ -1896,6 +1899,7 @@ private:
     QVariantMap m_remotePlaybackInvitation;
     qint64 m_remotePlaybackReceivedMs = 0;
     QMetaObject::Connection m_invitationSeekabilityConnection;
+    QMetaObject::Connection m_invitationThreadSeekabilityConnection;
     quint64 m_playbackDiscoveryGeneration = 0;
     QString m_playbackDiscoveryRoomId;
     void subscribePlaybackDiscovery();

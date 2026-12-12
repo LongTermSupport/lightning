@@ -1715,17 +1715,26 @@ AppController::AppController(Backend backend, bool screenshotDemo,
         subscribePlaybackDiscovery();
         if (m_invitationSeekabilityConnection)
             disconnect(m_invitationSeekabilityConnection);
+        if (m_invitationThreadSeekabilityConnection)
+            disconnect(m_invitationThreadSeekabilityConnection);
+        const auto refreshForSource = [this](const QString &eventId) {
+            const QString remoteSource = m_remotePlaybackInvitation
+                                             .value(QStringLiteral(
+                                                 "sourceEventId"))
+                                             .toString();
+            if (!remoteSource.isEmpty() && eventId == remoteSource)
+                Q_EMIT sharedPlaybackInvitationChanged();
+        };
         if (TimelineModel *model = timeline()) {
             m_invitationSeekabilityConnection = connect(
                 model, &TimelineModel::sharedPlaybackSeekabilityRecorded,
-                this, [this](const QString &eventId) {
-                    const QString remoteSource = m_remotePlaybackInvitation
-                                                     .value(QStringLiteral(
-                                                         "sourceEventId"))
-                                                     .toString();
-                    if (!remoteSource.isEmpty() && eventId == remoteSource)
-                        Q_EMIT sharedPlaybackInvitationChanged();
-                });
+                this, refreshForSource);
+        }
+        if (focusedPane() && focusedPane()->thread()) {
+            m_invitationThreadSeekabilityConnection = connect(
+                focusedPane()->thread()->model(),
+                &TimelineModel::sharedPlaybackSeekabilityRecorded, this,
+                refreshForSource);
         }
         Q_EMIT sharedPlaybackInvitationChanged();
     });
@@ -5965,14 +5974,18 @@ QVariantMap AppController::sharedPlaybackInvitation() const
     const QString revision =
         invitation.value(QStringLiteral("sourceRevision")).toString();
     QVariantMap source;
-    if (TimelineModel *model = timeline()) {
-        if (model->realRoomIdForEvent(sourceEventId) == roomId) {
-            source = remoteInvitationSource(
-                model->sharedPlaybackSource(
+    {
+        QList<QVariantMap> resolved;
+        const auto resolveFrom = [&](TimelineModel *model) {
+            if (model && model->realRoomIdForEvent(sourceEventId) == roomId)
+                resolved.append(model->sharedPlaybackSource(
                     m_sharedPlayback->accountId(), roomId, sourceEventId,
-                    true),
-                revision);
-        }
+                    true));
+        };
+        resolveFrom(timeline());
+        if (focusedPane() && focusedPane()->thread())
+            resolveFrom(focusedPane()->thread()->model());
+        source = remoteInvitationSource(resolved, revision);
     }
     invitation.insert(QStringLiteral("source"), source);
     invitation.insert(QStringLiteral("ageMs"),
@@ -5991,6 +6004,19 @@ QVariantMap AppController::remoteInvitationSource(
                != expectedRevision)
         return {};
     return resolvedSource;
+}
+
+QVariantMap AppController::remoteInvitationSource(
+    const QList<QVariantMap> &resolvedSources,
+    const QString &expectedRevision)
+{
+    for (const QVariantMap &resolved : resolvedSources) {
+        QVariantMap source =
+            remoteInvitationSource(resolved, expectedRevision);
+        if (!source.isEmpty())
+            return source;
+    }
+    return {};
 }
 
 void AppController::subscribePlaybackDiscovery()
