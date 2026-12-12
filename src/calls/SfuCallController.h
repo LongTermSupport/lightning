@@ -1,6 +1,8 @@
 #pragma once
 
+#include "calls/captions/CaptionTypes.h"
 #include <functional>
+#include <memory>
 #include <optional>
 
 #include <QElapsedTimer>
@@ -35,6 +37,7 @@ class RtcController;
 struct RoomInfo;
 struct CallSignal;
 class CameraPortal;
+class CaptionAudioMixer;
 class ScreenCastPortal;
 class SettingsManager;
 class SfuVideoRouter;
@@ -152,6 +155,8 @@ public:
     void setClient(MatrixClient *client);
     void setRtcController(RtcController *rtc);
     void setMediaEngine(SfuMediaEngine *engine);
+    void setCaptionTap(std::shared_ptr<CaptionAudioMixer> mixer,
+                       const CaptionStreamId &stream);
     /// The device controller owns the user-facing switch state; the lane
     /// reports each outcome through these hooks (empty in tests without it).
     struct CameraSwitchReporter {
@@ -169,6 +174,8 @@ public:
 
     struct CallHealthPeer {
         QString displayName;
+        QString identity;
+        bool repairCanRequest = false;
         QString connectionQuality;
         bool micKnown = false;
         bool micMuted = false;
@@ -324,6 +331,13 @@ public:
     /// One of missing_key, authentication_failure, device_trust_refused or
     /// unknown; empty when the participant's current stream is not blocked.
     Q_INVOKABLE QString mediaBlockReasonFor(const QString &identity) const;
+    /// Explicit fresh-membership repair for one peer's missing call key.
+    Q_INVOKABLE bool requestCallKeyRepair(const QString &identity);
+    /// "", requested, recovered, failed or indeterminate for this peer.
+    Q_INVOKABLE QString callKeyRepairState(const QString &identity) const;
+    Q_INVOKABLE bool callKeyRepairCanRequest(const QString &identity) const;
+    /// "", pending, cooldown, limit, focus or unavailable.
+    Q_INVOKABLE QString callKeyRepairBlockReason(const QString &identity) const;
     /// Blocked streams that could not be attributed to a current participant.
     Q_INVOKABLE int unidentifiedMediaBlockCount() const;
     Q_INVOKABLE QString unidentifiedMediaBlockReason() const;
@@ -527,7 +541,9 @@ public:
     bool releaseHandoffTargetFence(quint64 token, bool priorMicrophone,
                                    bool priorCamera,
                                    bool cameraPermitted = false);
-    /// Stop local target publishing without ending the join.
+    /// Stop local target publishing without ending the join. Terminal for
+    /// release: a later same-token release is refused and publishes
+    /// nothing; the fence stays held until fail or teardown.
     bool stopHandoffTargetPublishing(quint64 token);
     /// The target join is over: ordinary publishing continues.
     void completeHandoffTargetJoin(quint64 token);
@@ -583,6 +599,10 @@ public:
     }
     void setCallStateForTest(State state);
     void setMembershipForTest(const QString &roomId, const QString &delayId);
+    int keyRepairAttemptsForTest() const { return m_keyRepairAttempts; }
+    bool keyRepairPendingForTest() const { return m_keyRepair.opId != 0; }
+    void advanceKeyRepairClockForTest(qint64 ms)
+    { m_keyRepairClockOffsetForTest += ms; }
     void setRetractionOwedForMsForTest(qint64 ms) { m_retractOwedForMs = ms; }
     void setRetractionAnswerTimeoutMsForTest(int ms)
     {
@@ -648,6 +668,7 @@ public:
     void setConnectionFocusUrlsForTest(const QStringList &urls)
     { m_connectionFocusUrls = urls; }
     quint64 sfuGenerationForTest() const { return m_sfuGeneration; }
+    quint64 handsReadOpForTest() const { return m_handsReadOp; }
     QString streamIdForIdentityForTest(const QString &identity) const
     { return streamIdForIdentity(identity); }
     void setReactionWindowMsForTest(int ms)
@@ -809,6 +830,7 @@ Q_SIGNALS:
     void handoffTargetCancelRequested(quint64 token);
     void handoffStateChanged();
     void callFailed(const QString &message);
+    void callKeyRepairChanged();
 
 private Q_SLOTS:
     void onHandResult(quint64 opId, bool ok, bool raised,
@@ -818,6 +840,8 @@ private Q_SLOTS:
                        const QString &reactionEventId, bool raised);
     void onHandsReceived(quint64 opId, const QString &roomId,
                          const QVariantList &hands);
+    void onHandsReadFailed(quint64 opId, const QString &roomId,
+                           const QString &category);
     void onCallReactionReceived(const QString &roomId, const QString &sender,
                                 const QString &membershipEventId,
                                 const QString &emoji);
@@ -826,6 +850,10 @@ private Q_SLOTS:
     void onMembershipPublished(quint64 opId, bool ok, const QString &category,
                                const QString &eventId, const QString &delayId,
                                const QString &delayedCategory);
+    void onMembershipPublishOutcome(quint64 opId, quint64 lifecycle, bool ok,
+                                    bool indeterminate,
+                                    const QString &category);
+    void onKeyRepairTimeout();
     void onSfuState(const QString &state, const QString &category);
     void onSfuConnectionEvent(const QVariantMap &event);
     void updateSubscriberParticipants(int id, const QVariantList &rows,
@@ -843,7 +871,8 @@ private Q_SLOTS:
                                          const QString &reason,
                                          quint64 generation,
                                          const QString &trackId,
-                                         quint64 probeId);
+                                         quint64 probeId,
+                                         bool authenticatedFrame);
     void setMediaBlockGenerationForTest(quint64 generation);
     void setSfuGenerationForTest(quint64 generation);
     void setMediaProbeSequenceForTest(quint64 sequence);
@@ -985,6 +1014,7 @@ private:
     bool m_targetPendingPriorCamera = false;
     bool m_targetPendingCameraPermitted = false;
     bool m_targetReleasePending = false;
+    bool m_targetStopped = false;
     bool m_targetTransportReady = false;
     std::function<quint64()> m_handoffQuiesceHookForTest;
     std::optional<lightning::calls::CallHandoffSource> m_handoffSource;
@@ -1033,6 +1063,23 @@ private:
     void clearOwedRetraction();
     void supersedeOwedRetractionFor(const QString &roomId);
     void republishMembership();
+    enum class KeyRepairStatus { None, Requested, Recovered, Failed, Indeterminate };
+    struct KeyRepair {
+        QString identity;
+        quint64 generation = 0;
+        quint64 opId = 0;
+        KeyRepairStatus state = KeyRepairStatus::None;
+        bool indeterminate = false;
+    };
+    static constexpr qint64 kKeyRepairCooldownMs = 60000;
+    static constexpr int kKeyRepairMaxAttempts = 3;
+    static constexpr int kKeyRepairTimeoutMs = 30000;
+    qint64 keyRepairNowMs() const;
+    bool keyRepairWouldMoveFocus() const;
+    void consumeKeyRepairAttempt();
+    void noteKeyRepairMediaResumed(const QString &identity);
+    void dropKeyRepairForIdentity(const QString &identity);
+    void resetKeyRepair();
     void publishTracks();
     void applyAudioState();
     QString streamIdForIdentity(const QString &identity) const;
@@ -1053,6 +1100,7 @@ private:
                          const QString &identity);
     void applyCallReaction(const QString &identity, const QString &emoji);
     void retryPendingAnnotations();
+    bool finishHandsRead(quint64 opId, const QString &roomId);
     QString trackKeyForSource(const QString &identity,
                               const QString &source) const;
 
@@ -1129,6 +1177,11 @@ private:
     QVariantList m_callHealth;
     QPointer<SfuMediaEngine> m_engine;
     QHash<int, QPointer<SfuMediaEngine>> m_subscriberEngines;
+#ifdef HAVE_LIGHTNING_WEBRTC
+    void applyCaptionTap(SfuMediaEngine *engine) const;
+    std::shared_ptr<CaptionAudioMixer> m_captionMixer;
+    CaptionStreamId m_captionStream;
+#endif
     QHash<int, QHash<QString, QVariantMap>> m_subscriberParticipants;
     QHash<QString, QVariantMap> m_publisherParticipants;
     QHash<int, QString> m_connectionOwnIdentity;
@@ -1285,6 +1338,7 @@ private:
     bool m_handRaised = false;
     QString m_handReactionId;
     quint64 m_handOp = 0;
+    quint64 m_handsReadOp = 0;
     QHash<QString, QString> m_handReactions;
     struct PendingAnnotation {
         QString sender;
@@ -1320,7 +1374,7 @@ private:
     QHash<QString, QString> m_streamOwners;
     void applyRemoteMediaBlock(const QString &streamId, const QString &trackId,
                                const QString &reason, quint64 generation,
-                               quint64 probeId);
+                               quint64 probeId, bool authenticatedFrame);
     bool mediaBlockGenerationIsCurrent(quint64 generation) const;
     void reconcileBlockedMediaStreams();
     void noteParticipantStreamOwners();
@@ -1386,6 +1440,14 @@ private:
     qint64 m_membershipAcceptedMs = 0;
     bool m_membershipLongExpiryUnguarded = false;
     qint64 m_lastPublishMs = 0;
+    KeyRepair m_keyRepair;
+    quint64 m_keyRepairStaleOp = 0;
+    int m_keyRepairAttempts = 0;
+    qint64 m_keyRepairLastAttemptMs = -1;
+    QElapsedTimer m_keyRepairClock;
+    QTimer m_keyRepairTimeoutTimer;
+    QTimer m_keyRepairCooldownTimer;
+    qint64 m_keyRepairClockOffsetForTest = 0;
 
     QVariantList m_participants;
     QHash<QString, bool> m_speaking;

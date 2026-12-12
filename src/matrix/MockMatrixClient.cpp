@@ -269,8 +269,8 @@ quint64 MockMatrixClient::fetchMedia(const QString &mediaKey, int kind,
         const QByteArray bytes = injected->bytes;
         const QString mime = injected->mime;
         const QString filename = mediaKey;
-        QTimer::singleShot(0, this, [this, op, mediaKey, kind, bytes, mime,
-                                     filename] {
+        QTimer::singleShot(m_mediaDelayForTest, this, [this, op, mediaKey, kind,
+                                                       bytes, mime, filename] {
             Q_EMIT mediaReady(op, mediaKey, kind, bytes, mime, filename);
         });
         return op;
@@ -1081,6 +1081,50 @@ bool MockMatrixClient::openRoomView(const QString &roomId)
     return true;
 }
 
+bool MockMatrixClient::pinIdentity(const QString &userId,
+                                   const QString &fingerprint,
+                                   quint64 lifecycle, quint64 opId)
+{
+    Q_UNUSED(lifecycle);
+    ++m_identityPinCalls;
+    m_lastIdentityAction = QStringLiteral("pin");
+    m_lastIdentityUserId = userId;
+    m_lastIdentityFingerprint = fingerprint;
+    m_lastIdentityOpId = opId;
+    if (m_identityActionsComplete) {
+        Q_EMIT identityActionFinished(opId, userId, m_lastIdentityAction, true,
+                                      QString(), true, false, false);
+    }
+    return true;
+}
+
+bool MockMatrixClient::withdrawIdentityVerification(
+    const QString &userId, const QString &fingerprint, quint64 lifecycle,
+    quint64 opId)
+{
+    Q_UNUSED(lifecycle);
+    ++m_identityWithdrawCalls;
+    m_lastIdentityAction = QStringLiteral("withdraw_verification");
+    m_lastIdentityUserId = userId;
+    m_lastIdentityFingerprint = fingerprint;
+    m_lastIdentityOpId = opId;
+    if (m_identityActionsComplete) {
+        Q_EMIT identityActionFinished(opId, userId, m_lastIdentityAction, true,
+                                      QString(), true, false, false);
+    }
+    return true;
+}
+
+void MockMatrixClient::completeIdentityActionForTest(bool ok,
+                                                    const QString &category)
+{
+    if (m_lastIdentityOpId == 0)
+        return;
+    Q_EMIT identityActionFinished(m_lastIdentityOpId, m_lastIdentityUserId,
+                                  m_lastIdentityAction, ok, category, ok,
+                                  false, false);
+}
+
 void MockMatrixClient::closeRoomView(const QString &roomId)
 {
     ++m_roomViewCloses;
@@ -1351,6 +1395,25 @@ void MockMatrixClient::editMessage(const QString &roomId,
             break;
         }
     }
+}
+
+quint64 MockMatrixClient::requestScheduledOwnRedaction(const QString &roomId,
+                                                        const QString &eventId)
+{
+    if (!m_scheduledRedactionSupported)
+        return 0;
+    ++m_scheduledRedactionCalls;
+    const quint64 op = ++m_scheduledOpCounter;
+    m_scheduledTargets.insert(op, qMakePair(roomId, eventId));
+    return op;
+}
+
+void MockMatrixClient::deliverScheduledRedactionForTest(
+    quint64 opId, bool ok, const QString &category, qint64 retryAfterMs)
+{
+    const QPair<QString, QString> target = m_scheduledTargets.take(opId);
+    Q_EMIT scheduledRedactionFinished(opId, target.first, target.second, ok,
+                                      category, retryAfterMs);
 }
 
 void MockMatrixClient::redactEvent(const QString &roomId,
@@ -3854,19 +3917,37 @@ quint64 MockMatrixClient::requestUserClients(const QString &userId)
 {
     userClientRequests.append(userId);
     const quint64 op = m_aboutOp++;
-    QTimer::singleShot(0, this, [this, op, userId] {
-        QVariantList devices;
-        if (userId == QLatin1String("@friend:mock.local")) {
-            devices.append(QVariantMap{{QStringLiteral("deviceId"), QStringLiteral("MOCKDEV1")},
-                                       {QStringLiteral("name"), QStringLiteral("Element Web: Firefox on Linux")}});
-            devices.append(QVariantMap{{QStringLiteral("deviceId"), QStringLiteral("MOCKDEV2")},
-                                       {QStringLiteral("name"), QString()}});
-        }
-        Q_EMIT userClientsListed(op, QVariantMap{{QStringLiteral("ok"), true},
-                                                 {QStringLiteral("userId"), userId},
-                                                 {QStringLiteral("devices"), devices}});
-    });
+    if (mockHeldUserClients.contains(userId)) {
+        mockHeldUserClientOps.insert(userId, op);
+        return op;
+    }
+    QTimer::singleShot(0, this, [this, op, userId] { deliverUserClients(op, userId); });
     return op;
+}
+
+void MockMatrixClient::releaseUserClientsForTest(const QString &userId)
+{
+    if (!mockHeldUserClients.removeOne(userId))
+        return;
+    const quint64 op = mockHeldUserClientOps.take(userId);
+    QTimer::singleShot(0, this, [this, op, userId] { deliverUserClients(op, userId); });
+}
+
+void MockMatrixClient::deliverUserClients(quint64 op, const QString &userId)
+{
+    QVariantMap result = mockUserClients.value(userId);
+    QVariantList devices = result.value(QStringLiteral("devices")).toList();
+    if (!mockUserClients.contains(userId)
+        && userId == QLatin1String("@friend:mock.local")) {
+        devices.append(QVariantMap{{QStringLiteral("deviceId"), QStringLiteral("MOCKDEV1")},
+                                   {QStringLiteral("name"), QStringLiteral("Element Web: Firefox on Linux")}});
+        devices.append(QVariantMap{{QStringLiteral("deviceId"), QStringLiteral("MOCKDEV2")},
+                                   {QStringLiteral("name"), QString()}});
+    }
+    result.insert(QStringLiteral("ok"), true);
+    result.insert(QStringLiteral("userId"), userId);
+    result.insert(QStringLiteral("devices"), devices);
+    Q_EMIT userClientsListed(op, result);
 }
 
 bool MockMatrixClient::clearSearchIndex()
@@ -4018,16 +4099,44 @@ quint64 MockMatrixClient::deleteDevices(const QStringList &deviceIds)
 bool MockMatrixClient::uiaSubmitPassword(quint64 uiaId,
                                          const QString &password)
 {
-    if (uiaId == 0 || uiaId != lastDeleteOp || password.isEmpty())
+    enum class Pending { Devices, AddEmail, Deactivate, None };
+    Pending pending = Pending::None;
+    if (uiaId != 0 && uiaId == lastDeleteOp)
+        pending = Pending::Devices;
+    else if (uiaId != 0 && uiaId == lastAddEmailOp)
+        pending = Pending::AddEmail;
+    else if (uiaId != 0 && uiaId == lastDeactivateOp)
+        pending = Pending::Deactivate;
+    if (pending == Pending::None || password.isEmpty())
         return false;
     const bool correct = password == mockUiaPassword;
-    QTimer::singleShot(0, this, [this, uiaId, correct] {
-        if (correct) {
-            lastDeleteOp = 0;
-            Q_EMIT deviceDeleteFinished(uiaId, true, QString());
-        } else {
+    const QString failCategory = pending == Pending::AddEmail
+        ? mockEmailAddFailCategory
+        : pending == Pending::Deactivate ? mockDeactivateFailCategory
+                                          : QString();
+    QTimer::singleShot(0, this, [this, uiaId, correct, pending, failCategory] {
+        if (!correct) {
             Q_EMIT uiaRequired(uiaId, true, true,
                                { QStringLiteral("m.login.password") });
+            return;
+        }
+        switch (pending) {
+        case Pending::Devices:
+            lastDeleteOp = 0;
+            Q_EMIT deviceDeleteFinished(uiaId, true, QString());
+            break;
+        case Pending::AddEmail:
+            lastAddEmailOp = 0;
+            Q_EMIT emailAddFinished(uiaId, failCategory.isEmpty(),
+                                    failCategory);
+            break;
+        case Pending::Deactivate:
+            lastDeactivateOp = 0;
+            Q_EMIT accountDeactivateFinished(uiaId, failCategory.isEmpty(),
+                                             failCategory);
+            break;
+        case Pending::None:
+            break;
         }
     });
     return true;
@@ -4037,6 +4146,10 @@ void MockMatrixClient::uiaCancel(quint64 uiaId)
 {
     if (uiaId == lastDeleteOp)
         lastDeleteOp = 0;
+    if (uiaId == lastAddEmailOp)
+        lastAddEmailOp = 0;
+    if (uiaId == lastDeactivateOp)
+        lastDeactivateOp = 0;
 }
 
 quint64 MockMatrixClient::requestOAuthManagementUrl(const QString &)
@@ -4045,6 +4158,119 @@ quint64 MockMatrixClient::requestOAuthManagementUrl(const QString &)
     const QString url = mockManagementUrl;
     QTimer::singleShot(0, this, [this, op, url] {
         Q_EMIT oauthManagementUrlReceived(op, !url.isEmpty(), url);
+    });
+    return op;
+}
+
+quint64 MockMatrixClient::probeAccountManagement()
+{
+    const quint64 op = ++m_opCounter;
+    const bool canChange = mockCanChange3pid;
+    const bool oauth = mockAccountProbeOAuth;
+    const QString url = mockAccountManagementUrl;
+    QTimer::singleShot(0, this, [this, op, canChange, oauth, url] {
+        Q_EMIT accountManagementProbed(op, true, canChange, oauth, url);
+    });
+    return op;
+}
+
+quint64 MockMatrixClient::listAccountEmails()
+{
+    const quint64 op = ++m_opCounter;
+    const QVariantList emails = mockAccountEmails;
+    const QString category = mockAccountEmailsFailCategory;
+    QTimer::singleShot(0, this, [this, op, emails, category] {
+        Q_EMIT accountEmailsReceived(op, category.isEmpty(), emails, category);
+    });
+    return op;
+}
+
+quint64 MockMatrixClient::requestEmailToken(const QString &email,
+                                            const QString &clientSecret,
+                                            quint64 sendAttempt)
+{
+    if (email.trimmed().isEmpty() || clientSecret.trimmed().isEmpty())
+        return 0;
+    const quint64 op = ++m_opCounter;
+    ++emailTokenCalls;
+    lastRequestedEmail = email.trimmed();
+    lastEmailClientSecret = clientSecret;
+    lastEmailSendAttempt = sendAttempt;
+    const QString category = mockEmailTokenFailCategory;
+    const QString sid = mockEmailSid;
+    QTimer::singleShot(0, this, [this, op, category, sid] {
+        Q_EMIT emailTokenFinished(op, category.isEmpty(),
+                                  category.isEmpty() ? sid : QString(),
+                                  category);
+    });
+    return op;
+}
+
+quint64 MockMatrixClient::addEmail(const QString &clientSecret,
+                                   const QString &sid)
+{
+    if (clientSecret.trimmed().isEmpty() || sid.trimmed().isEmpty())
+        return 0;
+    const quint64 op = ++m_opCounter;
+    ++addEmailCalls;
+    lastAddedClientSecret = clientSecret;
+    lastAddedSid = sid;
+    lastAddEmailOp = op;
+    const bool challenge = mockUiaRequired;
+    const QString category = mockEmailAddFailCategory;
+    QTimer::singleShot(0, this, [this, op, challenge, category] {
+        if (challenge) {
+            Q_EMIT uiaRequired(op, true, false,
+                               { QStringLiteral("m.login.password") });
+            return;
+        }
+        lastAddEmailOp = 0;
+        Q_EMIT emailAddFinished(op, category.isEmpty(), category);
+    });
+    return op;
+}
+
+quint64 MockMatrixClient::deleteEmail(const QString &email)
+{
+    if (email.trimmed().isEmpty())
+        return 0;
+    const quint64 op = ++m_opCounter;
+    ++deleteEmailCalls;
+    lastDeletedEmail = email.trimmed();
+    const QString category = mockEmailDeleteFailCategory;
+    const QString address = email.trimmed();
+    QTimer::singleShot(0, this, [this, op, category, address] {
+        if (category.isEmpty()) {
+            for (int i = mockAccountEmails.size() - 1; i >= 0; --i) {
+                if (mockAccountEmails.at(i)
+                        .toMap()
+                        .value(QStringLiteral("address"))
+                        .toString()
+                    == address)
+                    mockAccountEmails.removeAt(i);
+            }
+        }
+        Q_EMIT emailDeleteFinished(op, category.isEmpty(), category);
+    });
+    return op;
+}
+
+quint64 MockMatrixClient::deactivateAccount(bool erase)
+{
+    const quint64 op = ++m_opCounter;
+    ++deactivateCalls;
+    lastDeactivateErase = erase;
+    lastDeactivateOp = op;
+    const bool challenge = mockUiaRequired;
+    const QString category = mockDeactivateFailCategory;
+    QTimer::singleShot(0, this, [this, op, challenge, category] {
+        if (challenge) {
+            Q_EMIT uiaRequired(op, true, false,
+                               { QStringLiteral("m.login.password") });
+            return;
+        }
+        lastDeactivateOp = 0;
+        Q_EMIT accountDeactivateFinished(op, category.isEmpty(), category);
     });
     return op;
 }

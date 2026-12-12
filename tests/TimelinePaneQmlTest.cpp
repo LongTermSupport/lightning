@@ -14435,6 +14435,69 @@ private Q_SLOTS:
         QCOMPARE(checked, 2 * pillLocales().size());
     }
 
+    void theTopBarShowsAggregateDownloadProgress()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        AppController controller(AppController::MockBackend);
+        const QString roomId = loginAndRoomIdAt(controller, 0);
+        QVERIFY(!roomId.isEmpty());
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        SettingsManager *settings = controller.settings();
+        const bool askedBefore = settings->alwaysAskWhereToSave();
+        const QString folderBefore = settings->downloadFolder();
+        const auto restore = qScopeGuard([&] {
+            settings->setAlwaysAskWhereToSave(askedBefore);
+            settings->setDownloadFolder(folderBefore);
+        });
+        settings->setAlwaysAskWhereToSave(false);
+        settings->setDownloadFolder(folder.path());
+        mock->setSupportsMediaBridgeForTest(true);
+
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QQuickItem *root = paneWithEvents(
+            controller, engine, window, roomId,
+            textFixture(roomId, 10, QStringLiteral("dlbar"),
+                        QStringLiteral("body")),
+            /*paginationPages=*/0, /*viewportHeight=*/600, &timeline);
+        QVERIFY(root != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            controller.pagination()->presentationState()
+                == PaginationController::Hidden,
+            5000);
+        auto *bar = root->findChild<QQuickItem *>(
+            QStringLiteral("paginationLoadingBar"));
+        QVERIFY(bar != nullptr);
+        QTRY_VERIFY(!bar->isVisible());
+
+        mock->setMediaBytesForTest(QStringLiteral("$dlbar-pending"),
+                                   QByteArray("pending"),
+                                   QStringLiteral("application/pdf"));
+        mock->setMediaBytesForTest(QStringLiteral("$dlbar-done"),
+                                   QByteArray("done"),
+                                   QStringLiteral("application/pdf"));
+        mock->setMediaDelayForTest(600000);
+        controller.downloads()->download(
+            QStringLiteral("$dlbar-pending"),
+            QStringLiteral("pending.pdf"), QStringLiteral("application/pdf"));
+        QTRY_VERIFY(bar->isVisible());
+        QVERIFY(bar->property("indeterminate").toBool());
+        QCOMPARE(controller.downloads()->downloadProgress(), 0.0);
+
+        mock->setMediaDelayForTest(0);
+        controller.downloads()->download(
+            QStringLiteral("$dlbar-done"), QStringLiteral("done.pdf"),
+            QStringLiteral("application/pdf"));
+        QTRY_COMPARE_WITH_TIMEOUT(controller.downloads()->downloadProgress(),
+                                  0.5, 5000);
+        QTRY_VERIFY(!bar->property("indeterminate").toBool());
+        QVERIFY(bar->isVisible());
+        QCOMPARE(bar->property("position").toDouble(), 0.5);
+    }
+
     // At the room start the pills move to the trailing corner, which is the
     // left one when the layout is mirrored.
     void theTopPillsKeepToTheTrailingCornerInEveryLanguage()
@@ -15848,6 +15911,82 @@ private Q_SLOTS:
                  "a focused context pulled keyboard focus from the second pane");
         QVERIFY2(!input->hasActiveFocus(),
                  "a focused context grabbed the second pane's composer");
+    }
+
+    void identityWarningBannerReactsToTheModel()
+    {
+        AppController controller(AppController::MockBackend);
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        QSignalSpy warningSpy(mock, &MatrixClient::identityWarningsChanged);
+        QVERIFY(!loginAndRoomIdAt(controller, 0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        controller.setCurrentRoomId(roomId);
+        QVERIFY(mock->openRoomView(roomId));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this,
+                [&warnings](const QList<QQmlError> &errors) {
+                    for (const auto &e : errors) warnings << e.toString();
+                });
+        engine.rootContext()->setContextProperty("app", &controller);
+        QSignalSpy createdSpy(&engine, &QQmlApplicationEngine::objectCreated);
+        engine.loadFromModule(QStringLiteral("MatrixClient"),
+                              QStringLiteral("TimelinePane"));
+        if (createdSpy.isEmpty())
+            QVERIFY(createdSpy.wait(kSignalTimeoutMs));
+        auto *root = qobject_cast<QQuickItem *>(
+            createdSpy.at(0).at(0).value<QObject *>());
+        QVERIFY(root != nullptr);
+
+        QQuickWindow window;
+        window.resize(1200, 700);
+        root->setParentItem(window.contentItem());
+        root->setWidth(window.width());
+        root->setHeight(window.height());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+        QVariantMap base;
+        for (int attempt = 0; attempt < 200 && base.isEmpty(); ++attempt) {
+            for (const QList<QVariant> &args : warningSpy) {
+                const QVariantMap candidate = args.at(0).toMap();
+                if (candidate.value(QStringLiteral("room_id")).toString()
+                        == roomId
+                    && candidate.value(QStringLiteral("lifecycle"))
+                           .toULongLong() > 0) {
+                    base = candidate;
+                }
+            }
+            if (base.isEmpty())
+                QTest::qWait(20);
+        }
+        QVERIFY(!base.isEmpty());
+
+        auto *banner = root->findChild<QQuickItem *>(
+            QStringLiteral("identityWarningBanner"));
+        QVERIFY(banner != nullptr);
+        QVERIFY(!banner->isVisible());
+
+        QVariantMap entry;
+        entry.insert(QStringLiteral("user_id"),
+                     QStringLiteral("@bob:mock.local"));
+        entry.insert(QStringLiteral("kind"), QStringLiteral("pin_violation"));
+        entry.insert(QStringLiteral("fingerprint"), QStringLiteral("FP-BOB"));
+        QVariantMap event = base;
+        event.insert(QStringLiteral("revision"),
+                     qulonglong(base.value(QStringLiteral("revision"))
+                                    .toULongLong() + 1));
+        event.insert(QStringLiteral("warnings"), QVariantList{entry});
+        event.insert(QStringLiteral("added"), QVariantList{entry});
+        event.insert(QStringLiteral("state"), QStringLiteral("ready"));
+        event.insert(QStringLiteral("complete"), true);
+        mock->publishIdentityWarningsForTest(event);
+
+        QTRY_VERIFY_WITH_TIMEOUT(banner->isVisible(), kSignalTimeoutMs);
+        QCOMPARE(banner->property("warningCount").toInt(), 1);
+        QCOMPARE(realWarnings(warnings), QStringList{});
     }
 };
 

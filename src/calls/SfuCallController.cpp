@@ -444,6 +444,14 @@ SfuCallController::SfuCallController(QObject *parent) : QObject(parent)
     m_maxReconnectEpisodes = kMaxReconnectEpisodes;
     m_reconnectEpisodeWindowMs = kReconnectEpisodeWindowMs;
     m_episodeClock.start();
+    m_keyRepairClock.start();
+    m_keyRepairTimeoutTimer.setSingleShot(true);
+    m_keyRepairTimeoutTimer.setInterval(kKeyRepairTimeoutMs);
+    connect(&m_keyRepairTimeoutTimer, &QTimer::timeout, this,
+            &SfuCallController::onKeyRepairTimeout);
+    m_keyRepairCooldownTimer.setSingleShot(true);
+    connect(&m_keyRepairCooldownTimer, &QTimer::timeout, this,
+            [this] { Q_EMIT callKeyRepairChanged(); });
     m_reconnectTimer.setSingleShot(true);
     connect(&m_reconnectTimer, &QTimer::timeout, this,
             &SfuCallController::launchReconnectAttempt);
@@ -493,6 +501,8 @@ void SfuCallController::setClient(MatrixClient *client)
         return;
     connect(m_client, &MatrixClient::rtcMembershipPublished, this,
             &SfuCallController::onMembershipPublished);
+    connect(m_client, &MatrixClient::rtcMembershipPublishOutcome, this,
+            &SfuCallController::onMembershipPublishOutcome);
     connect(m_client, &MatrixClient::rtcMembershipRetracted, this,
             &SfuCallController::onMembershipRetracted);
     connect(m_client, &MatrixClient::homeserverReachable, this,
@@ -549,6 +559,8 @@ void SfuCallController::setClient(MatrixClient *client)
             &SfuCallController::onHandChanged);
     connect(m_client, &MatrixClient::rtcHandsReceived, this,
             &SfuCallController::onHandsReceived);
+    connect(m_client, &MatrixClient::rtcHandsReadFailed, this,
+            &SfuCallController::onHandsReadFailed);
     connect(m_client, &MatrixClient::rtcCallReactionReceived, this,
             &SfuCallController::onCallReactionReceived);
     connect(m_client, &MatrixClient::rtcSendFinished, this,
@@ -608,17 +620,52 @@ void SfuCallController::setRtcController(RtcController *rtc)
                                        RtcController::sameFocusUrl))
                         beginReconnect(QStringLiteral("focus_plan_changed"));
                 }
+                Q_EMIT callKeyRepairChanged();
             });
 }
+
+void SfuCallController::setCaptionTap(std::shared_ptr<CaptionAudioMixer> mixer,
+                                      const CaptionStreamId &stream)
+{
+#ifdef HAVE_LIGHTNING_WEBRTC
+    m_captionMixer = std::move(mixer);
+    m_captionStream = stream;
+    applyCaptionTap(m_engine);
+    for (const auto &engine : std::as_const(m_subscriberEngines))
+        applyCaptionTap(engine);
+#else
+    Q_UNUSED(mixer);
+    Q_UNUSED(stream);
+#endif
+}
+
+#ifdef HAVE_LIGHTNING_WEBRTC
+void SfuCallController::applyCaptionTap(SfuMediaEngine *engine) const
+{
+    if (!engine)
+        return;
+    if (!m_captionMixer)
+        engine->setCaptionTapEnabled(false);
+    engine->setCaptionStreamId(m_captionStream);
+    engine->setCaptionMixer(m_captionMixer);
+    if (m_captionMixer)
+        engine->setCaptionTapEnabled(true);
+}
+#endif
 
 void SfuCallController::setMediaEngine(SfuMediaEngine *engine)
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
     // The assignment is inside the guard: assigning a QPointer<T> needs T
     // complete, and without WebRTC SfuMediaEngine is only forward-declared.
+    if (m_engine && m_engine != engine) {
+        m_engine->setCaptionTapEnabled(false);
+        m_engine->setCaptionMixer(nullptr);
+    }
     m_engine = engine;
     if (!m_engine)
         return;
+    applyCaptionTap(m_engine);
     m_engine->setVideoRouter(m_videoRouter);
     connect(m_engine, &SfuMediaEngine::localDescription, this,
             &SfuCallController::onEngineLocalDescription);
@@ -660,9 +707,9 @@ void SfuCallController::setMediaEngine(SfuMediaEngine *engine)
     connect(m_engine, &SfuMediaEngine::remoteMediaBlocked, this,
             [this](const QString &streamId, const QString &reason,
                    quint64 generation, const QString &trackId,
-                   quint64 probeId) {
+                   quint64 probeId, bool authenticatedFrame) {
                 applyRemoteMediaBlock(streamId, trackId, reason, generation,
-                                      probeId);
+                                      probeId, authenticatedFrame);
             });
     connect(m_engine, &SfuMediaEngine::remotePlaybackFailed, this,
             &SfuCallController::onRemotePlaybackFailed);
@@ -2081,6 +2128,7 @@ bool SfuCallController::joinRoom(const QString &roomId, bool withVideo,
     const bool targetPendingPriorMicrophone = m_targetPendingPriorMicrophone;
     const bool targetPendingPriorCamera = m_targetPendingPriorCamera;
     const bool targetPendingCameraPermitted = m_targetPendingCameraPermitted;
+    const bool targetStopped = m_targetStopped;
     if (!forHandoffTarget) {
         clearHandoffTargetJoin();
         resetHandoffStateMachines();
@@ -2103,6 +2151,7 @@ bool SfuCallController::joinRoom(const QString &roomId, bool withVideo,
                                            targetPendingPriorCamera,
                                            targetPendingCameraPermitted)
             : HandoffIntentState{};
+        m_targetStopped = targetStopped;
     } else if (forHandoffTarget) {
         m_handoffTargetToken = ++m_handoffTargetSerial;
         if (m_handoffTargetToken == 0)
@@ -2113,6 +2162,7 @@ bool SfuCallController::joinRoom(const QString &roomId, bool withVideo,
         m_targetPendingPriorCamera = false;
         m_targetPendingCameraPermitted = false;
         m_targetReleasePending = false;
+        m_targetStopped = false;
         m_targetTransportReady = false;
         m_handoffFence = HandoffFence::Target;
     }
@@ -2125,6 +2175,7 @@ bool SfuCallController::joinRoom(const QString &roomId, bool withVideo,
                                       ? QStringLiteral("<none>")
                                       : QStringLiteral("<set>"));
     ++m_generation;
+    m_handsReadOp = 0;
     ++m_deviceFallbackToken;
     m_waitingPortalReleaseCid.clear();
     m_releasedPortalCid.clear();
@@ -2204,6 +2255,7 @@ bool SfuCallController::joinRoom(const QString &roomId, bool withVideo,
     m_membershipAcceptedMs = 0;
     m_membershipLongExpiryUnguarded = false;
     m_refreshOp = 0;
+    resetKeyRepair();
     m_delayedRestartOp = 0;
     supersedeOwedRetractionFor(roomId);
 
@@ -2278,6 +2330,12 @@ void SfuCallController::onMembershipPublished(quint64 opId, bool ok,
     const MembershipSettleGuard settle(this);
     if (opId == 0)
         return;
+    const bool repairOp = opId == m_keyRepair.opId;
+    const bool staleRepairOp = opId == m_keyRepairStaleOp;
+    if (!repairOp && !staleRepairOp && opId != m_abandonedPublishOp
+        && opId != m_refreshOp && opId != m_publishOp) {
+        return;
+    }
     if (!delayId.isEmpty())
         m_delayedCategory.clear();
     else if (!delayedCategory.isEmpty())
@@ -2307,8 +2365,40 @@ void SfuCallController::onMembershipPublished(quint64 opId, bool ok,
                         !ok && delayId.isEmpty());
         return;
     }
+    if (repairOp || staleRepairOp) {
+        if (staleRepairOp)
+            m_keyRepairStaleOp = 0;
+        if (!active())
+            return;
+        if (ok) {
+            m_membershipPublished = true;
+            m_membershipAcceptedMs = QDateTime::currentMSecsSinceEpoch();
+            m_membershipLongExpiryUnguarded = false;
+            m_delayId = delayId;
+        } else if (!eventId.isEmpty() && delayId.isEmpty()) {
+            m_membershipAcceptedMs = QDateTime::currentMSecsSinceEpoch();
+            m_membershipLongExpiryUnguarded = true;
+            m_delayId.clear();
+        }
+        if (repairOp) {
+            m_keyRepairTimeoutTimer.stop();
+            m_keyRepair.opId = 0;
+            const bool accepted = ok || !eventId.isEmpty();
+            if (accepted || m_keyRepair.indeterminate)
+                consumeKeyRepairAttempt();
+            if (!accepted && m_keyRepair.state == KeyRepairStatus::Requested) {
+                m_keyRepair.state = m_keyRepair.indeterminate
+                    ? KeyRepairStatus::Indeterminate : KeyRepairStatus::Failed;
+            }
+            Q_EMIT callKeyRepairChanged();
+        }
+        qCInfo(lcSfuCall) << "fresh membership for call key repair published ok="
+                         << ok << "category=" << category;
+        return;
+    }
     if (m_refreshOp != 0 && opId == m_refreshOp) {
         m_refreshOp = 0;
+        Q_EMIT callKeyRepairChanged();
         if (!active())
             return;
         if (!ok) {
@@ -2384,7 +2474,7 @@ void SfuCallController::onMembershipPublished(quint64 opId, bool ok,
     m_refreshTimer.start();
 
     if (m_client && !m_roomId.isEmpty())
-        m_client->rtcReadRaisedHands(m_roomId);
+        m_handsReadOp = m_client->rtcReadRaisedHands(m_roomId);
 
     if (m_focusUrl.isEmpty()) {
         teardown(State::Failed,
@@ -2522,6 +2612,7 @@ quint64 SfuCallController::connectFocusPlan()
         m_subscriberEngines.insert(id, engine);
         engine->setVideoRouter(m_videoRouter);
         engine->setReceiveNamespace(QStringLiteral("c%1:").arg(id));
+        applyCaptionTap(engine);
         engine->setEncryptionRequired(m_roomEncrypted);
         if (!m_engine.isNull()) {
             engine->setPreferredDevices(m_engine->cameraChoice(),
@@ -2967,6 +3058,8 @@ void SfuCallController::finishReconnect()
                       << "elapsedMs=" << m_reconnectClock.elapsed();
     stopReconnect();
     setState(State::Connected);
+    if (m_handoffFence == HandoffFence::Target && m_targetReleasePending)
+        applyHandoffTargetRelease(m_targetPendingIntent);
 }
 
 void SfuCallController::giveUpReconnect(const QString &error)
@@ -3813,11 +3906,12 @@ void SfuCallController::onEnginePublishFailed(const QString &cid,
     applyVideoState();
     Q_EMIT mediaStateChanged();
     if (camera) {
-        announceCameraNotice(noticeCategory, cid);
-        if (targetToken != 0 && m_handoffTargetToken == targetToken
-            && !m_cameraOn) {
+        const bool targetFail = targetToken != 0
+            && m_handoffTargetToken == targetToken && !m_cameraOn;
+        if (!targetFail)
+            announceCameraNotice(noticeCategory, cid);
+        if (targetFail)
             failHandoffTargetJoin(targetToken);
-        }
         return;
     }
     m_shareNotice = userFacingError(category);
@@ -4067,6 +4161,12 @@ bool SfuCallController::applyTrustRefusal(const QString &identity,
     if (m_trustRefusedPeers.value(identity) == generation)
         return false;
     m_trustRefusedPeers.insert(identity, generation);
+    if (m_keyRepair.identity == identity
+        && (m_keyRepair.state == KeyRepairStatus::Requested
+            || m_keyRepair.state == KeyRepairStatus::Indeterminate)) {
+        m_keyRepair.state = KeyRepairStatus::Failed;
+        Q_EMIT callKeyRepairChanged();
+    }
     return true;
 }
 
@@ -4278,6 +4378,7 @@ void SfuCallController::attachSubscriberEngineForTest(int connectionId,
 #ifdef HAVE_LIGHTNING_WEBRTC
     m_subscriberEngines.insert(connectionId, engine);
     engine->setReceiveNamespace(QStringLiteral("c%1:").arg(connectionId));
+    applyCaptionTap(engine);
     replayInboundKeys(engine);
 #else
     Q_UNUSED(connectionId);
@@ -4477,7 +4578,8 @@ void SfuCallController::applyRemoteMediaBlock(const QString &streamId,
                                               const QString &trackId,
                                               const QString &reason,
                                               quint64 generation,
-                                              quint64 probeId)
+                                              quint64 probeId,
+                                              bool authenticatedFrame)
 {
     if (!sfuSessionLive() || streamId.isEmpty()
         || !mediaBlockGenerationIsCurrent(generation)) {
@@ -4493,8 +4595,15 @@ void SfuCallController::applyRemoteMediaBlock(const QString &streamId,
         : trackId.isEmpty() ? streamId
                             : streamId + QChar(0x1f) + trackId;
     bool stateChanged = false;
+    QString clearedIdentity;
     if (reason.isEmpty()) {
+        const auto existing = m_blockedMediaTracks.constFind(key);
+        if (existing != m_blockedMediaTracks.cend()
+            && !existing->identity.isEmpty())
+            clearedIdentity = existing->identity;
         stateChanged = m_blockedMediaTracks.remove(key) > 0;
+        if (stateChanged && clearedIdentity.isEmpty())
+            clearedIdentity = identityForStreamId(streamId);
     } else {
         QString identity = identityForStreamId(streamId);
         const auto existing = m_blockedMediaTracks.constFind(key);
@@ -4520,6 +4629,8 @@ void SfuCallController::applyRemoteMediaBlock(const QString &streamId,
     Q_EMIT remoteMediaBlockedChanged();
     Q_EMIT participantsChanged();
     rebuildModels();
+    if (authenticatedFrame && !clearedIdentity.isEmpty())
+        noteKeyRepairMediaResumed(clearedIdentity);
 }
 
 bool SfuCallController::mediaBlockGenerationIsCurrent(
@@ -4559,6 +4670,9 @@ void SfuCallController::noteParticipantStreamOwners()
         }
     }
     applyPendingTrustRefusals(trustChanged);
+    if (!m_keyRepair.identity.isEmpty()
+        && !identities.contains(m_keyRepair.identity))
+        dropKeyRepairForIdentity(m_keyRepair.identity);
     if (trustChanged)
         Q_EMIT remoteMediaBlockedChanged();
     for (auto it = m_streamOwners.cbegin(); it != m_streamOwners.cend();
@@ -5489,7 +5603,7 @@ void SfuCallController::refreshMembership()
 
 void SfuCallController::republishMembership()
 {
-    if (!active() || !m_client || m_roomId.isEmpty())
+    if (!active() || !m_client || m_roomId.isEmpty() || m_keyRepair.opId != 0)
         return;
     m_lastPublishMs = QDateTime::currentMSecsSinceEpoch();
     m_refreshOp = m_client->rtcPublishMembership(
@@ -5502,7 +5616,166 @@ void SfuCallController::republishMembership()
         qCWarning(lcSfuCall)
             << "membership refresh could not be dispatched — this device may "
                "expire out of the call while still connected";
+    } else {
+        Q_EMIT callKeyRepairChanged();
     }
+}
+
+qint64 SfuCallController::keyRepairNowMs() const
+{
+    return (m_keyRepairClock.isValid() ? m_keyRepairClock.elapsed() : 0)
+        + m_keyRepairClockOffsetForTest;
+}
+
+bool SfuCallController::keyRepairWouldMoveFocus() const
+{
+    return m_rtc && !m_rtc->legacyFocusAllowsFreshMembership(m_roomId);
+}
+
+QString SfuCallController::callKeyRepairBlockReason(
+    const QString &identity) const
+{
+    if (!active() || !m_client || m_roomId.isEmpty() || identity.isEmpty())
+        return QStringLiteral("unavailable");
+    if (mediaBlockReasonFor(identity) != QLatin1String("missing_key"))
+        return QStringLiteral("unavailable");
+    if (m_keyRepair.opId != 0 || m_publishOp != 0 || m_refreshOp != 0)
+        return QStringLiteral("pending");
+    if (m_keyRepairAttempts >= kKeyRepairMaxAttempts)
+        return QStringLiteral("limit");
+    if (m_keyRepairLastAttemptMs >= 0
+        && keyRepairNowMs() - m_keyRepairLastAttemptMs < kKeyRepairCooldownMs)
+        return QStringLiteral("cooldown");
+    if (keyRepairWouldMoveFocus())
+        return QStringLiteral("focus");
+    return {};
+}
+
+bool SfuCallController::callKeyRepairCanRequest(const QString &identity) const
+{
+    return callKeyRepairBlockReason(identity).isEmpty();
+}
+
+QString SfuCallController::callKeyRepairState(const QString &identity) const
+{
+    if (identity.isEmpty() || m_keyRepair.identity != identity)
+        return {};
+    switch (m_keyRepair.state) {
+    case KeyRepairStatus::Requested:
+        return QStringLiteral("requested");
+    case KeyRepairStatus::Recovered:
+        return QStringLiteral("recovered");
+    case KeyRepairStatus::Failed:
+        return QStringLiteral("failed");
+    case KeyRepairStatus::Indeterminate:
+        return QStringLiteral("indeterminate");
+    case KeyRepairStatus::None:
+        return {};
+    }
+    return {};
+}
+
+bool SfuCallController::requestCallKeyRepair(const QString &identity)
+{
+    if (!callKeyRepairCanRequest(identity)) {
+        if (callKeyRepairBlockReason(identity) == QLatin1String("focus")) {
+            m_keyRepair = {identity, m_callGeneration, 0, KeyRepairStatus::Failed};
+            Q_EMIT callKeyRepairChanged();
+        }
+        return false;
+    }
+    const quint64 op = m_client->rtcPublishMembership(
+        m_roomId, m_focusUrl,
+        m_withVideo ? QStringLiteral("video") : QStringLiteral("audio"),
+        m_rtc && !m_rtc->ownFocusUrlFor().isEmpty()
+            && RtcController::sameFocusUrl(m_focusUrl, m_rtc->ownFocusUrlFor())
+            && (!m_rtc->usesLegacyFocusFor(m_roomId) || m_publishFallbackTried),
+        true);
+    if (op == 0) {
+        m_keyRepair = {identity, m_callGeneration, 0, KeyRepairStatus::Failed};
+        qCWarning(lcSfuCall) << "call key repair could not be dispatched";
+        Q_EMIT callKeyRepairChanged();
+        return false;
+    }
+    m_keyRepair = {identity, m_callGeneration, op, KeyRepairStatus::Requested};
+    m_keyRepairStaleOp = 0;
+    m_keyRepairTimeoutTimer.start();
+    qCInfo(lcSfuCall) << "call key repair dispatched a fresh membership op=" << op;
+    Q_EMIT callKeyRepairChanged();
+    return true;
+}
+
+void SfuCallController::consumeKeyRepairAttempt()
+{
+    ++m_keyRepairAttempts;
+    m_keyRepairLastAttemptMs = keyRepairNowMs();
+    if (m_keyRepairClockOffsetForTest == 0) {
+        m_keyRepairCooldownTimer.setInterval(kKeyRepairCooldownMs);
+        m_keyRepairCooldownTimer.start();
+    }
+}
+
+void SfuCallController::onMembershipPublishOutcome(quint64 opId,
+                                                   quint64, bool,
+                                                   bool indeterminate,
+                                                   const QString &)
+{
+    if (opId != 0 && opId == m_keyRepair.opId
+        && m_keyRepair.generation == m_callGeneration && active()) {
+        m_keyRepair.indeterminate = indeterminate;
+    }
+}
+
+void SfuCallController::onKeyRepairTimeout()
+{
+    if (m_keyRepair.opId == 0
+        || m_keyRepair.generation != m_callGeneration || !active())
+        return;
+    m_keyRepairStaleOp = m_keyRepair.opId;
+    m_keyRepair.opId = 0;
+    consumeKeyRepairAttempt();
+    if (m_keyRepair.state == KeyRepairStatus::Requested)
+        m_keyRepair.state = KeyRepairStatus::Indeterminate;
+    qCWarning(lcSfuCall)
+        << "call key repair publish timed out; outcome is indeterminate and "
+           "will not be retried automatically";
+    Q_EMIT callKeyRepairChanged();
+}
+
+void SfuCallController::noteKeyRepairMediaResumed(const QString &identity)
+{
+    if (identity.isEmpty() || m_keyRepair.identity != identity
+        || m_keyRepair.generation != m_callGeneration
+        || (m_keyRepair.state != KeyRepairStatus::Requested
+            && m_keyRepair.state != KeyRepairStatus::Indeterminate)
+        || !mediaBlockReasonFor(identity).isEmpty())
+        return;
+    m_keyRepair.state = KeyRepairStatus::Recovered;
+    Q_EMIT callKeyRepairChanged();
+}
+
+void SfuCallController::dropKeyRepairForIdentity(const QString &identity)
+{
+    if (identity.isEmpty() || m_keyRepair.identity != identity)
+        return;
+    m_keyRepair.identity.clear();
+    m_keyRepair.state = KeyRepairStatus::None;
+    Q_EMIT callKeyRepairChanged();
+}
+
+void SfuCallController::resetKeyRepair()
+{
+    const bool had = m_keyRepair.state != KeyRepairStatus::None
+        || m_keyRepair.opId != 0 || !m_keyRepair.identity.isEmpty();
+    m_keyRepairTimeoutTimer.stop();
+    m_keyRepairCooldownTimer.stop();
+    m_keyRepair = {};
+    m_keyRepairStaleOp = 0;
+    m_keyRepairAttempts = 0;
+    m_keyRepairLastAttemptMs = -1;
+    m_keyRepairClockOffsetForTest = 0;
+    if (had)
+        Q_EMIT callKeyRepairChanged();
 }
 
 void SfuCallController::abandonOutstandingMembershipWrites()
@@ -5760,6 +6033,7 @@ void SfuCallController::teardown(State finalState, const QString &error)
     clearHandoffFence();
     resetHandoffStateMachines();
     ++m_generation;
+    m_handsReadOp = 0;
     ++m_deviceFallbackToken;
     m_waitingPortalReleaseCid.clear();
     m_releasedPortalCid.clear();
@@ -5774,12 +6048,15 @@ void SfuCallController::teardown(State finalState, const QString &error)
     // onMembershipPublished() retracts it when the answer lands. The join's
     // publish and a heartbeat re-publish write the same state key, so one
     // slot holding the newest op is enough.
-    if (m_publishOp != 0 || m_refreshOp != 0) {
-        m_abandonedPublishOp = m_publishOp != 0 ? m_publishOp : m_refreshOp;
+    const quint64 latestPublish = qMax(qMax(m_publishOp, m_refreshOp),
+                                      qMax(m_keyRepair.opId, m_keyRepairStaleOp));
+    if (latestPublish != 0) {
+        m_abandonedPublishOp = latestPublish;
         m_abandonedPublishRoomId = m_roomId;
     }
     m_publishOp = 0;
     m_refreshOp = 0;
+    resetKeyRepair();
     m_delayedRestartOp = 0;
     m_lastPublishMs = 0;
     m_announceOp = 0;
@@ -7280,6 +7557,7 @@ void SfuCallController::clearHandoffTargetJoin()
     m_targetPendingPriorCamera = false;
     m_targetPendingCameraPermitted = false;
     m_targetReleasePending = false;
+    m_targetStopped = false;
     m_targetTransportReady = false;
 }
 
@@ -7344,6 +7622,7 @@ quint64 SfuCallController::beginHandoffTargetJoin(bool microphone, bool camera)
     m_targetPendingPriorCamera = false;
     m_targetPendingCameraPermitted = false;
     m_targetReleasePending = false;
+    m_targetStopped = false;
     m_targetTransportReady = false;
     m_handoffFence = HandoffFence::Target;
     m_handoffQuiesced = false;
@@ -7366,14 +7645,17 @@ void SfuCallController::applyHandoffTargetRelease(
     m_targetPendingPriorMicrophone = false;
     m_targetPendingPriorCamera = false;
     m_targetPendingCameraPermitted = false;
+    m_targetStopped = false;
     m_micMuted = !effective.microphone;
     m_cameraOn = effective.camera;
     applyAudioState();
 #ifdef HAVE_LIGHTNING_WEBRTC
-    if (m_audioCid.isEmpty() && sfuSessionLive())
+    if ((effective.microphone || effective.camera) && m_audioCid.isEmpty()
+        && sfuSessionLive()) {
         publishTracks();
-    else if (effective.camera)
+    } else if (effective.camera) {
         startCameraCapture();
+    }
 #else
     if (effective.camera)
         startCameraCapture();
@@ -7388,7 +7670,7 @@ bool SfuCallController::releaseHandoffTargetFence(quint64 token,
 {
     if (token == 0 || token != m_handoffTargetToken
         || m_handoffFence != HandoffFence::Target
-        || m_targetReleasePending) {
+        || m_targetReleasePending || m_targetStopped) {
         return false;
     }
     const HandoffIntentState effective = effectiveHandoffTargetIntent(
@@ -7414,6 +7696,7 @@ bool SfuCallController::stopHandoffTargetPublishing(quint64 token)
     m_targetPendingPriorMicrophone = false;
     m_targetPendingPriorCamera = false;
     m_targetPendingCameraPermitted = false;
+    m_targetStopped = true;
     m_micMuted = true;
     m_cameraOn = false;
     stopLocalPublishingForHandoff();
@@ -7434,6 +7717,11 @@ void SfuCallController::completeHandoffTargetJoin(quint64 token)
     m_targetPendingPriorCamera = false;
     m_targetPendingCameraPermitted = false;
     m_targetReleasePending = false;
+    m_targetStopped = false;
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if (m_audioCid.isEmpty() && sfuSessionLive())
+        publishTracks();
+#endif
 }
 
 void SfuCallController::failHandoffTargetJoin(quint64 token)
@@ -7441,7 +7729,18 @@ void SfuCallController::failHandoffTargetJoin(quint64 token)
     if (token == 0 || token != m_handoffTargetToken)
         return;
     const quint64 captured = token;
-    clearHandoffTargetJoin();
+    // Invalidate without clearing the fence: signal handlers reached while
+    // stopping must still be fenced until teardown clears it.
+    m_handoffTargetToken = 0;
+    m_targetLocalIntent = {};
+    m_targetPendingIntent = {};
+    m_targetPendingPriorMicrophone = false;
+    m_targetPendingPriorCamera = false;
+    m_targetPendingCameraPermitted = false;
+    m_targetReleasePending = false;
+    m_targetStopped = false;
+    m_targetTransportReady = false;
+    m_handoffFence = HandoffFence::Target;
     m_micMuted = true;
     m_cameraOn = false;
     stopLocalPublishingForHandoff();
@@ -8489,11 +8788,27 @@ void SfuCallController::retryPendingAnnotations()
     }
 }
 
+bool SfuCallController::finishHandsRead(quint64 opId, const QString &roomId)
+{
+    if (opId == 0 || opId != m_handsReadOp || roomId != m_roomId
+        || m_roomId.isEmpty())
+        return false;
+    m_handsReadOp = 0;
+    return true;
+}
+
+void SfuCallController::onHandsReadFailed(quint64 opId, const QString &roomId,
+                                          const QString &category)
+{
+    if (finishHandsRead(opId, roomId))
+        qCInfo(lcSfuCall) << "raised-hand read ended without a typed answer"
+                         << "category=" << category;
+}
+
 void SfuCallController::onHandsReceived(quint64 opId, const QString &roomId,
                                         const QVariantList &hands)
 {
-    Q_UNUSED(opId);
-    if (roomId != m_roomId || m_roomId.isEmpty() || !m_participantModel)
+    if (!finishHandsRead(opId, roomId) || !m_participantModel)
         return;
     for (const QVariant &value : hands) {
         const QVariantMap hand = value.toMap();
@@ -9005,9 +9320,10 @@ void SfuCallController::ingestParticipantsForTest(const QVariantList &updates)
 
 void SfuCallController::ingestRemoteMediaBlockedForTest(
     const QString &streamId, const QString &reason, quint64 generation,
-    const QString &trackId, quint64 probeId)
+    const QString &trackId, quint64 probeId, bool authenticatedFrame)
 {
-    applyRemoteMediaBlock(streamId, trackId, reason, generation, probeId);
+    applyRemoteMediaBlock(streamId, trackId, reason, generation, probeId,
+                          authenticatedFrame);
 }
 
 void SfuCallController::setMediaBlockGenerationForTest(quint64 generation)
@@ -9243,6 +9559,9 @@ SfuCallController::CallHealthInput callHealthInputFromMap(const QVariantMap &in)
         const QVariantMap peer = value.toMap();
         SfuCallController::CallHealthPeer p;
         p.displayName = peer.value(QStringLiteral("displayName")).toString();
+        p.identity = peer.value(QStringLiteral("identity")).toString();
+        p.repairCanRequest =
+            peer.value(QStringLiteral("repairCanRequest")).toBool();
         p.connectionQuality =
             peer.value(QStringLiteral("connectionQuality")).toString();
         p.micKnown = peer.value(QStringLiteral("micKnown")).toBool();
@@ -9270,8 +9589,9 @@ QVariantList SfuCallController::explainCallHealth(const CallHealthInput &in)
                              const QString &participant,
                              const QString &state, const QString &label,
                              const QString &action, const QString &actionLabel,
-                             const QString &detail) {
-        rows.append(QVariantMap{
+                             const QString &detail,
+                             const QString &identity = QString()) {
+        QVariantMap row{
             {QStringLiteral("direction"), direction},
             {QStringLiteral("participant"), participant},
             {QStringLiteral("state"), state},
@@ -9279,7 +9599,10 @@ QVariantList SfuCallController::explainCallHealth(const CallHealthInput &in)
             {QStringLiteral("action"), action},
             {QStringLiteral("actionLabel"), actionLabel},
             {QStringLiteral("detail"), detail},
-        });
+        };
+        if (!identity.isEmpty())
+            row.insert(QStringLiteral("identity"), identity);
+        rows.append(row);
     };
 
     if (in.microphoneMuted) {
@@ -9334,12 +9657,23 @@ QVariantList SfuCallController::explainCallHealth(const CallHealthInput &in)
             name = tr("Participant %1").arg(i + 1);
         const QString state = callHealthPeerState(peer);
         if (state == QLatin1String("no_key")) {
-            add(QStringLiteral("incoming"), name, state,
-                tr("Media from %1 can't be decrypted because this device "
-                   "doesn't have the call key.").arg(name),
-                QStringLiteral("copy_diagnostics"), tr("Copy diagnostics"),
-                tr("This is a key distribution problem, not a device or "
-                   "network problem."));
+            if (peer.repairCanRequest) {
+                add(QStringLiteral("incoming"), name, state,
+                    tr("Media from %1 can't be decrypted because this device "
+                       "doesn't have the call key.").arg(name),
+                    QStringLiteral("repair_call_audio"), tr("Fix call audio"),
+                    tr("This is a key distribution problem, not a device or "
+                       "network problem. A fix publishes a fresh call "
+                       "membership, without reconnecting."),
+                    peer.identity);
+            } else {
+                add(QStringLiteral("incoming"), name, state,
+                    tr("Media from %1 can't be decrypted because this device "
+                       "doesn't have the call key.").arg(name),
+                    QStringLiteral("copy_diagnostics"), tr("Copy diagnostics"),
+                    tr("This is a key distribution problem, not a device or "
+                       "network problem."));
+            }
         } else if (state == QLatin1String("undecryptable")) {
             add(QStringLiteral("incoming"), name, state,
                 tr("Media from %1 can't be decrypted with the key this "
@@ -9474,6 +9808,8 @@ SfuCallController::CallHealthInput SfuCallController::callHealthInput() const
         peer.mediaBlocked = mediaBlockedFor(identity);
         const QString streamId = streamIdForIdentity(identity);
         peer.blockReason = mediaBlockReasonFor(identity);
+        peer.identity = identity;
+        peer.repairCanRequest = callKeyRepairCanRequest(identity);
         for (const QVariant &value : m_streamInfo) {
             const QVariantMap stats = value.toMap();
             if (stats.value(QStringLiteral("outgoing")).toBool())
