@@ -2301,6 +2301,19 @@ advice) by `rust/src/profilefields.rs` and `ProfileFieldsManager`
 - The room-list preview never shows a removed message: matrix-sdk's latest
   event skips them and the preview backfill does too.
 
+### Remove later (Labs)
+
+- Off by default. Enables a "Remove later…" action on this account's own sent
+  messages, and a "Scheduled removals" list in Settings › Labs.
+- Lightning asks the server to redact the selected events when this account is
+  signed in and online at the chosen time. If it is offline, the request waits
+  for the next connection; a scheduled job is cancelled before dispatch or
+  retried after a permanent failure.
+- People who already saw a message may keep copies. Downloaded files,
+  notifications already shown, exports and server backups are outside the
+  guarantee, and an unconfirmed server redaction is never shown as removed.
+  A "Save As" file is never deleted or rewritten by a scheduled removal.
+
 ### Media rows and the viewport band (2026-09-05)
 
 - An image row asks the media bridge for its picture only while it lies inside
@@ -4619,6 +4632,66 @@ it reports a partial removal honestly and keeps the lock material when it
 cannot finish. The warning must never be presented as recovering the
 passcode or preserving the local encryption identity.
 
+### Local AI (Labs)
+
+Local AI is experimental and off by default. Every capability runs
+manually, on one user-chosen item, in a separate `lightning-ai-<engine>`
+runtime process over a binary-framed stdio protocol; the GUI links no
+inference engine. Results are transient plain text beside the unchanged
+original, labelled with engine and model. Inference makes no network
+request and inherits a minimal environment; that emptiness is not a
+sandbox claim — the subprocess boundary is crash and lifetime isolation,
+runtime stderr is drained and discarded, and no input or result is
+written to disk, settings, caches or the search index. Models are never
+bundled: the Labs page downloads a catalog entry only on an explicit
+click (pinned URL, size and SHA-256, HTTPS to the entry's listed hosts
+only) or imports a local file, which is copied into the model store,
+hashed, and probed by the runtime process before it counts as installed.
+With the master switch or a capability off, no runtime is spawned and no
+model is opened.
+
+Installed layout. `AiEngineRegistry` searches, first hit per engine:
+`$LIGHTNING_AI_RUNTIME_DIR`, `<appDir>/ai-runtimes` (dev builds),
+`<appDir>/../libexec/lightning`, then `<appDir>` itself. That covers the
+Nix/FHS prefix (`<prefix>/bin` -> `<prefix>/libexec/lightning`), Flatpak
+(`/app/bin` -> `/app/libexec/lightning`), AppImage
+(`$APPDIR/usr/bin` -> `$APPDIR/usr/libexec/lightning`), Windows next to
+the binary, and a macOS bundle's own `Contents/MacOS`. Gating is per
+engine at configure time (`LIGHTNING_AI_WHISPER/TESSERACT/BERGAMOT/LLAMA`
+= AUTO|ON|OFF); the configure log prints `Local AI runtimes:
+whisper=... tesseract=... bergamot=... llama=...`.
+
+`--ai-status` is the package-inspection flag: no accounts, QML, settings,
+models or network. It hello-probes each found runtime and prints, in
+fixed order for whisper, tesseract, bergamot, llama,
+`engine=<id> installed=yes path-found=yes version=<v> capabilities=<ids>`
+for a runtime whose hello identity matches its filename, otherwise
+`engine=<id> installed=no path-found=yes|no`, then
+`local-ai compiled-in: yes|no`, and exits 0. Versions are sanitised to a
+safe token; no path, model data or credential can appear. A renamed,
+foreign or hung runtime reads as not installed — presence in this output
+is never inference evidence, and a model-dependent test skip is never
+counted as a successful transcription, OCR or translation. Package
+validators judge the transcript through `ai_status_check` in
+`packaging-ci/scripts/lib.sh`: `required` dies on a missing capability,
+`warn` records it during a declared incomplete lane, `off` accepts a
+build with Local AI compiled out.
+
+Lanes. The Nix package requires whisper, tesseract and llama on Linux
+and Bergamot on Linux x86_64 (`nix/package.nix`); on every other target
+Bergamot is explicitly OFF, not an AUTO pass, because its derivation is
+Linux-x86_64 only. Every other format ships no runtime yet: Flatpak
+(PKG-AI-04/05), AppImage/deb/rpm (PKG-AI-06/07), Windows (PKG-AI-08/09),
+macOS (PKG-AI-10/11, Bergamot excluded) and Snap (PKG-AI-13/14) run the
+validator in `warn` mode until their lane lands, then promote to
+`required` with the engine list in `lib.sh`. Bergamot is expected only in
+the Flatpak set because its pinned prefix builds on Linux x86_64 only and
+no PKG-AI card stages it in AppImage/deb/rpm (Windows/macOS/Snap likewise
+excluded) — do not add it to another lane's expected set without a card.
+Until a person runs a real
+model through each installed package, every capability on every lane is
+LIVE: NOT TESTED.
+
 ### Local AI transcription
 
 - Transcription is manual and local. The result block renders under the
@@ -4633,6 +4706,26 @@ passcode or preserving the local encryption identity.
   A source without a media key cannot start or redirect playback.
 - The UI contract does not establish engine accuracy, inference time or peak
   memory; those require the real-engine evidence on the authorized test host.
+
+### Local AI translation
+
+- Translation is manual and local. The result bar names the resolved source
+  and target languages, the device and the inaccuracy caveat only for a
+  completed result; it never reports a translation from an empty catalog or
+  a missing engine.
+- Source and target pickers offer only installed language pairs (direct, or
+  pivoting through English when both halves are installed) and rerun the job
+  in the same pane and thread view, so the originating pane keeps its source.
+  Changing the pair keeps the picker instance and its focus.
+- "Show original only" hides the translation text alone; the original
+  message, its media and its edit state are never changed or hidden. An
+  Arabic-script target (`ar`, `he`, `fa`, `ur`) lays the result out
+  right-to-left even when the translated text itself is Latin script.
+- Editing or replacing the source fails the result with `source_changed`
+  and withdraws that claim; redacting it removes the result. The default
+  target setting (`localAi/translation/target`) is device-local: the Labs
+  choice is "Interface language" or an installed target language, and with
+  no model installed the card says so instead of offering a choice.
 ### Reporting
 
 A report goes only to the administrators of the reporter's own homeserver
@@ -4703,3 +4796,37 @@ settings, caches or the search index, and logs carry scope kind, counts,
 durations and error category only. Model choice lives in Settings -> Labs ->
 Local AI; summaries make no network request, inference runs in the separate
 runtime process.
+### Collaborative documents: replay limits and measured bounds
+
+- Budgets (pinned by `document_default_limits_match_the_reviewed_budgets`):
+  64 KiB rendered UTF-8, 4 MiB total accepted encoded changes, 20,000 changes,
+  512 actors, 256 heads, 256 unresolved changes and 1 MiB unresolved bytes;
+  helper frames are capped at 16 KiB headers and 64 KiB payloads. Exceeding a
+  budget is a finite `limit_*` refusal with the prior state unchanged, never
+  truncation labelled complete. Limits are never inferred from input byte
+  size alone.
+- Measured on the Linux CI runner (GitLab `saas-linux-2xlarge-amd64`, Rust
+  backend tree, 2026-12-11): a 64 KiB rendered change and the full
+  512-actor budget (init actor plus 511 ingested) each completed within the
+  asserted 10 s bound; 12 repeated
+  helper admit/exchange/terminate cycles (echo, over-memory and hanging
+  fixtures) left no helper process alive and parent `VmRSS` growth within
+  16 MiB of the post-warmup baseline; a hanging helper exchange returned at
+  its 800 ms deadline while the parent event loop kept ticking. Gates:
+  `document-worker` (`frameCapsAcceptAtTheCapAndRefuseOneByteOver`,
+  `repeatedCyclesLeaveNoHelperAndNoParentGrowth`,
+  `hangingHelperKeepsParentEventLoopResponsive`), the Rust tests
+  `document_rendered_text_at_cap_accepted_over_cap_rejected_unchanged`,
+  `document_actors_at_cap_accepted_next_actor_rejected_unchanged`,
+  `document_heads_at_cap_accepted_next_head_rejected_unchanged`,
+  `document_pending_at_cap_accepted_next_unresolved_rejected_then_drains`,
+  `document_pending_bytes_rejected_before_the_count_cap`,
+  `document_change_count_at_reduced_cap_accepted_next_rejected_unchanged`,
+  `document_total_change_bytes_at_cap_accepted_next_change_rejected_unchanged`,
+  `document_hostile_garbage_changes_are_rejected_without_state_change` and
+  `document_dependency_heavy_change_waits_for_every_head`. The 20,000-change
+  and 4 MiB totals are exercised exactly at reduced caps through the same
+  checks; their default values are pinned, not re-ingested at full size.
+- Windows and macOS helper guards: NOT RUN (pj-doc-22/23 parked for the
+  platform lanes). No unchecked helper runs on those platforms; the document
+  feature must not be advertised there until a guard lane qualifies it.

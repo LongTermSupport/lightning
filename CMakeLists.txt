@@ -463,6 +463,44 @@ include(cmake/ThirdPartyDeepFilterNet.cmake)
 # Experimental local AI: runtime protocol/SDK, the mock runtime and the
 # lightning_add_ai_runtime() helper feature cards use.
 include(cmake/LightningAiRuntimes.cmake)
+if(LIGHTNING_ENABLE_LOCAL_AI)
+    set(_lightning_ai_whisper_state "not found")
+    set(_lightning_ai_tesseract_state "not found")
+    set(_lightning_ai_bergamot_state "not found")
+    set(_lightning_ai_llama_state "not found")
+    if(TARGET lightning-ai-whisper)
+        set(_lightning_ai_whisper_state "built")
+    elseif(DEFINED LIGHTNING_AI_WHISPER AND LIGHTNING_AI_WHISPER STREQUAL "OFF")
+        set(_lightning_ai_whisper_state "off")
+    endif()
+    string(TOUPPER "${LIGHTNING_AI_TESSERACT}" _lightning_ai_tesseract_mode_cmp)
+    if(TARGET lightning-ai-tesseract)
+        set(_lightning_ai_tesseract_state "built")
+    elseif(DEFINED LIGHTNING_AI_TESSERACT AND _lightning_ai_tesseract_mode_cmp STREQUAL "OFF")
+        set(_lightning_ai_tesseract_state "off")
+    endif()
+    string(TOUPPER "${LIGHTNING_AI_BERGAMOT}" _lightning_ai_bergamot_mode_cmp)
+    if(TARGET lightning-ai-bergamot)
+        set(_lightning_ai_bergamot_state "built")
+    elseif(DEFINED LIGHTNING_AI_BERGAMOT AND _lightning_ai_bergamot_mode_cmp STREQUAL "OFF")
+        set(_lightning_ai_bergamot_state "off")
+    endif()
+    if(TARGET lightning-ai-llama)
+        set(_lightning_ai_llama_state "built")
+    elseif(DEFINED LIGHTNING_AI_LLAMA AND LIGHTNING_AI_LLAMA STREQUAL "OFF")
+        set(_lightning_ai_llama_state "off")
+    endif()
+else()
+    set(_lightning_ai_whisper_state "off")
+    set(_lightning_ai_tesseract_state "off")
+    set(_lightning_ai_bergamot_state "off")
+    set(_lightning_ai_llama_state "off")
+endif()
+message(STATUS
+    "Local AI runtimes: whisper=${_lightning_ai_whisper_state} "
+    "tesseract=${_lightning_ai_tesseract_state} "
+    "bergamot=${_lightning_ai_bergamot_state} "
+    "llama=${_lightning_ai_llama_state}")
 if(LIGHTNING_TEST_LOOPBACK_FOCI)
     list(APPEND LIGHTNING_CARGO_FEATURE_ARGS --features test-loopback-foci)
 endif()
@@ -661,10 +699,14 @@ set(APP_SOURCES
     src/app/RemindersController.cpp
     src/app/MessageExpiryPolicy.h
     src/app/MessageExpiryPolicy.cpp
+    src/app/MessageExpiryController.h
+    src/app/MessageExpiryController.cpp
     src/app/FollowUpController.h
     src/app/FollowUpController.cpp
     src/app/DocumentController.h
     src/app/DocumentController.cpp
+    src/app/DocumentVersionsModel.h
+    src/app/DocumentVersionsModel.cpp
     src/app/MeetingNotesController.h
     src/app/MeetingNotesController.cpp
     src/app/RoomKnowledgeController.h
@@ -1498,6 +1540,8 @@ set(APP_QML_FILES
     qml/CreatePollDialog.qml
     qml/VideoPlayerCard.qml
     qml/SharedPlaybackVideo.qml
+    qml/SharedPlaybackCard.qml
+    qml/SharedPlaybackBar.qml
     qml/AudioPlayerCard.qml
     qml/CoverArtButton.qml
     qml/VoiceMiniPlayer.qml
@@ -1661,6 +1705,9 @@ set(APP_QML_FILES
     qml/CatchUpCard.qml
     qml/FollowUpsList.qml
     qml/OutboxList.qml
+    qml/DocumentsSheet.qml
+    qml/DocumentEditor.qml
+    qml/DocumentVersionsSheet.qml
     qml/CallAgendaPanel.qml
     qml/LabsConcurrentAccountsCard.qml
     qml/LocalAiSettings.qml
@@ -1673,6 +1720,8 @@ set(APP_QML_FILES
     qml/LocalAiResultLoaders.qml
     qml/LocalAiTranslationResultBar.qml
     qml/SummaryCard.qml
+    qml/LabsMessageExpiryCard.qml
+    qml/MessageExpiryDialog.qml
     qml/TrustCard.qml
     qml/RecoveryKeyEntry.qml
     qml/RecoveryCenterSection.qml
@@ -2370,6 +2419,25 @@ if(BUILD_TESTING)
         set_tests_properties(ai-engine-registry PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+        qt_add_executable(ai-platform-test tests/AiPlatformTest.cpp)
+        target_include_directories(ai-platform-test PRIVATE src)
+        target_link_libraries(ai-platform-test
+            PRIVATE lightning-app-testlib Qt6::Test)
+        add_test(NAME ai-platform COMMAND ai-platform-test)
+        set_tests_properties(ai-platform PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        qt_add_executable(ai-status-flag-test tests/AiStatusFlagTest.cpp)
+        target_include_directories(ai-status-flag-test PRIVATE src)
+        target_compile_definitions(ai-status-flag-test PRIVATE
+            LIGHTNING_BINARY="$<TARGET_FILE:lightning-matrix>"
+            AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>")
+        add_dependencies(ai-status-flag-test lightning-matrix lightning-ai-mock)
+        target_link_libraries(ai-status-flag-test PRIVATE Qt6::Core Qt6::Test)
+        add_test(NAME ai-status-flag COMMAND ai-status-flag-test)
+        set_tests_properties(ai-status-flag PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+
         qt_add_executable(ai-translation-pairs-test
             tests/TranslationPairsTest.cpp)
         target_include_directories(ai-translation-pairs-test PRIVATE src)
@@ -2665,6 +2733,20 @@ if(BUILD_TESTING)
         set_tests_properties(local-ai-ocr-qml PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+        qt_add_executable(local-ai-translation-qml-test
+            tests/LocalAiTranslationQmlTest.cpp)
+        lightning_configure_qml_test(local-ai-translation-qml-test)
+        target_include_directories(local-ai-translation-qml-test PRIVATE src)
+        target_compile_definitions(local-ai-translation-qml-test PRIVATE
+            QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml"
+            AI_MOCK_RUNTIME="$<TARGET_FILE:lightning-ai-mock>")
+        target_link_libraries(local-ai-translation-qml-test PRIVATE Qt6::Test)
+        add_dependencies(local-ai-translation-qml-test lightning-ai-mock)
+        add_test(NAME local-ai-translation-qml
+            COMMAND local-ai-translation-qml-test)
+        set_tests_properties(local-ai-translation-qml PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
         if(TARGET lightning-ai-tesseract-backend)
             qt_add_executable(ai-runtime-tesseract-test
                 tests/TesseractRuntimeTest.cpp)
@@ -2786,6 +2868,19 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME document-worker-linux-limits
             COMMAND document-worker-linux-limits-test)
+        qt_add_executable(document-worker-test
+            tests/DocumentWorkerTest.cpp
+            src/app/DocumentWorkerLimitsLinux.cpp)
+        target_include_directories(document-worker-test PRIVATE src)
+        target_compile_definitions(document-worker-test PRIVATE
+            LIGHTNING_DOCUMENT_WORKER_PROTOCOL_VERSION=${LIGHTNING_DOCUMENT_WORKER_PROTOCOL_VERSION}
+            DOCUMENT_WORKER_BUDGET_FIXTURE="$<TARGET_FILE:document-worker-budget-fixture>")
+        target_link_libraries(document-worker-test
+            PRIVATE Qt6::Core Qt6::Test)
+        add_dependencies(document-worker-test
+            document-worker-budget-fixture)
+        add_test(NAME document-worker
+            COMMAND document-worker-test)
     endif()
 
     # The document publish state machine: a root is editable only after its
@@ -4405,6 +4500,18 @@ if(BUILD_TESTING)
     set_tests_properties(account-switch PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # Cross-feature stale-result and account-retirement lifecycle on a real
+    # AppController (mock backend) plus the production consumer controllers.
+    qt_add_executable(cross-feature-lifecycle-test
+        tests/CrossFeatureLifecycleTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(cross-feature-lifecycle-test)
+    target_link_libraries(cross-feature-lifecycle-test PRIVATE Qt6::Test)
+    add_test(NAME cross-feature-lifecycle COMMAND cross-feature-lifecycle-test)
+    set_tests_properties(cross-feature-lifecycle PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Live accounts (Labs), Phase 1, WP1-S: the session pool, background
     # hosts, the keyring worker and the retirement pool (FakeRustBridge).
     foreach(_t session-pool:SessionPoolTest background-host:BackgroundHostTest
@@ -5201,6 +5308,41 @@ if(BUILD_TESTING)
     target_link_libraries(message-expiry-store-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME message-expiry-store COMMAND message-expiry-store-test)
     set_tests_properties(message-expiry-store PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Remove later: bounded execution with an injected clock and fake backend.
+    qt_add_executable(message-expiry-controller-test
+        tests/MessageExpiryControllerTest.cpp
+        src/app/MessageExpiryController.h
+        src/app/MessageExpiryController.cpp
+        src/app/MessageExpiryPolicy.h
+        src/app/MessageExpiryPolicy.cpp
+        src/storage/MessageExpiryStore.h
+        src/storage/MessageExpiryStore.cpp
+        src/storage/AppDataPaths.h
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.h
+        src/storage/PortableMode.cpp
+        src/matrix/MatrixClient.h
+        src/matrix/MatrixClient.cpp
+    )
+    target_include_directories(message-expiry-controller-test PRIVATE src)
+    target_link_libraries(message-expiry-controller-test PRIVATE
+        Qt6::Core Qt6::Test)
+    add_test(NAME message-expiry-controller COMMAND message-expiry-controller-test)
+    set_tests_properties(message-expiry-controller PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Remove later: a confirmed scheduled removal reaching the projections it
+    # shares with interactive redaction.
+    qt_add_executable(message-expiry-propagation-test
+        tests/MessageExpiryPropagationTest.cpp
+    )
+    lightning_configure_qml_test(message-expiry-propagation-test)
+    target_include_directories(message-expiry-propagation-test PRIVATE src tests)
+    add_test(NAME message-expiry-propagation
+        COMMAND message-expiry-propagation-test)
+    set_tests_properties(message-expiry-propagation PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(room-knowledge-controller-test
@@ -7417,6 +7559,19 @@ if(BUILD_TESTING)
     set_tests_properties(report-dialog-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    # Remove later (Labs): the own-message menu and bulk-bar entry points, the
+    # schedule dialog, the pending list states and the keep/cancel-on-off
+    # question.
+    qt_add_executable(message-expiry-qml-test
+        tests/MessageExpiryQmlTest.cpp
+    )
+    lightning_configure_qml_test(message-expiry-qml-test)
+    target_include_directories(message-expiry-qml-test PRIVATE src)
+    target_compile_definitions(message-expiry-qml-test PRIVATE
+        QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+    add_test(NAME message-expiry-qml COMMAND message-expiry-qml-test)
+    set_tests_properties(message-expiry-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Thread style: inline (Nheko-like) interleaving, tags, thread filters and
     # the narrowed composer; thread panel shortcode completion, double-click
@@ -7906,6 +8061,16 @@ if(BUILD_TESTING)
     set_tests_properties(outbox-list-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    qt_add_executable(document-editor-qml-test
+        tests/DocumentEditorQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(document-editor-qml-test)
+    target_link_libraries(document-editor-qml-test PRIVATE Qt6::Test)
+    add_test(NAME document-editor-qml COMMAND document-editor-qml-test)
+    set_tests_properties(document-editor-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # The saved-messages panel: the backdrop close is withheld while a row is edited.
     qt_add_executable(saved-messages-panel-qml-test
         tests/SavedMessagesPanelQmlTest.cpp
@@ -8137,6 +8302,23 @@ if(BUILD_TESTING)
     add_test(NAME shared-playback-video-qml
              COMMAND shared-playback-video-qml-test)
     set_tests_properties(shared-playback-video-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Contextual invitation and joined-player controls: menu eligibility,
+    # paused Join, explicit Follow, local pause, seek and Leave with no sound
+    # before consent and finite ended/disconnected/error states.
+    qt_add_executable(shared-playback-qml-test
+        tests/SharedPlaybackQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(shared-playback-qml-test)
+    target_compile_definitions(shared-playback-qml-test PRIVATE
+        QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+    target_link_libraries(shared-playback-qml-test
+        PRIVATE Qt6::Multimedia Qt6::Test)
+    add_test(NAME shared-playback-qml
+             COMMAND shared-playback-qml-test)
+    set_tests_properties(shared-playback-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # The app-owned voice/audio player: a clip survives a room switch with its
@@ -10861,4 +11043,8 @@ if(BUILD_TESTING AND LIGHTNING_ENABLE_LOCAL_AI)
         COMMAND "${CMAKE_COMMAND}"
             "-DINSTALL_SCRIPT=${CMAKE_CURRENT_BINARY_DIR}/cmake_install.cmake"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiRuntimeInstallTest.cmake")
+    add_test(NAME ai-nix-package
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiNixPackageTest.cmake")
 endif()

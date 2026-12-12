@@ -100,7 +100,9 @@
 #include "media/StagedImageStore.h"
 #include "media/ImageCropper.h"
 #include "media/MediaPlaybackController.h"
+#include "app/DocumentController.h"
 #include "media/SharedPlaybackController.h"
+#include "media/SharedPlaybackPlayer.h"
 #include "media/VoicePlaybackController.h"
 #include "media/MediaManager.h"
 #include "media/VoiceRecorder.h"
@@ -123,6 +125,7 @@
 #include "app/PinnedMessagesController.h"
 #include "app/SavedMessagesController.h"
 #include "app/RemindersController.h"
+#include "app/MessageExpiryController.h"
 #include "app/FollowUpController.h"
 #include "app/MeetingNotesController.h"
 #include "app/RoomKnowledgeController.h"
@@ -457,6 +460,7 @@ class AppController : public QObject
                    NOTIFY focusedPaneChanged)
     Q_PROPERTY(SavedMessagesController* savedMessages READ savedMessages CONSTANT)
     Q_PROPERTY(RemindersController* reminders READ reminders CONSTANT)
+    Q_PROPERTY(MessageExpiryController* messageExpiry READ messageExpiry CONSTANT)
     Q_PROPERTY(FollowUpController* followUps READ followUps CONSTANT)
     Q_PROPERTY(MeetingNotesController* meetingNotes READ meetingNotes CONSTANT)
     Q_PROPERTY(RoomKnowledgeController* roomKnowledge READ roomKnowledge CONSTANT)
@@ -506,6 +510,12 @@ class AppController : public QObject
                    CONSTANT)
     Q_PROPERTY(SharedPlaybackController* sharedPlayback READ sharedPlayback
                    CONSTANT)
+    Q_PROPERTY(SharedPlaybackPlayer* sharedPlaybackPlayer
+                   READ sharedPlaybackPlayer CONSTANT)
+    Q_PROPERTY(DocumentController* document READ document CONSTANT)
+    Q_PROPERTY(QVariantMap sharedPlaybackInvitation
+                   READ sharedPlaybackInvitation
+                   NOTIFY sharedPlaybackInvitationChanged)
     Q_PROPERTY(PaginationController* pagination READ pagination
                    NOTIFY focusedPaneChanged)
     Q_PROPERTY(ReadReceiptCoordinator* readReceipts READ readReceipts
@@ -827,6 +837,8 @@ public:
     PinnedMessagesController *pinned() const { return focusedPane()->pinned(); }
     SavedMessagesController *savedMessages() const { return m_savedMessages.get(); }
     RemindersController *reminders() const { return m_reminders.get(); }
+    MessageExpiryController *messageExpiry() const
+    { return m_messageExpiry.get(); }
     FollowUpController *followUps() const { return m_followUps.get(); }
     MeetingNotesController *meetingNotes() const { return m_meetingNotes.get(); }
     RoomKnowledgeController *roomKnowledge() const
@@ -927,6 +939,15 @@ public:
     {
         return m_sharedPlayback.get();
     }
+    SharedPlaybackPlayer *sharedPlaybackPlayer() const
+    {
+        return m_sharedPlaybackPlayer.get();
+    }
+    DocumentController *document() const { return m_document.get(); }
+    QVariantMap sharedPlaybackInvitation() const
+    {
+        return m_sharedPlaybackInvitation;
+    }
     QString voicePrefetchKey() const { return m_voicePrefetchKey; }
     int voicePrefetchDropsForTest() const { return m_voicePrefetchDrops; }
     PaginationController *pagination() const { return focusedPane()->pagination(); }
@@ -1000,6 +1021,13 @@ public Q_SLOTS:
     Q_INVOKABLE void requestComposerFocus(const QString &roomId);
     // Clears the launch focus request once QML has acted on it.
     Q_INVOKABLE void consumeStartupComposerFocus(const QString &roomId);
+    // Creates a paused shared-playback invitation for a validated media row.
+    // The timeline model re-resolves the account, room and source identity.
+    Q_INVOKABLE quint64 startSharedPlayback(QObject *timelineModel,
+                                            const QString &roomId,
+                                            const QString &eventId,
+                                            bool spoilerRevealed);
+    Q_INVOKABLE void clearSharedPlaybackInvitation();
 
     Q_INVOKABLE void setRoomNotificationMode(const QString &roomId, int mode);
     Q_INVOKABLE void setSpaceMuted(const QString &spaceId, bool mute);
@@ -1216,6 +1244,7 @@ public:
     bool roomKeyImportRunning() const { return m_roomKeyImportRunning; }
 
 Q_SIGNALS:
+    void sharedPlaybackInvitationChanged();
     void idleLiveHistoryTrimmed();
     void trayShowRequested();
     void storedMediaCleared(quint64 opId, bool ok, qint64 files, qint64 bytes,
@@ -1834,6 +1863,7 @@ private:
     void noteRtcSessionForRing(const QString &roomId);
     std::unique_ptr<SavedMessagesController> m_savedMessages;
     std::unique_ptr<RemindersController> m_reminders;
+    std::unique_ptr<MessageExpiryController> m_messageExpiry;
     std::unique_ptr<FollowUpController> m_followUps;
     std::unique_ptr<MeetingNotesController> m_meetingNotes;
     std::unique_ptr<RoomKnowledgeController> m_roomKnowledge;
@@ -1897,6 +1927,13 @@ private:
     std::unique_ptr<MediaPlaybackController> m_playback;
     std::unique_ptr<VoicePlaybackController> m_voicePlayback;
     std::unique_ptr<SharedPlaybackController> m_sharedPlayback;
+    std::unique_ptr<SharedPlaybackPlayer> m_sharedPlaybackPlayer;
+    std::unique_ptr<DocumentController> m_document;
+    QVariantMap m_sharedPlaybackInvitation;
+    quint64 m_sharedPlaybackStartOpId = 0;
+    QVariantMap m_sharedPlaybackPendingSource;
+    QString m_sharedPlaybackPendingRoomId;
+    QString m_sharedPlaybackPendingEventId;
     void updateVoicePrefetch();
     void scheduleVoicePrefetchUpdate();
     void resetVoicePrefetch();

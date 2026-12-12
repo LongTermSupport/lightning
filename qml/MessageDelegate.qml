@@ -35,6 +35,16 @@ Item {
         }
     }
 
+    SharedPlaybackCard {
+        id: sharedPlaybackMenuHelper
+        objectName: "sharedPlaybackMenuHelper"
+        visible: false
+        width: 0
+        height: 0
+        enabled: false
+        controller: app.sharedPlayback
+    }
+
     readonly property bool keyboardSelected: !!root.timelineView
         && root.timelineView.keyboardSelectedEventId !== undefined
         && root.timelineView.keyboardSelectedEventId !== ""
@@ -2441,6 +2451,45 @@ Item {
                     }
 
                     Loader {
+                        id: sharedPlaybackInvitationLoader
+                        objectName: "sharedPlaybackInvitationLoader"
+                        readonly property var invitation: {
+                            if (typeof app === "undefined" || !app
+                                    || !app.sharedPlaybackInvitation)
+                                return ({})
+                            return app.sharedPlaybackInvitation
+                        }
+                        active: root.mediaMsgtype !== ""
+                                && invitation.sourceEventId ===
+                                   (model.eventId || "")
+                        visible: active
+                        Layout.alignment: Qt.AlignLeft
+                        Layout.preferredWidth: item ? item.implicitWidth : 0
+                        Layout.maximumWidth: root.contentInnerCap
+                        sourceComponent: Component {
+                            SharedPlaybackCard {
+                                controller: app.sharedPlayback
+                                player: {
+                                    if (typeof app.sharedPlaybackPlayer
+                                            === "undefined"
+                                            || !app.sharedPlaybackPlayer)
+                                        return null
+                                    return app.sharedPlaybackPlayer
+                                }
+                                timelineModel: root.timelineModel
+                                source: sharedPlaybackInvitationLoader
+                                        .invitation.source || ({})
+                                sessionId: sharedPlaybackInvitationLoader
+                                           .invitation.sessionId || ""
+                                roomId: sharedPlaybackInvitationLoader
+                                        .invitation.roomId || ""
+                                inviterName: sharedPlaybackInvitationLoader
+                                             .invitation.senderDisplayName || ""
+                            }
+                        }
+                    }
+
+                    Loader {
                         id: pollLoader
                         active: model.isPoll === true
                         visible: active
@@ -4344,6 +4393,25 @@ Item {
                            : (model.body || "").length > 0)
             && !root.isGallery
     }
+    readonly property var sharedPlaybackMenuSource: {
+        if (root.menuEventId === "" || root.mediaMsgtype === "")
+            return ({})
+        return root.timelineModel.sharedPlaybackSource(
+            root.timelineModel.ownUserId(),
+            root.timelineModel.realRoomIdForEvent(root.menuEventId),
+            root.menuEventId, !root.spoilerHidden)
+    }
+    readonly property var sharedPlaybackMenuEntry:
+        sharedPlaybackMenuHelper.menuEntry(root.sharedPlaybackMenuSource)
+    function requestSharedPlayback() {
+        if (!root.sharedPlaybackMenuEntry.enabled || root.menuEventId === "")
+            return
+        const roomId =
+            root.timelineModel.realRoomIdForEvent(root.menuEventId)
+        if (typeof app.startSharedPlayback === "function")
+            app.startSharedPlayback(root.timelineModel, roomId,
+                                    root.menuEventId, !root.spoilerHidden)
+    }
     function beginForward() {
         if (!forwardEligible() || root.menuEventId === "")
             return
@@ -4374,6 +4442,20 @@ Item {
                 mediaHeight: model.mediaHeight || 0,
                 mediaSpoiler: model.mediaSpoiler === true
             })
+    }
+    property var expiryDialogItem: null
+    function openExpiryDialog(ids, threadRootId) {
+        if (!ids || ids.length === 0)
+            return
+        if (!expiryDialogItem)
+            expiryDialogItem = expiryDialogComponent.createObject(root)
+        const account = app.accounts && app.accounts.activeUserId
+                        ? app.accounts.activeUserId
+                        : (app.messageExpiry ? app.messageExpiry.accountUserId
+                                             : "")
+        expiryDialogItem.openFor(
+            root.timelineModel.realRoomIdForEvent(ids[0]), ids,
+            threadRootId || "", account)
     }
     function deleteThisMessage() {
         var id = root.menuEventId
@@ -4868,6 +4950,24 @@ Item {
                 }
             }
             AppMenuItem {
+                id: sharedPlaybackStartMenuItem
+                objectName: "sharedPlaybackStartMenuItem"
+                iconName: sharedPlaybackMenuEntry.video ? "videocam"
+                                                        : "graphic_eq"
+                text: sharedPlaybackMenuEntry.action || ""
+                visible: sharedPlaybackMenuEntry.visible
+                enabled: sharedPlaybackMenuEntry.enabled
+                onTriggered: root.requestSharedPlayback()
+            }
+            AppMenuItem {
+                objectName: "sharedPlaybackUnavailableMenuItem"
+                iconName: "info"
+                text: sharedPlaybackMenuEntry.reason || ""
+                visible: sharedPlaybackMenuEntry.visible
+                         && !sharedPlaybackMenuEntry.enabled
+                enabled: false
+            }
+            AppMenuItem {
                 id: copySelectionMenuItem
                 objectName: "copySelectionMenuItem"
                 iconName: "content_copy"
@@ -5062,6 +5162,31 @@ Item {
                 enabled: visible
                 onTriggered: app.reminders.cancelReminder(remindMenuItem.targetRoom,
                                                           root.menuEventId)
+            }
+            AppMenuItem {
+                id: removeLaterMenuItem
+                objectName: "removeLaterMenuItem"
+                iconName: "schedule"
+                readonly property string targetRoom:
+                    root.timelineModel.realRoomIdForEvent(root.menuEventId)
+                readonly property string threadRootId:
+                    root.inThreadPanel
+                    ? (app.thread.rootEventId || "")
+                    : (root.timelineModel.messageDetails(
+                           root.menuEventId).threadRootId || "")
+                readonly property bool eligible:
+                    !!app.messageExpiry && !!app.settings
+                    && app.settings.labsMessageExpiry === true
+                    && app.messageExpiry.revision >= 0
+                    && root.menuEventId.length > 0
+                    && app.messageExpiry.canSchedule(targetRoom,
+                                                     root.menuEventId,
+                                                     threadRootId)
+                text: qsTr("Remove later…")
+                visible: eligible
+                enabled: visible
+                onTriggered: root.openExpiryDialog([root.menuEventId],
+                                                  threadRootId)
             }
             AppMenuItem {
                 id: needsReplyMenuItem
@@ -5527,6 +5652,10 @@ Item {
         id: handoffDialogComponent
         HandoffDialog {}
     }
+    Component {
+        id: expiryDialogComponent
+        MessageExpiryDialog {}
+    }
     property var detailsDialogItem: null
     Component {
         id: detailsDialogComponent
@@ -5563,6 +5692,7 @@ Item {
         function onTargetChanged() {
             if (root.moreMenuItem) root.moreMenuItem.close()
             if (root.detailsDialogItem) root.detailsDialogItem.close()
+            if (root.expiryDialogItem) root.expiryDialogItem.close()
             root.menuEventId = ""
         }
     }

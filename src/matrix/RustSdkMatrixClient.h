@@ -630,6 +630,13 @@ public:
                                 const QString &label,
                                 const QStringList &heads,
                                 quint64 viewGeneration) override;
+    bool namedDocumentVersions(const QString &roomId,
+                               const QString &documentEventId,
+                               QVariantList *versions) override;
+    bool documentVersionText(const QString &roomId,
+                             const QString &documentEventId,
+                             const QString &versionEventId,
+                             QString *text, QString *category) override;
     quint64 startPlaybackSession(const QString &roomId,
                                  const QString &sourceEventId,
                                  const QString &sourceRevision,
@@ -1389,6 +1396,8 @@ private:
     void handleEventRedacted(const QJsonObject &event, quint64 accountGeneration);
     bool emitRedactionSignal(quint64 accountGeneration, const QString &roomId,
                              const QString &eventId);
+    bool wasEventRedacted(const QString &roomId, const QString &eventId) const;
+    QJsonObject guardRedactedTimelineReplay(QJsonObject event) const;
     void clearRecentRedactions();
     void handleEventDecrypted(const QJsonObject &event,
                               quint64 accountGeneration);
