@@ -5066,7 +5066,16 @@ Item {
         QVERIFY(!call->moveCallHere(room, QStringLiteral("SOURCEDEV"), true,
                                      false));
 
-        QVERIFY(controller.crypto()->noteOwnDeviceTrustListRequest());
+        QSignalSpy sessionSpy(rtc, &RtcController::sessionChanged);
+        const auto sawRoomSessionChanged = [&sessionSpy, &room] {
+            for (const QList<QVariant> &args : sessionSpy) {
+                if (args.at(0).toString() == room)
+                    return true;
+            }
+            return false;
+        };
+        sessionSpy.clear();
+        controller.crypto()->noteOwnDeviceTrustListRequest();
         controller.crypto()->applyOwnDeviceTrustList(
             true,
             { QVariantMap{
@@ -5078,13 +5087,22 @@ Item {
                   {QStringLiteral("hasCryptoIdentity"), true},
                   {QStringLiteral("crossSigned"), true}} });
         settle();
+        QVERIFY2(sawRoomSessionChanged(),
+                 "applying trust must re-evaluate the banner without a new "
+                 "participant row");
         QVERIFY(firstCandidateTrusted());
         QVERIFY(call->moveCallHere(room, QStringLiteral("SOURCEDEV"), true,
                                     false));
         QCOMPARE(call->handoffState(), QStringLiteral("joining"));
 
+        sessionSpy.clear();
         controller.crypto()->clearOwnDeviceTrust();
+        settle();
         QVERIFY(!firstCandidateTrusted());
+        QVERIFY2(sawRoomSessionChanged(),
+                 "clearing trust must re-evaluate the banner");
+        QVERIFY2(!controller.crypto()->noteOwnDeviceTrustListRequest(),
+                 "clearing trust must re-attempt the device-list fetch");
     }
 
     void aPausedSourceCanReverseTheMove()

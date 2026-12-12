@@ -2093,6 +2093,262 @@ mod tests {
         assert!(decode_raw_content(&compact).is_ok());
     }
 
+    async fn mock_cross_signed_pair(
+    ) -> (
+        matrix_sdk::test_utils::mocks::MatrixMockServer,
+        matrix_sdk::Client,
+        matrix_sdk::Client,
+        matrix_sdk::ruma::OwnedUserId,
+    ) {
+        use matrix_sdk::ruma::{device_id, user_id};
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        let server = MatrixMockServer::new().await;
+        server.mock_crypto_endpoints_preset().await;
+        let user = user_id!("@me:example.org");
+        let src = server
+            .client_builder_for_crypto_end_to_end(user, device_id!("SOURCE"))
+            .build()
+            .await;
+        let tgt = server
+            .client_builder_for_crypto_end_to_end(user, device_id!("TARGET"))
+            .build()
+            .await;
+        for client in [&src, &tgt] {
+            client.update_tracked_users_for_testing([&*user]).await;
+            client
+                .encryption()
+                .wait_for_e2ee_initialization_tasks()
+                .await;
+        }
+        for client in [&src, &tgt] {
+            server.mock_sync().ok_and_run(client, |_| {}).await;
+        }
+        tgt.encryption()
+            .bootstrap_cross_signing(None)
+            .await
+            .expect("bootstrap the owner identity");
+        if let Ok(Some(identity)) = tgt.encryption().get_user_identity(user).await {
+            let _ = identity.verify().await;
+        }
+        for client in [&src, &tgt, &src, &tgt] {
+            server
+                .mock_sync()
+                .ok_and_run(client, |builder| {
+                    builder.add_change_device(user);
+                })
+                .await;
+        }
+        let _ = tgt.encryption().request_user_identity(user).await;
+        let src_device = tgt
+            .encryption()
+            .get_device(user, device_id!("SOURCE"))
+            .await
+            .expect("store")
+            .expect("source device known to the target");
+        src_device.verify().await.expect("sign the source device");
+        for client in [&tgt, &src] {
+            server
+                .mock_sync()
+                .ok_and_run(client, |builder| {
+                    builder.add_change_device(user);
+                })
+                .await;
+        }
+        let _ = tgt.encryption().request_user_identity(user).await;
+        let _ = src.encryption().request_user_identity(user).await;
+        let (_, src_own, src_peer) =
+            cross_signed_devices(&src, user.as_str(), "SOURCE", "TARGET")
+                .await
+                .expect("source devices");
+        assert!(src_own && src_peer, "fixture: source cross-signs both");
+        let (_, tgt_own, tgt_peer) =
+            cross_signed_devices(&tgt, user.as_str(), "TARGET", "SOURCE")
+                .await
+                .expect("target devices");
+        assert!(tgt_own && tgt_peer, "fixture: target cross-signs both");
+        (server, src, tgt, user.to_owned())
+    }
+
+    async fn send_olm_handoff(
+        server: &matrix_sdk::test_utils::mocks::MatrixMockServer,
+        src: &matrix_sdk::Client,
+        sender: &matrix_sdk::Client,
+        user: &matrix_sdk::ruma::UserId,
+        content: Value,
+    ) {
+        use matrix_sdk::ruma::device_id;
+
+        let src_device = sender
+            .encryption()
+            .get_device(user, device_id!("SOURCE"))
+            .await
+            .expect("store")
+            .expect("source device known to the sender");
+        let raw = Raw::new(&content)
+            .expect("raw content")
+            .cast_unchecked::<AnyToDeviceEventContent>();
+        let delivery = server
+            .mock_capture_put_to_device_then_sync_back(user, src)
+            .await;
+        let failures = sender
+            .encryption()
+            .encrypt_and_send_raw_to_device(
+                vec![&src_device],
+                EVENT_TYPE,
+                raw,
+                CollectStrategy::AllDevices,
+            )
+            .await
+            .expect("manual olm send");
+        match tokio::time::timeout(Duration::from_secs(10), delivery).await {
+            Ok(_event) => assert!(
+                failures.is_empty(),
+                "manual send failures after the PUT arrived: {failures:?}"
+            ),
+            Err(_) => panic!("the capture never received the PUT; failures: {failures:?}"),
+        }
+    }
+
+    fn drain_handoff_events(events: &Arc<Mutex<VecDeque<String>>>) -> Vec<Value> {
+        events
+            .lock()
+            .expect("handler events")
+            .drain(..)
+            .filter_map(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .filter(|value| value["type"] == "call_handoff")
+            .collect()
+    }
+
+    #[test]
+    fn handoff_first_request_admits_without_prior_binding() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            use matrix_sdk::ruma::device_id;
+
+            let (server, src, tgt, user) = mock_cross_signed_pair().await;
+            let events = Arc::new(Mutex::new(VecDeque::new()));
+            let timelines = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+            let mut guards = Vec::new();
+
+            // (a) No super::begin: the cross-signed target's Request is
+            // admitted provisionally and emitted.
+            const BRIDGE_A: u64 = 424_242;
+            guards.push(register_handoff_handlers(&src, &events, &timelines, BRIDGE_A));
+            send_olm_handoff(&server, &src, &tgt, &user, content(Op::Request)).await;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+            let emitted = loop {
+                let found = drain_handoff_events(&events);
+                if let Some(first) = found.into_iter().next() {
+                    break first;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the first request was dropped without a prior binding"
+                );
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            };
+            assert_eq!(emitted["op"], "request");
+            assert!(
+                registry()
+                    .lock()
+                    .expect("registry")
+                    .current(BRIDGE_A)
+                    .is_some(),
+                "provisional source binding must exist after admission"
+            );
+            registry()
+                .lock()
+                .expect("registry")
+                .finish(BRIDGE_A, HANDOFF_ID, Instant::now());
+            registry().lock().expect("registry").forget(BRIDGE_A);
+
+            // (b) Olm sender != envelope target: nothing emitted, no binding.
+            const BRIDGE_B: u64 = 424_243;
+            guards.push(register_handoff_handlers(&src, &events, &timelines, BRIDGE_B));
+            let _ = drain_handoff_events(&events);
+            let mut altered = content(Op::Request);
+            altered["target_device"] = json!("OTHERDEV");
+            send_olm_handoff(&server, &src, &tgt, &user, altered).await;
+            tokio::time::sleep(Duration::from_millis(750)).await;
+            assert!(
+                drain_handoff_events(&events).is_empty(),
+                "a sender/envelope mismatch must emit nothing"
+            );
+            assert!(
+                registry()
+                    .lock()
+                    .expect("registry")
+                    .current(BRIDGE_B)
+                    .is_none(),
+                "a sender/envelope mismatch must not create a binding"
+            );
+
+            // (c) Sender device not cross-signed by the owner: nothing
+            // emitted, no binding, even though its keys are known.
+            const BRIDGE_C: u64 = 424_244;
+            guards.push(register_handoff_handlers(&src, &events, &timelines, BRIDGE_C));
+            let third = server
+                .client_builder_for_crypto_end_to_end(&*user, device_id!("THIRD"))
+                .build()
+                .await;
+            third.update_tracked_users_for_testing([&*user]).await;
+            third
+                .encryption()
+                .wait_for_e2ee_initialization_tasks()
+                .await;
+            for client in [&third, &src, &third] {
+                server
+                    .mock_sync()
+                    .ok_and_run(client, |builder| {
+                        builder.add_change_device(&*user);
+                    })
+                    .await;
+            }
+            let _ = third.encryption().get_user_devices(&user).await;
+            let _ = src.encryption().get_user_devices(&user).await;
+            let third_on_src = src
+                .encryption()
+                .get_device(&user, device_id!("THIRD"))
+                .await
+                .expect("store")
+                .expect("third device known to the source");
+            assert!(
+                !third_on_src.is_cross_signed_by_owner(),
+                "fixture: the third device is not cross-signed"
+            );
+            let _ = drain_handoff_events(&events);
+            let src_on_third = third
+                .encryption()
+                .get_device(&user, device_id!("SOURCE"))
+                .await
+                .expect("store")
+                .expect("source device known to the third device");
+            assert!(src_on_third.is_verified_with_cross_signing());
+            let mut third_content = content(Op::Request);
+            third_content["target_device"] = json!("THIRD");
+            send_olm_handoff(&server, &src, &third, &user, third_content).await;
+            tokio::time::sleep(Duration::from_millis(750)).await;
+            assert!(
+                drain_handoff_events(&events).is_empty(),
+                "an unsigned peer request must emit nothing"
+            );
+            assert!(
+                registry()
+                    .lock()
+                    .expect("registry")
+                    .current(BRIDGE_C)
+                    .is_none(),
+                "an unsigned peer request must not create a binding"
+            );
+            drop(guards);
+        });
+    }
+
     #[test]
     fn handoff_sdk_handler_and_send_use_the_mock_server_seams() {
         use matrix_sdk::ruma::{device_id, user_id};

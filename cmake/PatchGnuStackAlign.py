@@ -14,6 +14,8 @@ def fail(message):
 path = sys.argv[1]
 with open(path, "r+b") as f:
     head = f.read(16)
+    if head[:4] == b"\x7fELF" and len(head) < 16:
+        fail(f"{path}: truncated ELF identification")
     if len(head) < 16 or head[:4] != b"\x7fELF":
         sys.exit(0)
     ei_class, ei_data = head[4], head[5]

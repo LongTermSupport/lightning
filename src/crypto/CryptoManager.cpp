@@ -132,16 +132,18 @@ bool CryptoManager::applyOwnDeviceTrustList(bool ok, const QVariantList &devices
                 eligible.insert(deviceId);
         }
     }
-    if (eligible != m_handoffEligibleDevices) {
-        m_handoffEligibleDevices = eligible;
-        Q_EMIT ownDeviceTrustChanged();
+    const bool changed = eligible != m_handoffEligibleDevices;
+    m_handoffEligibleDevices = eligible;
+    bool issueQueued = false;
+    if (m_queuedRequest) {
+        m_queuedRequest = false;
+        m_requestInFlight = true;
+        m_requestGeneration = m_trustGeneration;
+        issueQueued = true;
     }
-    if (!m_queuedRequest)
-        return false;
-    m_queuedRequest = false;
-    m_requestInFlight = true;
-    m_requestGeneration = m_trustGeneration;
-    return true;
+    if (changed)
+        Q_EMIT ownDeviceTrustChanged();
+    return issueQueued;
 }
 
 void CryptoManager::clearOwnDeviceTrust()
@@ -156,11 +158,11 @@ void CryptoManager::clearOwnDeviceTrust()
 void CryptoManager::retireOwnDeviceTrust()
 {
     ++m_trustGeneration;
-    if (!m_handoffEligibleDevices.isEmpty()) {
-        m_handoffEligibleDevices.clear();
-        Q_EMIT ownDeviceTrustChanged();
-    }
+    const bool changed = !m_handoffEligibleDevices.isEmpty();
+    m_handoffEligibleDevices.clear();
     m_requestInFlight = false;
     m_requestGeneration = 0;
     m_queuedRequest = false;
+    if (changed)
+        Q_EMIT ownDeviceTrustChanged();
 }
