@@ -13776,7 +13776,7 @@ mod attachment_offline_handoff_tests {
         let (_server, client, room, timeline) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().unwrap();
+            client.event_cache().expect("event cache").subscribe().unwrap();
             let room = server
                 .sync_joined_room(&client, room_id!("!attach:localhost"))
                 .await;

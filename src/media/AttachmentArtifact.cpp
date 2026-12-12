@@ -521,7 +521,6 @@ bool AttachmentArtifactStore::discardEntry(const QString &id)
          revision != it.value().revisions.end();) {
         revision.value().superseded = true;
         if (revision.value().readers == 0) {
-            QFile::remove(revision.value().path);
             revision = it.value().revisions.erase(revision);
         } else {
             ++revision;
@@ -540,16 +539,10 @@ void AttachmentArtifactStore::clearAccount()
         QMutexLocker locker(&m_control->mutex);
         for (auto task = m_liveTasks.cbegin(); task != m_liveTasks.cend(); ++task)
             m_control->cancelled.insert(task.key());
-        m_liveTasks.clear();
-        m_jobPermits.clear();
     }
     for (quint64 serial : queued) {
         m_permits->cancel(m_permitRequests.take(serial));
         onJobRetired(serial);
-    }
-    for (const Entry &entry : std::as_const(m_entries)) {
-        for (const Revision &revision : entry.revisions)
-            QFile::remove(revision.path);
     }
     m_entries.clear();
 }
