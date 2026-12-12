@@ -120,11 +120,21 @@ inline void saveAliceBob(AppController &app)
                           QStringLiteral("bob-token-fixture"));
 }
 
-inline void switchTo(AppController &app, const QString &userId)
+inline void beginSwitch(AppController &app, const QString &userId)
 {
     app.switchToAccount(userId);
+}
+
+inline void completeSwitch(AppController &app, const QString &userId)
+{
     QTRY_VERIFY(!app.accountSwitching());
     QTRY_COMPARE(app.auth()->currentUserId(), userId);
+}
+
+inline void switchTo(AppController &app, const QString &userId)
+{
+    beginSwitch(app, userId);
+    completeSwitch(app, userId);
 }
 
 inline MockMatrixClient *mockClient(AppController &app)

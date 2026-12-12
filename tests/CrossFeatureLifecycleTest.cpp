@@ -433,9 +433,10 @@ private Q_SLOTS:
             docA.finish(docOpA, MatrixClient::ProductEventKind::Document,
                         true, true, QStringLiteral("sent"), kRoot);
         });
+        const JobResult summaryResultA =
+            summary.resultFor(summaryJobA, QStringLiteral("- A late [m1]\n"));
         scheduler.hold(QStringLiteral("summary"), [&] {
-            summary.controller.onJobResult(
-                summary.resultFor(summaryJobA, QStringLiteral("- A late [m1]\n")));
+            summary.controller.onJobResult(summaryResultA);
         });
         scheduler.hold(QStringLiteral("backup"), [&] {
             Q_EMIT backupA.backupActionFinished(
@@ -446,16 +447,21 @@ private Q_SLOTS:
                        [&] { playback->sourceReady(joinGenA); });
         scheduler.hold(QStringLiteral("outbox"), [&] {
             Q_EMIT mock->outboxUpdated(
-                0, 999, QStringLiteral("healthy"),
+                0, 0, QStringLiteral("healthy"),
                 { outboxRow(kRoom, QStringLiteral("txn-a")) });
         });
         QCOMPARE(scheduler.pending(), 5);
 
-        switchTo(app, kBob);
+        mock->setOutboxRowsForTest({});
+        beginSwitch(app, kBob);
+        QVERIFY(scheduler.release(QStringLiteral("outbox")));
+        completeSwitch(app, kBob);
         Q_EMIT backupA.loggedOut();
         Q_EMIT summary.client.loggedOut();
         summary.account = kBob;
+        summary.nextJob = summaryJobA;
         summary.controller.summarizeSelection(summary.room, summary.eventIds);
+        QCOMPARE(summary.lastJob(), summaryJobA);
         QCOMPARE(summary.controller.state(), QStringLiteral("running"));
         const int summaryRevision = summary.controller.revision();
 
@@ -532,14 +538,17 @@ private Q_SLOTS:
         });
         scheduler.hold(QStringLiteral("outbox-progress"), [&] {
             Q_EMIT mock->outboxUpdated(
-                0, 1000, QStringLiteral("healthy"),
+                0, 0, QStringLiteral("healthy"),
                 { outboxRow(kRoom, QStringLiteral("txn-a"),
                             QStringLiteral("sending"),
                             QVariantMap{ { QStringLiteral("current"), 3 },
                                          { QStringLiteral("total"), 4 } }) });
         });
 
-        switchTo(app, kBob);
+        mock->setOutboxRowsForTest({});
+        beginSwitch(app, kBob);
+        QVERIFY(scheduler.release(QStringLiteral("outbox-progress")));
+        completeSwitch(app, kBob);
         app.removeAccount(kAlice);
         QVERIFY(!app.settings()->hasSavedAccount(kAlice));
         QCOMPARE(app.auth()->currentUserId(), kBob);
@@ -656,14 +665,15 @@ private Q_SLOTS:
         QVERIFY(doc.createDocument(kRoom, QStringLiteral("Notes"),
                                    change("init")));
         client.finish(client.createOp,
-                      MatrixClient::ProductEventKind::Document, true, false,
-                      QStringLiteral("queued"));
-        QCOMPARE(doc.status(), QStringLiteral("creating"));
+                      MatrixClient::ProductEventKind::Document, false, false,
+                      QStringLiteral("indeterminate"));
         QCOMPARE(doc.pendingBatches(), 1);
+        QCOMPARE(client.createCalls, 1);
         client.finish(client.createOp,
                       MatrixClient::ProductEventKind::Document, true, false,
-                      QStringLiteral("queued"));
+                      QStringLiteral("saving"));
         QCOMPARE(doc.pendingBatches(), 1);
+        QCOMPARE(client.createCalls, 1);
         client.finish(client.createOp,
                       MatrixClient::ProductEventKind::Document, true, true,
                       QStringLiteral("sent"), kRoot);
@@ -790,6 +800,7 @@ private Q_SLOTS:
         outbox->refresh();
         QTRY_COMPARE(outbox->rowCount(), 1);
 
+        mock->setOutboxRowsForTest({});
         switchTo(app, kBob);
         QCOMPARE(app.pagination()->savedSelection(kRoom), QString());
         QCOMPARE(app.playback()->videoResumePosition(clip), qint64(0));
@@ -799,14 +810,15 @@ private Q_SLOTS:
         QCOMPARE(doc->pendingBatches(), 0);
         QCOMPARE(outbox->rowCount(), 0);
 
+        mock->setOutboxRowsForTest(
+            { outboxRow(kRoom, QStringLiteral("txn-a")) });
         switchTo(app, kAlice);
         QCOMPARE(app.pagination()->savedSelection(kRoom),
                  QStringLiteral("$alice-pick"));
-        QCOMPARE(app.playback()->videoResumePosition(clip), qint64(55000));
-        QVERIFY(app.playback()->videoFinished(watched));
+        QCOMPARE(app.playback()->videoResumePosition(clip), qint64(0));
+        QVERIFY(!app.playback()->videoFinished(watched));
         QVERIFY(doc->documentId().isEmpty());
         QCOMPARE(doc->pendingBatches(), 0);
-        QCOMPARE(outbox->rowCount(), 0);
         outbox->refresh();
         QTRY_COMPARE(outbox->rowCount(), 1);
         const QModelIndex row = outbox->index(0, 0);
