@@ -399,6 +399,45 @@ impl DocumentSend {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LaggedOutcome<'a> {
+    Queued,
+    Gone,
+    Wedged(&'a str),
+}
+
+// Reconciles a lagged receiver from the queue's echo snapshot: a present
+// queued echo resumes on the fresh receiver, a wedged echo is terminal, and
+// a missing echo must not wait for a sent update that may have been dropped.
+fn wedge_category(error: &matrix_sdk::QueueWedgeError) -> &'static str {
+    // Only the variant name is exposed; its payload can carry ids or server text.
+    let debug = format!("{error:?}");
+    let variant: String = debug
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    match variant.as_str() {
+        "InvalidMimeType" => "unsupported_media",
+        "MissingMediaContent" => "media_unavailable",
+        "InsecureDevices" | "IdentityViolations" => "unverified_devices",
+        "CrossVerificationRequired" => "verification_required",
+        "GenericApiError" => "server_refused",
+        _ => "action_needed",
+    }
+}
+
+fn lagged_outcome<'a>(
+    echoes: impl IntoIterator<Item = (impl AsRef<str>, Option<&'a str>)>,
+    transaction_id: &str,
+) -> LaggedOutcome<'a> {
+    for (id, category) in echoes {
+        if id.as_ref() == transaction_id {
+            return category.map_or(LaggedOutcome::Queued, LaggedOutcome::Wedged);
+        }
+    }
+    LaggedOutcome::Gone
+}
+
 fn send_result(
     op_id: u64,
     room_id: &str,
@@ -572,7 +611,67 @@ pub(crate) fn send_durable(
         loop {
             let update = match updates.recv().await {
                 Ok(update) => update,
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    let Ok((echoes, fresh)) = room.send_queue().subscribe().await else {
+                        return send_result(
+                            op_id,
+                            &room_id,
+                            false,
+                            false,
+                            "failed",
+                            "",
+                            "queue_unavailable",
+                            true,
+                            Some(&transaction),
+                        );
+                    };
+                    updates = fresh;
+                    if !timelines.lifecycle_current(lifecycle) {
+                        return Value::Null;
+                    }
+                    let snapshot: Vec<(String, Option<&'static str>)> = echoes
+                        .iter()
+                        .map(|echo| {
+                            let category = match &echo.content {
+                                matrix_sdk::send_queue::LocalEchoContent::Event {
+                                    send_error: Some(error),
+                                    ..
+                                } => Some(wedge_category(error)),
+                                _ => None,
+                            };
+                            (echo.transaction_id.as_str().to_owned(), category)
+                        })
+                        .collect();
+                    match lagged_outcome(snapshot, &transaction) {
+                        LaggedOutcome::Queued => continue,
+                        LaggedOutcome::Wedged(category) => {
+                            return send_result(
+                                op_id,
+                                &room_id,
+                                false,
+                                false,
+                                "failed",
+                                "",
+                                category,
+                                true,
+                                Some(&transaction),
+                            );
+                        }
+                        LaggedOutcome::Gone => {
+                            return send_result(
+                                op_id,
+                                &room_id,
+                                false,
+                                false,
+                                "indeterminate",
+                                "",
+                                "lagged",
+                                true,
+                                Some(&transaction),
+                            );
+                        }
+                    }
+                }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                     return send_result(
                         op_id,
@@ -696,6 +795,26 @@ mod tests {
 
     const DOC_UUID: &str = "0123456789abcdef0123456789abcdef";
     const ACTOR_NONCE: &str = "fedcba9876543210fedcba9876543210";
+
+    #[test]
+    fn lagged_snapshot_after_flooding_reconciles_one_send() {
+        let mut echoes: Vec<(String, Option<&str>)> = (0..40)
+            .map(|index| (format!("other-{index}"), None))
+            .collect();
+        echoes.push(("txn-ours".to_owned(), None));
+        assert_eq!(
+            lagged_outcome(echoes.clone(), "txn-ours"),
+            LaggedOutcome::Queued
+        );
+
+        let mut wedged = echoes.clone();
+        wedged.last_mut().expect("ours").1 = Some("network");
+        assert_eq!(
+            lagged_outcome(wedged, "txn-ours"),
+            LaggedOutcome::Wedged("network")
+        );
+        assert_eq!(lagged_outcome(echoes, "txn-missing"), LaggedOutcome::Gone);
+    }
 
     fn actor(hex: &str) -> ActorId {
         ActorId::from_str(hex).expect("hex actor")
