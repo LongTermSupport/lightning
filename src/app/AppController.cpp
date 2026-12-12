@@ -962,6 +962,10 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 });
     }
     m_rtc          = std::make_unique<RtcController>(this);
+    m_rtc->setDeviceTrustResolver(
+        [this](const QString &, const QString &device) {
+            return m_crypto->isOwnDeviceHandoffEligible(device);
+        });
     m_groupCall    = std::make_unique<SfuCallController>(this);
     m_callDevices  = std::make_unique<CallDeviceController>(this);
     m_soundRegistry = std::make_unique<SoundRegistry>(m_settings.get(), this);
