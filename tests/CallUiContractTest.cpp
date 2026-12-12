@@ -5233,6 +5233,7 @@ Item {
                                RtcController &rtc,
                                const QString &room)
     {
+        rtc.setClient(&client);
         rtc.setCurrentRoom(room, true);
         rtc.refresh(room);
         Q_EMIT client.rtcSessionReceived(
@@ -5345,6 +5346,7 @@ Item {
                 return device == QStringLiteral("SOURCEDEV");
             });
         const QString room = QStringLiteral("!handoff:mock.local");
+        rtc.setClient(&client);
         rtc.setCurrentRoom(room, true);
         rtc.refresh(room);
         Q_EMIT client.rtcSessionReceived(
