@@ -6372,6 +6372,58 @@ if(BUILD_TESTING)
     target_link_libraries(call-handoff-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME call-handoff COMMAND call-handoff-test)
 
+    # Two real SfuCallControllers through a lossy/reordering transport fake:
+    # independent clocks and account generations, exact publisher frames.
+    qt_add_executable(call-handoff-integration-test
+        tests/CallHandoffIntegrationTest.cpp
+        src/calls/CallController.h
+        src/calls/CallController.cpp
+        src/matrix/RtcSession.h
+        src/calls/RtcController.h
+        src/calls/RtcController.cpp
+        src/calls/SfuCallController.h
+        src/calls/SfuCallController.cpp
+        src/calls/CallHandoff.cpp
+        src/crypto/E2eeDiagnostics.h
+        src/crypto/E2eeDiagnostics.cpp
+        src/calls/WindowCaptureSrc.h
+        src/calls/WindowCaptureSrc.cpp
+        src/calls/CallParticipantModel.h
+        src/calls/CallParticipantModel.cpp
+        src/calls/CallShareModel.h
+        src/calls/CallShareModel.cpp
+        src/calls/CallStageState.h
+        src/calls/CallStageState.cpp
+        src/calls/CameraPortal.h
+        src/calls/CameraPortal.cpp
+        src/calls/ScreenCastPortal.h
+        src/calls/ScreenCastPortal.cpp
+        src/calls/CallMediaBackend.h
+        src/calls/SdpStore.h
+        src/matrix/CallSignal.h
+        src/matrix/MatrixClient.h
+        src/matrix/MatrixClient.cpp
+        src/matrix/MockMatrixClient.h
+        src/matrix/MockMatrixClient.cpp
+        src/matrix/MediaHelpers.h
+        src/matrix/MediaHelpers.cpp
+        src/app/SettingsManager.cpp
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.cpp
+        src/storage/SecretStore.h
+    )
+    target_include_directories(call-handoff-integration-test PRIVATE src)
+    target_link_libraries(call-handoff-integration-test PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
+    if(UNIX AND NOT APPLE AND TARGET Qt6::GuiPrivate)
+        target_link_libraries(call-handoff-integration-test PRIVATE Qt6::GuiPrivate)
+        target_compile_definitions(call-handoff-integration-test PRIVATE
+            LIGHTNING_HAVE_QPA_SCREEN=1)
+    endif()
+    add_test(NAME call-handoff-integration COMMAND call-handoff-integration-test)
+    set_tests_properties(call-handoff-integration PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Ring policy on a full AppController: ignore/mute/backlog gates,
     # ringForCalls, missed classification, notification-decline routing.
     qt_add_executable(call-ring-policy-test
