@@ -4484,6 +4484,18 @@ if(BUILD_TESTING)
     set_tests_properties(account-switch PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # Cross-feature stale-result and account-retirement lifecycle on a real
+    # AppController (mock backend) plus the production consumer controllers.
+    qt_add_executable(cross-feature-lifecycle-test
+        tests/CrossFeatureLifecycleTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(cross-feature-lifecycle-test)
+    target_link_libraries(cross-feature-lifecycle-test PRIVATE Qt6::Test)
+    add_test(NAME cross-feature-lifecycle COMMAND cross-feature-lifecycle-test)
+    set_tests_properties(cross-feature-lifecycle PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Live accounts (Labs), Phase 1, WP1-S: the session pool, background
     # hosts, the keyring worker and the retirement pool (FakeRustBridge).
     foreach(_t session-pool:SessionPoolTest background-host:BackgroundHostTest

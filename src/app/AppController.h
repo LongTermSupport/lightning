@@ -505,6 +505,7 @@ class AppController : public QObject
                    CONSTANT)
     Q_PROPERTY(SharedPlaybackPlayer* sharedPlaybackPlayer
                    READ sharedPlaybackPlayer CONSTANT)
+    Q_PROPERTY(DocumentController* document READ document CONSTANT)
     Q_PROPERTY(QVariantMap sharedPlaybackInvitation
                    READ sharedPlaybackInvitation
                    NOTIFY sharedPlaybackInvitationChanged)
@@ -928,6 +929,7 @@ public:
     {
         return m_sharedPlaybackPlayer.get();
     }
+    DocumentController *document() const { return m_document.get(); }
     QVariantMap sharedPlaybackInvitation() const
     {
         return m_sharedPlaybackInvitation;
@@ -1899,6 +1901,7 @@ private:
     std::unique_ptr<VoicePlaybackController> m_voicePlayback;
     std::unique_ptr<SharedPlaybackController> m_sharedPlayback;
     std::unique_ptr<SharedPlaybackPlayer> m_sharedPlaybackPlayer;
+    std::unique_ptr<DocumentController> m_document;
     QVariantMap m_sharedPlaybackInvitation;
     quint64 m_sharedPlaybackStartOpId = 0;
     QVariantMap m_sharedPlaybackPendingSource;
