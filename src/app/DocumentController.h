@@ -173,6 +173,7 @@ private:
     void flushBuffered();
     void resetState();
     int bufferedBatchCount() const;
+    void setBlocked(const QString &category);
     void updateStatus();
     void setStatus(const QString &status, const QString &error = QString());
     void clearScope();
@@ -202,6 +203,9 @@ private:
     QString m_roomId;
     QString m_docUuid;
     QString m_actorNonce;
+    QString m_rootTitle;
+    QString m_rootInit;
+    bool m_rootRefused = false;
     QString m_documentId;
     QString m_text;
     int m_selectionStart = 0;
@@ -211,6 +215,8 @@ private:
     bool m_applyingRemote = false;
     QString m_status = QStringLiteral("unavailable");
     QString m_error;
+    bool m_blocked = false;
+    bool m_restoredPending = false;
     quint64 m_rootOp = 0;
     quint64 m_viewGeneration = 0;
     DocumentVersionsModel *m_versions = nullptr;
