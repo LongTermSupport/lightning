@@ -413,6 +413,8 @@ private:
     QHash<QString, FailureMark> m_failed;
     // Scratch files QFile could not remove; retried by retryMediaEviction().
     QStringList m_failedScratchRemovals;
+    struct FailedEviction { QString roomId; QString eventId; };
+    QList<FailedEviction> m_failedEvictions;
     QElapsedTimer m_failureClock;
     qint64 m_failureRetryMs = 60 * 1000;
 

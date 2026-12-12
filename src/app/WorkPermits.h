@@ -317,17 +317,23 @@ inline void WorkPermits::pump(const std::shared_ptr<State> &state)
     for (Waiter &waiter : ready) {
         const quint64 id = waiter.id;
         runOnOwner(state, [state, id, waiter = std::move(waiter)]() mutable {
+            bool drop = false;
+            bool freed = false;
             {
                 QMutexLocker locker(&state->mutex);
                 if (!state->alive.load(std::memory_order_relaxed)
                     || !state->active.contains(id)) {
+                    drop = true;
                     if (state->active.remove(id)) {
                         state->interactiveIds.remove(id);
-                        WorkPermits::pump(state);
+                        freed = true;
                     }
-                    return;
                 }
             }
+            if (freed)
+                WorkPermits::pump(state);
+            if (drop)
+                return;
             const qint64 waitMs = qMax<qint64>(
                 0, (state->clock() - waiter.enqueuedNs) / 1000000);
             resourcetrace::noteQueueLatencyMs(waitMs);

@@ -3028,6 +3028,7 @@ void MediaBridge::clear()
     m_saveWrites.clear();
     m_cancelRequestedSaves.clear();
     m_failed.clear();
+    m_failedEvictions.clear();
     m_animatedFiles.clear();
     m_animatedSizes.clear();
     m_animatedLru.clear();
@@ -3210,10 +3211,22 @@ void MediaBridge::invalidateEvent(const QString &roomId, const QString &eventId)
     if (report.failures > 0) {
         qCWarning(lcMedia) << "media eviction refused keys=" << report.keys
                            << "queued=" << report.queued
+                           << "blobs=" << report.blobs
                            << "failures=" << report.failures;
+        const bool known = std::any_of(
+            m_failedEvictions.cbegin(), m_failedEvictions.cend(),
+            [&roomId, &eventId](const FailedEviction &f) {
+                return f.roomId == roomId && f.eventId == eventId;
+            });
+        if (!known) {
+            if (m_failedEvictions.size() >= 64)
+                m_failedEvictions.removeFirst();
+            m_failedEvictions.append({ roomId, eventId });
+        }
     } else {
         qCInfo(lcMedia) << "media invalidated keys=" << report.keys
-                        << "queued=" << report.queued << "cached=" << dropped;
+                        << "queued=" << report.queued
+                        << "blobs=" << report.blobs << "cached=" << dropped;
     }
     const qsizetype activeBefore = m_activeSaves.size();
     m_activeSaves.removeIf([&](const ActiveSave &save) {
@@ -3235,23 +3248,40 @@ void MediaBridge::invalidateEvent(const QString &roomId, const QString &eventId)
 
 void MediaBridge::retryMediaEviction()
 {
-    if (m_failedScratchRemovals.isEmpty())
-        return;
-    QStringList remaining;
-    int recovered = 0;
-    for (const QString &path : std::as_const(m_failedScratchRemovals)) {
-        const ScratchRemoval outcome = removePrivateScratchFile(path);
-        if (outcome == ScratchRemoval::Removed)
-            ++recovered;
-        else if (outcome == ScratchRemoval::Failed)
-            remaining.append(path);
+    if (!m_failedScratchRemovals.isEmpty()) {
+        QStringList remaining;
+        int recovered = 0;
+        for (const QString &path : std::as_const(m_failedScratchRemovals)) {
+            const ScratchRemoval outcome = removePrivateScratchFile(path);
+            if (outcome == ScratchRemoval::Removed)
+                ++recovered;
+            else if (outcome == ScratchRemoval::Failed)
+                remaining.append(path);
+        }
+        m_failedScratchRemovals = remaining;
+        if (recovered > 0)
+            qCInfo(lcMedia) << "media scratch removal retried count=" << recovered;
+        if (!remaining.isEmpty())
+            qCWarning(lcMedia) << "media scratch removal still failing count="
+                               << remaining.size();
     }
-    m_failedScratchRemovals = remaining;
-    if (recovered > 0)
-        qCInfo(lcMedia) << "media scratch removal retried count=" << recovered;
-    if (!remaining.isEmpty())
-        qCWarning(lcMedia) << "media scratch removal still failing count="
-                           << remaining.size();
+    if (!m_client || m_failedEvictions.isEmpty())
+        return;
+    const QList<FailedEviction> pending = m_failedEvictions;
+    m_failedEvictions.clear();
+    for (const FailedEviction &failed : pending) {
+        const MediaEvictionReport report =
+            m_client->evictEventMedia(failed.roomId, failed.eventId);
+        if (report.failures > 0) {
+            qCWarning(lcMedia) << "media eviction retry still failing failures="
+                               << report.failures;
+            if (m_failedEvictions.size() < 64)
+                m_failedEvictions.append(failed);
+        } else {
+            qCInfo(lcMedia) << "media eviction retry recovered blobs="
+                            << report.blobs << "queued=" << report.queued;
+        }
+    }
 }
 
 void MediaBridge::retryAvatar(const QString &mxcUri)

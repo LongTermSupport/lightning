@@ -187,7 +187,8 @@ async fn a_message_redacted_in_the_same_sync_is_never_indexed() {
     let client = server.client_builder().build().await;
     let index = Arc::new(Mutex::new(Some(SearchIndex::open_in_memory().unwrap())));
     let _live = register_live_index_handler(&client, &index);
-    let _redactions = register_redaction_handler(&client, &index);
+    let _redactions = register_redaction_handler(&client, &index,
+        &Arc::new(Mutex::new(Default::default())), &Arc::new(AtomicBool::new(false)));
 
     sync(
         &client,
@@ -208,7 +209,8 @@ async fn redacting_the_shown_edit_falls_back_to_the_previous_one_without_a_sweep
     let client = server.client_builder().build().await;
     let index = Arc::new(Mutex::new(Some(SearchIndex::open_in_memory().unwrap())));
     let _live = register_live_index_handler(&client, &index);
-    let _redactions = register_redaction_handler(&client, &index);
+    let _redactions = register_redaction_handler(&client, &index,
+        &Arc::new(Mutex::new(Default::default())), &Arc::new(AtomicBool::new(false)));
 
     sync(&client, vec![message("$m0", "an older line", 500)], "0", None).await;
     server.mock_room_state_encryption().plain().mount().await;

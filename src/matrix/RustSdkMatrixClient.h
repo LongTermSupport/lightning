@@ -662,6 +662,21 @@ public:
     void cancelRoomExport(quint64 opId) override;
     bool supportsRoomExportWalk() const override
     { return m_rustHandle != nullptr; }
+    quint64 archiveWriterBegin(const QString &path, const QString &passphrase,
+                               const QString &accountRecordId,
+                               const QByteArray &formatJson) override;
+    bool archiveWriterRecord(quint64 handle, int ordinal,
+                             const QByteArray &lineJson) override;
+    bool archiveWriterMediaBegin(quint64 handle, int ordinal,
+                                 qint64 declaredSize) override;
+    bool archiveWriterMediaChunk(quint64 handle, const QByteArray &chunk) override;
+    bool archiveWriterMediaFinish(quint64 handle) override;
+    bool archiveWriterSettings(quint64 handle, const QByteArray &bytes) override;
+    bool archiveWriterFinish(quint64 handle,
+                             const QByteArray &manifestExtraJson) override;
+    void archiveWriterAbort(quint64 handle) override;
+    bool supportsArchiveWriter() const override
+    { return m_rustHandle != nullptr; }
     quint64 setRoomDisplayName(const QString &roomId,
                                const QString &name) override;
     quint64 setRoomMemberAvatar(const QString &roomId,
@@ -1082,6 +1097,7 @@ private:
     bool ensureRustHandleForStorePath(const QString &storePath,
                                       const QString &slug);
     void applyStoreProtection(const QString &slug);
+    void applySearchStoreKey(const QString &slug, const QString &storePath);
     void applyMediaStoreKey(const QString &slug);
     bool applyNetworkRoute(const QString &slug);
     void refreshMediaKeepState();
@@ -1374,7 +1390,8 @@ private:
     bool emitRedactionSignal(quint64 accountGeneration, const QString &roomId,
                              const QString &eventId);
     void clearRecentRedactions();
-    void handleEventDecrypted(const QJsonObject &event);
+    void handleEventDecrypted(const QJsonObject &event,
+                              quint64 accountGeneration);
     void emitDiffNotificationFacts(quint64 accountGeneration,
                                    const QString &roomId,
                                    const QString &threadRootId,
@@ -1530,6 +1547,7 @@ private:
     QHash<QString, QList<TimelineEvent>> m_timelines;
     matrix::notification_producer::BoundedIdMap m_forwardedEditIds{512};
     matrix::notification_producer::BoundedIdMap m_undecryptableSeen{4096};
+    matrix::notification_producer::BoundedIdMap m_redactedEvents{4096};
     matrix::notification_producer::BoundedIdMap m_fetchedUtds{4096};
     matrix::notification_producer::BoundedIdMap m_highlightsNotified{1024};
     matrix::notification_producer::HighlightGapTracker m_highlightGaps;

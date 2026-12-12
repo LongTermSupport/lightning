@@ -20,11 +20,12 @@
 
 // Outcome of releasing one event's media. `keys` counts the event's media
 // source entries dropped, including gallery items and edited-file keys;
-// `queued` counts payloads handed to the backend's store; `failures` is an
-// immediate refusal the caller must report.
+// `queued` counts payloads handed to the backend's store; `blobs` counts
+// payloads actually evicted; `failures` is an immediate refusal to report.
 struct MediaEvictionReport {
     int keys = 0;
     int queued = 0;
+    int blobs = 0;
     int failures = 0;
 };
 
@@ -1092,6 +1093,53 @@ public:
     virtual void cancelRoomExport(quint64 opId) { Q_UNUSED(opId); }
     virtual bool supportsRoomExportWalk() const { return false; }
 
+    // Offline archive writer (age/tar container in rust/src/archive.rs).
+    // Handle 0 is failure; every step returns false instead of guessing.
+    virtual quint64 archiveWriterBegin(const QString &path,
+                                       const QString &passphrase,
+                                       const QString &accountRecordId,
+                                       const QByteArray &formatJson)
+    {
+        Q_UNUSED(path); Q_UNUSED(passphrase); Q_UNUSED(accountRecordId);
+        Q_UNUSED(formatJson);
+        return 0;
+    }
+    virtual bool archiveWriterRecord(quint64 handle, int ordinal,
+                                     const QByteArray &lineJson)
+    {
+        Q_UNUSED(handle); Q_UNUSED(ordinal); Q_UNUSED(lineJson);
+        return false;
+    }
+    virtual bool archiveWriterMediaBegin(quint64 handle, int ordinal,
+                                         qint64 declaredSize)
+    {
+        Q_UNUSED(handle); Q_UNUSED(ordinal); Q_UNUSED(declaredSize);
+        return false;
+    }
+    virtual bool archiveWriterMediaChunk(quint64 handle, const QByteArray &chunk)
+    {
+        Q_UNUSED(handle); Q_UNUSED(chunk);
+        return false;
+    }
+    virtual bool archiveWriterMediaFinish(quint64 handle)
+    {
+        Q_UNUSED(handle);
+        return false;
+    }
+    virtual bool archiveWriterSettings(quint64 handle, const QByteArray &bytes)
+    {
+        Q_UNUSED(handle); Q_UNUSED(bytes);
+        return false;
+    }
+    virtual bool archiveWriterFinish(quint64 handle,
+                                     const QByteArray &manifestExtraJson)
+    {
+        Q_UNUSED(handle); Q_UNUSED(manifestExtraJson);
+        return false;
+    }
+    virtual void archiveWriterAbort(quint64 handle) { Q_UNUSED(handle); }
+    virtual bool supportsArchiveWriter() const { return false; }
+
     virtual quint64 setRoomDisplayName(const QString &roomId,
                                        const QString &name)
     { Q_UNUSED(roomId); Q_UNUSED(name); return 0; }
@@ -2062,6 +2110,9 @@ Q_SIGNALS:
                             const QString &outcome);
     void mediaKeepStateChanged();
     void searchIndexStatsReceived(quint64 opId, qint64 messages, qint64 rooms);
+    void searchIndexStatusReceived(quint64 opId, bool ok, qint64 messages,
+                                   qint64 rooms, const QString &rebuild,
+                                   const QString &category);
     void searchIndexSwept(quint64 opId, int rooms, int written,
                           qint64 messages, qint64 indexedRooms);
     void roomSearchCoverageReceived(quint64 opId, const QString &roomId, const QVariantMap &coverage);

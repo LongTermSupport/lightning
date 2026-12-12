@@ -18,6 +18,8 @@
 #include "app/RoomKeyExportController.h"
 #include "backup/PortableBackupController.h"
 #include "backup/RecoveryBundleExportController.h"
+#include "backup/ArchiveExportController.h"
+#include "backup/BackupFile.h"
 #include "models/MessageSearchController.h"
 #include "models/OfflinePackController.h"
 #include "models/RoomExport.h"
@@ -30,6 +32,8 @@
 #include "app/AutoMarkReadController.h"
 #include "app/SettingsManager.h"
 #include "app/AppLockController.h"
+#include "backup/ArchiveModel.h"
+#include "backup/ArchiveOpenController.h"
 #include "app/CustomThemeStore.h"
 #include "app/NetworkRouteController.h"
 #include "media/MediaVisibilityStore.h"
@@ -404,6 +408,8 @@ class AppController : public QObject
     Q_PROPERTY(CryptoHealthModel* cryptoHealth READ cryptoHealth CONSTANT)
     Q_PROPERTY(RecoveryCenter* recovery READ recovery CONSTANT)
     Q_PROPERTY(RecoveryCenterModel* recoveryCenter READ recoveryCenter CONSTANT)
+    Q_PROPERTY(ArchiveOpenController* archiveOpen READ archiveOpen CONSTANT)
+    Q_PROPERTY(ArchiveModel* archiveModel READ archiveModel CONSTANT)
     Q_PROPERTY(QObject* backup READ backup CONSTANT)
     Q_PROPERTY(AppLockController* appLock READ appLock CONSTANT)
     Q_PROPERTY(QObject* accountPrefs READ accountPrefs CONSTANT)
@@ -471,6 +477,7 @@ class AppController : public QObject
     Q_PROPERTY(PortableBackupController* portableBackup READ portableBackup CONSTANT)
     Q_PROPERTY(RecoveryBundleExportController* recoveryBundleExport
                    READ recoveryBundleExport CONSTANT)
+    Q_PROPERTY(ArchiveExportController* archiveExport READ archiveExport CONSTANT)
     Q_PROPERTY(RoomExportController* roomExport READ roomExport CONSTANT)
     Q_PROPERTY(OfflinePackController* offlinePacks READ offlinePacks CONSTANT)
     Q_PROPERTY(ModerationController* moderation READ moderation CONSTANT)
@@ -637,6 +644,9 @@ public:
 
     SettingsManager *settings() const;
     AppLockController *appLock() const { return m_appLock.get(); }
+    ArchiveOpenController *archiveOpen() const { return m_archiveOpen.get(); }
+    ArchiveModel *archiveModel() const { return m_archiveModel.get(); }
+    Q_INVOKABLE void openArchiveViewer();
     ShortcutRegistry *shortcuts() const;
     GlobalShortcutsPortal *globalShortcuts() const { return m_globalShortcuts.get(); }
     LocalizationManager *localization() const;
@@ -848,6 +858,10 @@ public:
     {
         return m_recoveryBundleExport.get();
     }
+    ArchiveExportController *archiveExport() const
+    {
+        return m_archiveExport.get();
+    }
     RoomExportController *roomExport() const { return m_roomExport.get(); }
     OfflinePackController *offlinePacks() const
     {
@@ -1006,6 +1020,15 @@ public Q_SLOTS:
                                         bool includeAttachments,
                                         int sizeLimitMb,
                                         bool includeEncryptedText);
+    Q_INVOKABLE QString startArchiveExport(const QUrl &fileUrl,
+                                           const QString &passphrase,
+                                           bool includeMedia,
+                                           int mediaBudgetMb,
+                                           bool overwriteConsent,
+                                           bool allRooms,
+                                           const QVariantList &selectedRoomIds,
+                                           int rangeMode,
+                                           int limit);
 private:
     roomexport::Options exportOptions() const;
 public:
@@ -1219,6 +1242,7 @@ Q_SIGNALS:
     void ownAvatarStateChanged();
     void ownAvatarSaved();
     void applicationQuitIntended();
+    void archiveViewerRequested();
     void ownDisplayNameSaved();
     void currentRoomIdChanged();
     void focusedPaneChanged();
@@ -1708,6 +1732,8 @@ private:
     std::unique_ptr<class BackupController> m_backup;
     std::unique_ptr<RecoveryCenter> m_recovery;
     std::unique_ptr<RecoveryCenterModel> m_recoveryCenter;
+    std::unique_ptr<ArchiveOpenController> m_archiveOpen;
+    std::unique_ptr<ArchiveModel> m_archiveModel;
     std::unique_ptr<class AccountPrefsController> m_accountPrefs;
     std::unique_ptr<class ScheduledSendController> m_scheduledSends;
     std::unique_ptr<class ActivityModel> m_activity;
@@ -1830,6 +1856,7 @@ private:
     std::unique_ptr<RoomKeyExportController> m_roomKeyExport;
     std::unique_ptr<PortableBackupController> m_portableBackup;
     std::unique_ptr<RecoveryBundleExportController> m_recoveryBundleExport;
+    std::unique_ptr<ArchiveExportController> m_archiveExport;
     std::unique_ptr<PortableBackupImportAdapter> m_portableKeyImporter;
     quint64 m_standaloneImportOp = 0;
     std::unique_ptr<RoomExportController> m_roomExport;
