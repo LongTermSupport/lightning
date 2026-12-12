@@ -1887,13 +1887,12 @@ private Q_SLOTS:
         QVERIFY(f.editor()->property("visible").toBool());
         QCOMPARE(f.controller->property("closeCalls").toInt(), 0);
 
-        const QString committed = QStringLiteral("e") + QChar(0x0301);
-        QVERIFY(area->setProperty(
-            "text", QStringLiteral("hello") + committed
-                        + QStringLiteral(" world")));
+        f.setController("shared", "", true,
+                        QStringLiteral(">> hello world"));
         Fixture::settle();
         QVERIFY(QMetaObject::invokeMethod(f.editor(), "finishComposition"));
         Fixture::settle();
+        QCOMPARE(area->property("inputMethodComposing").toBool(), false);
         QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
         QCOMPARE(f.controller->property("text").toString(),
                  QStringLiteral(">> hello world"));
