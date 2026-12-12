@@ -5314,6 +5314,7 @@ Item {
         QVERIFY(call.microphoneMuted());
         QVERIFY(call.handoffTargetFenceHeld());
 
+        call.setCallStateForTest(SfuCallController::State::Connecting);
         QVERIFY(QMetaObject::invokeMethod(
             &call, "onSfuJoined", Qt::DirectConnection,
             Q_ARG(QString, QStringLiteral("@me:mock.local:OWNDEV")),
@@ -5857,6 +5858,7 @@ Item {
         call.setClient(&client);
         call.setRtcController(&rtc);
         driveHandoffTargetToReady(client, rtc, call);
+        call.setCallStateForTest(SfuCallController::State::Connecting);
         QVERIFY(QMetaObject::invokeMethod(
             &call, "onSfuJoined", Qt::DirectConnection,
             Q_ARG(QString, QStringLiteral("@me:mock.local:OWNDEV")),
