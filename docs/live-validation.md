@@ -2099,3 +2099,45 @@ a power level a homeserver rejects, and a reconnect retry all need a server
 that says no, and those paths remain unexercised. Do not re-list the seven
 areas above as untested; do not upgrade their failure branches to tested
 either.
+
+**2026-12-11 — collaborative documents, encrypted multi-client (PJ-DOC-20).**
+Binary: flatpak package pipeline 3187493725, build job 18897148996, source
+`c0ce999c` (version `0.10.7+git20261211.c0ce999`); validate job FAILED (below).
+Server: private Continuuwuity 26.9.1 on 127.0.0.1:18088, disposable accounts,
+encrypted room `doc20 encrypted` plus plain room `doc20 plain`. Three GUI clients
+in private headless sway (da1, da2, fresh-profile da3); no document text, keys or private IDs in
+this record.
+
+- GUI create in the encrypted room (da1): **FAIL**. Overflow → Documents… →
+  title → New document… opened the editor at status `Unavailable` ("Documents
+  are not available in this build."); typing entered nothing. Server
+  `/messages` afterwards: 12 room events, zero `org.lightning.document*`.
+  Root cause is production wiring, re-verified in source: `TimelinePane.qml`
+  passes an empty init change to `DocumentController::createDocument`, which
+  refuses it as unsupported; `RustSdkMatrixClient::subscribeProductEvents` is a
+  stub counter that never calls the Rust `open_document_events`; the document
+  list and version snapshot are unbound. Until that wiring lands, no GUI
+  document journey exists to validate.
+- Second (da2) and fresh-profile third (da3) clients in the same encrypted
+  room: Documents sheet truthfully empty ("No documents in this room yet.") —
+  consistent with the server.
+- Restart of da1: session/profile recovery **PASS** (auto-login, room restored);
+  document recovery NOT TESTED (no document exists).
+- Concurrent edits, offline edits/reconnect, delayed key availability, named
+  version read/restore, permission removal, root/change redaction, fresh third
+  client convergence (`document_three_replicas_*`,
+  `document_restart_*` fixture rows): **NOT TESTED** — all blocked upstream by
+  the wiring FAIL above. Automated convergence evidence is not live evidence.
+- Plain-room admission (REST): custom root `org.lightning.document` and change
+  with `m.reference` accepted; `GET /relations` (v1) returned the change —
+  **PASS** for plain rooms.
+- Encrypted-room plaintext injection (REST): plaintext custom and
+  `m.room.message` events were **accepted (200)** by this server in the
+  encrypted room. Server admission is not client acceptance; that this
+  injection updates no document projection rests on automated tests only.
+- Encrypted relations discovery: **NOT TESTED** — needs a Megolm-encrypted
+  custom event, which only the (unreachable) Lightning send path produces.
+- Element fallback: **NOT TESTED** — no root or fallback message can be
+  produced yet; no claim is made that Element edits this custom protocol.
+- Package validation: build-flatpak-amd64 OK, validate-flatpak-amd64 **FAIL** —
+  `check-elf-stacks.sh`: GNU_STACK align=0 on `lightning-doc-worker`.

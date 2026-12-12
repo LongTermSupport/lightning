@@ -141,6 +141,9 @@ pub mod document;
 pub mod document_events;
 #[path = "document/send.rs"]
 pub mod document_send;
+#[cfg(test)]
+#[path = "document/tests.rs"]
+mod document_tests;
 mod stickers;
 mod uia;
 mod warm_rooms;
