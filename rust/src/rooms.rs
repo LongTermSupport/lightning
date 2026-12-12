@@ -10321,7 +10321,6 @@ mod rel_s04 {
             MediaSource::Encrypted(file) => file.url.to_string(),
         }
     }
-    }
 
     async fn queued_attachment(
         client: &matrix_sdk::Client,
