@@ -3268,7 +3268,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation type="unfinished">Cancelar</translation>
     </message>
     <message>
-        <location line="+71"/>
+        <location line="+70"/>
         <source>(redacted)</source>
         <translation type="unfinished"></translation>
     </message>
