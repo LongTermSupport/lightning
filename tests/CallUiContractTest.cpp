@@ -5026,6 +5026,67 @@ Item {
         QCOMPARE(call.handoffState(), QStringLiteral("idle"));
     }
 
+    void appControllerHandoffTrustFlipsCandidateAndAllowsMove()
+    {
+        AppController controller(AppController::MockBackend);
+        QSignalSpy loginSpy(controller.auth(),
+                            &AuthManager::loginSucceeded);
+        controller.auth()->login(QStringLiteral("https://mock.local"),
+                                 QStringLiteral("alice"),
+                                 QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+
+        FakeHandoffClient client;
+        SfuCallController *call = controller.groupCall();
+        RtcController *rtc = controller.rtc();
+        call->setClient(&client);
+        rtc->setClient(&client);
+        call->setHandoffJoinHookForTest(
+            [](const QString &, bool, bool) { return true; });
+
+        const QString room = QStringLiteral("!handoff:mock.local");
+        rtc->setCurrentRoom(room, true);
+        rtc->refresh(room);
+        Q_EMIT client.rtcSessionReceived(
+            client.lastReadOp,
+            handoffSession(room,
+                           { handoffParticipant(QStringLiteral("SOURCEDEV"),
+                                                QStringLiteral("source-instance"),
+                                                false, 1000) }));
+        settle();
+
+        const auto firstCandidateTrusted = [&rtc, &room] {
+            const QVariantList rows = rtc->ownOtherDeviceCandidates(room);
+            if (rows.size() != 1)
+                return false;
+            return rows.first().toMap()
+                .value(QStringLiteral("trusted")).toBool();
+        };
+        QVERIFY(!firstCandidateTrusted());
+        QVERIFY(!call->moveCallHere(room, QStringLiteral("SOURCEDEV"), true,
+                                     false));
+
+        QVERIFY(controller.crypto()->noteOwnDeviceTrustListRequest());
+        controller.crypto()->applyOwnDeviceTrustList(
+            true,
+            { QVariantMap{
+                  {QStringLiteral("deviceId"), QStringLiteral("SOURCEDEV")},
+                  {QStringLiteral("hasCryptoIdentity"), true},
+                  {QStringLiteral("crossSigned"), true}},
+              QVariantMap{
+                  {QStringLiteral("deviceId"), QStringLiteral("OWNDEV")},
+                  {QStringLiteral("hasCryptoIdentity"), true},
+                  {QStringLiteral("crossSigned"), true}} });
+        settle();
+        QVERIFY(firstCandidateTrusted());
+        QVERIFY(call->moveCallHere(room, QStringLiteral("SOURCEDEV"), true,
+                                    false));
+        QCOMPARE(call->handoffState(), QStringLiteral("joining"));
+
+        controller.crypto()->clearOwnDeviceTrust();
+        QVERIFY(!firstCandidateTrusted());
+    }
+
     void aPausedSourceCanReverseTheMove()
     {
         FakeHandoffClient client;

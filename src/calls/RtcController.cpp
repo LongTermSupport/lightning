@@ -215,6 +215,12 @@ void RtcController::setDeviceTrustResolver(DeviceTrustResolver resolver)
     m_deviceTrustResolver = std::move(resolver);
 }
 
+void RtcController::notifyDeviceTrustChanged()
+{
+    if (!m_currentRoom.isEmpty())
+        Q_EMIT sessionChanged(m_currentRoom);
+}
+
 bool RtcController::roomEncrypted(const QString &roomId) const
 {
     const RoomEncryption stored =

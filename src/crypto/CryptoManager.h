@@ -60,6 +60,7 @@ public:
 
 Q_SIGNALS:
     void backendChanged();
+    void ownDeviceTrustChanged();
 
 private:
     QString m_backendName;

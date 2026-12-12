@@ -160,6 +160,10 @@ public:
     /// negative lists the candidate but never marks it Move-eligible.
     void setDeviceTrustResolver(DeviceTrustResolver resolver);
 
+    /// Re-asks candidate trust for the current room after the eligible set
+    /// changed, without any participant change.
+    void notifyDeviceTrustChanged();
+
     /// Whether this room's media must be encrypted. Unknown fails closed to
     /// true, so the failure mode is a refused call, never a cleartext one.
     /// Asks the resolver rather than relying on callers having pushed a value.

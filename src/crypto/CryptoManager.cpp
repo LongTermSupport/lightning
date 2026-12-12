@@ -115,7 +115,7 @@ bool CryptoManager::applyOwnDeviceTrustList(bool ok, const QVariantList &devices
     const bool current = m_requestGeneration == m_trustGeneration;
     m_requestInFlight = false;
     m_requestGeneration = 0;
-    m_handoffEligibleDevices.clear();
+    QSet<QString> eligible;
     if (current && ok) {
         for (const QVariant &value : devices) {
             const QVariantMap row = value.toMap();
@@ -129,8 +129,12 @@ bool CryptoManager::applyOwnDeviceTrustList(bool ok, const QVariantList &devices
             const QString deviceId =
                 row.value(QStringLiteral("deviceId")).toString();
             if (!deviceId.isEmpty())
-                m_handoffEligibleDevices.insert(deviceId);
+                eligible.insert(deviceId);
         }
+    }
+    if (eligible != m_handoffEligibleDevices) {
+        m_handoffEligibleDevices = eligible;
+        Q_EMIT ownDeviceTrustChanged();
     }
     if (!m_queuedRequest)
         return false;
@@ -143,13 +147,19 @@ bool CryptoManager::applyOwnDeviceTrustList(bool ok, const QVariantList &devices
 void CryptoManager::clearOwnDeviceTrust()
 {
     ++m_trustGeneration;
-    m_handoffEligibleDevices.clear();
+    if (!m_handoffEligibleDevices.isEmpty()) {
+        m_handoffEligibleDevices.clear();
+        Q_EMIT ownDeviceTrustChanged();
+    }
 }
 
 void CryptoManager::retireOwnDeviceTrust()
 {
     ++m_trustGeneration;
-    m_handoffEligibleDevices.clear();
+    if (!m_handoffEligibleDevices.isEmpty()) {
+        m_handoffEligibleDevices.clear();
+        Q_EMIT ownDeviceTrustChanged();
+    }
     m_requestInFlight = false;
     m_requestGeneration = 0;
     m_queuedRequest = false;

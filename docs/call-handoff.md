@@ -476,15 +476,16 @@ authenticated` stays false for legacy members and is never derived from
 content.
 
 Also observed: validate-flatpak failed on `lightning-doc-worker` GNU_STACK
-alignment (Rust binary built without `-z noexecstack`); fixed via a
-Linux-only `rustc-link-arg-bins` in `rust/build.rs` with a layout-test
-check. The flatpak build job itself succeeded.
-
-Re-run owed once (1) is in a new binary and (2) is resolved: success move
-with publisher-stop measurement at the peer, then the loss, partition,
-revocation, permission-denial and reverse-move cases above. Until then no
-live handoff claim stands; timeout or partition must never be reported as
-a successful move.
+alignment. The helper is linked by rust-lld, which always emits
+PT_GNU_STACK p_align=0 (a plain `-z noexecstack` flag and a GNU-stack
+asm note do not change it). Fixed by `cmake/PatchGnuStackAlign.py`,
+which sets the segment alignment to 0x10; it runs in the CMake cargo
+custom command on the build-tree helper and again from the install
+CODE in `cmake/LightningDocumentWorker.cmake` on the installed copy
+(Linux only, interpreter discovered once via `find_package(Python3)`).
+The document-worker layout test checks the same alignment and fails
+when `readelf` is unavailable on Linux. The flatpak build job itself
+succeeded throughout.
 
 ### Re-run (PJ-HO-12 review round, 2026-12-12, rtcrig)
 
@@ -497,10 +498,19 @@ appear: the cross-sign eligibility resolver (now wired in AppController)
 never reported the source device eligible in the target's SDK view, even
 after opening Sessions (device-list refresh) and after an ordinary join
 that made the SDK fetch the source device's keys. Server-side, both
-devices carry signatures from the account self-signing key, so the
-remaining gap is in the target SDK's device/identity store completion on
-this homeserver (its keys/query responses omit `cross_signing_keys`),
-not in the candidate or trust-rule code. All move-dependent checks from
+devices carry signatures from the account self-signing key. Two F1
+defects found by review and fixed after that run explain the missing
+button without any SDK-store hypothesis: the SFU controller's handoff
+trust resolver was never wired in AppController (candidate trust used
+the rtc resolver, but `moveCallHere` gated on the SFU resolver, which
+was null and therefore fail-closed), and the eligibility cache was only
+populated from Settings, never published back to the banner when it
+changed. Both are wired now (resolver on both controllers, device-list
+fetch on initial sync and on first untrusted candidate, eligibility
+changes re-emit the room session change). Whether the target SDK also
+fails to complete the source device's cross-signed state on this
+homeserver is proven or refuted by the device-list capture in the next
+re-run, not assumed here. All move-dependent checks from
 the first run therefore remain NOT TESTED on this binary; the successful
 move, loss/partition/timeout/revocation/permission cases, reverse move
 and join-anyway still require a rig where the target SDK completes the

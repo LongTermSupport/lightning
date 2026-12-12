@@ -978,6 +978,12 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             return m_crypto->isOwnDeviceHandoffEligible(device);
         });
     m_groupCall    = std::make_unique<SfuCallController>(this);
+    m_groupCall->setHandoffTrustResolver(
+        [this](const QString &device) {
+            return m_crypto->isOwnDeviceHandoffEligible(device);
+        });
+    connect(m_crypto.get(), &CryptoManager::ownDeviceTrustChanged,
+            m_rtc.get(), &RtcController::notifyDeviceTrustChanged);
     m_callDevices  = std::make_unique<CallDeviceController>(this);
     m_soundRegistry = std::make_unique<SoundRegistry>(m_settings.get(), this);
     m_callSounds   = std::make_unique<CallSoundController>(this);
@@ -3770,6 +3776,29 @@ true, ringSeconds, acceptOffered,
                 ++m_callGateRevision;
                 Q_EMIT callGateRevisionChanged();
             });
+    connect(m_rtc.get(), &RtcController::sessionChanged, this,
+            [this](const QString &roomId) {
+                if (roomId.isEmpty() || roomId != m_currentRoomId)
+                    return;
+                QStringList untrusted;
+                for (const QVariant &value :
+                     m_rtc->ownOtherDeviceCandidates(roomId)) {
+                    const QVariantMap row = value.toMap();
+                    if (!row.value(QStringLiteral("trusted")).toBool()) {
+                        untrusted.append(
+                            row.value(QStringLiteral("deviceId")).toString());
+                    }
+                }
+                if (untrusted.isEmpty())
+                    return;
+                untrusted.sort();
+                const QString key = roomId + QLatin1Char('|')
+                    + untrusted.join(QLatin1Char(','));
+                if (key == m_handoffTrustFetchKey)
+                    return;
+                m_handoffTrustFetchKey = key;
+                refreshSessionDevices();
+            });
     m_rtc->setEncryptionResolver([this](const QString &roomId) {
         if (roomId.isEmpty() || !m_client)
             return RtcController::RoomEncryption::Unknown;
@@ -4032,6 +4061,7 @@ true, ringSeconds, acceptOffered,
                 return;
             rust->refreshOwnDeviceStatus();
             requestOwnDeviceKeyCheck();
+            refreshSessionDevices();
             m_cryptoQueryGeneration = m_cryptoHealth->generation();
             rust->queryCryptoHealth();
         });

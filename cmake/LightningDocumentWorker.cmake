@@ -62,14 +62,17 @@ function(lightning_document_worker_configure RUST_ENABLED RUST_OUT_DIR RUST_PROF
     # `cargo build` already builds this crate's bins, so the helper appears
     # with the SDK library and needs no second cargo invocation.
     install(PROGRAMS "${_helper}" DESTINATION bin)
-    install(CODE "
-        execute_process(COMMAND python3 ${CMAKE_SOURCE_DIR}/cmake/PatchGnuStackAlign.py
-            \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bin/${_artifact}
-            RESULT_VARIABLE _patch_result)
-        if(NOT _patch_result EQUAL 0)
-            message(FATAL_ERROR \"GNU-stack patch failed for ${_artifact}\")
-        endif()
-    ")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        install(CODE "
+            execute_process(COMMAND \"${Python3_EXECUTABLE}\"
+                \"${CMAKE_SOURCE_DIR}/cmake/PatchGnuStackAlign.py\"
+                \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bin/${_artifact}\"
+                RESULT_VARIABLE _patch_result)
+            if(NOT _patch_result EQUAL 0)
+                message(FATAL_ERROR \"GNU-stack patch failed for ${_artifact}\")
+            endif()
+        ")
+    endif()
     message(STATUS
         "Document helper v${_protocol}: ${_artifact} (installed beside the application)")
 endfunction()
