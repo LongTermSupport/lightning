@@ -24,6 +24,7 @@ void DocumentController::setClient(MatrixClient *client)
     clearScope();
     if (m_client)
         disconnect(m_client, nullptr, this, nullptr);
+    m_redactedEvents.clear();
     m_client = client;
     if (!m_client)
         return;
@@ -31,13 +32,12 @@ void DocumentController::setClient(MatrixClient *client)
             [this](const QString &roomId, const QString &eventId) {
                 if (eventId.isEmpty())
                     return;
-                if (m_redactedEvents.size() >= 4096)
-                    m_redactedEvents.clear();
                 const QString account = !m_accountId.isEmpty()
                     ? m_accountId
                     : m_client->currentUserId();
                 m_redactedEvents.insert(account + QChar(0x1f) + roomId
-                                        + QChar(0x1f) + eventId);
+                                            + QChar(0x1f) + eventId,
+                                        false);
                 if (!m_roomId.isEmpty() && roomId != m_roomId)
                     return;
                 if (!m_documentId.isEmpty() && eventId == m_documentId) {
@@ -47,6 +47,10 @@ void DocumentController::setClient(MatrixClient *client)
                 if (eventId == m_versionId) {
                     clearVersionView();
                     setVersionError(QStringLiteral("unavailable"));
+                }
+                if (eventId == m_restoreVersionId) {
+                    clearRestorePreview();
+                    setRestoreError(QStringLiteral("unavailable"));
                 }
                 if (m_versions)
                     m_versions->removeVersion(eventId);
@@ -496,6 +500,8 @@ void DocumentController::refreshVersions()
         if (entry.eventId.isEmpty() || entry.sender.isEmpty() || chars == 0
             || chars > 80 || !dedupHeads(&entry.heads))
             continue;
+        if (isRedacted(m_accountId, m_roomId, entry.eventId))
+            continue;
         snapshotIds.append(entry.eventId);
         const QString eventId = entry.eventId;
         const QString label = entry.label;
@@ -579,6 +585,11 @@ bool DocumentController::confirmRestore(const QString &checkpointLabel)
 {
     if (!m_hasRestorePreview) {
         setRestoreError(QStringLiteral("no_preview"));
+        return false;
+    }
+    if (isRedacted(m_accountId, m_roomId, m_restoreVersionId)) {
+        clearRestorePreview();
+        setRestoreError(QStringLiteral("unavailable"));
         return false;
     }
     if (!m_client || !m_client->supportsProductEvents() || m_documentId.isEmpty()
@@ -1059,7 +1070,8 @@ void DocumentController::onProductEventFinished(
             return;
         }
         const BatchKind batchKind = it->kind;
-        if (batchKind == BatchKind::Version) {
+        if (batchKind == BatchKind::Version
+            && !isRedacted(m_accountId, m_roomId, eventId)) {
             m_versions->upsertVersion(
                 DocumentVersionEntry{ eventId, it->label, m_accountId, -1, it->heads });
         }

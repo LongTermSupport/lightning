@@ -571,8 +571,17 @@ private Q_SLOTS:
         QVERIFY(doc.selectVersion(versionId));
         QCOMPARE(doc.versionText(),
                  QStringLiteral("version secret text"));
+        QVERIFY(doc.prepareRestore(versionId));
+        QVERIFY(doc.hasRestorePreview());
+        QCOMPARE(doc.restoreVersionText(),
+                 QStringLiteral("version secret text"));
 
         client.emitRedacted(kRoom, versionId);
+        QVERIFY(!doc.hasRestorePreview());
+        QVERIFY(doc.restoreVersionText().isEmpty());
+        QCOMPARE(doc.restoreError(), QStringLiteral("unavailable"));
+        QVERIFY(!doc.confirmRestore());
+        QCOMPARE(doc.text(), QStringLiteral("current text"));
         QVERIFY(!doc.viewingVersion());
         QVERIFY(doc.versionText().isEmpty());
         QVERIFY(doc.versions()->entryFor(versionId) == nullptr);

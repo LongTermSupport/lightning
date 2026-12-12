@@ -1,10 +1,10 @@
 #pragma once
 
 #include "app/DocumentVersionsModel.h"
+#include "matrix/NotificationProducerState.h"
 
 #include <QHash>
 #include <QObject>
-#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
@@ -242,7 +242,7 @@ private:
     QStringList m_buffer;
     bool m_bufferFailed = false;
     quint64 m_nextSeq = 0;
-    QSet<QString> m_redactedEvents;
+    matrix::notification_producer::BoundedIdMap m_redactedEvents{4096};
     QTimer m_idleTimer;
     QTimer m_maxTimer;
     QMetaObject::Connection m_finished;
