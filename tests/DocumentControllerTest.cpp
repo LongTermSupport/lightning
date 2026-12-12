@@ -54,6 +54,8 @@ public:
                                    const QString &sessionEventId) override
     {
         Q_UNUSED(sessionEventId);
+        if (failSubscribe)
+            return 0;
         ++subscribeCalls;
         lastSubscribeRoom = roomId;
         lastSubscribeRoot = documentEventId;
@@ -206,6 +208,7 @@ public:
     QHash<QString, QString> versionTexts;
     std::function<void()> onVersionText;
     int subscribeCalls = 0;
+    bool failSubscribe = false;
     quint64 nextViewGeneration = 0;
     quint64 nextOp = 1;
     QString lastSubscribeRoom;
@@ -731,6 +734,53 @@ private Q_SLOTS:
                                             { QStringLiteral("h2") }, 1));
         QCOMPARE(controller.selectionStart(), endBefore + 1);
         QCOMPARE(controller.selectionStart(), int(controller.text().size()));
+    }
+
+    void patchWithoutSubscriptionGenerationIsRejected()
+    {
+        FakeDocumentClient client;
+        client.failSubscribe = true;
+        DocumentController controller;
+        controller.setClient(&client);
+        QVERIFY(!controller.openDocument(kAccount, kRoom, kRoot, kDocUuid,
+                                          kNonce));
+        QCOMPARE(controller.status(), QStringLiteral("unavailable"));
+        QCOMPARE(controller.error(), QStringLiteral("unsupported"));
+        QVERIFY(controller.documentId().isEmpty());
+        QVERIFY(!controller.applyRemotePatch(QStringLiteral("late"),
+                                              { QStringLiteral("h1") }, 0));
+        QVERIFY(controller.text().isEmpty());
+    }
+
+    void remotePatchReplacingEmojiKeepsSelectionOnBoundaries()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        QVERIFY(openDoc(controller, kRoom, kRoot));
+        const QString grin = QString::fromUtf8("\xF0\x9F\x98\x80");
+        const QString grinning = QString::fromUtf8("\xF0\x9F\x98\x81");
+        QVERIFY(controller.applyRemotePatch(
+            QStringLiteral("a") + grin + QStringLiteral("b"),
+            { QStringLiteral("h1") }, 1));
+        const auto onBoundary = [](const QString &text, int pos) {
+            return pos <= 0 || pos >= text.size()
+                || !(text.at(pos - 1).isHighSurrogate()
+                     && text.at(pos).isLowSurrogate());
+        };
+        controller.setSelection(3, 3);
+        QVERIFY(controller.applyRemotePatch(
+            QStringLiteral("a") + grinning + QStringLiteral("b"),
+            { QStringLiteral("h2") }, 1));
+        QVERIFY(onBoundary(controller.text(), controller.selectionStart()));
+        QVERIFY(onBoundary(controller.text(), controller.selectionEnd()));
+        QCOMPARE(controller.selectionStart(), 3);
+        controller.setSelection(1, 1);
+        QVERIFY(controller.applyRemotePatch(
+            QStringLiteral("za") + grinning + QStringLiteral("b"),
+            { QStringLiteral("h3") }, 1));
+        QVERIFY(onBoundary(controller.text(), controller.selectionStart()));
+        QCOMPARE(controller.selectionStart(), 2);
     }
 
     void closeReopenOtherRoomOnlyUpdatesCapturedRoot()
