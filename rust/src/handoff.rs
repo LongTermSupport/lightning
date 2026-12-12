@@ -760,12 +760,10 @@ impl Registry {
         binding: Binding,
         now: Instant,
     ) -> Option<Arc<Binding>> {
-        if self
-            .bindings
-            .get(&bridge_id)
-            .is_some_and(|current| current.same_operation(&binding))
-        {
-            return Ok(());
+        if let Some(current) = self.bindings.get(&bridge_id) {
+            if current.same_operation(&binding) {
+                return Some(Arc::clone(current));
+            }
         }
         if self
             .tombstones
