@@ -11593,7 +11593,10 @@ bool AppController::removeAccountLocalStateFiles(
         matrix::app_data::messageExpiryFile(identity.accountRoot);
     if (m_messageExpiry->filePath() == expiryFile)
         m_messageExpiry->close();
-    if (!MessageExpiryStore::removeStore(identity.accountRoot, expiryFile)) {
+    if (const StoreRemoval expiryRemoval =
+            MessageExpiryStore::removeStore(identity.accountRoot, expiryFile);
+        expiryRemoval == StoreRemoval::Refused
+        || expiryRemoval == StoreRemoval::Failed) {
         qCWarning(lcApp) << "removing account remove-later store FAILED"
                          << "slug=" << identity.slug;
     }
