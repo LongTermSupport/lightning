@@ -6305,6 +6305,7 @@ if(BUILD_TESTING)
         src/calls/RtcController.cpp
         src/calls/SfuCallController.h
         src/calls/SfuCallController.cpp
+        src/calls/CallHandoff.cpp
         src/crypto/E2eeDiagnostics.h
         src/crypto/E2eeDiagnostics.cpp
         # SfuCallController.h calls wincap::available() inline, so every target

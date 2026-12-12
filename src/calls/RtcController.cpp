@@ -1109,6 +1109,34 @@ QVariantList RtcController::ownOtherDeviceCandidates(const QString &roomId) cons
     return out;
 }
 
+QVariantMap RtcController::ownMembership(const QString &roomId) const
+{
+    QVariantMap out;
+    const auto it = m_sessions.constFind(roomId);
+    if (it == m_sessions.cend() || it->slotClosed)
+        return out;
+    std::optional<RtcMembershipHandle> best;
+    QString bestDevice;
+    for (const RtcParticipant &participant : it->participants) {
+        if (!participant.ownDevice)
+            continue;
+        const auto handle = membershipHandleFor(participant);
+        if (!handle)
+            continue;
+        if (best && best->joinedAtMs >= handle->joinedAtMs)
+            continue;
+        best = handle;
+        bestDevice = participant.deviceId;
+    }
+    if (!best)
+        return out;
+    out.insert(QStringLiteral("protocol"), best->protocol);
+    out.insert(QStringLiteral("memberId"), best->memberId);
+    out.insert(QStringLiteral("joinedAtMs"), best->joinedAtMs);
+    out.insert(QStringLiteral("deviceId"), bestDevice);
+    return out;
+}
+
 QString RtcController::focusUrlFor(const QString &roomId) const
 {
     const QString oldest = sessionFocusFor(roomId);

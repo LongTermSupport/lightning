@@ -79,6 +79,169 @@ QString diagnosticVideoCodec(const QString &codec)
     }
     return QStringLiteral("other");
 }
+
+lightning::calls::HandoffMember
+handoffMemberFromHandle(const RtcMembershipHandle &handle)
+{
+    lightning::calls::HandoffMember member;
+    member.protocol = handle.protocol;
+    member.memberId = handle.memberId;
+    member.joinedAtMs = handle.joinedAtMs;
+    return member;
+}
+
+RtcMembershipHandle
+handleFromHandoffMember(const lightning::calls::HandoffMember &member)
+{
+    RtcMembershipHandle handle;
+    handle.protocol = member.protocol;
+    handle.memberId = member.memberId;
+    handle.joinedAtMs = member.joinedAtMs;
+    return handle;
+}
+
+lightning::calls::HandoffMember
+handoffMemberFromVariant(const QVariantMap &row)
+{
+    RtcMembershipHandle handle;
+    handle.protocol = row.value(QStringLiteral("protocol")).toString();
+    handle.memberId = row.value(QStringLiteral("memberId")).toString();
+    handle.joinedAtMs = row.value(QStringLiteral("joinedAtMs")).toLongLong();
+    return handoffMemberFromHandle(handle);
+}
+
+QString handoffSlotForProtocol(const QString &protocol)
+{
+    return protocol == QLatin1String("legacy3401")
+        ? QStringLiteral("m.call#ROOM")
+        : QStringLiteral("m.call#room");
+}
+
+QString handoffReasonCategory(lightning::calls::HandoffReason reason)
+{
+    using lightning::calls::HandoffReason;
+    switch (reason) {
+    case HandoffReason::None:
+        return QStringLiteral("failed");
+    case HandoffReason::Busy:
+        return QStringLiteral("busy");
+    case HandoffReason::AlreadyMoved:
+        return QStringLiteral("already_moved");
+    case HandoffReason::Untrusted:
+        return QStringLiteral("untrusted");
+    case HandoffReason::InvalidEnvelope:
+        return QStringLiteral("invalid");
+    case HandoffReason::QuiescenceTimeout:
+        return QStringLiteral("quiescence_timeout");
+    case HandoffReason::ActivationTimeout:
+        return QStringLiteral("activation_timeout");
+    case HandoffReason::PublishFailed:
+        return QStringLiteral("publish_failed");
+    case HandoffReason::JoinFailed:
+        return QStringLiteral("join_failed");
+    case HandoffReason::TrustChanged:
+        return QStringLiteral("trust_changed");
+    case HandoffReason::Expired:
+        return QStringLiteral("expired");
+    case HandoffReason::Cancelled:
+        return QStringLiteral("cancelled");
+    case HandoffReason::Rejected:
+        return QStringLiteral("rejected");
+    }
+    return QStringLiteral("failed");
+}
+
+CallHandoffOp handoffClientOp(lightning::calls::HandoffOp op)
+{
+    using lightning::calls::HandoffOp;
+    switch (op) {
+    case HandoffOp::Request:
+        return CallHandoffOp::Request;
+    case HandoffOp::Ready:
+        return CallHandoffOp::Ready;
+    case HandoffOp::Complete:
+        return CallHandoffOp::Complete;
+    case HandoffOp::Cancel:
+        return CallHandoffOp::Cancel;
+    case HandoffOp::Reject:
+        return CallHandoffOp::Reject;
+    }
+    return CallHandoffOp::Request;
+}
+
+lightning::calls::HandoffOp handoffStateMachineOp(CallHandoffOp op)
+{
+    using lightning::calls::HandoffOp;
+    switch (op) {
+    case CallHandoffOp::Request:
+        return HandoffOp::Request;
+    case CallHandoffOp::Ready:
+        return HandoffOp::Ready;
+    case CallHandoffOp::Complete:
+        return HandoffOp::Complete;
+    case CallHandoffOp::Cancel:
+        return HandoffOp::Cancel;
+    case CallHandoffOp::Reject:
+        return HandoffOp::Reject;
+    }
+    return HandoffOp::Request;
+}
+
+CallHandoffReason handoffClientReason(lightning::calls::HandoffReason reason)
+{
+    using lightning::calls::HandoffReason;
+    switch (reason) {
+    case HandoffReason::None:
+        return CallHandoffReason::None;
+    case HandoffReason::Busy:
+    case HandoffReason::AlreadyMoved:
+        return CallHandoffReason::Busy;
+    case HandoffReason::Untrusted:
+    case HandoffReason::TrustChanged:
+        return CallHandoffReason::Untrusted;
+    case HandoffReason::InvalidEnvelope:
+        return CallHandoffReason::Failed;
+    case HandoffReason::QuiescenceTimeout:
+        return CallHandoffReason::Quiescence;
+    case HandoffReason::ActivationTimeout:
+    case HandoffReason::Expired:
+        return CallHandoffReason::Timeout;
+    case HandoffReason::PublishFailed:
+    case HandoffReason::JoinFailed:
+    case HandoffReason::Rejected:
+        return CallHandoffReason::Failed;
+    case HandoffReason::Cancelled:
+        return CallHandoffReason::Cancelled;
+    }
+    return CallHandoffReason::Failed;
+}
+
+lightning::calls::HandoffReason
+handoffStateMachineReason(CallHandoffReason reason)
+{
+    using lightning::calls::HandoffReason;
+    switch (reason) {
+    case CallHandoffReason::None:
+        return HandoffReason::None;
+    case CallHandoffReason::Timeout:
+        return HandoffReason::Expired;
+    case CallHandoffReason::Cancelled:
+        return HandoffReason::Cancelled;
+    case CallHandoffReason::Quiescence:
+        return HandoffReason::QuiescenceTimeout;
+    case CallHandoffReason::Untrusted:
+        return HandoffReason::Untrusted;
+    case CallHandoffReason::Busy:
+        return HandoffReason::Busy;
+    case CallHandoffReason::Failed:
+        return HandoffReason::Rejected;
+    case CallHandoffReason::Unsupported:
+        return HandoffReason::InvalidEnvelope;
+    case CallHandoffReason::Closed:
+        return HandoffReason::Cancelled;
+    }
+    return HandoffReason::Rejected;
+}
 }
 
 namespace {
@@ -219,6 +382,17 @@ SfuCallController::SfuCallController(QObject *parent) : QObject(parent)
     m_refreshTimer.setInterval(kRefreshIntervalMs);
     connect(&m_refreshTimer, &QTimer::timeout, this,
             &SfuCallController::refreshMembership);
+    m_handoffTickTimer.setInterval(250);
+    connect(&m_handoffTickTimer, &QTimer::timeout, this,
+            &SfuCallController::tickHandoff);
+    connect(this, &SfuCallController::sourceQuiesced, this, [this] {
+        if (m_handoffSource
+            && m_handoffSource->state()
+                == lightning::calls::CallHandoffSource::State::Quiescing) {
+            m_handoffSource->quiescenceConfirmed();
+            pumpHandoffCommands();
+        }
+    });
     m_shareAudioAppsTimer.setInterval(1500);
     connect(&m_shareAudioAppsTimer, &QTimer::timeout, this,
             &SfuCallController::refreshShareAudioApplications);
@@ -397,6 +571,10 @@ void SfuCallController::setClient(MatrixClient *client)
             &SfuCallController::onMediaKeySent);
     connect(m_client, &MatrixClient::loggedOut, this,
             [this] { teardown(State::Ended); });
+    connect(m_client, &MatrixClient::callHandoffControl, this,
+            &SfuCallController::onHandoffControl, Qt::UniqueConnection);
+    connect(m_client, &MatrixClient::callHandoffSendOutcome, this,
+            &SfuCallController::onHandoffOutcome, Qt::UniqueConnection);
 }
 
 void SfuCallController::setRtcController(RtcController *rtc)
@@ -410,6 +588,9 @@ void SfuCallController::setRtcController(RtcController *rtc)
         return;
     connect(m_rtc, &RtcController::sessionChanged, this,
             [this](const QString &roomId) {
+                if (roomId == m_handoffTargetRoomId
+                    && feedHandoffMembershipJoined())
+                    pumpHandoffCommands();
                 if (!active() || roomId != m_roomId)
                     return;
                 noteParticipantIdentities();
@@ -1948,8 +2129,10 @@ bool SfuCallController::joinRoom(const QString &roomId, bool withVideo,
     const bool targetPendingPriorCamera = m_targetPendingPriorCamera;
     const bool targetPendingCameraPermitted = m_targetPendingCameraPermitted;
     const bool targetStopped = m_targetStopped;
-    if (!forHandoffTarget)
+    if (!forHandoffTarget) {
         clearHandoffTargetJoin();
+        resetHandoffStateMachines();
+    }
 
     if (active())
         teardown(State::Ended);
@@ -3098,6 +3281,8 @@ void SfuCallController::onSfuJoined(const QString &identity,
         if (m_targetReleasePending)
             applyHandoffTargetRelease(m_targetPendingIntent);
     }
+    maybeConfirmHandoffPublishing();
+    pumpHandoffCommands();
     if (!rejoin)
         setState(State::Connecting);
     else
@@ -5821,6 +6006,22 @@ void SfuCallController::clearOwedRetraction()
 
 void SfuCallController::leave()
 {
+    // A pending target sends its cancel before the membership is retracted;
+    // a paused source sends nothing (its teardown is the departure).
+    if (m_handoffTarget && !m_handoffDraining) {
+        using TargetState = lightning::calls::CallHandoffTarget::State;
+        const TargetState state = m_handoffTarget->state();
+        if (state == TargetState::JoiningMuted
+            || state == TargetState::WaitingForReady
+            || state == TargetState::Activating) {
+            m_handoffTarget->userCancel();
+            for (const auto &command : m_handoffTarget->takeCommands()) {
+                if (command.type
+                    == lightning::calls::HandoffCommandType::SendCancel)
+                    sendHandoffCommand(command, true);
+            }
+        }
+    }
     teardown(State::Ended);
 }
 
@@ -5830,6 +6031,7 @@ void SfuCallController::teardown(State finalState, const QString &error)
                       << "error=" << (error.isEmpty()
                                       ? QStringLiteral("<none>") : error);
     clearHandoffFence();
+    resetHandoffStateMachines();
     ++m_generation;
     m_handsReadOp = 0;
     ++m_deviceFallbackToken;
@@ -7253,7 +7455,8 @@ bool SfuCallController::pauseForHandoff()
     if (m_handoffFence != HandoffFence::None)
         return true;
 #ifdef HAVE_LIGHTNING_WEBRTC
-    if (m_engine.isNull() || !m_engine->active())
+    if (!m_handoffQuiesceHookForTest
+        && (m_engine.isNull() || !m_engine->active()))
         return false;
 #else
     if (!m_handoffQuiesceHookForTest)
@@ -7270,7 +7473,9 @@ bool SfuCallController::pauseForHandoff()
     m_cameraOn = false;
     stopLocalPublishingForHandoff();
 #ifdef HAVE_LIGHTNING_WEBRTC
-    m_handoffEngineGeneration = m_engine->beginHandoffQuiesce();
+    m_handoffEngineGeneration = m_handoffQuiesceHookForTest
+        ? m_handoffQuiesceHookForTest()
+        : m_engine->beginHandoffQuiesce();
 #else
     m_handoffEngineGeneration = m_handoffQuiesceHookForTest();
 #endif
@@ -7370,6 +7575,31 @@ SfuCallController::effectiveHandoffTargetIntent(bool priorMicrophone,
 
 quint64 SfuCallController::beginHandoffTargetJoin(bool microphone, bool camera)
 {
+    if (m_handoffFence == HandoffFence::Paused
+        && m_handoffReadyMayHaveBeenSent) {
+        // Reverse handoff: publishing already stopped and the fence was
+        // committed, so retargeting it cannot publish a frame.
+        m_handoffTargetToken = ++m_handoffTargetSerial;
+        if (m_handoffTargetToken == 0)
+            m_handoffTargetToken = ++m_handoffTargetSerial;
+        m_targetLocalIntent = {microphone, camera, false};
+        m_targetPendingIntent = {};
+        m_targetPendingPriorMicrophone = false;
+        m_targetPendingPriorCamera = false;
+        m_targetPendingCameraPermitted = false;
+        m_targetReleasePending = false;
+        m_targetTransportReady = sfuSessionLive();
+        m_handoffFence = HandoffFence::Target;
+        m_handoffIntent = {};
+        m_handoffQuiesced = false;
+        m_handoffEngineGeneration = 0;
+        m_handoffReadyMayHaveBeenSent = false;
+        m_micMuted = true;
+        m_cameraOn = false;
+        stopLocalPublishingForHandoff();
+        Q_EMIT mediaStateChanged();
+        return m_handoffTargetToken;
+    }
     if (m_handoffFence == HandoffFence::Quiescing
         || m_handoffFence == HandoffFence::Paused) {
         return 0;
@@ -7519,6 +7749,782 @@ void SfuCallController::failHandoffTargetJoin(quint64 token)
     teardown(State::Failed,
              tr("The move to this device couldn't finish."));
     Q_EMIT callFailed(m_lastError);
+}
+
+void SfuCallController::setHandoffTrustResolver(
+    std::function<bool(const QString &deviceId)> resolver)
+{
+    m_handoffTrustResolver = std::move(resolver);
+}
+
+bool SfuCallController::handoffTrusted(const QString &deviceId) const
+{
+    return !deviceId.isEmpty() && m_handoffTrustResolver
+        && m_handoffTrustResolver(deviceId);
+}
+
+void SfuCallController::resetHandoffStateMachines()
+{
+    if (m_handoffPreserveForJoin)
+        return;
+    if (!m_handoffBoundId.isEmpty() && m_client)
+        m_client->callHandoffFinish(m_handoffBoundId);
+    m_handoffBoundId.clear();
+    m_handoffSends.clear();
+    m_handoffSource.reset();
+    m_handoffTarget.reset();
+    m_handoffSourceDoneIds.clear();
+    m_handoffUiFailed = false;
+    m_handoffFailedReason.clear();
+    m_handoffUiJoinAnyway = false;
+    m_handoffJoinAnywayRoom.clear();
+    m_handoffUiRole.clear();
+    m_handoffReverseJoin = false;
+    m_handoffReverseOperation = false;
+    m_handoffTargetRoomId.clear();
+    m_handoffTargetPeerDevice.clear();
+    m_handoffSourcePeerDevice.clear();
+    m_handoffTickTimer.stop();
+    refreshHandoffUiState();
+}
+
+void SfuCallController::refreshHandoffUiState()
+{
+    using SourceState = lightning::calls::CallHandoffSource::State;
+    using TargetState = lightning::calls::CallHandoffTarget::State;
+    QString state = QStringLiteral("idle");
+    QString role = m_handoffUiRole;
+    bool timerWanted = false;
+    if (m_handoffTarget) {
+        role = QStringLiteral("target");
+        switch (m_handoffTarget->state()) {
+        case TargetState::Idle:
+            break;
+        case TargetState::JoiningMuted:
+            state = QStringLiteral("joining");
+            timerWanted = true;
+            break;
+        case TargetState::WaitingForReady:
+            state = QStringLiteral("waiting");
+            timerWanted = true;
+            break;
+        case TargetState::Activating:
+            state = QStringLiteral("moving");
+            timerWanted = true;
+            break;
+        case TargetState::Active:
+            state = QStringLiteral("moved");
+            break;
+        case TargetState::Failed:
+            state = QStringLiteral("failed");
+            break;
+        }
+        if (m_handoffTarget->state() != TargetState::JoiningMuted)
+            m_handoffReverseJoin = false;
+    } else if (m_handoffSource) {
+        role = QStringLiteral("source");
+        switch (m_handoffSource->state()) {
+        case SourceState::Idle:
+            break;
+        case SourceState::Quiescing:
+            state = QStringLiteral("moving");
+            timerWanted = true;
+            break;
+        case SourceState::Paused:
+            state = QStringLiteral("paused");
+            timerWanted = true;
+            break;
+        case SourceState::Closed:
+            break;
+        }
+    }
+    if (state == QLatin1String("idle") && m_handoffUiFailed)
+        state = QStringLiteral("failed");
+    const QString reason = state == QLatin1String("failed")
+        ? (m_handoffFailedReason.isEmpty() ? QStringLiteral("failed")
+                                           : m_handoffFailedReason)
+        : QString();
+    const bool joinAnyway = state == QLatin1String("failed")
+        && !m_handoffJoinAnywayRoom.isEmpty() && !active()
+        && (reason == QLatin1String("expired")
+            || reason == QLatin1String("quiescence_timeout")
+            || reason == QLatin1String("activation_timeout"));
+    if (timerWanted && !m_handoffTickTimer.isActive())
+        m_handoffTickTimer.start();
+    if (!timerWanted && m_handoffTickTimer.isActive())
+        m_handoffTickTimer.stop();
+    if (state != m_handoffUiState || reason != m_handoffUiReason
+        || role != m_handoffUiRole || joinAnyway != m_handoffUiJoinAnyway
+        || m_handoffJoinAnywayRoom != m_handoffUiRoom) {
+        m_handoffUiState = state;
+        m_handoffUiReason = reason;
+        m_handoffUiRole = role;
+        m_handoffUiJoinAnyway = joinAnyway;
+        m_handoffUiRoom = m_handoffJoinAnywayRoom;
+        Q_EMIT handoffStateChanged();
+    }
+}
+
+void SfuCallController::pumpHandoffCommands()
+{
+    if (m_handoffDraining)
+        return;
+    m_handoffDraining = true;
+    for (int round = 0; round < 32; ++round) {
+        bool any = false;
+        if (m_handoffSource) {
+            const auto commands = m_handoffSource->takeCommands();
+            any = any || !commands.isEmpty();
+            for (const auto &command : commands)
+                executeHandoffCommand(command, false);
+        }
+        if (m_handoffTarget) {
+            const auto commands = m_handoffTarget->takeCommands();
+            any = any || !commands.isEmpty();
+            for (const auto &command : commands)
+                executeHandoffCommand(command, true);
+        }
+        if (!any)
+            break;
+    }
+    m_handoffDraining = false;
+    refreshHandoffUiState();
+}
+
+void SfuCallController::executeHandoffCommand(
+    const lightning::calls::HandoffCommand &command, bool targetRole)
+{
+    using lightning::calls::HandoffCommandType;
+    switch (command.type) {
+    case HandoffCommandType::AcquirePublishingFence:
+        if (targetRole) {
+            if (!handoffTargetFenceHeld()) {
+                const quint64 token = beginHandoffTargetJoin(
+                    m_handoffLocalMicrophone, m_handoffLocalCamera);
+                if (token == 0 && m_handoffTarget)
+                    m_handoffTarget->membershipFailed();
+            }
+        } else if (!pauseForHandoff()) {
+            qCInfo(lcSfuCall) << "handoff source fence could not be acquired";
+        }
+        break;
+    case HandoffCommandType::StopPublishing:
+        if (targetRole)
+            stopHandoffTargetPublishing(handoffTargetToken());
+        else
+            pauseForHandoff();
+        break;
+    case HandoffCommandType::CommitPublishingFence:
+        commitHandoffPause();
+        break;
+    case HandoffCommandType::SetPublishing:
+        releaseHandoffTargetFence(handoffTargetToken(),
+                                  command.intent.microphone,
+                                  command.intent.camera,
+                                  command.intent.camera);
+        maybeConfirmHandoffPublishing();
+        break;
+    case HandoffCommandType::RestorePublishing:
+        restoreHandoffPublishing();
+        if (!targetRole && !command.key.handoffId.isEmpty()) {
+            m_handoffSourceDoneIds.insert(command.key.handoffId);
+            if (m_client && m_handoffBoundId == command.key.handoffId) {
+                m_client->callHandoffFinish(m_handoffBoundId);
+                m_handoffBoundId.clear();
+            }
+        }
+        if (!m_handoffUiFailed) {
+            m_handoffUiFailed = true;
+            m_handoffFailedReason = QStringLiteral("failed");
+        }
+        break;
+    case HandoffCommandType::JoinTemporaryMembership: {
+        const QString room = command.key.roomId.isEmpty()
+            ? m_handoffTargetRoomId
+            : command.key.roomId;
+        if (m_handoffReverseJoin) {
+            feedHandoffMembershipJoined();
+            break;
+        }
+        bool joined = false;
+        if (m_handoffJoinForTest) {
+            joined = m_handoffJoinForTest(room, m_handoffLocalMicrophone,
+                                          m_handoffLocalCamera);
+        } else {
+            m_handoffPreserveForJoin = true;
+            joined = joinForHandoff(room, m_handoffLocalMicrophone,
+                                    m_handoffLocalCamera);
+            m_handoffPreserveForJoin = false;
+        }
+        if (!joined) {
+            if (m_handoffTarget)
+                m_handoffTarget->membershipFailed();
+            break;
+        }
+        feedHandoffMembershipJoined();
+        break;
+    }
+    case HandoffCommandType::LeaveTemporaryMembership:
+        if (handoffTargetToken() != 0)
+            stopHandoffTargetPublishing(handoffTargetToken());
+        // A failed reverse move never leaves: the paused source membership
+        // is this device's call, and the Fail that follows restores it.
+        if (!m_handoffReverseOperation && active())
+            leave();
+        break;
+    case HandoffCommandType::TeardownLocalMedia:
+        if (!targetRole && !command.key.handoffId.isEmpty())
+            m_handoffSourceDoneIds.insert(command.key.handoffId);
+        resetHandoffStateMachines();
+        if (active())
+            leave();
+        break;
+    case HandoffCommandType::SendRequest:
+    case HandoffCommandType::SendReady:
+    case HandoffCommandType::SendCancel:
+        sendHandoffCommand(command, targetRole);
+        break;
+    case HandoffCommandType::SendReject:
+        sendHandoffCommand(command, targetRole);
+        if (!targetRole && m_client
+            && m_handoffBoundId == command.key.handoffId
+            && (!m_handoffSource
+                || m_handoffSource->activeHandoffId()
+                    != command.key.handoffId)) {
+            m_handoffSourceDoneIds.insert(command.key.handoffId);
+            m_client->callHandoffFinish(m_handoffBoundId);
+            m_handoffBoundId.clear();
+        }
+        break;
+    case HandoffCommandType::SendComplete:
+        sendHandoffCommand(command, targetRole);
+        completeHandoffTargetJoin(handoffTargetToken());
+        if (m_handoffReverseOperation) {
+            m_handoffReverseOperation = false;
+            m_handoffSource.reset();
+        }
+        break;
+    case HandoffCommandType::Fail:
+        if (targetRole && m_handoffReverseOperation) {
+            restoreHandoffPausedFence();
+        } else if (targetRole) {
+            m_handoffUiFailed = true;
+            m_handoffFailedReason = handoffReasonCategory(command.reason);
+            m_handoffJoinAnywayRoom = command.key.roomId.isEmpty()
+                ? m_handoffTargetRoomId
+                : command.key.roomId;
+        }
+        break;
+    }
+}
+
+void SfuCallController::sendHandoffCommand(
+    const lightning::calls::HandoffCommand &command, bool targetRole)
+{
+    if (!m_client)
+        return;
+    CallHandoffCommand out;
+    out.role = targetRole ? QStringLiteral("target") : QStringLiteral("source");
+    out.handoffId = command.key.handoffId;
+    out.roomId = command.key.roomId;
+    out.slotId = command.key.slotId;
+    out.sourceDevice = command.key.sourceDevice;
+    out.targetDevice = command.key.targetDevice;
+    out.sourceMember = handleFromHandoffMember(command.key.sourceMember);
+    out.targetMember = handleFromHandoffMember(command.key.targetMember);
+    out.op = handoffClientOp(command.op);
+    out.sourceEpoch = command.sourceEpoch;
+    out.reason = handoffClientReason(command.reason);
+    out.microphone = command.intent.microphone;
+    out.camera = command.intent.camera;
+    if (targetRole && out.op == CallHandoffOp::Request) {
+        out.microphone = m_handoffLocalMicrophone;
+        out.camera = m_handoffLocalCamera;
+    }
+    if (m_handoffBoundId != out.handoffId) {
+        const QString activeId = targetRole
+            ? (m_handoffTarget ? m_handoffTarget->activeHandoffId() : QString())
+            : (m_handoffSource ? m_handoffSource->activeHandoffId() : QString());
+        const bool competingReject =
+            !targetRole
+            && command.type == lightning::calls::HandoffCommandType::SendReject
+            && m_handoffSourceDoneIds.contains(activeId);
+        if (!activeId.isEmpty() && activeId != out.handoffId
+            && !competingReject) {
+            qCInfo(lcSfuCall) << "handoff send skipped for a competing operation";
+            return;
+        }
+        if (!m_client->callHandoffBegin(out)) {
+            qCWarning(lcSfuCall) << "call handoff binding refused";
+            return;
+        }
+        m_handoffBoundId = out.handoffId;
+    }
+    const quint64 opId = m_client->callHandoffSend(out);
+    if (opId == 0) {
+        if (targetRole && out.op == CallHandoffOp::Complete && m_handoffTarget)
+            m_handoffTarget->transportLost();
+        return;
+    }
+    HandoffSendRecord record;
+    record.handoffId = out.handoffId;
+    record.op = static_cast<int>(out.op);
+    record.targetRole = targetRole;
+    m_handoffSends.insert(opId, record);
+}
+
+void SfuCallController::tickHandoff()
+{
+    if (m_handoffDraining)
+        return;
+    using SourceState = lightning::calls::CallHandoffSource::State;
+    using TargetState = lightning::calls::CallHandoffTarget::State;
+    bool pumped = false;
+    if (m_handoffSource && !m_handoffReverseOperation
+        && (m_handoffSource->state() == SourceState::Quiescing
+            || m_handoffSource->state() == SourceState::Paused)) {
+        if (!m_handoffSourcePeerDevice.isEmpty()
+            && !handoffTrusted(m_handoffSourcePeerDevice))
+            m_handoffSource->trustChanged();
+        else
+            m_handoffSource->tick();
+        pumped = true;
+    }
+    if (m_handoffTarget
+        && (m_handoffTarget->state() == TargetState::JoiningMuted
+            || m_handoffTarget->state() == TargetState::WaitingForReady
+            || m_handoffTarget->state() == TargetState::Activating)) {
+        if (!m_handoffTargetPeerDevice.isEmpty()
+            && !handoffTrusted(m_handoffTargetPeerDevice))
+            m_handoffTarget->trustChanged();
+        else
+            m_handoffTarget->tick();
+        pumped = true;
+    }
+    if (pumped)
+        pumpHandoffCommands();
+    else
+        refreshHandoffUiState();
+    if (m_handoffSource && m_handoffSource->tombstoned()
+        && m_handoffSource->state() == SourceState::Paused && m_client
+        && !m_handoffBoundId.isEmpty()
+        && m_handoffBoundId == m_handoffSource->activeHandoffId()) {
+        m_handoffSourceDoneIds.insert(m_handoffBoundId);
+        m_client->callHandoffFinish(m_handoffBoundId);
+        m_handoffBoundId.clear();
+    }
+}
+
+void SfuCallController::restoreHandoffPausedFence()
+{
+    const QString reverseId = m_handoffTarget
+        ? m_handoffTarget->activeHandoffId()
+        : QString();
+    m_handoffTarget.reset();
+    m_handoffReverseOperation = false;
+    m_handoffReverseJoin = false;
+    clearHandoffTargetJoin();
+    stopLocalPublishingForHandoff();
+    if (m_handoffSource
+        && m_handoffSource->state()
+            == lightning::calls::CallHandoffSource::State::Paused) {
+        m_handoffFence = HandoffFence::Paused;
+        m_handoffReadyMayHaveBeenSent = true;
+        m_handoffQuiesced = true;
+        m_micMuted = true;
+        m_cameraOn = false;
+    }
+    if (!reverseId.isEmpty() && m_handoffBoundId == reverseId && m_client) {
+        m_client->callHandoffFinish(reverseId);
+        m_handoffBoundId.clear();
+    }
+    m_handoffUiFailed = false;
+    m_handoffFailedReason.clear();
+    Q_EMIT mediaStateChanged();
+}
+
+void SfuCallController::maybeConfirmHandoffPublishing()
+{
+    if (m_handoffTarget
+        && m_handoffTarget->state()
+            == lightning::calls::CallHandoffTarget::State::Activating
+        && !handoffTargetFenceHeld())
+        m_handoffTarget->publishingConfirmed();
+}
+
+bool SfuCallController::feedHandoffMembershipJoined()
+{
+    if (!m_handoffTarget
+        || m_handoffTarget->state()
+            != lightning::calls::CallHandoffTarget::State::JoiningMuted)
+        return false;
+    lightning::calls::HandoffMember member;
+    bool have = false;
+    if (m_rtc) {
+        const QVariantMap row = m_rtc->ownMembership(m_handoffTargetRoomId);
+        if (!row.isEmpty()) {
+            member = handoffMemberFromVariant(row);
+            have = member.valid();
+        }
+    }
+    if (!have && !m_handoffOwnMemberForTest.isEmpty()) {
+        member = handoffMemberFromVariant(m_handoffOwnMemberForTest);
+        have = member.valid();
+    }
+    if (!have && m_handoffReverseJoin && m_handoffOwnMember.valid()) {
+        member = m_handoffOwnMember;
+        have = true;
+    }
+    if (!have)
+        return false;
+    m_handoffTarget->membershipJoined(member);
+    return true;
+}
+
+bool SfuCallController::ensureHandoffSource(const CallHandoffControl &control)
+{
+    if (m_handoffSource
+        && m_handoffSource->state()
+            != lightning::calls::CallHandoffSource::State::Idle)
+        return true;
+    if (m_handoffSource
+        && m_handoffSourceDoneIds.contains(control.handoffId))
+        return true;
+    if (!active() || !m_client)
+        return false;
+    const QString localDevice = m_client->currentDeviceId();
+    if (localDevice.isEmpty())
+        return false;
+    lightning::calls::HandoffMember localMember;
+    bool have = false;
+    if (m_rtc) {
+        const QVariantMap row = m_rtc->ownMembership(m_roomId);
+        if (!row.isEmpty()) {
+            localMember = handoffMemberFromVariant(row);
+            have = localMember.valid();
+        }
+    }
+    if (!have) {
+        localMember = handoffMemberFromHandle(control.sourceMember);
+        have = localMember.valid();
+    }
+    if (!have)
+        return false;
+    lightning::calls::HandoffSourceConfig config;
+    config.accountGeneration = m_client->sessionGeneration();
+    config.callGeneration = m_callGeneration;
+    config.roomId = m_roomId;
+    config.slotId = handoffSlotForProtocol(localMember.protocol);
+    config.localDevice = localDevice;
+    config.localMember = localMember;
+    config.localIntent.microphone = !m_micMuted;
+    config.localIntent.camera = m_cameraOn;
+    config.clock = m_handoffClockForTest;
+    config.isTrusted = [this](const QString &deviceId) {
+        return handoffTrusted(deviceId);
+    };
+    m_handoffSourceAccountGen = config.accountGeneration;
+    m_handoffSourceCallGen = config.callGeneration;
+    m_handoffOwnMember = localMember;
+    m_handoffSourcePeerDevice = control.targetDevice;
+    m_handoffSourcePeerMember = handoffMemberFromHandle(control.targetMember);
+    m_handoffSource.emplace(config);
+    if (m_handoffBoundId != control.handoffId) {
+        CallHandoffCommand begin;
+        begin.role = QStringLiteral("source");
+        begin.handoffId = control.handoffId;
+        begin.roomId = control.roomId;
+        begin.slotId = control.slotId;
+        begin.sourceDevice = control.sourceDevice;
+        begin.targetDevice = control.targetDevice;
+        begin.sourceMember = handleFromHandoffMember(localMember);
+        begin.targetMember = handleFromHandoffMember(m_handoffSourcePeerMember);
+        begin.op = CallHandoffOp::Request;
+        if (!m_client->callHandoffBegin(begin))
+            return false;
+        m_handoffBoundId = control.handoffId;
+    }
+    if (m_handoffUiRole != QLatin1String("target"))
+        m_handoffUiRole = QStringLiteral("source");
+    if (!m_handoffTickTimer.isActive())
+        m_handoffTickTimer.start();
+    return true;
+}
+
+void SfuCallController::onHandoffControl(const CallHandoffControl &control)
+{
+    using lightning::calls::HandoffEnvelope;
+    using lightning::calls::HandoffIntent;
+    HandoffEnvelope envelope;
+    envelope.version = lightning::calls::kHandoffWireVersion;
+    envelope.op = handoffStateMachineOp(control.op);
+    envelope.handoffId = control.handoffId;
+    envelope.roomId = control.roomId;
+    envelope.slotId = control.slotId;
+    envelope.sourceDevice = control.sourceDevice;
+    envelope.targetDevice = control.targetDevice;
+    envelope.sourceMember = handoffMemberFromHandle(control.sourceMember);
+    envelope.targetMember = handoffMemberFromHandle(control.targetMember);
+    envelope.sourceEpoch = control.sourceEpoch;
+    envelope.previousIntent = HandoffIntent{control.microphone,
+                                            control.camera, false};
+    envelope.reason = handoffStateMachineReason(control.reason);
+    // Generations are per-device counters, so the local stamps are the fence
+    // here; the operation tuple (ids, members, devices) binds the peer.
+    envelope.authenticatedRecipient = m_client ? m_client->currentDeviceId()
+                                               : QString();
+    switch (control.op) {
+    case CallHandoffOp::Request:
+        envelope.authenticatedSender = control.targetDevice;
+        if (ensureHandoffSource(control)) {
+            envelope.accountGeneration = m_handoffSourceAccountGen;
+            envelope.callGeneration = m_handoffSourceCallGen;
+            m_handoffSource->receive(envelope);
+            pumpHandoffCommands();
+        }
+        break;
+    case CallHandoffOp::Complete:
+        envelope.authenticatedSender = control.targetDevice;
+        if (m_handoffSource) {
+            envelope.accountGeneration = m_handoffSourceAccountGen;
+            envelope.callGeneration = m_handoffSourceCallGen;
+            m_handoffSource->receive(envelope);
+            pumpHandoffCommands();
+        }
+        break;
+    case CallHandoffOp::Ready:
+    case CallHandoffOp::Reject:
+        envelope.authenticatedSender = control.sourceDevice;
+        if (m_handoffTarget) {
+            envelope.accountGeneration = m_handoffTargetAccountGen;
+            envelope.callGeneration = m_handoffTargetCallGen;
+            m_handoffTarget->receive(envelope);
+            pumpHandoffCommands();
+        }
+        break;
+    case CallHandoffOp::Cancel: {
+        envelope.authenticatedSender = control.sourceDevice;
+        const bool pausedCancel =
+            m_handoffSource
+            && m_handoffSource->state()
+                == lightning::calls::CallHandoffSource::State::Paused
+            && m_handoffSource->activeHandoffId() == control.handoffId
+            && control.roomId == m_roomId
+            && m_handoffBoundId == control.handoffId && m_client;
+        if (m_handoffTarget) {
+            envelope.accountGeneration = m_handoffTargetAccountGen;
+            envelope.callGeneration = m_handoffTargetCallGen;
+            m_handoffTarget->receive(envelope);
+        }
+        if (m_handoffSource) {
+            envelope.accountGeneration = m_handoffSourceAccountGen;
+            envelope.callGeneration = m_handoffSourceCallGen;
+            m_handoffSource->receive(envelope);
+        }
+        pumpHandoffCommands();
+        if (pausedCancel) {
+            m_handoffSourceDoneIds.insert(control.handoffId);
+            m_client->callHandoffFinish(control.handoffId);
+            m_handoffBoundId.clear();
+        }
+        break;
+    }
+    }
+}
+
+void SfuCallController::onHandoffOutcome(const CallHandoffOutcome &outcome)
+{
+    const auto it = m_handoffSends.find(outcome.opId);
+    if (it == m_handoffSends.end())
+        return;
+    const HandoffSendRecord record = it.value();
+    m_handoffSends.erase(it);
+    if (record.targetRole
+        && record.op == static_cast<int>(CallHandoffOp::Complete)
+        && m_handoffTarget) {
+        if (outcome.ok)
+            m_handoffTarget->completeDelivered();
+        else
+            m_handoffTarget->transportLost();
+        pumpHandoffCommands();
+    }
+}
+
+bool SfuCallController::moveCallHere(const QString &roomId,
+                                     const QString &sourceDevice,
+                                     bool microphone, bool camera)
+{
+    if (roomId.isEmpty() || sourceDevice.isEmpty() || !m_client || !m_rtc
+        || active())
+        return false;
+    using TargetState = lightning::calls::CallHandoffTarget::State;
+    if (m_handoffTarget) {
+        const TargetState state = m_handoffTarget->state();
+        if (state == TargetState::JoiningMuted
+            || state == TargetState::WaitingForReady
+            || state == TargetState::Activating)
+            return false;
+    }
+    const QString localDevice = m_client->currentDeviceId();
+    if (localDevice.isEmpty())
+        return false;
+    lightning::calls::HandoffMember sourceMember;
+    bool found = false;
+    for (const QVariant &rowValue : m_rtc->ownOtherDeviceCandidates(roomId)) {
+        const QVariantMap row = rowValue.toMap();
+        if (row.value(QStringLiteral("deviceId")).toString() != sourceDevice)
+            continue;
+        const auto candidate = handoffMemberFromVariant(row);
+        if (candidate.valid()
+            && (!found || candidate.joinedAtMs > sourceMember.joinedAtMs)) {
+            sourceMember = candidate;
+            found = true;
+        }
+    }
+    if (!found)
+        return false;
+    m_handoffLocalMicrophone = microphone;
+    m_handoffLocalCamera = camera;
+    m_handoffReverseJoin = false;
+    m_handoffReverseOperation = false;
+    m_handoffUiFailed = false;
+    m_handoffFailedReason.clear();
+    m_handoffUiJoinAnyway = false;
+    m_handoffJoinAnywayRoom.clear();
+    m_handoffSends.clear();
+    lightning::calls::HandoffTargetConfig config;
+    config.accountGeneration = m_client->sessionGeneration();
+    config.callGeneration = m_callGeneration;
+    config.roomId = roomId;
+    config.slotId = handoffSlotForProtocol(sourceMember.protocol);
+    config.localDevice = localDevice;
+    config.allowedIntent.microphone = microphone;
+    config.allowedIntent.camera = camera;
+    config.clock = m_handoffClockForTest;
+    config.isTrusted = [this](const QString &deviceId) {
+        return handoffTrusted(deviceId);
+    };
+    m_handoffTargetAccountGen = config.accountGeneration;
+    m_handoffTargetCallGen = config.callGeneration;
+    m_handoffTargetRoomId = roomId;
+    m_handoffTargetPeerDevice = sourceDevice;
+    m_handoffUiRole = QStringLiteral("target");
+    m_handoffTarget.emplace(config);
+    m_handoffTarget->beginMove(sourceDevice, sourceMember);
+    if (!m_handoffTickTimer.isActive())
+        m_handoffTickTimer.start();
+    pumpHandoffCommands();
+    if (!m_handoffTarget)
+        return false;
+    const TargetState state = m_handoffTarget->state();
+    return state == TargetState::JoiningMuted
+        || state == TargetState::WaitingForReady
+        || state == TargetState::Activating;
+}
+
+bool SfuCallController::moveCallBackHere(bool microphone, bool camera)
+{
+    using SourceState = lightning::calls::CallHandoffSource::State;
+    using TargetState = lightning::calls::CallHandoffTarget::State;
+    if (!m_handoffSource
+        || m_handoffSource->state() != SourceState::Paused || !m_client)
+        return false;
+    if (m_handoffTarget) {
+        const TargetState state = m_handoffTarget->state();
+        if (state == TargetState::JoiningMuted
+            || state == TargetState::WaitingForReady
+            || state == TargetState::Activating)
+            return false;
+    }
+    const QString peerDevice = m_handoffSourcePeerDevice;
+    const lightning::calls::HandoffMember peerMember =
+        m_handoffSourcePeerMember;
+    const QString localDevice = m_client->currentDeviceId();
+    if (peerDevice.isEmpty() || !peerMember.valid() || localDevice.isEmpty())
+        return false;
+    m_handoffLocalMicrophone = microphone;
+    m_handoffLocalCamera = camera;
+    m_handoffReverseJoin = true;
+    m_handoffReverseOperation = true;
+    m_handoffUiFailed = false;
+    m_handoffFailedReason.clear();
+    m_handoffSends.clear();
+    lightning::calls::HandoffTargetConfig config;
+    config.accountGeneration = m_client->sessionGeneration();
+    config.callGeneration = m_callGeneration;
+    config.roomId = m_roomId;
+    config.slotId = handoffSlotForProtocol(peerMember.protocol);
+    config.localDevice = localDevice;
+    config.allowedIntent.microphone = microphone;
+    config.allowedIntent.camera = camera;
+    config.clock = m_handoffClockForTest;
+    config.isTrusted = [this](const QString &deviceId) {
+        return handoffTrusted(deviceId);
+    };
+    m_handoffTargetAccountGen = config.accountGeneration;
+    m_handoffTargetCallGen = config.callGeneration;
+    m_handoffTargetRoomId = m_roomId;
+    m_handoffTargetPeerDevice = peerDevice;
+    m_handoffUiRole = QStringLiteral("target");
+    m_handoffTarget.emplace(config);
+    m_handoffTarget->beginMove(peerDevice, peerMember);
+    pumpHandoffCommands();
+    if (!m_handoffTarget)
+        return false;
+    const TargetState state = m_handoffTarget->state();
+    return state == TargetState::JoiningMuted
+        || state == TargetState::WaitingForReady
+        || state == TargetState::Activating;
+}
+
+void SfuCallController::cancelHandoff()
+{
+    if (!m_handoffTarget)
+        return;
+    using TargetState = lightning::calls::CallHandoffTarget::State;
+    const TargetState state = m_handoffTarget->state();
+    if (state == TargetState::JoiningMuted
+        || state == TargetState::WaitingForReady
+        || state == TargetState::Activating) {
+        m_handoffTarget->userCancel();
+        pumpHandoffCommands();
+    }
+}
+
+void SfuCallController::joinHereAnyway()
+{
+    if (!m_handoffUiJoinAnyway || m_handoffJoinAnywayRoom.isEmpty())
+        return;
+    const QString room = m_handoffJoinAnywayRoom;
+    resetHandoffStateMachines();
+    const quint64 token = beginHandoffTargetJoin(false, false);
+    if (token == 0)
+        return;
+    bool joined = false;
+    if (m_handoffJoinForTest)
+        joined = m_handoffJoinForTest(room, false, false);
+    else
+        joined = joinForHandoff(room, false, false);
+    if (!joined) {
+        failHandoffTargetJoin(token);
+        return;
+    }
+    releaseHandoffTargetFence(token, false, false, false);
+    completeHandoffTargetJoin(token);
+    refreshHandoffUiState();
+}
+
+void SfuCallController::dismissHandoff()
+{
+    if (m_handoffTarget
+        && m_handoffTarget->state()
+            == lightning::calls::CallHandoffTarget::State::Failed)
+        m_handoffTarget->resetForRestart();
+    m_handoffUiFailed = false;
+    m_handoffFailedReason.clear();
+    m_handoffUiJoinAnyway = false;
+    m_handoffJoinAnywayRoom.clear();
+    refreshHandoffUiState();
 }
 
 void SfuCallController::stopScreenShare()

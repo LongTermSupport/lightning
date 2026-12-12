@@ -461,6 +461,10 @@ impl Binding {
         })
     }
 
+    fn is_terminal(&self) -> bool {
+        matches!(self.phase(), Phase::Closed | Phase::Failed)
+    }
+
     fn phase(&self) -> Phase {
         self.state
             .lock()
@@ -471,6 +475,17 @@ impl Binding {
 
     fn epoch(&self) -> Option<String> {
         self.state.lock().ok().and_then(|state| state.epoch.clone())
+    }
+
+    fn same_operation(&self, other: &Self) -> bool {
+        self.room_id == other.room_id
+            && self.slot_id == other.slot_id
+            && self.handoff_id == other.handoff_id
+            && self.role == other.role
+            && self.source_device == other.source_device
+            && self.target_device == other.target_device
+            && self.source_member == other.source_member
+            && self.target_member == other.target_member
     }
 
     fn matches(&self, env: &Envelope) -> Result<(), Reject> {
@@ -735,6 +750,13 @@ impl Registry {
     fn begin(&mut self, bridge_id: u64, value: &str, now: Instant) -> Result<(), String> {
         let binding = Binding::parse(value)?;
         if self
+            .bindings
+            .get(&bridge_id)
+            .is_some_and(|current| current.same_operation(&binding))
+        {
+            return Ok(());
+        }
+        if self
             .tombstones
             .get_mut(&bridge_id)
             .is_some_and(|marks| marks.contains(&binding.handoff_id, now))
@@ -777,6 +799,35 @@ impl Registry {
 
     fn current(&self, bridge_id: u64) -> Option<Arc<Binding>> {
         self.bindings.get(&bridge_id).cloned()
+    }
+
+    fn install_unbound_source(
+        &mut self,
+        bridge_id: u64,
+        binding: Binding,
+        now: Instant,
+    ) -> Option<Arc<Binding>> {
+        if let Some(current) = self.bindings.get(&bridge_id) {
+            if !current.is_terminal() {
+                return None;
+            }
+            let old_id = current.handoff_id.clone();
+            self.bindings.remove(&bridge_id);
+            self.tombstones
+                .entry(bridge_id)
+                .or_default()
+                .insert(old_id, now);
+        }
+        if self
+            .tombstones
+            .get_mut(&bridge_id)
+            .is_some_and(|marks| marks.contains(&binding.handoff_id, now))
+        {
+            return None;
+        }
+        let binding = Arc::new(binding);
+        self.bindings.insert(bridge_id, Arc::clone(&binding));
+        Some(binding)
     }
 
     fn admit_current(
@@ -1096,6 +1147,58 @@ pub(crate) fn register_handoff_handlers(
     }
 }
 
+fn unbound_source_binding(
+    env: &Envelope,
+    auth: &AdmissionAuth<'_>,
+    trust: TrustFacts,
+) -> Option<Binding> {
+    if env.op != Op::Request || !auth.encrypted || !trust.source || !trust.target {
+        return None;
+    }
+    let sender_user = auth.sender_user?;
+    let sender_device = auth.sender_device?;
+    if sender_user != auth.own_user || auth.envelope_sender != Some(sender_user) {
+        return None;
+    }
+    if sender_device != env.target_device.as_str() || sender_device == auth.own_device {
+        return None;
+    }
+    if env.source_device != auth.own_device || env.target_device == auth.own_device {
+        return None;
+    }
+    if !valid_member(&env.source_member) || !valid_member(&env.target_member) {
+        return None;
+    }
+    Some(Binding {
+        room_id: env.room_id.clone(),
+        slot_id: env.slot_id.clone(),
+        handoff_id: env.handoff_id.clone(),
+        role: Role::Source,
+        source_device: env.source_device.clone(),
+        target_device: env.target_device.clone(),
+        source_member: env.source_member.clone(),
+        target_member: env.target_member.clone(),
+        state: Mutex::new(State {
+            phase: Some(Phase::Idle),
+            ..Default::default()
+        }),
+    })
+}
+
+fn unbound_install_allowed(
+    existing_phase: Option<Phase>,
+    env: &Envelope,
+    auth: &AdmissionAuth<'_>,
+    trust: TrustFacts,
+) -> Option<Binding> {
+    match existing_phase {
+        None | Some(Phase::Closed) | Some(Phase::Failed) => {
+            unbound_source_binding(env, auth, trust)
+        }
+        Some(_) => None,
+    }
+}
+
 async fn admit_inbound(
     client: &Client,
     events: &Arc<Mutex<VecDeque<String>>>,
@@ -1124,20 +1227,6 @@ async fn admit_inbound(
     let Ok(env) = decode_raw_content(content.json().get()) else {
         return;
     };
-    let Some(binding) = registry()
-        .lock()
-        .ok()
-        .and_then(|guard| guard.current(bridge_id))
-    else {
-        return;
-    };
-    if binding.matches(&env).is_err() {
-        return;
-    }
-    let peer_device = match binding.role {
-        Role::Source => binding.target_device.as_str(),
-        Role::Target => binding.source_device.as_str(),
-    };
     let sender_user = encryption.sender.to_string();
     let sender_device = encryption.sender_device.as_ref().map(ToString::to_string);
     let envelope_sender = ev
@@ -1145,21 +1234,6 @@ async fn admit_inbound(
         .ok()
         .flatten()
         .map(|sender| sender.to_string());
-    let Some((_peer, own_trusted, peer_trusted)) =
-        cross_signed_devices(client, &own_user, &own_device, peer_device).await
-    else {
-        return;
-    };
-    let trust = match binding.role {
-        Role::Source => TrustFacts {
-            source: own_trusted,
-            target: peer_trusted,
-        },
-        Role::Target => TrustFacts {
-            source: peer_trusted,
-            target: own_trusted,
-        },
-    };
     let auth = AdmissionAuth {
         own_user: &own_user,
         own_device: &own_device,
@@ -1167,6 +1241,63 @@ async fn admit_inbound(
         sender_device: sender_device.as_deref(),
         envelope_sender: envelope_sender.as_deref(),
         encrypted: true,
+    };
+    let existing = registry()
+        .lock()
+        .ok()
+        .and_then(|guard| guard.current(bridge_id));
+    let existing_phase = existing.as_ref().map(|binding| binding.phase());
+    let (binding, trust) = match existing {
+        Some(binding) if !binding.is_terminal() => {
+            if binding.matches(&env).is_err() {
+                return;
+            }
+            let peer_device = match binding.role {
+                Role::Source => binding.target_device.as_str(),
+                Role::Target => binding.source_device.as_str(),
+            };
+            let Some((_peer, own_trusted, peer_trusted)) =
+                cross_signed_devices(client, &own_user, &own_device, peer_device).await
+            else {
+                return;
+            };
+            let trust = match binding.role {
+                Role::Source => TrustFacts {
+                    source: own_trusted,
+                    target: peer_trusted,
+                },
+                Role::Target => TrustFacts {
+                    source: peer_trusted,
+                    target: own_trusted,
+                },
+            };
+            (binding, trust)
+        }
+        _ => {
+            if env.op != Op::Request {
+                return;
+            }
+            let Some((_peer, own_trusted, peer_trusted)) =
+                cross_signed_devices(client, &own_user, &own_device, &env.target_device).await
+            else {
+                return;
+            };
+            let trust = TrustFacts {
+                source: own_trusted,
+                target: peer_trusted,
+            };
+            let Some(candidate) = unbound_install_allowed(existing_phase, &env, &auth, trust)
+            else {
+                return;
+            };
+            let installed = registry().lock().ok().and_then(|mut guard| {
+                guard.install_unbound_source(bridge_id, candidate, Instant::now())
+            });
+            let Some(binding) = installed else {
+                return;
+            };
+            (binding, trust)
+        }
     };
     let Some(admission) = registry()
         .lock()
@@ -1436,6 +1567,165 @@ mod tests {
         assert_eq!(
             binding.admit(&competing, &source_auth(Some("TARGET")), trusted()),
             Err(Reject::Busy)
+        );
+    }
+
+    #[test]
+    fn handoff_unbound_trusted_request_installs_a_source_binding() {
+        let env = envelope(Op::Request);
+        let auth = source_auth(Some("TARGET"));
+        let candidate =
+            unbound_source_binding(&env, &auth, trusted()).expect("trusted request admitted");
+        assert_eq!(candidate.role, Role::Source);
+        assert_eq!(candidate.handoff_id, HANDOFF_ID);
+        assert_eq!(candidate.phase(), Phase::Idle);
+        let mut registry = Registry::default();
+        let now = Instant::now();
+        let binding = registry
+            .install_unbound_source(7, candidate, now)
+            .expect("installed");
+        assert_eq!(
+            binding.admit(&env, &auth, trusted()),
+            Ok(Admission { emit: true })
+        );
+        assert_eq!(binding.phase(), Phase::Quiescing);
+        let again =
+            unbound_source_binding(&env, &auth, trusted()).expect("trusted request admitted");
+        assert!(registry.install_unbound_source(7, again, now).is_none());
+    }
+
+    #[test]
+    fn handoff_unbound_non_request_and_other_user_requests_are_dropped() {
+        assert!(
+            unbound_source_binding(&envelope(Op::Ready), &source_auth(Some("TARGET")), trusted())
+                .is_none()
+        );
+        let mut other = source_auth(Some("TARGET"));
+        other.sender_user = Some("@other:example.org");
+        other.envelope_sender = Some("@other:example.org");
+        assert!(unbound_source_binding(&envelope(Op::Request), &other, trusted()).is_none());
+        assert!(
+            unbound_source_binding(
+                &envelope(Op::Request),
+                &source_auth(Some("TARGET")),
+                TrustFacts {
+                    source: true,
+                    target: false
+                }
+            )
+            .is_none()
+        );
+        assert!(
+            unbound_source_binding(&envelope(Op::Request), &source_auth(Some("THIRD")), trusted())
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn handoff_rebeginning_the_same_operation_keeps_admission_phase() {
+        let now = Instant::now();
+        let mut registry = Registry::default();
+        let bridge = 13;
+        registry
+            .begin(bridge, &binding_json(Role::Source), now)
+            .expect("begin");
+        let binding = registry.current(bridge).expect("binding");
+        assert_eq!(
+            registry.admit_current(
+                bridge,
+                &binding,
+                &envelope(Op::Request),
+                &source_auth(Some("TARGET")),
+                trusted()
+            ),
+            Some(Admission { emit: true })
+        );
+        registry
+            .begin(bridge, &binding_json(Role::Source), now)
+            .expect("same operation begins again");
+        assert_eq!(binding.phase(), Phase::Quiescing);
+        assert!(registry.commit_current(bridge, &binding, &envelope(Op::Ready)));
+    }
+
+    #[test]
+    fn handoff_terminal_source_binding_is_evicted_for_a_new_request() {
+        let now = Instant::now();
+        let mut registry = Registry::default();
+        let bridge = 17;
+        registry
+            .begin(bridge, &binding_json(Role::Source), now)
+            .expect("begin");
+        let first = registry.current(bridge).expect("binding");
+        let auth = source_auth(Some("TARGET"));
+        assert_eq!(
+            registry.admit_current(
+                bridge,
+                &first,
+                &envelope(Op::Request),
+                &auth,
+                trusted()
+            ),
+            Some(Admission { emit: true })
+        );
+        assert!(registry.commit_current(bridge, &first, &envelope(Op::Reject)));
+        assert_eq!(first.phase(), Phase::Closed);
+        assert!(
+            unbound_install_allowed(
+                Some(Phase::Quiescing),
+                &envelope(Op::Request),
+                &auth,
+                trusted()
+            )
+            .is_none()
+        );
+        assert!(
+            unbound_install_allowed(None, &envelope(Op::Ready), &auth, trusted()).is_none()
+        );
+        let replay = unbound_install_allowed(
+            Some(Phase::Closed),
+            &envelope(Op::Request),
+            &auth,
+            trusted(),
+        )
+        .expect("candidate");
+        assert!(
+            registry.install_unbound_source(bridge, replay, now).is_none(),
+            "same-id replay refused"
+        );
+        assert!(registry.current(bridge).is_none());
+        let mut second_env = envelope(Op::Request);
+        second_env.handoff_id = "11112222333344445555666677778888".to_owned();
+        let candidate = unbound_install_allowed(
+            Some(Phase::Closed),
+            &second_env,
+            &auth,
+            trusted(),
+        )
+        .expect("candidate");
+        let second = registry
+            .install_unbound_source(bridge, candidate, now)
+            .expect("installed after eviction");
+        assert_eq!(
+            registry.begin(bridge, &binding_json(Role::Source), now),
+            Err("replayed handoff".to_owned())
+        );
+        assert_eq!(
+            registry.admit_current(bridge, &second, &second_env, &auth, trusted()),
+            Some(Admission { emit: true })
+        );
+        assert_eq!(second.phase(), Phase::Quiescing);
+        let mut third_env = envelope(Op::Request);
+        third_env.handoff_id = "22223333444455556666777788889999".to_owned();
+        let third = unbound_install_allowed(
+            Some(Phase::Closed),
+            &third_env,
+            &auth,
+            trusted(),
+        )
+        .expect("candidate");
+        assert!(
+            registry.install_unbound_source(bridge, third, now).is_none(),
+            "active competing install refused"
         );
     }
 

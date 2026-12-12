@@ -55,6 +55,34 @@ Rectangle {
     readonly property int shareCount:
         root.shareModel ? root.shareModel.count : 0
 
+    property bool handoffMovedDismissed: false
+    property bool handoffReverseMicrophone: true
+    property bool handoffReverseCamera: false
+
+    Connections {
+        target: app.groupCall
+        function onHandoffStateChanged() { root.handoffMovedDismissed = false }
+    }
+
+    readonly property string handoffNoticeText: {
+        var state = app.groupCall.handoffState;
+        var target = app.groupCall.handoffRole === "target";
+        if (state === "joining")
+            return qsTr("Joining this call on this device…");
+        if (state === "waiting")
+            return qsTr("Waiting for your other device to hand the call over…");
+        if (state === "moving")
+            return target ? qsTr("Moving the call to this device…")
+                          : qsTr("Moving the call to your other device…");
+        if (state === "moved")
+            return qsTr("Call moved to this device.");
+        if (state === "paused")
+            return qsTr("Paused for move. This device stays muted with the camera off until you leave or move the call back here.");
+        if (state === "failed")
+            return qsTr("The call move did not finish.");
+        return "";
+    }
+
     readonly property bool hasUnidentifiedMediaBlock:
         app.groupCall.unidentifiedMediaBlockCount > 0
     readonly property string unidentifiedMediaBlockNotice: {
@@ -627,6 +655,109 @@ Rectangle {
                     // One string literal: lupdate cannot extract qsTr("a" +
                     // "b").
                     text: qsTr("Video can't be shown on this computer — there is no working graphics acceleration, so cameras and shared screens won't appear. Audio is unaffected.")
+                }
+            }
+        }
+
+        Rectangle {
+            objectName: "callHandoffNotice"
+            visible: !root.collapsed
+                     && root.handoffNoticeText.length > 0
+                     && !(app.groupCall.handoffState === "moved"
+                          && root.handoffMovedDismissed)
+            Layout.fillWidth: true
+            implicitHeight: visible ? handoffNoticeRow.implicitHeight
+                                      + AppTheme.spacing8 * 2 : 0
+            color: app.groupCall.handoffState === "moved"
+                   ? AppTheme.accentSoft : AppTheme.warningFill
+            radius: AppTheme.radiusSm
+
+            RowLayout {
+                id: handoffNoticeRow
+                anchors.fill: parent
+                anchors.margins: AppTheme.spacing8
+                spacing: AppTheme.spacing8
+
+                Icon {
+                    name: app.groupCall.handoffState === "moved" ? "check" : "warning"
+                    size: 16
+                    color: app.groupCall.handoffState === "moved"
+                           ? AppTheme.success : AppTheme.warning
+                    Layout.alignment: Qt.AlignVCenter
+                }
+                Text {
+                    objectName: "callHandoffNoticeText"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    color: AppTheme.stormText
+                    font.pixelSize: AppTheme.scaled(12)
+                    text: root.handoffNoticeText
+                }
+                AppButton {
+                    objectName: "callHandoffCancelButton"
+                    visible: app.groupCall.handoffRole === "target"
+                             && (app.groupCall.handoffState === "joining"
+                                 || app.groupCall.handoffState === "waiting"
+                                 || app.groupCall.handoffState === "moving")
+                    text: qsTr("Cancel move")
+                    size: "sm"
+                    storm: true
+                    onClicked: app.groupCall.cancelHandoff()
+                }
+                AppButton {
+                    objectName: "callHandoffLeaveButton"
+                    visible: app.groupCall.handoffState === "paused"
+                    text: qsTr("Leave here")
+                    size: "sm"
+                    storm: true
+                    onClicked: app.groupCall.leave()
+                }
+                AppButton {
+                    objectName: "callHandoffReverseMicrophoneButton"
+                    visible: app.groupCall.handoffState === "paused"
+                    text: qsTr("Microphone")
+                    size: "sm"
+                    storm: true
+                    checkable: true
+                    checked: root.handoffReverseMicrophone
+                    onToggled: root.handoffReverseMicrophone = checked
+                }
+                AppButton {
+                    objectName: "callHandoffReverseCameraButton"
+                    visible: app.groupCall.handoffState === "paused"
+                    text: qsTr("Camera")
+                    size: "sm"
+                    storm: true
+                    checkable: true
+                    checked: root.handoffReverseCamera
+                    onToggled: root.handoffReverseCamera = checked
+                }
+                AppButton {
+                    objectName: "callHandoffReverseButton"
+                    visible: app.groupCall.handoffState === "paused"
+                    text: qsTr("Move call back here")
+                    size: "sm"
+                    kind: "primary"
+                    storm: true
+                    onClicked: app.groupCall.moveCallBackHere(
+                                   root.handoffReverseMicrophone,
+                                   root.handoffReverseCamera)
+                }
+                AppButton {
+                    objectName: "callHandoffDismissButton"
+                    visible: app.groupCall.handoffState === "failed"
+                    text: qsTr("Dismiss")
+                    size: "sm"
+                    storm: true
+                    onClicked: app.groupCall.dismissHandoff()
+                }
+                AppButton {
+                    objectName: "callHandoffMovedDismissButton"
+                    visible: app.groupCall.handoffState === "moved"
+                    text: qsTr("Dismiss")
+                    size: "sm"
+                    storm: true
+                    onClicked: root.handoffMovedDismissed = true
                 }
             }
         }
