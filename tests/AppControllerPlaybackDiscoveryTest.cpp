@@ -322,9 +322,14 @@ private Q_SLOTS:
 
         app.openRoom(kRoom);
         QTRY_COMPARE(app.currentRoomId(), kRoom);
+        app.setCurrentRoomId(kOtherRoom);
+        app.setCurrentRoomId(kRoom);
         app.thread()->openThread(kRoom, rootId);
         TimelineModel *threadModel = app.thread()->model();
         QVERIFY(threadModel != nullptr);
+        QTRY_COMPARE(threadModel->realRoomIdForEvent(kSource), kRoom);
+        mock->resetTimelineForTest(kRoom, { root }, 0);
+        QVERIFY(app.timeline()->realRoomIdForEvent(kSource).isEmpty());
         QTRY_COMPARE(threadModel->realRoomIdForEvent(kSource), kRoom);
 
         const QVariantMap resolved = threadModel->sharedPlaybackSource(
@@ -336,8 +341,6 @@ private Q_SLOTS:
             resolved.value(QStringLiteral("operationId")).toString();
         QVERIFY(!operationId.isEmpty());
 
-        app.setCurrentRoomId(kOtherRoom);
-        app.setCurrentRoomId(kRoom);
         emitProduct(app, int(MatrixClient::ProductEventKind::PlaybackSession),
                     kRoom, kSession, kSession, kBob,
                     sessionContent({
