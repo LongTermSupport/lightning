@@ -48,20 +48,11 @@ void DocumentController::setClient(MatrixClient *client)
                 handleVersionEvent(roomId, documentId, eventId, senderId,
                                    content, viewGeneration);
             });
-    connect(m_client, &MatrixClient::roomMembershipLost, this,
-            [this](const QString &roomId, const QString &loss,
-                   const QString &) {
-                if (!m_roomId.isEmpty() && roomId == m_roomId)
-                    setBlocked(loss.isEmpty() ? QStringLiteral("not_joined")
-                                              : loss);
-            });
 }
 
 bool DocumentController::canEdit() const
 {
-    return !m_blocked && !m_documentId.isEmpty()
-        && m_status != QLatin1String("failed")
-        && m_status != QLatin1String("blocked")
+    return !m_documentId.isEmpty() && m_status != QLatin1String("failed")
         && m_status != QLatin1String("unavailable")
         && m_status != QLatin1String("loading")
         && m_status != QLatin1String("creating");
@@ -69,7 +60,7 @@ bool DocumentController::canEdit() const
 
 int DocumentController::pendingBatches() const
 {
-    return int(m_batches.size()) + (m_blocked ? 0 : bufferedBatchCount());
+    return int(m_batches.size()) + bufferedBatchCount();
 }
 
 int DocumentController::bufferedBatchCount() const
@@ -95,11 +86,6 @@ bool DocumentController::createDocument(const QString &roomId,
                   QStringLiteral("unsupported"));
         return false;
     }
-    const bool retryRoot = m_rootRefused && roomId == m_roomId;
-    if (m_blocked && !retryRoot) {
-        setStatus(QStringLiteral("blocked"), m_error);
-        return false;
-    }
     if (m_rootOp != 0 || !m_documentId.isEmpty()) {
         setStatus(QStringLiteral("failed"), QStringLiteral("already_open"));
         return false;
@@ -110,16 +96,11 @@ bool DocumentController::createDocument(const QString &roomId,
         return false;
     }
     m_accountId = m_client->currentUserId();
-    m_blocked = false;
     m_roomId = roomId;
-    if (!retryRoot) {
-        m_docUuid = QUuid::createUuid().toString(QUuid::Id128);
-        m_actorNonce = QUuid::createUuid().toString(QUuid::Id128);
-        m_rootTitle = title;
-        m_rootInit = initChangeBase64;
-    }
-    m_rootOp = m_client->createDocument(roomId, m_docUuid, m_rootTitle,
-                                        m_actorNonce, m_rootInit, 0);
+    m_docUuid = QUuid::createUuid().toString(QUuid::Id128);
+    m_actorNonce = QUuid::createUuid().toString(QUuid::Id128);
+    m_rootOp = m_client->createDocument(roomId, m_docUuid, title,
+                                        m_actorNonce, initChangeBase64, 0);
     if (m_rootOp == 0) {
         m_accountId.clear();
         m_roomId.clear();
@@ -187,10 +168,6 @@ bool DocumentController::appendEdits(const QStringList &base64Changes)
 {
     if (base64Changes.isEmpty())
         return false;
-    if (m_blocked) {
-        setStatus(QStringLiteral("blocked"), m_error);
-        return false;
-    }
     if (!canEdit()) {
         setStatus(m_status, QStringLiteral("no_root"));
         return false;
@@ -348,8 +325,6 @@ bool DocumentController::applyRemotePatch(const QString &newText,
 
 void DocumentController::flush()
 {
-    if (m_blocked && m_restoredPending && !m_documentId.isEmpty())
-        m_blocked = false;
     flushBuffered();
 }
 
@@ -819,9 +794,6 @@ void DocumentController::clearScope()
     m_roomId.clear();
     m_docUuid.clear();
     m_actorNonce.clear();
-    m_rootTitle.clear();
-    m_rootInit.clear();
-    m_rootRefused = false;
     m_documentId.clear();
     m_text.clear();
     m_selectionStart = m_selectionEnd = 0;
@@ -842,8 +814,6 @@ void DocumentController::clearScope()
     Q_EMIT versionChanged();
     Q_EMIT scopeChanged();
     Q_EMIT textChanged();
-    m_blocked = false;
-    m_restoredPending = false;
     Q_EMIT changed();
 }
 
@@ -949,10 +919,6 @@ void DocumentController::flushBuffered()
 {
     m_idleTimer.stop();
     m_maxTimer.stop();
-    if (m_blocked) {
-        setStatus(QStringLiteral("blocked"), m_error);
-        return;
-    }
     if (m_buffer.isEmpty() || !m_client || m_documentId.isEmpty())
         return;
     QVector<QStringList> batches;
@@ -988,7 +954,6 @@ void DocumentController::flushBuffered()
         m_bufferFailed = true;
         setStatus(QStringLiteral("failed"), QStringLiteral("queue_write_failed"));
     } else {
-        m_restoredPending = false;
         if (m_buffer.isEmpty())
             m_bufferFailed = false;
         else if (m_batches.size() >= kMaxInFlightBatches)
@@ -1040,9 +1005,6 @@ void DocumentController::onProductEventFinished(
             m_rootOp = 0;
             subscribeToCaptured();
             Q_EMIT scopeChanged();
-            m_rootTitle.clear();
-            m_rootInit.clear();
-            m_rootRefused = false;
         }
         m_batches.erase(it);
         updateStatus();
@@ -1062,57 +1024,28 @@ void DocumentController::onProductEventFinished(
         updateStatus();
         return;
     }
-    const bool denied = category == QLatin1String("forbidden")
-        || category == QLatin1String("not_joined");
     const bool preAdmission =
-        !it->admitted
+        it->kind == BatchKind::Change && !it->admitted
         && (stage == QLatin1String("refused")
             || (stage == QLatin1String("failed")
                 && (category == QLatin1String("rejected")
                     || category == QLatin1String("queue_unavailable"))));
     if (preAdmission) {
-        const BatchKind kind = it->kind;
         const QStringList restored = it->changes;
         m_batches.erase(it);
-        if (kind == BatchKind::Root) {
-            m_rootOp = 0;
-            m_rootRefused = true;
-        } else if (kind == BatchKind::Change) {
-            if (!restored.isEmpty())
-                m_restoredPending = true;
-            m_buffer = restored + m_buffer;
-        }
+        m_buffer = restored + m_buffer;
         m_bufferFailed = true;
-        if (denied)
-            setBlocked(category);
-        else
-            setStatus(QStringLiteral("failed"),
-                      category.isEmpty() ? stage : category);
+        setStatus(QStringLiteral("failed"),
+                  category.isEmpty() ? stage : category);
         return;
     }
     it->state = BatchState::Failed;
-    if (denied) {
-        setBlocked(category);
-        return;
-    }
     setStatus(QStringLiteral("failed"),
               category.isEmpty() ? stage : category);
 }
 
-void DocumentController::setBlocked(const QString &category)
-{
-    m_blocked = true;
-    m_idleTimer.stop();
-    m_maxTimer.stop();
-    setStatus(QStringLiteral("blocked"), category);
-}
-
 void DocumentController::updateStatus()
 {
-    if (m_blocked) {
-        setStatus(QStringLiteral("blocked"), m_error);
-        return;
-    }
     bool anyFailed = false;
     bool anySaving = false;
     bool anySaved = false;
