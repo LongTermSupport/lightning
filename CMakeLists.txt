@@ -4754,6 +4754,17 @@ if(BUILD_TESTING)
     set_tests_properties(app-controller-chat-gif-starred PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    qt_add_executable(app-controller-playback-discovery-test
+        tests/AppControllerPlaybackDiscoveryTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(app-controller-playback-discovery-test)
+    target_link_libraries(app-controller-playback-discovery-test PRIVATE Qt6::Test)
+    add_test(NAME app-controller-playback-discovery
+             COMMAND app-controller-playback-discovery-test)
+    set_tests_properties(app-controller-playback-discovery PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Where a window opens: centred on one screen, not the whole virtual
     # desktop.
     qt_add_executable(window-placement-test

@@ -2731,6 +2731,7 @@ Item {
                             return app.sharedPlaybackInvitation
                         }
                         active: root.mediaMsgtype !== ""
+                                && !root.spoilerHidden
                                 && invitation.sourceEventId ===
                                    (model.eventId || "")
                         visible: active
@@ -2754,6 +2755,14 @@ Item {
                                            .invitation.sessionId || ""
                                 roomId: sharedPlaybackInvitationLoader
                                         .invitation.roomId || ""
+                                invitationAgeMs:
+                                    typeof sharedPlaybackInvitationLoader
+                                        .invitation.ageMs !== "undefined"
+                                        ? sharedPlaybackInvitationLoader
+                                              .invitation.ageMs : -1
+                                maxDurationMs:
+                                    sharedPlaybackInvitationLoader
+                                        .invitation.maxDurationMs || 14400000
                                 inviterName: sharedPlaybackInvitationLoader
                                              .invitation.senderDisplayName || ""
                             }

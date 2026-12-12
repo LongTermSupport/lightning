@@ -7111,7 +7111,7 @@ bool RustSdkMatrixClient::handleProductEvent(const QJsonObject &event,
         return true;
     const quint64 eventView = static_cast<quint64>(
         event.value(QStringLiteral("view_generation")).toDouble(0));
-    if (eventView == 0 || eventView != m_productView.generation)
+    if (eventView != 0 && eventView != m_productView.generation)
         return true;
     const int kind = productKindForEventType(
         event.value(QStringLiteral("kind")).toString());

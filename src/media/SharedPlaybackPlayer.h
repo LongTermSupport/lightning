@@ -34,6 +34,8 @@ class SharedPlaybackPlayer : public QObject
     Q_PROPERTY(qint64 duration READ duration NOTIFY durationChanged)
     Q_PROPERTY(bool seekable READ seekable NOTIFY seekableChanged)
     Q_PROPERTY(QString fetchState READ fetchState NOTIFY fetchStateChanged)
+    Q_PROPERTY(QString failureCategory READ failureCategory
+               NOTIFY failureCategoryChanged)
     Q_PROPERTY(QMediaPlayer *player READ player NOTIFY playerChanged)
     Q_PROPERTY(QAudioOutput *audioOutput READ audioOutput NOTIFY playerChanged)
     Q_PROPERTY(QVideoSink *videoSink READ videoSink NOTIFY playerChanged)
@@ -93,6 +95,9 @@ public:
     qint64 duration() const;
     bool seekable() const;
     QString fetchState() const { return m_fetchState; }
+    QString failureCategory() const { return m_failureCategory; }
+    static QString terminalCategoryFor(bool loaded, bool hasPlayer,
+                                       qint64 durationMs, bool seekable);
     QString mediaKey() const { return m_mediaKey; }
     QString ownerKey() const;
     QMediaPlayer *player() const { return m_player.get(); }
@@ -100,6 +105,7 @@ public:
     QVideoSink *videoSink() const { return m_videoSink.get(); }
 
     // Test seams.
+    void failLoadForTest(const QString &category) { failLoad(category); }
     quint64 loadGenerationForTest() const { return m_loadGeneration; }
     QString accountIdForTest() const { return m_accountId; }
     quint64 accountGenerationForTest() const { return m_accountGeneration; }
@@ -116,6 +122,7 @@ Q_SIGNALS:
     void durationChanged();
     void seekableChanged();
     void fetchStateChanged();
+    void failureCategoryChanged();
     void playerChanged();
     void mediaEnded();
 
@@ -126,6 +133,7 @@ private:
     void requestSource();
     bool startSource(const QString &url);
     void failLoad(const QString &category);
+    QString terminalErrorCategory() const;
     void setLoaded(bool loaded);
     void setFetchState(const QString &state);
     void cancelFetch();
@@ -167,6 +175,7 @@ private:
     bool m_fetching = false;
     bool m_startWhenLoaded = false;
     QString m_fetchState = QStringLiteral("idle");
+    QString m_failureCategory;
     qint64 m_pendingPositionMs = -1;
     quint64 m_playTag = 0;
     bool m_gateWaiting = false;

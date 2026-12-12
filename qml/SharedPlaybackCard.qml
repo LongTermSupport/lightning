@@ -20,6 +20,8 @@ Rectangle {
     property real invitationAgeMs: -1
     property int maxDurationMs: 4 * 60 * 60 * 1000
     property string localError: ""
+    property bool pendingFollowFocus: false
+    property string seekabilityRecordedFor: ""
 
     readonly property string kind: source && source.kind ? source.kind : ""
     readonly property bool video: kind === "video"
@@ -43,7 +45,17 @@ Rectangle {
         controller && controller.sessionId ? controller.sessionId : ""
     readonly property bool joinedHere: sessionId.length > 0
                                        && joinedSession === sessionId
-    readonly property bool expired: invitationAgeMs > maxDurationMs
+    property int ageExtraMs: 0
+    readonly property real effectiveAgeMs: invitationAgeMs >= 0
+                                           ? invitationAgeMs + ageExtraMs : -1
+    readonly property bool expired: effectiveAgeMs > maxDurationMs
+    Timer {
+        interval: 1000
+        repeat: true
+        running: root.invitationAgeMs >= 0 && !root.expired
+        onTriggered: root.ageExtraMs += 1000
+    }
+    onInvitationAgeMsChanged: root.ageExtraMs = 0
     readonly property bool busy: controller && controller.stateName === "loading"
     readonly property bool canJoin: controller !== null && !busy && !expired
         && !joinedHere && sessionId.startsWith("$")
@@ -200,9 +212,50 @@ Rectangle {
         }
         if (!timelineModel || !source.operationId)
             return
-        timelineModel.recordSharedPlaybackSeekability(
-            source.eventId || "", source.operationId,
-            player.seekable === true)
+        if (timelineModel.recordSharedPlaybackSeekability(
+                source.eventId || "", source.operationId,
+                player.seekable === true) !== false)
+            root.seekabilityRecordedFor = source.operationId
+        root.refreshSource()
+    }
+
+    function recordSeekabilityFailure() {
+        if (!timelineModel || !source || !source.operationId || !player)
+            return
+        if (root.seekabilityRecordedFor === source.operationId
+                || player.failureCategory !== "nonseekable")
+            return
+        if (timelineModel.recordSharedPlaybackSeekability(
+                source.eventId || "", source.operationId,
+                false) !== false)
+            root.seekabilityRecordedFor = source.operationId
+        root.refreshSource()
+    }
+
+    function refreshSource() {
+        if (!timelineModel || !timelineModel.sharedPlaybackSource
+                || !source || !source.accountId || !source.eventId)
+            return
+        const fresh = timelineModel.sharedPlaybackSource(
+            source.accountId, root.roomId || source.roomId || "",
+            source.eventId, true)
+        if (fresh && (fresh.eventId || fresh.category)) {
+            const merged = Object.assign({}, source, fresh)
+            if (!merged.eventId)
+                merged.eventId = source.eventId
+            if (!merged.accountId)
+                merged.accountId = source.accountId
+            if (!merged.roomId)
+                merged.roomId = root.roomId || source.roomId || ""
+            if (!merged.operationId)
+                merged.operationId = source.operationId
+            if (!fresh.mediaKey)
+                delete merged.mediaKey
+            if (!fresh.revision)
+                delete merged.revision
+            merged.eligible = fresh.eligible === true
+            root.source = merged
+        }
     }
 
     function stateText(name) {
@@ -234,6 +287,10 @@ Rectangle {
         function onLoadedChanged() { root.recordSeekability() }
         function onSeekableChanged() { root.recordSeekability() }
         function onDurationChanged() { root.recordSeekability() }
+        function onFetchStateChanged() {
+            if (player && player.fetchState === "failed")
+                root.recordSeekabilityFailure()
+        }
     }
 
     ColumnLayout {
