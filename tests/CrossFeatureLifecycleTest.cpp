@@ -61,7 +61,8 @@ public:
     {
         Q_UNUSED(roomId);
         Q_UNUSED(documentEventId);
-        return ++nextViewGeneration;
+        lastViewGeneration = ++nextViewGeneration;
+        return lastViewGeneration;
     }
     void unsubscribeProductEvents(quint64) override {}
 
@@ -101,8 +102,8 @@ public:
                 ? lastDocUuid
                 : lastRoot.isEmpty() ? lastDocUuid : lastRoot;
         Q_EMIT productEventFinished(op, int(kind), lastRoom, echoed,
-                                    QString(), 0, ok, shared, stage, eventId,
-                                    category);
+                                    QString(), lastViewGeneration, ok, shared,
+                                    stage, eventId, category);
     }
 
     void finishAnnotated(quint64 op, MatrixClient::ProductEventKind kind,
@@ -120,6 +121,7 @@ public:
     QString userId;
     quint64 nextOp = 100;
     quint64 nextViewGeneration = 0;
+    quint64 lastViewGeneration = 0;
     int createCalls = 0;
     int sendCalls = 0;
     QString lastRoom;
