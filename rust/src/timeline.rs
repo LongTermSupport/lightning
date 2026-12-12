@@ -12511,7 +12511,7 @@ mod gallery_tests {
             let uri = "mxc://sable.example/shared";
             seed_media(bridge, client, uri, false);
             bridge.runtime.block_on(async {
-                client.event_cache().subscribe().unwrap();
+                client.event_cache().expect("event cache");
                 let room = room_id!("!media:sable.example");
                 let mut response = v5::Response::new("pos-1".to_owned());
                 let mut entry = v5::response::Room::default();
@@ -12524,7 +12524,7 @@ mod gallery_tests {
                 client.process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
                     .await.unwrap();
                 let room = client.get_room(room).unwrap();
-                let (cache, _handles) = room.event_cache().await.unwrap();
+                let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
                 assert!(cache.find_event(event_id!("$outside")).await.unwrap().is_some());
             });
             bridge.timelines.remember_media("!media:sable.example", "$a".to_owned(), media_at(uri));
@@ -13978,7 +13978,7 @@ mod attachment_offline_handoff_tests {
         let (_server, client, room, timeline) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().unwrap();
+            client.event_cache().expect("event cache");
             let room = server
                 .sync_joined_room(&client, room_id!("!attach:localhost"))
                 .await;
