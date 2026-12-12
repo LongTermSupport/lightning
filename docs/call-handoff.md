@@ -487,37 +487,55 @@ The document-worker layout test checks the same alignment and fails
 when `readelf` is unavailable on Linux. The flatpak build job itself
 succeeded throughout.
 
-### Re-run (PJ-HO-12 review round, 2026-12-12, rtcrig)
+### Re-runs (PJ-HO-12 review rounds, 2026-12-12, rtcrig)
 
-Binary: flatpak build job 18906480877 (package pipeline 3188732088) at
-c8cce3fc, version 0.10.7+git20261212.c8cce3f; Qt 6.11.3 (app log). Same rig
-and device roles as the first run. The target banner now detects the other
-own device ("You're in this call on another device"), so the
-protocol-member-id plumbing works live. The Move button still did not
-appear: the cross-sign eligibility resolver (now wired in AppController)
-never reported the source device eligible in the target's SDK view, even
-after opening Sessions (device-list refresh) and after an ordinary join
-that made the SDK fetch the source device's keys. Server-side, both
-devices carry signatures from the account self-signing key. Two F1
-defects found by review and fixed after that run explain the missing
-button without any SDK-store hypothesis: the SFU controller's handoff
-trust resolver was never wired in AppController (candidate trust used
-the rtc resolver, but `moveCallHere` gated on the SFU resolver, which
-was null and therefore fail-closed), and the eligibility cache was only
-populated from Settings, never published back to the banner when it
-changed. Both are wired now (resolver on both controllers, device-list
-fetch on initial sync and on first untrusted candidate, eligibility
-changes re-emit the room session change). Whether the target SDK also
-fails to complete the source device's cross-signed state on this
-homeserver is proven or refuted by the device-list capture in the next
-re-run, not assumed here. All move-dependent checks from
-the first run therefore remain NOT TESTED on this binary; the successful
-move, loss/partition/timeout/revocation/permission cases, reverse move
-and join-anyway still require a rig where the target SDK completes the
-identity chain, or a device-list fetch that populates it. Timeout or
-partition was not observed and is not claimed as success anywhere here.
+First re-run binary: flatpak build job 18906480877 (package pipeline
+3188732088) at c8cce3fc, Qt 6.11.3 (app log). The target banner detected
+the other own device, so the protocol-member-id plumbing worked live,
+but no Move button appeared. Two F1 defects explain that run: the SFU
+controller's handoff trust resolver was never wired in AppController
+(was null, fail-closed), and the eligibility cache was only populated
+from Settings and never published back to the banner. Both are fixed:
+resolver on both controllers, device-list fetch on initial sync and on
+first untrusted candidate, eligibility changes re-emit the room session
+change. A third defect was found live on the next binary: the source
+side could never admit a first request, because the Rust registry
+binding only existed after the source itself sent something. The
+registry now admits a first authenticated, cross-signed Request by
+creating the source binding from the envelope, and re-beginning the
+same operation preserves its admission state.
 
-validate-flatpak (pipeline 3188732088, job 18906480878) passes the ELF
+Final re-run binary: flatpak build job 18907615994 (package pipeline
+3188933076) at ae81645d, version 0.10.7+git20261212.ae81645; Qt 6.11.3
+(app log). Sanitized device facts captured before the GUI steps: on the
+server both devices carry device keys signed by the account
+self-signing key (keys/query); on the target the banner reported the
+source candidate trusted (Move button shown), which requires the SDK
+device row for the source to carry crypto identity and cross-signed
+state at that moment. The move itself was then rejected as Untrusted
+("That device is not verified for moving calls, so the call stayed
+where it is") with the source still publishing throughout — fail-closed
+behaviour is correct, but a successful move was not achieved: the
+source-side cross-sign check for the target device did not pass in the
+source's SDK view on this homeserver, whose keys/query responses omit
+`cross_signing_keys`. The peer's decrypted-frame counter kept rising
+from the source stream only; no target publishing began, and no
+in-flight overlap question arises because the fence never opened.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Encrypted call joins (source + peer) | PASS | sfu joined inCall=2; frames decrypted both ways |
+| Move offered on target (trusted candidate) | PASS | Banner showed Move call here next to Join |
+| Successful move; source stop measured before target publish | FAIL | Rejected Untrusted before any quiescence; source kept publishing (peer counters from source stream only) |
+| Mic-muted / camera-off / share-active moves | NOT TESTED | Move rejected before fence opened |
+| Loss, partition, timeout | NOT TESTED | No move in flight to lose; an earlier binary timed out after 10 s on an unanswered request and was labelled failure, never success |
+| Revocation, camera-permission denial | NOT TESTED | Move rejected upstream of those paths |
+| Target crash, source disconnect-after-ready, sleep/wake | NOT TESTED | No ready was ever sent |
+| Reverse move with fresh handshake | NOT TESTED | No successful first move |
+| Explicit join-anyway | PASS (as labelled) | After the Untrusted rejection, Join here anyway joined the target muted with camera off as a separate participant, explicitly not a move |
+| Keyboard-only cancellation; captions opt-in; share not restarted | NOT TESTED | Move unreachable |
+
+validate-flatpak (pipeline 3188933076, job 18907615995) passes the ELF
 GNU-stack check after the alignment patch (also verified directly:
 `check-elf-stacks.sh` accepts the patched helper, PT_GNU_STACK RW
 0x10) and then fails on an unrelated pre-existing packaging check:
