@@ -96,9 +96,10 @@ struct Harness {
         player.setAccount(ALICE, 1);
         player.setAudibility(&audibility);
         player.setSharedPlayback(&controller);
+        resolvedUrl = QUrl::fromLocalFile(wav).toString();
         player.setPlayableOpsForTest(
-            { [wav](const QString &) {
-                  return QUrl::fromLocalFile(wav).toString();
+            { [this](const QString &) {
+                  return resolveReady ? resolvedUrl : QString();
               },
               [this](const QString &) { ++pins; },
               [this](const QString &) { ++unpins; },
@@ -108,6 +109,8 @@ struct Harness {
     SharedPlaybackController controller;
     MediaPlaybackController audibility;
     SharedPlaybackPlayer player;
+    QString resolvedUrl;
+    bool resolveReady = true;
     qint64 now = 1'000;
     int pins = 0;
     int unpins = 0;
