@@ -99,6 +99,8 @@ bool CryptoManager::isOwnDeviceHandoffEligible(const QString &deviceId) const
 
 bool CryptoManager::noteOwnDeviceTrustListRequest()
 {
+    if (m_retiringOwnDeviceTrust)
+        return false;
     if (m_requestInFlight) {
         m_queuedRequest = true;
         return false;
@@ -157,6 +159,7 @@ void CryptoManager::clearOwnDeviceTrust()
 
 void CryptoManager::retireOwnDeviceTrust()
 {
+    m_retiringOwnDeviceTrust = true;
     ++m_trustGeneration;
     const bool changed = !m_handoffEligibleDevices.isEmpty();
     m_handoffEligibleDevices.clear();
@@ -165,4 +168,5 @@ void CryptoManager::retireOwnDeviceTrust()
     m_queuedRequest = false;
     if (changed)
         Q_EMIT ownDeviceTrustChanged();
+    m_retiringOwnDeviceTrust = false;
 }

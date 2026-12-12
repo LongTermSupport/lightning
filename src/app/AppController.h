@@ -1884,7 +1884,6 @@ private:
     QString m_sessionDeviceRenameError;
     bool m_sessionDevicesFailed = false;
     QString m_handoffTrustFetchKey;
-    bool m_retiringOwnDeviceTrust = false;
     bool m_activeRoomAtLatest = false;
     bool m_activeRoomHydrating = false;
     InviteNoticeTracker m_inviteNotices;

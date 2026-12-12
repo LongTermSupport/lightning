@@ -819,14 +819,25 @@ impl Registry {
         expected.admit(env, auth, trust).ok()
     }
 
-    fn rollback_provisional(&mut self, bridge_id: u64, expected: &Arc<Binding>) -> bool {
+    fn rollback_provisional(
+        &mut self,
+        bridge_id: u64,
+        expected: &Arc<Binding>,
+        previous: Option<Arc<Binding>>,
+    ) -> bool {
         let current = self.bindings.get(&bridge_id);
-        if current.is_some_and(|binding| Arc::ptr_eq(binding, expected)) {
-            self.bindings.remove(&bridge_id);
-            true
-        } else {
-            false
+        if !current.is_some_and(|binding| Arc::ptr_eq(binding, expected)) {
+            return false;
         }
+        self.bindings.remove(&bridge_id);
+        if let Some(previous) = previous {
+            let previous_id = previous.handoff_id.clone();
+            self.bindings.insert(bridge_id, previous);
+            if let Some(marks) = self.tombstones.get_mut(&bridge_id) {
+                marks.set.remove(&previous_id);
+            }
+        }
+        true
     }
 
     fn commit_current(&self, bridge_id: u64, expected: &Arc<Binding>, env: &Envelope) -> bool {
@@ -1164,6 +1175,7 @@ async fn admit_inbound(
         .ok()
         .and_then(|guard| guard.current(bridge_id));
     let mut provisional_arc: Option<Arc<Binding>> = None;
+    let mut provisional_previous: Option<Arc<Binding>> = None;
     if binding.as_ref().is_none_or(|binding| binding.matches(&env).is_err()) {
         // The source cannot have a binding for this operation before its
         // first request names it (or holds only a completed binding from
@@ -1238,6 +1250,7 @@ async fn admit_inbound(
                 .is_none_or(|previous| !Arc::ptr_eq(previous, created))
             {
                 provisional_arc = Some(Arc::clone(created));
+                provisional_previous = before;
             }
         }
     }
@@ -1261,6 +1274,12 @@ async fn admit_inbound(
     let Some((_peer, own_trusted, peer_trusted)) =
         cross_signed_devices(client, &own_user, &own_device, peer_device).await
     else {
+        if let Some(created) = &provisional_arc {
+            if let Ok(mut guard) = registry().lock() {
+                let previous = provisional_previous.take();
+                guard.rollback_provisional(bridge_id, created, previous);
+            }
+        }
         return;
     };
     let trust = match binding.role {
@@ -1288,7 +1307,8 @@ async fn admit_inbound(
     else {
         if let Some(created) = &provisional_arc {
             if let Ok(mut guard) = registry().lock() {
-                guard.rollback_provisional(bridge_id, created);
+                let previous = provisional_previous.take();
+                guard.rollback_provisional(bridge_id, created, previous);
             }
         }
         return;
@@ -1820,6 +1840,66 @@ mod tests {
         ready.source_device = "SOURCE".to_owned();
         ready.target_device = "TARGET".to_owned();
         assert_eq!(current.commit_outbound(&ready), Ok(()));
+    }
+
+    #[test]
+    fn handoff_provisional_rollback_restores_previous_binding() {
+        let now = Instant::now();
+        let mut registry = Registry::default();
+        let bridge = 11;
+        let previous = registry
+            .begin_binding(bridge, binding(Role::Target), now)
+            .expect("previous binding");
+        previous
+            .commit_outbound(&envelope(Op::Request))
+            .expect("previous request out");
+        let ready = envelope(Op::Ready);
+        assert!(
+            registry
+                .admit_current(
+                    bridge,
+                    &previous,
+                    &ready,
+                    &target_auth(Some("SOURCE")),
+                    trusted(),
+                )
+                .is_some(),
+            "previous ready admitted"
+        );
+        previous
+            .commit_outbound(&envelope(Op::Complete))
+            .expect("previous complete out");
+        assert_eq!(
+            previous.state.lock().expect("state").phase,
+            Some(Phase::Active),
+            "fixture: previous binding is Target-Active"
+        );
+
+        let mut provisional = binding(Role::Source);
+        provisional.handoff_id = "11112222333344445555666677778888".to_owned();
+        let created = registry
+            .begin_binding(bridge, provisional, now)
+            .expect("provisional binding");
+        assert!(!Arc::ptr_eq(&previous, &created));
+        assert_eq!(
+            registry.tombstone_count(bridge, now),
+            1,
+            "replacing tombstones the previous operation"
+        );
+
+        assert!(registry.rollback_provisional(bridge, &created, Some(Arc::clone(&previous))));
+        let current = registry.current(bridge).expect("restored binding");
+        assert!(Arc::ptr_eq(&previous, &current));
+        assert_eq!(
+            registry.tombstone_count(bridge, now),
+            0,
+            "rollback removes the tombstone added for the previous binding"
+        );
+        assert_eq!(
+            current.state.lock().expect("state").phase,
+            Some(Phase::Active),
+            "the restored binding keeps its phase"
+        );
     }
 
     fn binding_json(role: Role) -> String {
