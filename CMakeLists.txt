@@ -2064,9 +2064,9 @@ if(ENABLE_RUST_SDK_BACKEND)
             ${CARGO_EXECUTABLE} build ${_cargo_profile_flag}
                 --offline --locked
                 ${LIGHTNING_CARGO_FEATURE_ARGS}
-                "--config=target.x86_64-unknown-linux-gnu.linker=\"cc\""
-                "--config=target.aarch64-unknown-linux-gnu.linker=\"cc\""
                 --manifest-path ${_rust_dir}/Cargo.toml
+        COMMAND python3 "${CMAKE_SOURCE_DIR}/cmake/PatchGnuStackAlign.py"
+                "${_rust_document_worker}"
         DEPENDS ${_rust_sources}
                 ${_rust_dir}/build.rs
                 ${_rust_dir}/include/matrix_rust.h
