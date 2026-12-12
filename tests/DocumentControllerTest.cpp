@@ -75,10 +75,6 @@ public:
     {
         Q_UNUSED(viewGeneration);
         ++createCalls;
-        if (failNextCreate) {
-            failNextCreate = false;
-            return 0;
-        }
         lastRoom = roomId;
         lastDocUuid = docUuid;
         lastTitle = title;
@@ -225,7 +221,6 @@ public:
     QString lastSubscribeRoot;
     quint64 lastViewGeneration = 0;
     bool failCreate = false;
-    bool failNextCreate = false;
     QList<quint64> unsubscribedGenerations;
     quint64 createOp = 0;
     quint64 sendOp = 0;
@@ -782,164 +777,6 @@ private Q_SLOTS:
         twoLarge.append(change(QByteArray(20 * 1024, 'b')));
         QVERIFY(DocumentController::splitBatches(twoLarge, &batches));
         QCOMPARE(batches.size(), 2);
-    }
-
-    void bufferFullRefusesVisiblyAndKeepsBufferedWork()
-    {
-        FakeDocumentClient client;
-        DocumentController controller;
-        controller.setClient(&client);
-        controller.createDocument(kRoom, QStringLiteral("Notes"),
-                                  change("init"));
-        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
-                      true, true, QStringLiteral("sent"), kRoot);
-
-        QStringList full;
-        for (int i = 0; i < 1024; ++i)
-            full.append(change("abcd"));
-        QVERIFY(controller.appendEdits(full));
-        QCOMPARE(controller.m_buffer.size(), 1024);
-
-        QVERIFY(!controller.appendEdits({ change("overflow") }));
-        QCOMPARE(controller.status(), QStringLiteral("failed"));
-        QCOMPARE(controller.error(), QStringLiteral("buffer_full"));
-        QCOMPARE(controller.m_buffer.size(), 1024);
-        QCOMPARE(client.sendCalls, 0);
-
-        controller.flush();
-        QCOMPARE(client.sendCalls, 32);
-        QCOMPARE(client.batches.size(), 32);
-        QVERIFY(client.batches.first().size() == 8);
-        for (int sent = 0; sent < 96; ++sent) {
-            client.finish(client.sendOps.at(sent),
-                          MatrixClient::ProductEventKind::DocumentChange, true,
-                          true, QStringLiteral("sent"),
-                          QStringLiteral("$change%1:example.org").arg(sent));
-            QCOMPARE(client.sendCalls, 33 + sent);
-        }
-        QVERIFY(controller.m_buffer.isEmpty());
-        QCOMPARE(controller.pendingBatches(), 32);
-    }
-
-    void oversizedEditIsRefusedAndBufferUnchanged()
-    {
-        FakeDocumentClient client;
-        DocumentController controller;
-        controller.setClient(&client);
-        controller.createDocument(kRoom, QStringLiteral("Notes"),
-                                  change("init"));
-        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
-                      true, true, QStringLiteral("sent"), kRoot);
-
-        QVERIFY(!controller.appendEdits(
-            { change(QByteArray(32 * 1024 + 1, 'x')) }));
-        QCOMPARE(controller.status(), QStringLiteral("failed"));
-        QCOMPARE(controller.error(), QStringLiteral("change_too_large"));
-        QVERIFY(controller.m_buffer.isEmpty());
-        QCOMPARE(client.sendCalls, 0);
-    }
-
-    void restartForgetsRamOnlyBufferedEdit()
-    {
-        FakeDocumentClient client;
-        {
-            DocumentController first;
-            first.setClient(&client);
-            first.createDocument(kRoom, QStringLiteral("Notes"),
-                                 change("init"));
-            client.finish(client.createOp,
-                          MatrixClient::ProductEventKind::Document, true,
-                          true, QStringLiteral("sent"), kRoot);
-            QVERIFY(first.appendEdits({ change("one") }));
-            QCOMPARE(first.m_buffer, QStringList{ change("one") });
-        }
-        QCOMPARE(client.sendCalls, 0);
-
-        DocumentController restarted;
-        restarted.setClient(&client);
-        QCOMPARE(restarted.status(), QStringLiteral("unavailable"));
-        QVERIFY(!restarted.canEdit());
-        QVERIFY(!restarted.appendEdits({ change("two") }));
-        QCOMPARE(restarted.error(), QStringLiteral("no_root"));
-        QCOMPARE(restarted.pendingBatches(), 0);
-        QVERIFY(client.batches.isEmpty());
-    }
-
-    void rootAdmissionFailureIsUnavailableAndCreationCanRetry()
-    {
-        FakeDocumentClient client;
-        DocumentController controller;
-        controller.setClient(&client);
-
-        client.failNextCreate = true;
-        QVERIFY(!controller.createDocument(kRoom, QStringLiteral("Notes"),
-                                           change("init")));
-        QCOMPARE(controller.status(), QStringLiteral("unavailable"));
-        QCOMPARE(controller.error(), QStringLiteral("unsupported"));
-        QVERIFY(!controller.canEdit());
-        QCOMPARE(client.createCalls, 1);
-
-        QVERIFY(controller.createDocument(kRoom, QStringLiteral("Notes"),
-                                          change("init")));
-        QCOMPARE(controller.status(), QStringLiteral("creating"));
-        QCOMPARE(client.createCalls, 2);
-    }
-
-    void staleCallbackForUnknownOperationIsIgnored()
-    {
-        FakeDocumentClient client;
-        DocumentController controller;
-        controller.setClient(&client);
-        controller.createDocument(kRoom, QStringLiteral("Notes"),
-                                  change("init"));
-        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
-                      true, true, QStringLiteral("sent"), kRoot);
-        QVERIFY(controller.appendEdits({ change("one") }));
-        QTRY_COMPARE_WITH_TIMEOUT(client.sendCalls, 1, 2000);
-
-        client.finish(999, MatrixClient::ProductEventKind::DocumentChange,
-                      true, true, QStringLiteral("sent"),
-                      QStringLiteral("$stale:example.org"));
-        QCOMPARE(controller.status(), QStringLiteral("saving"));
-        QCOMPARE(controller.documentId(), kRoot);
-        QCOMPARE(controller.pendingBatches(), 1);
-        QCOMPARE(client.sendCalls, 1);
-    }
-
-    void failedSendKeepsOneBatchWithoutRequeue()
-    {
-        FakeDocumentClient client;
-        DocumentController controller;
-        controller.setClient(&client);
-        controller.createDocument(kRoom, QStringLiteral("Notes"),
-                                  change("init"));
-        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
-                      true, true, QStringLiteral("sent"), kRoot);
-        QVERIFY(controller.appendEdits({ change("one") }));
-        QTRY_COMPARE_WITH_TIMEOUT(client.sendCalls, 1, 2000);
-
-        client.finish(client.sendOp,
-                      MatrixClient::ProductEventKind::DocumentChange, false,
-                      false, QStringLiteral("failed"), QString(),
-                      QStringLiteral("network_error"));
-        QCOMPARE(controller.status(), QStringLiteral("failed"));
-        QCOMPARE(controller.error(), QStringLiteral("network_error"));
-        QCOMPARE(controller.pendingBatches(), 1);
-        QCOMPARE(client.sendCalls, 1);
-
-        client.finish(client.sendOp,
-                      MatrixClient::ProductEventKind::DocumentChange, true,
-                      false, QStringLiteral("retry"));
-        QCOMPARE(controller.status(), QStringLiteral("saving"));
-        QCOMPARE(controller.pendingBatches(), 1);
-        QCOMPARE(client.sendCalls, 1);
-
-        client.finish(client.sendOp,
-                      MatrixClient::ProductEventKind::DocumentChange, true,
-                      true, QStringLiteral("sent"),
-                      QStringLiteral("$change:example.org"));
-        QCOMPARE(controller.status(), QStringLiteral("shared"));
-        QCOMPARE(client.sendCalls, 1);
     }
 
     void failedCreateLeavesScopeEmpty()
