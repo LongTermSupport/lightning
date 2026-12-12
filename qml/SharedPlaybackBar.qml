@@ -56,7 +56,8 @@ Rectangle {
     }
 
     function followEnabled() {
-        return root.usable && root.playerReady
+        return root.usable && root.playerReady && player.seekable === true
+               && controller.sourceSeekable === true
     }
 
     function playEnabled() {
@@ -165,6 +166,7 @@ Rectangle {
             Label {
                 objectName: "sharedPlaybackStatusText"
                 text: root.statusText
+                textFormat: Text.PlainText
                 color: AppTheme.textMuted
                 font.pixelSize: AppTheme.textMicro
                 elide: Label.ElideRight

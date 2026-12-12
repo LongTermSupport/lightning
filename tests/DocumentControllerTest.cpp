@@ -6,6 +6,7 @@
 #include <QSignalSpy>
 #include <QtTest>
 
+#include <climits>
 #include <functional>
 
 namespace {
@@ -58,7 +59,8 @@ public:
         ++subscribeCalls;
         lastSubscribeRoom = roomId;
         lastSubscribeRoot = documentEventId;
-        return ++nextViewGeneration;
+        lastViewGeneration = ++nextViewGeneration;
+        return lastViewGeneration;
     }
 
     void unsubscribeProductEvents(quint64 viewGeneration) override
@@ -82,6 +84,8 @@ public:
         lastTitle = title;
         createNonce = actorNonce;
         lastInit = initChange;
+        if (failCreate)
+            return 0;
         createOp = nextOp++;
         return createOp;
     }
@@ -180,6 +184,7 @@ public:
                 bool shared, const QString &stage,
                 const QString &eventId = QString(),
                 const QString &category = QString(),
+                quint64 viewGeneration = 0,
                 const QString &documentIdOverride = QString())
     {
         const QString echoed =
@@ -187,10 +192,13 @@ public:
                 ? documentIdOverride
                 : kind == MatrixClient::ProductEventKind::Document
                       ? lastDocUuid
-                      : lastRoot.isEmpty() ? lastDocUuid : lastRoot;
-        Q_EMIT productEventFinished(op, int(kind), lastRoom, echoed,
-                                    QString(), 0, ok, shared, stage, eventId,
-                                    category);
+                      : kind == MatrixClient::ProductEventKind::DocumentVersion
+                            ? lastVersionRoot
+                            : lastRoot.isEmpty() ? lastDocUuid : lastRoot;
+        Q_EMIT productEventFinished(
+            op, int(kind), lastRoom, echoed, QString(),
+            viewGeneration != 0 ? viewGeneration : lastViewGeneration, ok,
+            shared, stage, eventId, category);
     }
 
     void finishAnnotated(quint64 op, MatrixClient::ProductEventKind kind,
@@ -228,6 +236,8 @@ public:
     quint64 nextOp = 1;
     QString lastSubscribeRoom;
     QString lastSubscribeRoot;
+    quint64 lastViewGeneration = 0;
+    bool failCreate = false;
     QList<quint64> unsubscribedGenerations;
     quint64 createOp = 0;
     quint64 sendOp = 0;
@@ -500,7 +510,7 @@ private Q_SLOTS:
                                   change("init"));
 
         client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
-                      true, true, QStringLiteral("sent"), kRoot, QString(),
+                      true, true, QStringLiteral("sent"), kRoot, QString(), 0,
                       QStringLiteral("$wrong:example.org"));
         QVERIFY(!controller.canEdit());
         QVERIFY(controller.documentId().isEmpty());
@@ -512,7 +522,7 @@ private Q_SLOTS:
         controller.flush();
         client.finish(client.sendOps.at(0),
                       MatrixClient::ProductEventKind::DocumentChange, true,
-                      false, QStringLiteral("queued"), QString(), QString(),
+                      false, QStringLiteral("queued"), QString(), QString(), 0,
                       QStringLiteral("$wrong:example.org"));
         QCOMPARE(controller.status(), QStringLiteral("saving"));
 
@@ -542,6 +552,23 @@ private Q_SLOTS:
         twoLarge.append(change(QByteArray(20 * 1024, 'b')));
         QVERIFY(DocumentController::splitBatches(twoLarge, &batches));
         QCOMPARE(batches.size(), 2);
+    }
+
+    void failedCreateLeavesScopeEmpty()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        QSignalSpy scopeChanges(&controller,
+                                &DocumentController::scopeChanged);
+        client.failCreate = true;
+        QVERIFY(!controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                           change("init")));
+        QCOMPARE(controller.accountId(), QString());
+        QCOMPARE(controller.roomId(), QString());
+        QCOMPARE(controller.documentId(), QString());
+        QCOMPARE(controller.status(), QStringLiteral("unavailable"));
+        QVERIFY(scopeChanges.count() >= 1);
     }
 
     bool openDoc(DocumentController &controller, const QString &room,
@@ -589,6 +616,51 @@ private Q_SLOTS:
         QCOMPARE(localEdits.count(), 1);
         QCOMPARE(client.sendCalls, 0);
         QCOMPARE(textChanges.count(), textCount + 1);
+
+        bool armed = true;
+        bool reentrantResult = true;
+        connect(&controller, &DocumentController::textChanged, &controller,
+                [&] {
+                    if (!armed)
+                        return;
+                    armed = false;
+                    reentrantResult =
+                        controller.applyLocalEdit(0, 0, QStringLiteral("x"));
+                });
+        QVERIFY(controller.applyRemotePatch(QStringLiteral("patched"),
+                                            { QStringLiteral("h3") }, 1));
+        QVERIFY(!armed);
+        QVERIFY(!reentrantResult);
+        QCOMPARE(controller.text(), QStringLiteral("patched"));
+        QCOMPARE(localEdits.count(), 1);
+        QCOMPARE(client.sendCalls, 0);
+    }
+
+    void pendingSpansRetireOnlyOnAcknowledge()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        QVERIFY(openDoc(controller, kRoom, kRoot));
+        QVERIFY(controller.applyRemotePatch(QStringLiteral("hello"),
+                                            { QStringLiteral("h1") }, 1));
+        QVERIFY(controller.applyLocalEdit(5, 0, QStringLiteral("!")));
+        QCOMPARE(controller.pendingLocalEdits(), 1);
+        QCOMPARE(controller.status(), QStringLiteral("saving"));
+
+        QVERIFY(controller.appendEdits({ change("one") }));
+        controller.flush();
+        QCOMPARE(client.sendCalls, 1);
+        client.finish(client.sendOp,
+                      MatrixClient::ProductEventKind::DocumentChange, true,
+                      true, QStringLiteral("sent"),
+                      QStringLiteral("$change:example.org"));
+        QCOMPARE(controller.pendingLocalEdits(), 1);
+        QCOMPARE(controller.status(), QStringLiteral("saving"));
+
+        controller.acknowledgeLocalEdits(1);
+        QCOMPARE(controller.pendingLocalEdits(), 0);
+        QCOMPARE(controller.status(), QStringLiteral("shared"));
     }
 
     void staleRemotePatchAndFinishedAreIgnored()
@@ -605,6 +677,16 @@ private Q_SLOTS:
         QCOMPARE(controller.text(), QStringLiteral("current"));
         QCOMPARE(controller.heads(), QStringList{ QStringLiteral("h1") });
 
+        QVERIFY(controller.appendEdits({ change("one") }));
+        controller.flush();
+        QCOMPARE(client.sendCalls, 1);
+        const quint64 staleOp = client.sendOp;
+        client.finish(staleOp, MatrixClient::ProductEventKind::DocumentChange,
+                      true, true, QStringLiteral("sent"),
+                      QStringLiteral("$change:example.org"), QString(), 99);
+        QCOMPARE(controller.pendingBatches(), 1);
+        QCOMPARE(controller.status(), QStringLiteral("saving"));
+
         controller.close();
         QVERIFY(controller.text().isEmpty());
         QVERIFY(!controller.applyRemotePatch(QStringLiteral("late"),
@@ -612,6 +694,22 @@ private Q_SLOTS:
         QVERIFY(controller.text().isEmpty());
         QCOMPARE(controller.status(), QStringLiteral("unavailable"));
         QVERIFY(client.unsubscribedGenerations.contains(quint64(1)));
+        client.finish(staleOp, MatrixClient::ProductEventKind::DocumentChange,
+                      true, true, QStringLiteral("sent"),
+                      QStringLiteral("$change:example.org"));
+        QCOMPARE(controller.status(), QStringLiteral("unavailable"));
+        QVERIFY(controller.text().isEmpty());
+
+        QVERIFY(openDoc(controller, kRoom2, kRoot2));
+        const quint64 newGeneration = controller.viewGeneration();
+        QVERIFY(newGeneration != 1);
+        client.finish(staleOp, MatrixClient::ProductEventKind::DocumentChange,
+                      true, true, QStringLiteral("sent"),
+                      QStringLiteral("$change:example.org"), QString(), 1);
+        QCOMPARE(controller.documentId(), kRoot2);
+        QCOMPARE(controller.status(), QStringLiteral("loading"));
+        QVERIFY(controller.text().isEmpty());
+        QCOMPARE(controller.pendingBatches(), 0);
     }
 
     void utf16SpanRoundTripSurrogateCombiningAndRtl()
@@ -627,26 +725,28 @@ private Q_SLOTS:
             { QStringLiteral("h1") }, 1));
         QCOMPARE(controller.text().size(), 4);
 
-        // Splitting the surrogate pair is refused; the end of the pair is not.
         QVERIFY(!controller.applyLocalEdit(2, 0, QStringLiteral("x")));
         QCOMPARE(controller.error(), QStringLiteral("invalid_edit"));
+        QVERIFY(!controller.applyLocalEdit(1, INT_MAX, QStringLiteral("x")));
+        QCOMPARE(controller.text(),
+                 QStringLiteral("a") + emoji + QStringLiteral("b"));
+        QVERIFY(!controller.applyLocalEdit(1, 1, QString()));
+        QCOMPARE(controller.text(),
+                 QStringLiteral("a") + emoji + QStringLiteral("b"));
         QVERIFY(controller.applyLocalEdit(3, 0, QStringLiteral("!")));
+        QCOMPARE(controller.error(), QString());
         QCOMPARE(controller.text(),
                  QStringLiteral("a") + emoji + QStringLiteral("!b"));
         QCOMPARE(controller.selectionStart(), 4);
 
-        // Combining mark after the base letter: code-unit boundary is legal.
         QVERIFY(controller.applyLocalEdit(
             1, 0, QString(QChar(0x0301))));
         QCOMPARE(controller.text(),
                  QStringLiteral("a") + QChar(0x0301) + emoji
                      + QStringLiteral("!b"));
 
-        // Unpaired surrogate insertion is refused.
         QVERIFY(!controller.applyLocalEdit(0, 0, QString(QChar(0xD83D))));
 
-        // RTL insert at offset 0, then a remote insert before the cursor
-        // shifts the selection by the prefix rule.
         QVERIFY(controller.applyLocalEdit(
             0, 0, QString(QChar(0x05D0))));
         controller.setSelection(int(controller.text().size()),
@@ -1203,6 +1303,21 @@ private Q_SLOTS:
         QCOMPARE(client.versionCalls, 0);
         QCOMPARE(controller.text(), QStringLiteral("old text"));
 
+        // A non-restore remote patch must not consume the checkpoint.
+        QVERIFY(controller.applyRemotePatch(
+            QStringLiteral("someone else edited"),
+            QStringList{ head64(QLatin1Char('f')) },
+            controller.viewGeneration()));
+        QCOMPARE(client.versionCalls, 0);
+        QCOMPARE(controller.versions()->rowCount(), 1);
+
+        // An echo with unusable heads fails the save without discarding it.
+        QVERIFY(controller.applyRemotePatch(
+            QStringLiteral("old text"), QStringList{ QStringLiteral("h-echo") },
+            controller.viewGeneration()));
+        QCOMPARE(client.versionCalls, 0);
+        QCOMPARE(controller.versionError(), QStringLiteral("invalid_heads"));
+
         const QStringList newHeads{ head64(QLatin1Char('e')) };
         QVERIFY(controller.applyRemotePatch(QStringLiteral("old text"), newHeads,
                                             controller.viewGeneration()));
@@ -1239,6 +1354,63 @@ private Q_SLOTS:
         QCOMPARE(controller.pendingLocalEdits(), 0);
         QCOMPARE(localEdits.count(), 0);
         QCOMPARE(client.sendCalls, 0);
+    }
+
+    void restoreCheckpointSurvivesSynchronousEchoDuringConfirm()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        QVERIFY(openWithVersion(controller, client, QStringLiteral("old text")));
+        QVERIFY(controller.prepareRestore(QStringLiteral("$v1:example.org")));
+
+        const QStringList echoHeads{ head64(QLatin1Char('e')) };
+        connect(&controller, &DocumentController::localEditRequested, &controller,
+                [&controller, echoHeads](int, int, const QString &) {
+                    controller.applyRemotePatch(
+                        QStringLiteral("old text"), echoHeads,
+                        controller.viewGeneration());
+                });
+
+        QVERIFY(controller.confirmRestore(QStringLiteral("Sync checkpoint")));
+        QCOMPARE(controller.text(), QStringLiteral("old text"));
+        QCOMPARE(controller.heads(), echoHeads);
+        QCOMPARE(client.versionCalls, 1);
+        QCOMPARE(client.lastVersionLabel, QStringLiteral("Sync checkpoint"));
+        QCOMPARE(client.lastVersionHeads, echoHeads);
+        QCOMPARE(client.lastVersionRoom, kRoom);
+        QCOMPARE(client.lastVersionRoot, kRoot);
+    }
+
+    void restoreNoopWithLabelSavesCheckpointImmediately()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        QVERIFY(openWithVersion(controller, client,
+                                QStringLiteral("current text")));
+        QVERIFY(controller.prepareRestore(QStringLiteral("$v1:example.org")));
+        const QStringList heads = controller.heads();
+
+        QVERIFY(controller.confirmRestore(
+            QStringLiteral("Same text checkpoint")));
+        QVERIFY(!controller.hasRestorePreview());
+        QCOMPARE(controller.text(), QStringLiteral("current text"));
+        QCOMPARE(controller.pendingLocalEdits(), 0);
+        QCOMPARE(client.sendCalls, 0);
+        QCOMPARE(client.versionCalls, 1);
+        QCOMPARE(client.lastVersionLabel, QStringLiteral("Same text checkpoint"));
+        QCOMPARE(client.lastVersionHeads, heads);
+
+        client.finish(client.versionOp,
+                      MatrixClient::ProductEventKind::DocumentVersion, true,
+                      true, QStringLiteral("sent"),
+                      QStringLiteral("$noop:example.org"));
+        QCOMPARE(controller.versions()->rowCount(), 2);
+        const DocumentVersionEntry *entry =
+            controller.versions()->entryFor(QStringLiteral("$noop:example.org"));
+        QVERIFY(entry);
+        QCOMPARE(entry->heads, heads);
     }
 
     void restoreGatesUnknownVersionLoadingAndRetiredScope()
