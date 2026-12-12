@@ -1153,11 +1153,12 @@ async fn admit_inbound(
         .lock()
         .ok()
         .and_then(|guard| guard.current(bridge_id));
-    if binding.is_none() {
-        // The source cannot have a binding before the first request names
-        // the operation. Admit that first request provisionally only when
-        // the Olm-authenticated sender is the envelope's cross-signed
-        // target device and we are the envelope's source.
+    if binding.as_ref().is_none_or(|binding| binding.matches(&env).is_err()) {
+        // The source cannot have a binding for this operation before its
+        // first request names it (or holds only a completed binding from
+        // an earlier operation in the other role). Admit that request
+        // provisionally only when the Olm-authenticated sender is the
+        // envelope's cross-signed target device and we are its source.
         if env.op != Op::Request || env.source_device != own_device {
             return;
         }
@@ -2176,15 +2177,15 @@ mod tests {
         sender: &matrix_sdk::Client,
         user: &matrix_sdk::ruma::UserId,
         content: Value,
+        recipient: &str,
     ) {
-        use matrix_sdk::ruma::device_id;
-
+        let recipient_id = matrix_sdk::ruma::OwnedDeviceId::from(recipient);
         let src_device = sender
             .encryption()
-            .get_device(user, device_id!("SOURCE"))
+            .get_device(user, &recipient_id)
             .await
             .expect("store")
-            .expect("source device known to the sender");
+            .expect("recipient device known to the sender");
         let raw = Raw::new(&content)
             .expect("raw content")
             .cast_unchecked::<AnyToDeviceEventContent>();
@@ -2239,7 +2240,7 @@ mod tests {
             // admitted provisionally and emitted.
             const BRIDGE_A: u64 = 424_242;
             guards.push(register_handoff_handlers(&src, &events, &timelines, BRIDGE_A));
-            send_olm_handoff(&server, &src, &tgt, &user, content(Op::Request)).await;
+            send_olm_handoff(&server, &src, &tgt, &user, content(Op::Request), "SOURCE").await;
             let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
             let emitted = loop {
                 let found = drain_handoff_events(&events);
@@ -2273,7 +2274,7 @@ mod tests {
             let _ = drain_handoff_events(&events);
             let mut altered = content(Op::Request);
             altered["target_device"] = json!("OTHERDEV");
-            send_olm_handoff(&server, &src, &tgt, &user, altered).await;
+            send_olm_handoff(&server, &src, &tgt, &user, altered, "SOURCE").await;
             tokio::time::sleep(Duration::from_millis(750)).await;
             assert!(
                 drain_handoff_events(&events).is_empty(),
@@ -2331,7 +2332,7 @@ mod tests {
             assert!(src_on_third.is_verified_with_cross_signing());
             let mut third_content = content(Op::Request);
             third_content["target_device"] = json!("THIRD");
-            send_olm_handoff(&server, &src, &third, &user, third_content).await;
+            send_olm_handoff(&server, &src, &third, &user, third_content, "SOURCE").await;
             tokio::time::sleep(Duration::from_millis(750)).await;
             assert!(
                 drain_handoff_events(&events).is_empty(),
@@ -2344,6 +2345,50 @@ mod tests {
                     .current(BRIDGE_C)
                     .is_none(),
                 "an unsigned peer request must not create a binding"
+            );
+
+            // (d) A stale completed binding from an earlier operation in
+            // the other role must not block a new authenticated request:
+            // the reverse-direction request replaces it provisionally.
+            const BRIDGE_D: u64 = 424_245;
+            super::begin(BRIDGE_D, &binding_json(Role::Target))
+                .expect("arm stale target binding");
+            guards.push(register_handoff_handlers(&tgt, &events, &timelines, BRIDGE_D));
+            let _ = drain_handoff_events(&events);
+            let mut reverse = content(Op::Request);
+            reverse["handoff_id"] = json!("ffeeddccbbaa99887766554433221100");
+            reverse["source_device"] = json!("TARGET");
+            reverse["target_device"] = json!("SOURCE");
+            reverse["source_member"] = json!({
+                "protocol": "stable4143",
+                "id": "target-instance",
+            });
+            reverse["target_member"] = json!({
+                "protocol": "stable4143",
+                "id": "source-instance",
+            });
+            send_olm_handoff(&server, &tgt, &src, &user, reverse, "TARGET").await;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+            let emitted = loop {
+                let found = drain_handoff_events(&events);
+                if let Some(first) = found.into_iter().next() {
+                    break first;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the reverse request was dropped behind a stale binding"
+                );
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            };
+            assert_eq!(emitted["handoff_id"], "ffeeddccbbaa99887766554433221100");
+            assert_eq!(
+                registry()
+                    .lock()
+                    .expect("registry")
+                    .current(BRIDGE_D)
+                    .expect("replacement binding")
+                    .handoff_id,
+                "ffeeddccbbaa99887766554433221100"
             );
             drop(guards);
         });
