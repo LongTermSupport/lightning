@@ -178,10 +178,14 @@ def main():
     identities = {}
     for pid in args.pids:
         proc = Path("/proc") / str(pid)
-        exe = Path(os.readlink(proc / "exe")).name
+        try:
+            exe = Path(os.readlink(proc / "exe")).name
+            identities[pid] = read_stat(proc)[1]
+        except (FileNotFoundError, ProcessLookupError, OSError,
+                ValueError, IndexError):
+            parser.error(f"PID {pid} is not readable in /proc")
         if exe != "lightning-matrix":
             parser.error(f"PID {pid} is not the lightning-matrix executable: {exe}")
-        identities[pid] = read_stat(proc)[1]
 
     fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     complete = True
