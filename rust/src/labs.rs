@@ -571,6 +571,9 @@ const CLASSES: &[(&str, EventClass)] = {
         ("noise", Foreign),
         ("test_noise", Foreign),
         ("account_data_listing", UiOnly),
+        ("account_deactivate_result", UiOnly),
+        ("account_emails", UiOnly),
+        ("account_probe", UiOnly),
         ("account_pref", UiOnly),
         ("acked_send_result", UiOnly),
         ("account_pref_changed", UiOnly),
@@ -587,6 +590,8 @@ const CLASSES: &[(&str, EventClass)] = {
         ("cache_compacted", UiOnly),
         ("call_answer", UiOnly),
         ("call_candidates", UiOnly),
+        ("call_handoff", UiOnly),
+        ("call_handoff_sent", UiOnly),
         ("call_hangup", UiOnly),
         ("call_invite", UiOnly),
         ("call_negotiate", UiOnly),
@@ -609,6 +614,9 @@ const CLASSES: &[(&str, EventClass)] = {
         ("device_renamed", UiOnly),
         ("direct_peer_avatar", UiOnly),
         ("dm_create_result", UiOnly),
+        ("email_add_result", UiOnly),
+        ("email_delete_result", UiOnly),
+        ("email_token_result", UiOnly),
         ("encrypted_send_failed", UiOnly),
         ("encrypted_send_ok", UiOnly),
         ("error", UiOnly),
@@ -1094,6 +1102,8 @@ mod tests {
         "b_two",
         "c_three",
         "d_four",
+        "fixture_update",
+        "fixture_legacy_terminal",
     ];
 
     fn type_literals(text: &str) -> Vec<String> {

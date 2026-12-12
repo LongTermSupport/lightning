@@ -19,14 +19,11 @@ DocumentController::DocumentController(QObject *parent)
 
 void DocumentController::setClient(MatrixClient *client)
 {
-    if (client == m_client)
+    if (m_client == client)
         return;
-    if (!m_documentId.isEmpty() || m_rootOp != 0 || !m_text.isEmpty())
-        close();
+    clearScope();
     if (m_client)
         disconnect(m_client, nullptr, this, nullptr);
-    resetState();
-    m_redactedEvents.clear();
     m_client = client;
     if (!m_client)
         return;
@@ -86,9 +83,7 @@ void DocumentController::setClient(MatrixClient *client)
 
 bool DocumentController::canEdit() const
 {
-    return !m_blocked && !m_documentId.isEmpty()
-        && m_status != QLatin1String("failed")
-        && m_status != QLatin1String("blocked")
+    return !m_documentId.isEmpty() && m_status != QLatin1String("failed")
         && m_status != QLatin1String("unavailable")
         && m_status != QLatin1String("loading")
         && m_status != QLatin1String("creating");
@@ -117,20 +112,7 @@ bool DocumentController::isRedacted(const QString &accountId,
 
 void DocumentController::resetState()
 {
-    m_idleTimer.stop();
-    m_maxTimer.stop();
-    m_rootOp = 0;
-    m_batches.clear();
-    m_buffer.clear();
-    m_bufferFailed = false;
-    m_nextSeq = 0;
-    m_roomId.clear();
-    m_docUuid.clear();
-    m_actorNonce.clear();
-    m_documentId.clear();
-    m_status = QStringLiteral("unavailable");
-    m_error.clear();
-    Q_EMIT changed();
+    clearScope();
 }
 
 bool DocumentController::createDocument(const QString &roomId,
@@ -147,6 +129,11 @@ bool DocumentController::createDocument(const QString &roomId,
         setStatus(QStringLiteral("failed"), QStringLiteral("already_open"));
         return false;
     }
+    if (m_client->currentUserId().isEmpty()) {
+        setStatus(QStringLiteral("unavailable"),
+                  QStringLiteral("account_mismatch"));
+        return false;
+    }
     m_accountId = m_client->currentUserId();
     m_roomId = roomId;
     m_docUuid = QUuid::createUuid().toString(QUuid::Id128);
@@ -154,8 +141,13 @@ bool DocumentController::createDocument(const QString &roomId,
     m_rootOp = m_client->createDocument(roomId, m_docUuid, title,
                                         m_actorNonce, initChangeBase64, 0);
     if (m_rootOp == 0) {
+        m_accountId.clear();
+        m_roomId.clear();
+        m_docUuid.clear();
+        m_actorNonce.clear();
         setStatus(QStringLiteral("unavailable"),
                   QStringLiteral("unsupported"));
+        Q_EMIT scopeChanged();
         return false;
     }
     m_batches.insert(m_rootOp,
@@ -198,11 +190,15 @@ bool DocumentController::openDocument(const QString &accountId,
     m_documentId = rootEventId;
     m_docUuid = docUuid;
     m_actorNonce = actorNonce;
-    subscribeToCaptured();
-    if (m_viewGeneration == 0) {
-        close();
+    if (!subscribeToCaptured()) {
+        m_accountId.clear();
+        m_roomId.clear();
+        m_documentId.clear();
+        m_docUuid.clear();
+        m_actorNonce.clear();
         setStatus(QStringLiteral("unavailable"),
                   QStringLiteral("unsupported"));
+        Q_EMIT scopeChanged();
         return false;
     }
     setStatus(QStringLiteral("loading"));
@@ -244,6 +240,15 @@ bool DocumentController::appendEdits(const QStringList &base64Changes)
     return true;
 }
 
+void DocumentController::acknowledgeLocalEdits(int count)
+{
+    if (count <= 0 || m_pendingSpans == 0)
+        return;
+    m_pendingSpans = qMax(0, m_pendingSpans - count);
+    Q_EMIT textChanged();
+    updateStatus();
+}
+
 bool DocumentController::applyLocalEdit(int startUtf16, int deleteCountUtf16,
                                         const QString &insertedText)
 {
@@ -255,9 +260,13 @@ bool DocumentController::applyLocalEdit(int startUtf16, int deleteCountUtf16,
     }
     const int length = int(m_text.size());
     if (startUtf16 < 0 || startUtf16 > length || deleteCountUtf16 < 0
-        || startUtf16 + deleteCountUtf16 > length
-        || !isUtf16Boundary(m_text, startUtf16)
-        || !isUtf16Boundary(m_text, startUtf16 + deleteCountUtf16)
+        || deleteCountUtf16 > length - startUtf16) {
+        setStatus(m_status, QStringLiteral("invalid_edit"));
+        return false;
+    }
+    const int endUtf16 = startUtf16 + deleteCountUtf16;
+    if (!isUtf16Boundary(m_text, startUtf16)
+        || !isUtf16Boundary(m_text, endUtf16)
         || hasUnpairedSurrogate(insertedText)
         || m_pendingSpans >= kMaxPendingSpans) {
         setStatus(m_status, QStringLiteral("invalid_edit"));
@@ -272,8 +281,9 @@ bool DocumentController::applyLocalEdit(int startUtf16, int deleteCountUtf16,
     m_text = next;
     m_selectionStart = m_selectionEnd = startUtf16 + int(insertedText.size());
     ++m_pendingSpans;
-    if (m_status == QLatin1String("shared"))
-        setStatus(QStringLiteral("saving"));
+    setStatus(m_status == QLatin1String("shared") ? QStringLiteral("saving")
+                                                  : m_status,
+              QString());
     Q_EMIT textChanged();
     Q_EMIT localEditRequested(startUtf16, deleteCountUtf16, insertedText);
     return true;
@@ -298,7 +308,7 @@ bool DocumentController::applyRemotePatch(const QString &newText,
                                           const QStringList &newHeads,
                                           quint64 viewGeneration)
 {
-    if (m_documentId.isEmpty() || m_rootOp != 0)
+    if (m_documentId.isEmpty() || m_rootOp != 0 || m_viewGeneration == 0)
         return false;
     if (isRedacted(m_accountId, m_roomId, m_documentId)) {
         retireScope(QStringLiteral("redacted"));
@@ -321,7 +331,12 @@ bool DocumentController::applyRemotePatch(const QString &newText,
            && m_text.at(oldLength - 1 - suffix)
                   == newText.at(int(newText.size()) - 1 - suffix))
         ++suffix;
+    struct RemoteGuard {
+        bool *flag;
+        ~RemoteGuard() { *flag = false; }
+    };
     m_applyingRemote = true;
+    const RemoteGuard guard{ &m_applyingRemote };
     m_text = newText;
     m_selectionStart = snapToBoundary(
         m_text,
@@ -340,16 +355,21 @@ bool DocumentController::applyRemotePatch(const QString &newText,
         restoreWentStale = true;
     }
     m_heads = newHeads;
-    m_applyingRemote = false;
     if (m_status == QLatin1String("loading"))
         setStatus(QStringLiteral("shared"));
+    else if (!m_error.isEmpty())
+        setStatus(m_status, QString());
     Q_EMIT textChanged();
     if (restoreWentStale)
         Q_EMIT restoreChanged();
-    if (!m_pendingRestoreCheckpoint.isEmpty()) {
+    if (!m_pendingRestoreCheckpoint.isEmpty() && newText == m_pendingRestoreText
+        && !headsEqual(newHeads, m_pendingRestoreHeads)) {
         const QString checkpoint = m_pendingRestoreCheckpoint;
-        m_pendingRestoreCheckpoint.clear();
-        saveVersion(checkpoint);
+        if (saveVersion(checkpoint)) {
+            m_pendingRestoreCheckpoint.clear();
+            m_pendingRestoreText.clear();
+            m_pendingRestoreHeads.clear();
+        }
     }
     return true;
 }
@@ -394,9 +414,9 @@ bool DocumentController::saveVersion(const QString &label)
         setVersionError(QStringLiteral("unavailable"));
         return false;
     }
-    m_batches.insert(op, Batch{ .kind = BatchKind::Version,
-                               .state = BatchState::Saving, .label = label,
-                               .heads = m_heads });
+    m_batches.insert(op,
+                     Batch{ BatchKind::Version, BatchState::Saving, {}, false, 0,
+                            label, m_heads });
     setVersionError(QString());
     updateStatus();
     return true;
@@ -588,14 +608,30 @@ bool DocumentController::confirmRestore(const QString &checkpointLabel)
     const QString currentText = m_restoreCurrentText;
     const QStringList expectedHeads = m_restoreExpectedHeads;
     const quint64 generation = m_restoreGeneration;
-    clearRestorePreview();
-    if (m_text == target)
+    if (m_text == target) {
+        if (!trimmedLabel.isEmpty() && !saveVersion(trimmedLabel)) {
+            setRestoreError(m_versionError.isEmpty()
+                                ? QStringLiteral("unavailable")
+                                : m_versionError);
+            return false;
+        }
+        clearRestorePreview();
         return true;
+    }
+    clearRestorePreview();
+    if (!trimmedLabel.isEmpty()) {
+        m_pendingRestoreCheckpoint = trimmedLabel;
+        m_pendingRestoreText = target;
+        m_pendingRestoreHeads = expectedHeads;
+    }
     int start = 0;
     int deleteCount = 0;
     QString inserted;
     if (!spanBetween(m_text, target, &start, &deleteCount, &inserted)
         || !applyLocalEdit(start, deleteCount, inserted)) {
+        m_pendingRestoreCheckpoint.clear();
+        m_pendingRestoreText.clear();
+        m_pendingRestoreHeads.clear();
         m_hasRestorePreview = true;
         m_restoreVersionId = versionId;
         m_restoreVersionLabel = versionLabel;
@@ -607,14 +643,11 @@ bool DocumentController::confirmRestore(const QString &checkpointLabel)
         setRestoreError(QStringLiteral("invalid_edit"));
         return false;
     }
-    if (!trimmedLabel.isEmpty())
-        m_pendingRestoreCheckpoint = trimmedLabel;
     return true;
 }
 
 void DocumentController::cancelRestore()
 {
-    m_pendingRestoreCheckpoint.clear();
     clearRestorePreview();
 }
 
@@ -786,6 +819,7 @@ bool DocumentController::dedupHeads(QStringList *heads)
 
 void DocumentController::close()
 {
+    flushBuffered();
     clearScope();
 }
 
@@ -807,6 +841,8 @@ void DocumentController::clearScope()
     m_rootOp = 0;
     m_batches.clear();
     m_buffer.clear();
+    m_bufferFailed = false;
+    m_nextSeq = 0;
     m_accountId.clear();
     m_roomId.clear();
     m_docUuid.clear();
@@ -824,6 +860,8 @@ void DocumentController::clearScope()
     clearVersionView();
     m_versionError.clear();
     m_pendingRestoreCheckpoint.clear();
+    m_pendingRestoreText.clear();
+    m_pendingRestoreHeads.clear();
     clearRestorePreview();
     if (m_versions)
         m_versions->clear();
@@ -844,13 +882,15 @@ void DocumentController::retireScope(const QString &error)
     Q_EMIT changed();
 }
 
-void DocumentController::subscribeToCaptured()
+bool DocumentController::subscribeToCaptured()
 {
+    // The bridge holds one product view, so opening a document replaces any playback subscription (arbitration deferred to pj-doc-11).
     m_viewGeneration = 0;
     if (!m_client || m_roomId.isEmpty() || m_documentId.isEmpty())
-        return;
+        return false;
     m_viewGeneration =
         m_client->subscribeProductEvents(m_roomId, m_documentId, QString());
+    return m_viewGeneration != 0;
 }
 
 void DocumentController::unsubscribeCaptured()
@@ -990,8 +1030,7 @@ void DocumentController::onProductEventFinished(
     Q_UNUSED(shared);
     if (!roomId.isEmpty() && roomId != m_roomId)
         return;
-    if (m_viewGeneration != 0 && viewGeneration != 0
-        && viewGeneration != m_viewGeneration)
+    if (m_viewGeneration != 0 && viewGeneration != m_viewGeneration)
         return;
     if (!documentId.isEmpty() && documentId != m_documentId
         && documentId != m_docUuid)
@@ -1031,14 +1070,8 @@ void DocumentController::onProductEventFinished(
             Q_EMIT scopeChanged();
         }
         m_batches.erase(it);
-        if (batchKind == BatchKind::Change && m_pendingSpans > 0
-            && m_buffer.isEmpty()) {
-            // Byte batches queued by appendEdits carry the spans' changes.
-            m_pendingSpans = 0;
-            Q_EMIT textChanged();
-        }
         updateStatus();
-        if (batchKind == BatchKind::Root && !m_buffer.isEmpty())
+        if (!m_buffer.isEmpty())
             flushBuffered();
         return;
     }

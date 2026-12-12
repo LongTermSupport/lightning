@@ -681,8 +681,12 @@ set(APP_SOURCES
     src/app/UiaController.cpp
     src/app/PasswordChangeController.h
     src/app/PasswordChangeController.cpp
+    src/app/AccountManagementController.h
+    src/app/AccountManagementController.cpp
     src/app/RoomKeyExportController.h
     src/app/RoomKeyExportController.cpp
+    src/app/StoreUnlockController.h
+    src/app/StoreUnlockController.cpp
     src/app/ModerationController.h
     src/app/ModerationController.cpp
     src/app/ReportComposer.h
@@ -880,6 +884,8 @@ set(APP_SOURCES
     src/storage/PortableSecretStore.cpp
     src/storage/PassphraseSecretStore.h
     src/storage/PassphraseSecretStore.cpp
+    src/storage/SecretProviderMigration.h
+    src/storage/SecretProviderMigration.cpp
     src/storage/InsecureFallbackSecretStore.h
     src/storage/InsecureFallbackSecretStore.cpp
     src/storage/LibSecretStore.h
@@ -1614,6 +1620,7 @@ set(APP_QML_FILES
     qml/SettingsRecoveryBundleCard.qml
     qml/RecoveryBundleDialog.qml
     qml/ArchiveExportDialog.qml
+    qml/StoreUnlockDialog.qml
     qml/MediaPreviewSettings.qml
     qml/LowBandwidthProfileCard.qml
     qml/StorageDashboardCard.qml
@@ -1648,6 +1655,8 @@ set(APP_QML_FILES
     qml/VerificationDialog.qml
     qml/UiaPromptDialog.qml
     qml/ChangePasswordSection.qml
+    qml/EmailAddressesSection.qml
+    qml/DeactivateAccountSection.qml
     qml/PhotoMetadataSetting.qml
     qml/StickerPacksSettings.qml
     qml/RoomPackCreateRow.qml
@@ -3005,6 +3014,65 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME passphrase-secret-store COMMAND passphrase-secret-store-test)
     set_tests_properties(passphrase-secret-store PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # The passphrase enrollment/unlock/change controller: slow worker off the
+    # GUI thread, cancel and account-generation scoping, double submit and a
+    # missing provider.
+    qt_add_executable(store-unlock-controller-test
+        tests/StoreUnlockControllerTest.cpp
+        src/app/StoreUnlockController.h
+        src/app/StoreUnlockController.cpp
+        src/app/RoomKeyExportController.h
+        src/app/RoomKeyExportController.cpp
+        src/matrix/MatrixClient.h
+        src/matrix/MatrixClient.cpp
+        src/storage/PassphraseSecretStore.h
+        src/storage/PassphraseSecretStore.cpp
+        src/storage/SecretProviderMigration.h
+        src/storage/SecretProviderMigration.cpp
+        src/storage/SecretStore.h
+    )
+    target_include_directories(store-unlock-controller-test PRIVATE src)
+    target_link_libraries(store-unlock-controller-test
+        PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
+    if(ENABLE_RUST_SDK_BACKEND)
+        add_dependencies(store-unlock-controller-test matrix-client-rust-build)
+        target_link_libraries(store-unlock-controller-test PRIVATE matrix-client-rust)
+        if(UNIX AND NOT APPLE)
+            target_link_libraries(store-unlock-controller-test PRIVATE dl pthread m)
+        endif()
+        target_compile_definitions(store-unlock-controller-test PRIVATE
+            ENABLE_RUST_SDK_BACKEND=1)
+    endif()
+    add_test(NAME store-unlock-controller COMMAND store-unlock-controller-test)
+    set_tests_properties(store-unlock-controller PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    qt_add_executable(secret-provider-migration-test
+        tests/SecretProviderMigrationTest.cpp
+        src/storage/SecretProviderMigration.h
+        src/storage/SecretProviderMigration.cpp
+        src/storage/PassphraseSecretStore.h
+        src/storage/PassphraseSecretStore.cpp
+        src/storage/SecretStore.h
+        src/storage/PortableSecretStore.h
+        src/storage/PortableSecretStore.cpp
+    )
+    target_include_directories(secret-provider-migration-test PRIVATE src)
+    target_link_libraries(secret-provider-migration-test
+        PRIVATE Qt6::Core Qt6::Test OpenSSL::Crypto)
+    if(ENABLE_RUST_SDK_BACKEND)
+        add_dependencies(secret-provider-migration-test matrix-client-rust-build)
+        target_link_libraries(secret-provider-migration-test PRIVATE matrix-client-rust)
+        if(UNIX AND NOT APPLE)
+            target_link_libraries(secret-provider-migration-test PRIVATE dl pthread m)
+        endif()
+        target_compile_definitions(secret-provider-migration-test PRIVATE
+            ENABLE_RUST_SDK_BACKEND=1)
+    endif()
+    add_test(NAME secret-provider-migration COMMAND secret-provider-migration-test)
+    set_tests_properties(secret-provider-migration PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(rust-session-lifecycle-test
@@ -4524,6 +4592,18 @@ if(BUILD_TESTING)
     set_tests_properties(cross-feature-redaction PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/lightning-no-daemon")
 
+    # Deactivation on a real AppController: local removal only after server
+    # success; failure or a missing typed word keeps the saved account.
+    qt_add_executable(deactivate-account-removal-test
+        tests/DeactivateAccountRemovalTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(deactivate-account-removal-test)
+    target_link_libraries(deactivate-account-removal-test PRIVATE Qt6::Test)
+    add_test(NAME deactivate-account-removal COMMAND deactivate-account-removal-test)
+    set_tests_properties(deactivate-account-removal PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Live accounts (Labs), Phase 1, WP1-S: the session pool, background
     # hosts, the keyring worker and the retirement pool (FakeRustBridge).
     foreach(_t session-pool:SessionPoolTest background-host:BackgroundHostTest
@@ -5888,6 +5968,22 @@ if(BUILD_TESTING)
     target_link_libraries(password-change-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME password-change COMMAND password-change-test)
 
+    # Settings -> Account -> Email addresses + Deactivate account: local
+    # checks, token/verify/add with UIA retry through the shared dialog,
+    # capability and OAuth routing, typed confirmation and the erase flag.
+    qt_add_executable(account-management-test
+        tests/AccountManagementControllerTest.cpp
+        src/app/AccountManagementController.h
+        src/app/AccountManagementController.cpp
+        src/app/UiaController.h
+        src/app/UiaController.cpp
+        src/matrix/MatrixClient.h
+        src/matrix/MatrixClient.cpp
+    )
+    target_include_directories(account-management-test PRIVATE src)
+    target_link_libraries(account-management-test PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
+    add_test(NAME account-management COMMAND account-management-test)
+
     # Settings -> Privacy & security -> Export room keys: the passphrase pair
     # refused before any backend call, the destination checks, every outcome
     # category in words, progress, stale answers after sign-out, and no
@@ -6494,6 +6590,18 @@ if(BUILD_TESTING)
     set_tests_properties(backup-controller PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # The fresh-device rehearsal's result contract: a restore is exercised only
+    # after an unreadable fixture, a partial secret import stays visible, and a
+    # failed revocation is cleanupPending.
+    qt_add_executable(restore-rehearsal-report-test
+        tests/RestoreRehearsalReportTest.cpp
+    )
+    target_include_directories(restore-rehearsal-report-test PRIVATE src)
+    target_link_libraries(restore-rehearsal-report-test PRIVATE Qt6::Test)
+    add_test(NAME restore-rehearsal-report COMMAND restore-rehearsal-report-test)
+    set_tests_properties(restore-rehearsal-report PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # MSC4278 media-preview config and Element's m.recent_emoji.
     qt_add_executable(account-prefs-test
         src/app/GuiStallTracer.h
@@ -6798,6 +6906,16 @@ if(BUILD_TESTING)
     set_tests_properties(change-password-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    qt_add_executable(account-management-qml-test
+        tests/AccountManagementQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(account-management-qml-test)
+    target_link_libraries(account-management-qml-test PRIVATE Qt6::Test)
+    add_test(NAME account-management-qml COMMAND account-management-qml-test)
+    set_tests_properties(account-management-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     qt_add_executable(settings-backup-section-qml-test
         tests/SettingsBackupSectionQmlTest.cpp
         ${APP_LIB_SOURCES}
@@ -6830,6 +6948,16 @@ if(BUILD_TESTING)
     target_link_libraries(archive-export-qml-test PRIVATE Qt6::Test)
     add_test(NAME archive-export-qml COMMAND archive-export-qml-test)
     set_tests_properties(archive-export-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    qt_add_executable(store-unlock-qml-test
+        tests/StoreUnlockQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(store-unlock-qml-test)
+    target_link_libraries(store-unlock-qml-test PRIVATE Qt6::Test)
+    add_test(NAME store-unlock-qml COMMAND store-unlock-qml-test)
+    set_tests_properties(store-unlock-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # The low-bandwidth media profile switch and the storage dashboard cards:

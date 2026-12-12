@@ -2566,6 +2566,19 @@ char *mx_rust_rtc_send_media_key(void *client,
  * {"ok":false,"error":"..."}. Never returns key material.
  * Free with mx_rust_free_cstring. */
 char *mx_rust_rtc_check_media_key_envelope(const char *json);
+/* Call handoff v1 between two owner-cross-signed devices of this account.
+ * begin installs the one active binding for this bridge (room, slot, role,
+ * handoff id and the exact member instances); finish tombstones it; send
+ * carries one bounded envelope through SDK Olm to exactly the peer device.
+ * Inbound controls arrive as call_handoff {lifecycle, op, handoff_id, room_id,
+ * slot_id, source_device, target_device, source_member, target_member,
+ * source_epoch, previous_intent, reason}; send
+ * outcomes as call_handoff_sent {op_id, lifecycle, op, ok, category}. The
+ * envelope never carries a media key, access token, SFU JWT or SDP. */
+char *mx_rust_handoff_begin(void *client, const char *binding_json);
+char *mx_rust_handoff_finish(void *client, const char *handoff_id);
+char *mx_rust_handoff_send(void *client, const char *envelope_json,
+                          unsigned long long op_id);
 /* MatrixRTC phase 2 — LiveKit SFU signalling. Media stays on the C++
  * GStreamer engine; this is signalling only. Authorization uses a Matrix
  * OpenID token, so the access token never reaches the SFU, and the SFU's
@@ -2675,6 +2688,28 @@ char *mx_rust_change_password(void *client,
                               bool logout_devices,
                               unsigned long long op_id);
 char *mx_rust_password_change_probe(void *client, unsigned long long op_id);
+/* Account management: the m.3pid_changes capability + OAuth account page
+   (account_probe), the email 3PIDs (account_emails), the email token/SID
+   (email_token_result), and UIA-parked add/deactivate (email_add_result,
+   account_deactivate_result). Neither an address, the client secret nor
+   the sid is logged in Rust; only categories cross back. */
+char *mx_rust_account_probe(void *client, unsigned long long op_id);
+char *mx_rust_account_emails(void *client, unsigned long long op_id);
+char *mx_rust_email_token_request(void *client,
+                                  const char *email,
+                                  const char *client_secret,
+                                  unsigned long long send_attempt,
+                                  unsigned long long op_id);
+char *mx_rust_add_email(void *client,
+                        const char *client_secret,
+                        const char *sid,
+                        unsigned long long op_id);
+char *mx_rust_delete_email(void *client,
+                           const char *email,
+                           unsigned long long op_id);
+char *mx_rust_deactivate_account(void *client,
+                                 bool erase,
+                                 unsigned long long op_id);
 /* About page: homeserver software/features; read-only account-data listing
    (secret types redacted in Rust); SDK event-cache clear. */
 char *mx_rust_homeserver_info(void *client, unsigned long long op_id);
