@@ -11017,12 +11017,12 @@ Size: %3</source>
 <context>
     <name>DocumentEditor</name>
     <message>
-        <location filename="../qml/DocumentEditor.qml" line="+46"/>
+        <location filename="../qml/DocumentEditor.qml" line="+36"/>
         <source>Connected</source>
         <translation type="unfinished">متصل</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+18"/>
         <source>Shared</source>
         <translation type="unfinished"></translation>
     </message>
@@ -11064,12 +11064,7 @@ Size: %3</source>
         <translation type="unfinished">غير متاح</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>Too many remote changes arrived while composing, so the composed text was not applied.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location line="+7"/>
         <source>Documents are not available in this build.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -11114,23 +11109,23 @@ Size: %3</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+349"/>
+        <location line="+192"/>
         <source>Document editor</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+6"/>
         <source>Document</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+28"/>
         <location line="+3"/>
         <source>Versions</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+5"/>
         <source>Close</source>
         <translation type="unfinished">إغلاق</translation>
     </message>
@@ -11140,7 +11135,7 @@ Size: %3</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+23"/>
         <source>Document text</source>
         <translation type="unfinished"></translation>
     </message>
@@ -11150,7 +11145,7 @@ Size: %3</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+63"/>
+        <location line="+53"/>
         <source>Undo is unavailable for shared documents; use Versions to restore an earlier version.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -11160,19 +11155,19 @@ Size: %3</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+11"/>
         <location line="+2"/>
         <source>Keep editing</source>
         <translation type="unfinished">متابعة التحرير</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+8"/>
         <location line="+3"/>
         <source>Save and close</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+6"/>
         <location line="+3"/>
         <source>Discard changes</source>
         <translation type="unfinished"></translation>
@@ -11305,7 +11300,7 @@ Size: %3</source>
     <name>DocumentsSheet</name>
     <message>
         <location filename="../qml/DocumentsSheet.qml" line="+56"/>
-        <location line="+10"/>
+        <location line="+7"/>
         <location line="+38"/>
         <source>Documents</source>
         <translation type="unfinished">المستندات</translation>
@@ -11337,7 +11332,7 @@ Size: %3</source>
     </message>
     <message>
         <location line="+12"/>
-        <location line="+24"/>
+        <location line="+23"/>
         <location line="+4"/>
         <source>New document</source>
         <translation type="unfinished"></translation>
