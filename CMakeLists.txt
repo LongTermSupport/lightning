@@ -2064,6 +2064,8 @@ if(ENABLE_RUST_SDK_BACKEND)
             ${CARGO_EXECUTABLE} build ${_cargo_profile_flag}
                 --offline --locked
                 ${LIGHTNING_CARGO_FEATURE_ARGS}
+                "--config=target.x86_64-unknown-linux-gnu.linker=\"cc\""
+                "--config=target.aarch64-unknown-linux-gnu.linker=\"cc\""
                 --manifest-path ${_rust_dir}/Cargo.toml
         DEPENDS ${_rust_sources}
                 ${_rust_dir}/build.rs
