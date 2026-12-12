@@ -121,6 +121,7 @@ void connectSummaryResults(lightning::ai::AiController *ai,
 
 #include "matrix/MatrixClient.h"
 #include "storage/AppDataPaths.h"
+#include "storage/PassphraseSecretStore.h"
 
 #include <QClipboard>
 #include <QCryptographicHash>
@@ -473,8 +474,10 @@ AppController::AppController(Backend backend, bool screenshotDemo,
 
     m_client       = makeClient(backend, m_settings.get(), this);
 #ifdef ENABLE_RUST_SDK_BACKEND
-    if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get()))
+    if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get())) {
         rust->setRevocationProofs(&m_revocationProofs);
+        rust->setStoreProtectionRequested(m_settings->labsProtectFreshStores());
+    }
 #endif
     m_accounts     = std::make_unique<AccountManager>(m_settings.get(), this);
     m_auth         = std::make_unique<AuthManager>(m_client.get(), this);
@@ -611,6 +614,14 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     connect(m_settings.get(), &SettingsManager::keepMediaOnDeviceChanged, this,
             [this] { applyKeepMediaOnDevice(); });
     applyKeepMediaOnDevice();
+    connect(m_settings.get(), &SettingsManager::labsProtectFreshStoresChanged, this,
+            [this] {
+                applyStoreProtectionPreference();
+                refreshStoreProtectionState();
+            });
+    applyStoreProtectionPreference();
+    connect(m_settings.get(), &SettingsManager::secretBackendChanged, this,
+            [this] { refreshStoreProtectionState(); });
     connect(m_settings.get(), &SettingsManager::sendTypingNotificationsChanged,
             this, [this] { applyPrivacyPreferences(); });
 
@@ -1037,6 +1048,10 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_passwordChange = std::make_unique<PasswordChangeController>(this);
     m_passwordChange->setOAuthAccountCheck(
         [this] { return activeAccountIsOAuth(); });
+    m_accountManagement = std::make_unique<AccountManagementController>(this);
+    m_accountManagement->setOAuthAccountCheck(
+        [this] { return activeAccountIsOAuth(); });
+    m_accountManagement->setUiaController(m_uia.get());
     m_roomKeyExport = std::make_unique<RoomKeyExportController>(this);
     m_portableBackup = std::make_unique<PortableBackupController>(this);
     m_portableBackup->setSettings(m_settings.get());
@@ -1140,6 +1155,42 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             });
     m_portableBackup->setAccountId(m_accounts->activeUserId());
     m_recoveryBundleExport->setAccountId(m_accounts->activeUserId());
+    m_storeUnlock = std::make_unique<StoreUnlockController>(this);
+    const auto bindStoreUnlock = [this] {
+        if (!m_storeUnlock)
+            return;
+        const QString userId = m_accounts->activeUserId();
+        m_storeUnlock->setAccount(userId, accountLifecycleGeneration());
+        std::unique_ptr<StoreUnlockBackend> backend;
+        matrix::app_data::AccountIdentity identity;
+        const QVariantMap record =
+            userId.isEmpty() ? QVariantMap{} : m_settings->accountRecord(userId);
+        const QString homeserver =
+            record.value(QStringLiteral("homeserver")).toString();
+        const QString deviceId =
+            record.value(QStringLiteral("deviceId")).toString();
+        if (!userId.isEmpty() && m_settings->resolveSavedIdentity(userId, &identity)
+            && !identity.accountRoot.isEmpty() && !homeserver.isEmpty()
+            && !deviceId.isEmpty()) {
+            PassphraseVaultCodec::Account account{
+                identity.effectiveStoreSlug(), homeserver, userId, deviceId,
+                userId};
+            auto store = std::make_unique<PassphraseSecretStore>(
+                QDir(identity.accountRoot).filePath(QStringLiteral("passphrase-vault.age")),
+                account);
+            backend = std::make_unique<PassphraseStoreUnlockBackend>(
+                std::move(store), createPassphraseVaultCodec());
+        }
+        m_storeUnlock->setBackend(std::move(backend));
+    };
+    connect(m_accounts.get(), &AccountManager::activeUserIdChanged, this,
+            [this] { dropStoreProtectionState(); });
+    connect(m_accounts.get(), &AccountManager::activeUserIdChanged, this,
+            bindStoreUnlock);
+    bindStoreUnlock();
+    connect(m_storeUnlock.get(), &StoreUnlockController::stateChanged, this,
+            [this] { refreshStoreProtectionState(); });
+    refreshStoreProtectionState();
     m_roomExport = std::make_unique<RoomExportController>(this);
     m_offlinePacks = std::make_unique<OfflinePackController>(this);
     m_moderation = std::make_unique<ModerationController>(this);
@@ -1555,6 +1606,49 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             : QString();
     });
     m_sharedPlayback = std::make_unique<SharedPlaybackController>(this);
+    m_sharedPlaybackPlayer = std::make_unique<SharedPlaybackPlayer>(this);
+    m_sharedPlaybackPlayer->setMediaBridge(m_mediaBridge.get());
+    m_sharedPlaybackPlayer->setAudibility(m_playback.get());
+    m_sharedPlaybackPlayer->setSharedPlayback(m_sharedPlayback.get());
+    connect(m_client.get(), &MatrixClient::productEventFinished, this,
+            [this](quint64 opId, int kind, const QString &roomId,
+                   const QString &, const QString &sessionId, quint64,
+                   bool ok, bool shared, const QString &stage,
+                   const QString &eventId, const QString &) {
+                Q_UNUSED(stage);
+                if (kind
+                        != int(MatrixClient::ProductEventKind::PlaybackSession)
+                    || opId == 0 || opId != m_sharedPlaybackStartOpId)
+                    return;
+                m_sharedPlaybackStartOpId = 0;
+                if (!ok || !shared || eventId.isEmpty()) {
+                    m_sharedPlaybackPendingSource.clear();
+                    m_sharedPlaybackPendingRoomId.clear();
+                    m_sharedPlaybackPendingEventId.clear();
+                    return;
+                }
+                const QString session = sessionId.isEmpty() ? eventId
+                                                            : sessionId;
+                m_sharedPlaybackInvitation = {
+                    { QStringLiteral("roomId"),
+                      m_sharedPlaybackPendingRoomId.isEmpty()
+                          ? roomId : m_sharedPlaybackPendingRoomId },
+                    { QStringLiteral("sessionId"), session },
+                    { QStringLiteral("sourceEventId"),
+                      m_sharedPlaybackPendingEventId },
+                    { QStringLiteral("sourceRevision"),
+                      m_sharedPlaybackPendingSource.value(
+                          QStringLiteral("revision")) },
+                    { QStringLiteral("accountId"),
+                      m_sharedPlayback->accountId() },
+                    { QStringLiteral("source"),
+                      m_sharedPlaybackPendingSource },
+                };
+                m_sharedPlaybackPendingSource.clear();
+                m_sharedPlaybackPendingRoomId.clear();
+                m_sharedPlaybackPendingEventId.clear();
+                Q_EMIT sharedPlaybackInvitationChanged();
+            });
     connect(m_sharedPlayback.get(),
             &SharedPlaybackController::subscriptionRequested, this,
             [this](const QString &roomId, const QString &sessionId) {
@@ -1617,6 +1711,16 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 } else if (state == MatrixClient::Syncing) {
                     m_sharedPlayback->handleReconnected();
                 }
+            });
+    m_document = std::make_unique<DocumentController>(this);
+    m_document->setClient(m_client.get());
+    connect(m_client.get(), &MatrixClient::loggedOut, this, [this] {
+        m_document->handleAccountRetired();
+    });
+    connect(m_client.get(), &MatrixClient::roomMembershipLost, this,
+            [this](const QString &roomId, const QString &, const QString &) {
+                if (m_document->roomId() == roomId)
+                    m_document->handleRoomLeft();
             });
     m_mpris = std::make_unique<MprisServer>(m_voicePlayback.get());
     connect(m_mpris.get(), &MprisServer::raiseRequested, this,
@@ -3380,6 +3484,7 @@ true, ringSeconds, acceptOffered,
     m_messageSearch->setProfileResolver(m_userProfiles.get());
     m_uia->setClient(m_client.get());
     m_passwordChange->setClient(m_client.get());
+    m_accountManagement->setClient(m_client.get());
     m_roomKeyExport->setClient(m_client.get());
     m_recoveryBundleExport->setClient(m_client.get());
     m_roomExport->setClient(m_client.get());
@@ -3549,6 +3654,14 @@ true, ringSeconds, acceptOffered,
                 });
         connect(guiApp, &QGuiApplication::focusWindowChanged, this,
                 [this](QWindow *) { refreshMainWindowState(); });
+        // QtGui has no window-list changed signal; poll until the main window exists.
+        m_mainWindowDiscoveryTimer.setInterval(100);
+        connect(&m_mainWindowDiscoveryTimer, &QTimer::timeout, this, [this] {
+            refreshAnimationsSuspended();
+            if (m_mainWindow)
+                m_mainWindowDiscoveryTimer.stop();
+        });
+        m_mainWindowDiscoveryTimer.start();
         // Orderly shutdown while the window and event dispatcher are still
         // valid, before the QML engine is destroyed.
         connect(guiApp, &QGuiApplication::aboutToQuit, this,
@@ -3588,6 +3701,12 @@ true, ringSeconds, acceptOffered,
             [this](bool ok, const QString &) {
                 if (ok)
                     refreshSessionDevices();
+            });
+    connect(m_accountManagement.get(), &AccountManagementController::deactivated,
+            this, [this] {
+                const QString target = m_settings->activeAccountUserId();
+                if (!target.isEmpty())
+                    removeAccount(target);
             });
     connect(m_discovery.get(), &RoomDiscoveryController::roomJoined,
             this, [this](const QString &roomId) {
@@ -4500,8 +4619,17 @@ void AppController::updateVoicePrefetch()
 
 void AppController::refreshAnimationsSuspended()
 {
-    const bool suspended =
+    bool suspended =
         QGuiApplication::applicationState() != Qt::ApplicationActive;
+    if (QQuickWindow *window = mainWindow()) {
+        const QWindow::Visibility visibility = window->visibility();
+        // Hidden, minimized and non-renderable windows present no frames; a
+        // running animation there only decodes and wakes the process.
+        if (!window->isVisible() || !window->isExposed()
+            || visibility == QWindow::Hidden
+            || visibility == QWindow::Minimized)
+            suspended = true;
+    }
     if (suspended == m_animationsSuspended)
         return;
     m_animationsSuspended = suspended;
@@ -4607,6 +4735,78 @@ void AppController::applyKeepMediaOnDevice()
 #ifdef ENABLE_RUST_SDK_BACKEND
     RustSdkMatrixClient::setKeepMediaOnDevice(m_settings->keepMediaOnDevice());
 #endif
+}
+
+void AppController::applyStoreProtectionPreference()
+{
+    // Request only: the next store open decides, toggling never reopens one.
+#ifdef ENABLE_RUST_SDK_BACKEND
+    if (m_client) {
+        if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get()))
+            rust->setStoreProtectionRequested(m_settings->labsProtectFreshStores());
+    }
+#endif
+}
+
+bool AppController::storeProtectionAvailable() const
+{
+    bool rustBackend = m_storeProtectionActualForTestSet;
+#ifdef ENABLE_RUST_SDK_BACKEND
+    rustBackend = rustBackend
+        || (m_client && qobject_cast<RustSdkMatrixClient *>(m_client.get()));
+#endif
+    const bool secureBackend = m_settings && m_settings->secretsAreSecure();
+    const bool passphrasePathAvailable =
+        m_storeUnlock && m_storeUnlock->available();
+    return SettingsManager::storeProtectionCapabilityAvailable(
+        rustBackend, secureBackend, passphrasePathAvailable);
+}
+
+void AppController::refreshStoreProtectionState()
+{
+    const QString userId = m_accounts ? m_accounts->activeUserId() : QString();
+    QString actual;
+#ifdef ENABLE_RUST_SDK_BACKEND
+    if (m_client && !userId.isEmpty()) {
+        if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get())) {
+            if (rust->currentUserId() == userId)
+                actual = rust->storeProtectionState();
+        }
+    }
+#endif
+    if (m_storeProtectionActualForTestSet)
+        actual = m_storeProtectionActualForTest;
+    const QString token = SettingsManager::computedStoreProtectionStatus(actual);
+    const bool available = storeProtectionAvailable();
+    if (token != m_storeProtectionState || userId != m_storeProtectionUserId
+        || available != m_lastStoreProtectionAvailable) {
+        m_storeProtectionState = token;
+        m_storeProtectionUserId = userId;
+        m_lastStoreProtectionAvailable = available;
+        Q_EMIT storeProtectionStateChanged();
+    }
+}
+
+void AppController::setStoreProtectionActualForTest(const QString &actualState)
+{
+    m_storeProtectionActualForTest = actualState;
+    m_storeProtectionActualForTestSet = !actualState.isEmpty();
+    refreshStoreProtectionState();
+}
+
+void AppController::dropStoreProtectionState()
+{
+    m_storeProtectionActualForTest.clear();
+    m_storeProtectionActualForTestSet = false;
+    m_storeProtectionUserId.clear();
+    const bool available = storeProtectionAvailable();
+    const bool availabilityChanged = available != m_lastStoreProtectionAvailable;
+    m_lastStoreProtectionAvailable = available;
+    if (m_storeProtectionState != QLatin1String("unsupported")
+        || availabilityChanged) {
+        m_storeProtectionState = QStringLiteral("unsupported");
+        Q_EMIT storeProtectionStateChanged();
+    }
 }
 
 QString AppController::mediaKeepState() const
@@ -5744,6 +5944,72 @@ bool AppController::anyCallActive() const
     return legacy || (m_groupCall && m_groupCall->active());
 }
 #endif
+
+quint64 AppController::startSharedPlayback(QObject *timelineModel,
+                                             const QString &roomId,
+                                             const QString &eventId,
+                                             bool spoilerRevealed)
+{
+    auto *model = qobject_cast<TimelineModel *>(timelineModel);
+    if (!model || roomId.isEmpty() || eventId.isEmpty() || !m_client
+        || !m_client->supportsProductEvents())
+        return 0;
+    if (m_sharedPlaybackStartOpId != 0
+        || !m_sharedPlayback->sessionId().isEmpty())
+        return 0;
+    const QVariantMap source = model->sharedPlaybackSource(
+        model->ownUserId(), roomId, eventId, spoilerRevealed);
+    const bool pending =
+        source.value(QStringLiteral("category")).toString()
+            == QLatin1String("not_ready")
+        && source.value(QStringLiteral("reason")).toString()
+            == QLatin1String("seekability_pending");
+    if (!source.value(QStringLiteral("eligible")).toBool() && !pending)
+        return 0;
+    if (source.value(QStringLiteral("accountId")).toString()
+        != m_sharedPlayback->accountId())
+        return 0;
+    const QString revision =
+        source.value(QStringLiteral("revision")).toString();
+    if (revision.size() != 64
+        || source.value(QStringLiteral("mediaKey")).toString().isEmpty())
+        return 0;
+    const quint64 opId = m_client->startPlaybackSession(
+        roomId, eventId, revision,
+        static_cast<quint64>(SharedPlaybackController::kSessionMaxMs),
+        QUuid::createUuid().toString(QUuid::WithoutBraces),
+        m_sharedPlayback->viewGeneration());
+    if (!opId)
+        return 0;
+    m_sharedPlaybackStartOpId = opId;
+    m_sharedPlaybackPendingSource = source;
+    m_sharedPlaybackPendingRoomId = roomId;
+    m_sharedPlaybackPendingEventId = eventId;
+    return opId;
+}
+
+void AppController::primeSharedPlaybackStartForTest(quint64 opId,
+                                                    const QString &roomId,
+                                                    const QString &eventId,
+                                                    const QVariantMap &source)
+{
+    m_sharedPlaybackStartOpId = opId;
+    m_sharedPlaybackPendingSource = source;
+    m_sharedPlaybackPendingRoomId = roomId;
+    m_sharedPlaybackPendingEventId = eventId;
+}
+
+void AppController::clearSharedPlaybackInvitation()
+{
+    const bool hadInvitation = !m_sharedPlaybackInvitation.isEmpty();
+    m_sharedPlaybackStartOpId = 0;
+    m_sharedPlaybackPendingSource.clear();
+    m_sharedPlaybackPendingRoomId.clear();
+    m_sharedPlaybackPendingEventId.clear();
+    m_sharedPlaybackInvitation.clear();
+    if (hadInvitation)
+        Q_EMIT sharedPlaybackInvitationChanged();
+}
 
 bool AppController::startVoiceRecording(const QString &owner)
 {
@@ -8174,14 +8440,21 @@ void AppController::registerMainWindow(QObject *window)
     auto *quick = qobject_cast<QQuickWindow *>(window);
     if (!quick || quick == m_mainWindow)
         return;
-    if (m_mainWindow)
+    if (m_mainWindow) {
+        m_mainWindow->removeEventFilter(this);
         disconnect(m_mainWindow, nullptr, this, nullptr);
+    }
     m_mainWindow = quick;
+    quick->installEventFilter(this);
     connect(quick, &QWindow::activeChanged, this,
             &AppController::refreshMainWindowState);
     connect(quick, &QWindow::visibilityChanged, this,
-            [this](QWindow::Visibility) { refreshMainWindowState(); });
+            [this](QWindow::Visibility) {
+                refreshMainWindowState();
+                refreshAnimationsSuspended();
+            });
     refreshMainWindowState();
+    refreshAnimationsSuspended();
 }
 
 QQuickWindow *AppController::mainWindow()
@@ -10199,6 +10472,7 @@ void AppController::onLoginSucceeded()
             });
         }
     }
+    refreshStoreProtectionState();
 #ifdef LIGHTNING_ENABLE_LOCAL_AI
     updateAiAdmission();
 #endif
@@ -10292,6 +10566,11 @@ bool AppController::activationRestoresWindow(bool hiddenByClose,
 
 bool AppController::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_mainWindow && event->type() == QEvent::Expose) {
+        // Observed after delivery: an Expose can change isExposed().
+        QTimer::singleShot(0, this,
+                           &AppController::refreshAnimationsSuspended);
+    }
     if (m_settingsNavigation && m_settingsNavigation->isVisible()
         && watched == m_settingsNavigation->window()
         && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
@@ -10419,6 +10698,7 @@ void AppController::refreshTrayUnread()
 void AppController::onLoggedOut()
 {
     retireMatrixLinkNavigation();
+    dropStoreProtectionState();
     if (!m_accountSwitching) {
         ++m_paneLifecycleGeneration;
         if (m_workspaces) {
@@ -10437,6 +10717,7 @@ void AppController::onLoggedOut()
     m_bridgeLabels.flush();
     m_bridgeLabels.close();
     m_voicePlayback->clearSession();
+    clearSharedPlaybackInvitation();
     resetVoicePrefetch();
     m_playback->stopAll();
     m_playback->forgetResumePositions();
@@ -10637,9 +10918,11 @@ void AppController::resetSessionNotificationState()
 
 void AppController::clearCrossAccountCaches()
 {
+    dropStoreProtectionState();
     const lightning::switchtrace::StepScope traceS6(
         lightning::switchtrace::Step::S6);
     m_voicePlayback->clearSession();
+    clearSharedPlaybackInvitation();
     m_playback->stopAll();
     m_playback->forgetResumePositions();
     resetVoicePrefetch();
@@ -11750,10 +12033,33 @@ void AppController::removeAccount(const QString &userId)
 QStringList AppController::accountRemovalLeftoversFor(
     const matrix::app_data::AccountIdentity &identity) const
 {
+    QStringList found;
+    for (const auto &artefact :
+         matrix::app_data::accountCleanupInventory(identity)) {
+        if (artefact.exists && !found.contains(artefact.path))
+            found.append(artefact.path);
+    }
     QStringList out;
+    for (const QString &path : found) {
+        bool hasChild = false;
+        for (const QString &other : found) {
+            if (other.startsWith(path + QLatin1Char('/'))) {
+                hasChild = true;
+                break;
+            }
+        }
+        if (!hasChild)
+            out.append(path);
+    }
     for (const QString &path : { identity.rustStorePath, identity.accountRoot,
                                  matrix::app_data::accountRoot(identity.userId) }) {
-        if (!path.isEmpty() && !out.contains(path) && QFileInfo::exists(path))
+        bool covered = false;
+        for (const QString &kept : out) {
+            if (path == kept || path.startsWith(kept + QLatin1Char('/'))
+                || kept.startsWith(path + QLatin1Char('/')))
+                covered = true;
+        }
+        if (!path.isEmpty() && !covered && QFileInfo::exists(path))
             out.append(path);
     }
     return out;

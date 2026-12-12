@@ -51,6 +51,8 @@ Rectangle {
     readonly property bool isFocusedPane: root.pane === app.focusedPane
     readonly property bool focusedContextActive:
         root.isFocusedPane && app.eventContext.active
+    readonly property bool downloadsActive:
+        app.downloads ? app.downloads.hasActiveDownloads : false
 
     readonly property bool selectionCanRedactOthers:
         !!pane.openRoomPermissions
@@ -1239,8 +1241,71 @@ Rectangle {
         objectName: "exportRoomDialogHost"
         parent: Overlay.overlay
     }
+
+    DocumentsSheet {
+        id: documentsSheet
+        objectName: "documentsSheetHost"
+        parent: Overlay.overlay
+        canCreate: root.documentsCanCreate
+        onDocumentChosen: (doc) => root.openDocumentEntry(doc)
+        onNewDocumentRequested: (title) => root.requestNewDocument(title)
+    }
+
+    DocumentEditor {
+        id: documentEditor
+        objectName: "documentEditorHost"
+        parent: Overlay.overlay
+    }
     function openExportRoom() {
         exportRoomDialog.openDialog()
+    }
+
+    readonly property bool documentsJoinable: pane.roomId !== ""
+        && root.currentRoom.membership === "joined" && root.currentRoom.isSpace !== true
+    readonly property bool documentsCanCreate: root.documentsJoinable && !!app.document
+        && !(pane.openRoomPermissions && pane.openRoomPermissions.roomId === pane.roomId
+             && pane.openRoomPermissions.canSendMessages === false)
+    property string documentsSheetRoomId: ""
+
+    function openDocumentsSheet() {
+        documentsSheetRoomId = pane.roomId
+        documentsSheet.returnFocusItem = roomHeaderOverflowButton
+        documentsSheet.openSheet()
+    }
+
+    function openNewDocumentSheet() {
+        documentsSheetRoomId = pane.roomId
+        documentsSheet.returnFocusItem = roomHeaderOverflowButton
+        documentsSheet.openForCreate()
+    }
+
+    function openDocumentEntry(doc) {
+        if (!doc || !app.document || root.documentsSheetRoomId.length === 0)
+            return
+        if ((doc.roomId || "").length > 0 && doc.roomId !== root.documentsSheetRoomId)
+            return
+        documentsSheet.close()
+        documentEditor.returnFocusItem = roomHeaderOverflowButton
+        documentEditor.titleText = doc.title || ""
+        app.document.openDocument(doc.accountId || "",
+                                  root.documentsSheetRoomId,
+                                  doc.rootEventId || doc.documentId || "",
+                                  doc.docUuid || "", doc.actorNonce || "")
+        documentEditor.openEditor()
+    }
+
+    function requestNewDocument(title) {
+        if (!app.document || title.length === 0)
+            return
+        if (!root.documentsCanCreate
+                || pane.roomId !== root.documentsSheetRoomId
+                || root.documentsSheetRoomId.length === 0)
+            return
+        documentsSheet.close()
+        documentEditor.returnFocusItem = roomHeaderOverflowButton
+        documentEditor.titleText = title
+        app.document.createDocument(root.documentsSheetRoomId, title, "")
+        documentEditor.openEditor()
     }
 
     function closeRowAnchoredSurfaces() {
@@ -1968,6 +2033,21 @@ Rectangle {
                             iconName: "description"
                             text: qsTr("Reader mode")
                             onTriggered: root.openReaderMode()
+                        }
+                        AppMenuItem {
+                            objectName: "overflowDocuments"
+                            visible: root.documentsJoinable
+                            iconName: "description"
+                            text: qsTr("Documents…")
+                            onTriggered: root.openDocumentsSheet()
+                        }
+                        AppMenuItem {
+                            objectName: "overflowNewDocument"
+                            visible: root.documentsJoinable
+                            iconName: "add"
+                            text: qsTr("New document…")
+                            enabled: root.documentsCanCreate
+                            onTriggered: root.openNewDocumentSheet()
                         }
                         AppMenuItem {
                             objectName: "overflowRoomInfo"
@@ -3789,6 +3869,7 @@ Rectangle {
                     case "timeline.copyMessageText":
                     case "timeline.copyMessageLink":
                     case "timeline.copyMessages":
+                    case "timeline.quoteMessage":
                     case "timeline.viewMessageSource":
                         if (action === "timeline.forwardMessage" && messageRangeIds.length > 1) {
                             root.forwardKeyboardRange(pane.timeline, messageRangeIds)
@@ -5857,8 +5938,7 @@ Rectangle {
                 // The loading bar keeps the top band above the pills; only the
                 // status chip, centred where they are, moves below them.
                 anchors.topMargin: {
-                    if (pane.pagination.presentationState
-                            === PaginationController.Loading)
+                    if (pane.pagination.presentationState === PaginationController.Loading || root.downloadsActive)
                         return 0
                     const pill = jumpToFirstUnreadButton.visible
                                ? jumpToFirstUnreadButton
@@ -5870,26 +5950,22 @@ Rectangle {
                 anchors.right: parent.right
                 z: 15
                 clip: true
-                height: pane.pagination.presentationState
-                        === PaginationController.Hidden ? 0 : 32
-                visible: pane.roomId !== ""
-                         && pane.pagination.presentationState
-                            !== PaginationController.Hidden
+                height: (pane.pagination.presentationState === PaginationController.Hidden ? 0 : 32) + ((root.downloadsActive && pane.pagination.presentationState === PaginationController.Hidden) ? 3 : 0)
+                visible: pane.roomId !== "" && (pane.pagination.presentationState !== PaginationController.Hidden || root.downloadsActive)
                 AppProgressBar {
                     objectName: "paginationLoadingBar"
-                    visible: pane.pagination.presentationState
-                             === PaginationController.Loading
-                    indeterminate: visible
+                    visible: pane.pagination.presentationState === PaginationController.Loading || root.downloadsActive
+                    indeterminate: !(root.downloadsActive && app.downloads.downloadProgress > 0)
+                    value: app.downloads ? app.downloads.downloadProgress : 0
                     anchors.top: parent.top
                     anchors.left: parent.left
                     anchors.right: parent.right
                     implicitHeight: 3
                     height: 3
-                    Accessible.name: qsTr("Loading older messages…")
+                    Accessible.name: root.downloadsActive && pane.pagination.presentationState !== PaginationController.Loading ? qsTr("Downloading files…") : qsTr("Loading older messages…")
                 }
                 Rectangle {
-                    visible: pane.pagination.presentationState
-                             !== PaginationController.Loading
+                    visible: pane.pagination.presentationState !== PaginationController.Hidden && pane.pagination.presentationState !== PaginationController.Loading
                     anchors.centerIn: parent
                     height: 26
                     width: paginationPill.implicitWidth + 20

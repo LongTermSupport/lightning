@@ -645,7 +645,9 @@ bool RustSdkMatrixClient::ensureRustHandleForStorePath(const QString &storePath,
 
     // A handle/event queue is never reused across login generations, which is
     // what makes stale async callbacks unobservable.
+    const bool keepPendingRoute = m_usePendingRouteForNextHandle;
     releaseRustHandle();
+    m_usePendingRouteForNextHandle = keepPendingRoute;
 
     qCInfo(lcRust) << "Rust SDK store path resolved"
                    << "base=" << matrix::app_data::primaryRoot()
@@ -793,8 +795,15 @@ bool RustSdkMatrixClient::applyNetworkRoute(const QString &slug)
     const QString owner = (m_storePathOverride.isEmpty() && m_settings)
         ? m_settings->accountOwningStoreSlug(slug)
         : QString();
-    QByteArray json = route::rustJson(m_settings, m_settings ? m_settings->secretStore() : nullptr,
-                                      owner);
+    const bool usePending = std::exchange(m_usePendingRouteForNextHandle, false);
+    QByteArray json;
+    if (usePending && route::pendingConfigured(m_settings)) {
+        json = route::rustJsonPending(m_settings,
+                                      m_settings ? m_settings->secretStore() : nullptr);
+    } else {
+        json = route::rustJson(m_settings, m_settings ? m_settings->secretStore() : nullptr,
+                               owner);
+    }
     const QString state = route::describeJson(json);
     const QString result = takeRustString(mx_rust_set_network_route(m_rustHandle,
                                                                     json.constData()));
@@ -1767,7 +1776,9 @@ void RustSdkMatrixClient::login(const QString &homeserver,
         return;
     }
 
+    m_usePendingRouteForNextHandle = true;
     if (!ensureRustHandleForIdentity(identity)) {
+        m_usePendingRouteForNextHandle = false;
         m_freshLoginIdentity = {};
         m_freshBrowserRecord = {};
         setState(Error);
@@ -2198,6 +2209,8 @@ void RustSdkMatrixClient::drainAuthEvents()
                            event.value(QStringLiteral("oauth_can_create")).toBool());
             details.insert(QStringLiteral("accountManagementUrl"),
                            event.value(QStringLiteral("account_management_uri")).toString());
+            details.insert(QStringLiteral("routeFailure"),
+                           event.value(QStringLiteral("route_failure")).toString());
             if (!m_oauthInFlight && !m_ssoInFlight)
                 releaseAuthHandle();
             Q_EMIT authDiscoveryDetails(homeserver, details);
@@ -2251,11 +2264,14 @@ void RustSdkMatrixClient::drainAuthEvents()
                               << event.value(QStringLiteral("stage")).toString()
                               << "reason=" << event.value(QStringLiteral("reason")).toString();
             const QString message = event.value(QStringLiteral("message")).toString();
+            const QString reason = event.value(QStringLiteral("reason")).toString();
             endOAuthAttempt();
             releaseAuthHandle();
-            Q_EMIT loginFailed(message.isEmpty()
-                                   ? tr("The sign-in could not be completed.")
-                                   : message);
+            Q_EMIT loginFailed(matrix::login_failure::isProxyReason(reason)
+                                   ? matrix::login_failure::proxyText(reason)
+                                   : message.isEmpty()
+                                         ? tr("The sign-in could not be completed.")
+                                         : message);
             continue;
         }
 
@@ -2293,11 +2309,14 @@ void RustSdkMatrixClient::drainAuthEvents()
                               << event.value(QStringLiteral("stage")).toString()
                               << "reason=" << event.value(QStringLiteral("reason")).toString();
             const QString message = event.value(QStringLiteral("message")).toString();
+            const QString reason = event.value(QStringLiteral("reason")).toString();
             endSsoAttempt();
             releaseAuthHandle();
-            Q_EMIT loginFailed(message.isEmpty()
-                                   ? tr("The sign-in could not be completed.")
-                                   : message);
+            Q_EMIT loginFailed(matrix::login_failure::isProxyReason(reason)
+                                   ? matrix::login_failure::proxyText(reason)
+                                   : message.isEmpty()
+                                         ? tr("The sign-in could not be completed.")
+                                         : message);
             continue;
         }
     }
@@ -2688,7 +2707,9 @@ void RustSdkMatrixClient::adoptBrowserSession(
         m_settings->recordPendingSignIn(m_freshLoginIdentity);
     m_freshBrowserRecord = {};
 
+    m_usePendingRouteForNextHandle = true;
     if (!ensureRustHandleForIdentity(identity)) {
+        m_usePendingRouteForNextHandle = false;
         m_freshLoginIdentity = {};
         m_freshBrowserRecord = {};
         setState(Error);
@@ -2743,6 +2764,14 @@ void RustSdkMatrixClient::adoptBrowserSession(
     }
 
     const QString result = restore(identity, deviceId);
+    if (result.isEmpty() && m_settings
+        && matrix::network_route::pendingConfigured(m_settings)
+        && !matrix::network_route::adoptPending(m_settings, m_settings->secretStore(),
+                                                identity.userId)) {
+        qCWarning(lcRust) << "the sign-in's proxy could not be saved as this "
+                             "account's route; it stays the pending default"
+                          << "slug=" << identity.slug;
+    }
     if (!result.isEmpty()) {
         const auto store = matrix::app_data::AccountIdentity(
             std::exchange(m_freshLoginIdentity, {}));
@@ -6920,6 +6949,7 @@ bool RustSdkMatrixClient::routeTypedOperationTerminal(const QString &type,
         { "rtc_membership_published", matrix::operations::Family::Calls, "rtc_publish" },
         { "rtc_membership_retracted", matrix::operations::Family::Calls, "rtc_retract" },
         { "rtc_delayed_updated", matrix::operations::Family::Calls, "rtc_restart" },
+        { "rtc_hands", matrix::operations::Family::Calls, "rtc_read_hands" },
         { "push_rules_write", matrix::operations::Family::SettingsSync, "" },
         { "report_message_result", matrix::operations::Family::Rooms, "" },
         { "report_room_result", matrix::operations::Family::Rooms, "" },
@@ -7181,8 +7211,13 @@ void RustSdkMatrixClient::dispatchGenericOperationTerminal(
         } else if (settled.context.kind == QLatin1String("rtc_restart")
                    || settled.context.kind == QLatin1String("rtc_retract"))
             Q_EMIT rtcMembershipRetracted(opId, false, error);
-        else if (settled.context.kind == QLatin1String("rtc_session"))
+        else if (settled.context.kind == QLatin1String("rtc_session")) {
             Q_EMIT rtcSessionReadFinished(opId, ok, error);
+            Q_EMIT rtcSessionReadFailed(
+                opId, settled.context.roomId,
+                ok ? matrix::operations::categoryLabel(
+                         matrix::operations::Category::Unknown) : error);
+        }
         else if (settled.context.kind == QLatin1String("rtc_media_key"))
             Q_EMIT rtcMediaKeySent(opId, false, error, 0, 0, {});
         else if (settled.context.kind == QLatin1String("rtc_call_reaction"))
@@ -7193,6 +7228,14 @@ void RustSdkMatrixClient::dispatchGenericOperationTerminal(
                                  settled.context.kind
                                      == QLatin1String("rtc_hand_raise"),
                                  error, QString());
+        else if (settled.context.kind == QLatin1String("rtc_notify"))
+            Q_EMIT rtcSendFinished(opId, false, error, QString());
+        else if (settled.context.kind == QLatin1String("rtc_read_hands")) {
+            Q_EMIT rtcHandsReadFailed(
+                opId, settled.context.roomId,
+                ok ? matrix::operations::categoryLabel(
+                         matrix::operations::Category::Unknown) : error);
+        }
         else
             Q_EMIT callSendFinished(opId, ok, error, QString(), QString());
         break;
@@ -7808,6 +7851,13 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
             }
             m_persistedAccessDigest = accessTokenDigest(accessToken);
             m_settings->setSyncToken({});
+            if (matrix::network_route::pendingConfigured(m_settings)
+                && !matrix::network_route::adoptPending(m_settings,
+                                                        m_settings->secretStore(), m_userId))
+                qCWarning(lcRust) << "the sign-in's proxy could not be saved as "
+                                     "this account's route; it stays the pending "
+                                     "default"
+                                  << "slug=" << matrix::app_data::safeUserSlug(m_userId);
         }
         if (m_loggedIn && !accessToken.isEmpty() && identity.isValid()
             && identity.userId == m_userId) {
@@ -7900,6 +7950,10 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
                    == QLatin1String("password")) {
             Q_EMIT loginFailed(passwordLoginFailureText(
                 event.value(QStringLiteral("reason")).toString(), message));
+        } else if (matrix::login_failure::isProxyReason(
+                       event.value(QStringLiteral("reason")).toString())) {
+            Q_EMIT loginFailed(matrix::login_failure::proxyText(
+                event.value(QStringLiteral("reason")).toString()));
         } else {
             Q_EMIT loginFailed(message);
         }
@@ -11648,6 +11702,81 @@ quint64 RustSdkMatrixClient::saveDocumentVersion(
     return opId;
 }
 
+bool RustSdkMatrixClient::namedDocumentVersions(
+    const QString &roomId, const QString &documentEventId,
+    QVariantList *versions)
+{
+    if (versions)
+        versions->clear();
+    if (!m_rustHandle || roomId.isEmpty() || documentEventId.isEmpty())
+        return false;
+    const QByteArray room = roomId.toUtf8();
+    const QByteArray root = documentEventId.toUtf8();
+    const QString result = takeRustString(mx_rust_document_versions(
+        m_rustHandle, room.constData(), root.constData()));
+    if (result.isEmpty() || result.startsWith(QStringLiteral("error:")))
+        return false;
+    const QJsonDocument parsed =
+        QJsonDocument::fromJson(result.toUtf8());
+    if (!parsed.isArray())
+        return false;
+    QVariantList snapshot;
+    for (const QJsonValue &value : parsed.array()) {
+        if (!value.isObject())
+            continue;
+        const QJsonObject object = value.toObject();
+        QStringList heads;
+        for (const QJsonValue &head : object.value(QStringLiteral("heads")).toArray())
+            heads.append(head.toString());
+        snapshot.append(QVariantMap{
+            { QStringLiteral("event_id"), object.value(QStringLiteral("event_id")).toString() },
+            { QStringLiteral("label"), object.value(QStringLiteral("label")).toString() },
+            { QStringLiteral("sender"), object.value(QStringLiteral("sender")).toString() },
+            { QStringLiteral("origin_server_ts_ms"),
+              object.value(QStringLiteral("origin_server_ts_ms")).toVariant() },
+            { QStringLiteral("heads"), heads },
+        });
+    }
+    if (versions)
+        *versions = snapshot;
+    return true;
+}
+
+bool RustSdkMatrixClient::documentVersionText(const QString &roomId,
+                                              const QString &documentEventId,
+                                              const QString &versionEventId,
+                                              QString *text, QString *category)
+{
+    if (text)
+        text->clear();
+    if (category)
+        *category = QStringLiteral("unavailable");
+    if (!m_rustHandle || roomId.isEmpty() || documentEventId.isEmpty()
+        || versionEventId.isEmpty())
+        return false;
+    const QByteArray room = roomId.toUtf8();
+    const QByteArray root = documentEventId.toUtf8();
+    const QByteArray version = versionEventId.toUtf8();
+    const QString result = takeRustString(mx_rust_document_version_text(
+        m_rustHandle, room.constData(), root.constData(), version.constData()));
+    if (result.isEmpty() || result.startsWith(QStringLiteral("error:")))
+        return false;
+    const QJsonDocument parsed =
+        QJsonDocument::fromJson(result.toUtf8());
+    if (!parsed.isObject())
+        return false;
+    if (!parsed.object().value(QStringLiteral("ok")).toBool(false)) {
+        const QString failure =
+            parsed.object().value(QStringLiteral("category")).toString();
+        if (category && !failure.isEmpty())
+            *category = failure;
+        return false;
+    }
+    if (text)
+        *text = parsed.object().value(QStringLiteral("text")).toString();
+    return true;
+}
+
 quint64 RustSdkMatrixClient::startPlaybackSession(
     const QString &roomId, const QString &sourceEventId,
     const QString &sourceRevision, quint64 maxDurationMs,
@@ -13262,10 +13391,21 @@ quint64 RustSdkMatrixClient::rtcReadRaisedHands(const QString &roomId)
     if (!m_rustHandle || roomId.isEmpty())
         return 0;
     const quint64 opId = nextOpId();
+    if (m_operations.begin(opId, m_lifecycle.activeGeneration(),
+                           matrix::operations::Family::Calls,
+                           { QStringLiteral("rtc_read_hands"), roomId })
+        != matrix::operations::Admission::Accepted)
+        return 0;
     const QByteArray room = roomId.toUtf8();
     const QString result = takeRustString(
         mx_rust_rtc_read_hands(m_rustHandle, room.constData(), opId));
-    return result.isEmpty() ? opId : 0;
+    if (!result.isEmpty()) {
+        m_operations.refuse(opId);
+        qCWarning(lcRust) << "RTC raised-hand read rejected";
+        return 0;
+    }
+    m_operations.accept(opId);
+    return opId;
 }
 
 quint64 RustSdkMatrixClient::rtcNotify(const QString &roomId,
@@ -13277,6 +13417,11 @@ quint64 RustSdkMatrixClient::rtcNotify(const QString &roomId,
     if (!m_rustHandle || roomId.isEmpty() || notificationType.isEmpty())
         return 0;
     const quint64 opId = nextOpId();
+    if (m_operations.begin(opId, m_lifecycle.activeGeneration(),
+                           matrix::operations::Family::Calls,
+                           { QStringLiteral("rtc_notify"), roomId })
+        != matrix::operations::Admission::Accepted)
+        return 0;
     const QByteArray room = roomId.toUtf8();
     const QByteArray type = notificationType.toUtf8();
     const QByteArray callIntent = intent.toUtf8();
@@ -13284,7 +13429,13 @@ quint64 RustSdkMatrixClient::rtcNotify(const QString &roomId,
     const QString result = takeRustString(mx_rust_rtc_notify(
         m_rustHandle, room.constData(), type.constData(),
         callIntent.constData(), lifetimeMs, membership.constData(), opId));
-    return result.isEmpty() ? opId : 0;
+    if (!result.isEmpty()) {
+        m_operations.refuse(opId);
+        qCWarning(lcRust) << "RTC call notification rejected";
+        return 0;
+    }
+    m_operations.accept(opId);
+    return opId;
 }
 
 quint64 RustSdkMatrixClient::callCandidates(const QString &roomId,
@@ -13695,6 +13846,77 @@ quint64 RustSdkMatrixClient::probePasswordChange()
     }
     m_operations.accept(opId);
     return opId;
+}
+
+quint64 RustSdkMatrixClient::probeAccountManagement()
+{
+    if (!m_rustHandle)
+        return 0;
+    const quint64 opId = nextOpId();
+    const QString result = takeRustString(
+        mx_rust_account_probe(m_rustHandle, opId));
+    return result.isEmpty() ? opId : 0;
+}
+
+quint64 RustSdkMatrixClient::listAccountEmails()
+{
+    if (!m_rustHandle)
+        return 0;
+    const quint64 opId = nextOpId();
+    const QString result = takeRustString(
+        mx_rust_account_emails(m_rustHandle, opId));
+    return result.isEmpty() ? opId : 0;
+}
+
+quint64 RustSdkMatrixClient::requestEmailToken(const QString &email,
+                                               const QString &clientSecret,
+                                               quint64 sendAttempt)
+{
+    if (!m_rustHandle || email.trimmed().isEmpty()
+        || clientSecret.trimmed().isEmpty())
+        return 0;
+    const quint64 opId = nextOpId();
+    const QByteArray emailBytes = email.trimmed().toUtf8();
+    const QByteArray secretBytes = clientSecret.toUtf8();
+    const QString result = takeRustString(mx_rust_email_token_request(
+        m_rustHandle, emailBytes.constData(), secretBytes.constData(),
+        sendAttempt, opId));
+    return result.isEmpty() ? opId : 0;
+}
+
+quint64 RustSdkMatrixClient::addEmail(const QString &clientSecret,
+                                      const QString &sid)
+{
+    if (!m_rustHandle || clientSecret.trimmed().isEmpty()
+        || sid.trimmed().isEmpty())
+        return 0;
+    const quint64 opId = nextOpId();
+    const QByteArray secretBytes = clientSecret.toUtf8();
+    const QByteArray sidBytes = sid.toUtf8();
+    const QString result = takeRustString(mx_rust_add_email(
+        m_rustHandle, secretBytes.constData(), sidBytes.constData(), opId));
+    return result.isEmpty() ? opId : 0;
+}
+
+quint64 RustSdkMatrixClient::deleteEmail(const QString &email)
+{
+    if (!m_rustHandle || email.trimmed().isEmpty())
+        return 0;
+    const quint64 opId = nextOpId();
+    const QByteArray emailBytes = email.toUtf8();
+    const QString result = takeRustString(mx_rust_delete_email(
+        m_rustHandle, emailBytes.constData(), opId));
+    return result.isEmpty() ? opId : 0;
+}
+
+quint64 RustSdkMatrixClient::deactivateAccount(bool erase)
+{
+    if (!m_rustHandle)
+        return 0;
+    const quint64 opId = nextOpId();
+    const QString result = takeRustString(
+        mx_rust_deactivate_account(m_rustHandle, erase, opId));
+    return result.isEmpty() ? opId : 0;
 }
 
 quint64 RustSdkMatrixClient::searchMessages(const QString &term,
@@ -17473,6 +17695,63 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
 
     if (type == QLatin1String("password_change_result")) {
         Q_EMIT passwordChangeFinished(
+            opId(), event.value(QStringLiteral("ok")).toBool(),
+            event.value(QStringLiteral("category")).toString());
+        return true;
+    }
+
+    if (type == QLatin1String("account_probe")) {
+        Q_EMIT accountManagementProbed(
+            opId(), event.value(QStringLiteral("known")).toBool(),
+            event.value(QStringLiteral("can_change_3pid")).toBool(true),
+            event.value(QStringLiteral("is_oauth")).toBool(),
+            event.value(QStringLiteral("management_url")).toString());
+        return true;
+    }
+
+    if (type == QLatin1String("account_emails")) {
+        QVariantList emails;
+        const QJsonArray raw = event.value(QStringLiteral("emails")).toArray();
+        emails.reserve(raw.size());
+        for (const QJsonValue &value : raw) {
+            const QJsonObject row = value.toObject();
+            QVariantMap entry;
+            entry.insert(QStringLiteral("address"),
+                         row.value(QStringLiteral("address")).toString());
+            entry.insert(QStringLiteral("validated"),
+                         row.value(QStringLiteral("validated")).toBool());
+            emails.append(entry);
+        }
+        Q_EMIT accountEmailsReceived(
+            opId(), event.value(QStringLiteral("ok")).toBool(), emails,
+            event.value(QStringLiteral("category")).toString());
+        return true;
+    }
+
+    if (type == QLatin1String("email_token_result")) {
+        Q_EMIT emailTokenFinished(
+            opId(), event.value(QStringLiteral("ok")).toBool(),
+            event.value(QStringLiteral("sid")).toString(),
+            event.value(QStringLiteral("category")).toString());
+        return true;
+    }
+
+    if (type == QLatin1String("email_add_result")) {
+        Q_EMIT emailAddFinished(
+            opId(), event.value(QStringLiteral("ok")).toBool(),
+            event.value(QStringLiteral("category")).toString());
+        return true;
+    }
+
+    if (type == QLatin1String("email_delete_result")) {
+        Q_EMIT emailDeleteFinished(
+            opId(), event.value(QStringLiteral("ok")).toBool(),
+            event.value(QStringLiteral("category")).toString());
+        return true;
+    }
+
+    if (type == QLatin1String("account_deactivate_result")) {
+        Q_EMIT accountDeactivateFinished(
             opId(), event.value(QStringLiteral("ok")).toBool(),
             event.value(QStringLiteral("category")).toString());
         return true;

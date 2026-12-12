@@ -15,7 +15,9 @@
 #include "app/PushRulesController.h"
 #include "app/UiaController.h"
 #include "app/PasswordChangeController.h"
+#include "app/AccountManagementController.h"
 #include "app/RoomKeyExportController.h"
+#include "app/StoreUnlockController.h"
 #include "backup/PortableBackupController.h"
 #include "backup/RecoveryBundleExportController.h"
 #include "models/MessageSearchController.h"
@@ -96,7 +98,9 @@
 #include "media/StagedImageStore.h"
 #include "media/ImageCropper.h"
 #include "media/MediaPlaybackController.h"
+#include "app/DocumentController.h"
 #include "media/SharedPlaybackController.h"
+#include "media/SharedPlaybackPlayer.h"
 #include "media/VoicePlaybackController.h"
 #include "media/MediaManager.h"
 #include "media/VoiceRecorder.h"
@@ -248,6 +252,10 @@ class AppController : public QObject
                NOTIFY keyringUnavailableChanged)
     Q_PROPERTY(QString mediaKeepState READ mediaKeepState
                NOTIFY mediaKeepStateChanged)
+    Q_PROPERTY(QString storeProtectionState READ storeProtectionState
+               NOTIFY storeProtectionStateChanged)
+    Q_PROPERTY(bool storeProtectionAvailable READ storeProtectionAvailable
+               NOTIFY storeProtectionStateChanged)
 
     Q_PROPERTY(bool canEditOwnDisplayName READ canEditOwnDisplayName
                NOTIFY loggedInChanged)
@@ -467,7 +475,9 @@ class AppController : public QObject
     Q_PROPERTY(MessageSearchController* messageSearch READ messageSearch CONSTANT)
     Q_PROPERTY(UiaController* uia READ uia CONSTANT)
     Q_PROPERTY(PasswordChangeController* passwordChange READ passwordChange CONSTANT)
+    Q_PROPERTY(AccountManagementController* accountManagement READ accountManagement CONSTANT)
     Q_PROPERTY(RoomKeyExportController* roomKeyExport READ roomKeyExport CONSTANT)
+    Q_PROPERTY(StoreUnlockController* storeUnlock READ storeUnlock CONSTANT)
     Q_PROPERTY(PortableBackupController* portableBackup READ portableBackup CONSTANT)
     Q_PROPERTY(RecoveryBundleExportController* recoveryBundleExport
                    READ recoveryBundleExport CONSTANT)
@@ -499,6 +509,12 @@ class AppController : public QObject
                    CONSTANT)
     Q_PROPERTY(SharedPlaybackController* sharedPlayback READ sharedPlayback
                    CONSTANT)
+    Q_PROPERTY(DocumentController* document READ document CONSTANT)
+    Q_PROPERTY(SharedPlaybackPlayer* sharedPlaybackPlayer
+                   READ sharedPlaybackPlayer CONSTANT)
+    Q_PROPERTY(QVariantMap sharedPlaybackInvitation
+                   READ sharedPlaybackInvitation
+                   NOTIFY sharedPlaybackInvitationChanged)
     Q_PROPERTY(PaginationController* pagination READ pagination
                    NOTIFY focusedPaneChanged)
     Q_PROPERTY(ReadReceiptCoordinator* readReceipts READ readReceipts
@@ -634,6 +650,9 @@ public:
     bool accountSwitching() const { return m_accountSwitching; }
     bool keyringUnavailable() const { return m_keyringUnavailable; }
     QString mediaKeepState() const;
+    QString storeProtectionState() const { return m_storeProtectionState; }
+    bool storeProtectionAvailable() const;
+    void setStoreProtectionActualForTest(const QString &actualState);
 
     SettingsManager *settings() const;
     AppLockController *appLock() const { return m_appLock.get(); }
@@ -836,9 +855,17 @@ public:
     {
         return m_passwordChange.get();
     }
+    AccountManagementController *accountManagement() const
+    {
+        return m_accountManagement.get();
+    }
     RoomKeyExportController *roomKeyExport() const
     {
         return m_roomKeyExport.get();
+    }
+    StoreUnlockController *storeUnlock() const
+    {
+        return m_storeUnlock.get();
     }
     PortableBackupController *portableBackup() const
     {
@@ -913,6 +940,15 @@ public:
     {
         return m_sharedPlayback.get();
     }
+    DocumentController *document() const { return m_document.get(); }
+    SharedPlaybackPlayer *sharedPlaybackPlayer() const
+    {
+        return m_sharedPlaybackPlayer.get();
+    }
+    QVariantMap sharedPlaybackInvitation() const
+    {
+        return m_sharedPlaybackInvitation;
+    }
     QString voicePrefetchKey() const { return m_voicePrefetchKey; }
     int voicePrefetchDropsForTest() const { return m_voicePrefetchDrops; }
     PaginationController *pagination() const { return focusedPane()->pagination(); }
@@ -986,6 +1022,27 @@ public Q_SLOTS:
     Q_INVOKABLE void requestComposerFocus(const QString &roomId);
     // Clears the launch focus request once QML has acted on it.
     Q_INVOKABLE void consumeStartupComposerFocus(const QString &roomId);
+    // Creates a paused shared-playback invitation for a validated media row.
+    // The timeline model re-resolves the account, room and source identity.
+    Q_INVOKABLE quint64 startSharedPlayback(QObject *timelineModel,
+                                            const QString &roomId,
+                                            const QString &eventId,
+                                            bool spoilerRevealed);
+    Q_INVOKABLE void clearSharedPlaybackInvitation();
+    void primeSharedPlaybackStartForTest(quint64 opId, const QString &roomId,
+                                         const QString &eventId,
+                                         const QVariantMap &source);
+    bool sharedPlaybackStartPendingForTest() const
+    {
+        return m_sharedPlaybackStartOpId != 0
+               || !m_sharedPlaybackPendingSource.isEmpty()
+               || !m_sharedPlaybackPendingRoomId.isEmpty()
+               || !m_sharedPlaybackPendingEventId.isEmpty();
+    }
+    quint64 sharedPlaybackStartOpIdForTest() const
+    {
+        return m_sharedPlaybackStartOpId;
+    }
 
     Q_INVOKABLE void setRoomNotificationMode(const QString &roomId, int mode);
     Q_INVOKABLE void setSpaceMuted(const QString &spaceId, bool mute);
@@ -1193,6 +1250,7 @@ public:
     bool roomKeyImportRunning() const { return m_roomKeyImportRunning; }
 
 Q_SIGNALS:
+    void sharedPlaybackInvitationChanged();
     void idleLiveHistoryTrimmed();
     void trayShowRequested();
     void storedMediaCleared(quint64 opId, bool ok, qint64 files, qint64 bytes,
@@ -1215,6 +1273,7 @@ Q_SIGNALS:
     void liveAccountCountChanged();
     void liveAccountsMemoryPressureChanged();
     void keyringUnavailableChanged();
+    void storeProtectionStateChanged();
     void ownDisplayNameStateChanged();
     void ownAvatarStateChanged();
     void ownAvatarSaved();
@@ -1383,6 +1442,9 @@ private:
     // Turns live accounts on or off to match the setting, the test override
     // and the bridge.
     void applyLiveAccountsLabs();
+    void applyStoreProtectionPreference();
+    void refreshStoreProtectionState();
+    void dropStoreProtectionState();
     void startLiveAccounts();
     void stopLiveAccounts();
     void feedLiveAccountsForeground();
@@ -1597,6 +1659,11 @@ private:
     QObject *m_demoController = nullptr;
     lightning::accounts::RevocationProofs m_revocationProofs;
     bool m_liveAccountsLabsAvailable = false;
+    QString m_storeProtectionState = QStringLiteral("unsupported");
+    QString m_storeProtectionUserId;
+    bool m_lastStoreProtectionAvailable = false;
+    QString m_storeProtectionActualForTest;
+    bool m_storeProtectionActualForTestSet = false;
     qint64 m_appStartWallMs = 0;
     std::unique_ptr<AccountActivityModel> m_accountActivity;
     // Owned by m_accountActivity (its QObject child).
@@ -1827,7 +1894,9 @@ private:
     std::unique_ptr<MessageSearchController> m_messageSearch;
     std::unique_ptr<UiaController> m_uia;
     std::unique_ptr<PasswordChangeController> m_passwordChange;
+    std::unique_ptr<AccountManagementController> m_accountManagement;
     std::unique_ptr<RoomKeyExportController> m_roomKeyExport;
+    std::unique_ptr<StoreUnlockController> m_storeUnlock;
     std::unique_ptr<PortableBackupController> m_portableBackup;
     std::unique_ptr<RecoveryBundleExportController> m_recoveryBundleExport;
     std::unique_ptr<PortableBackupImportAdapter> m_portableKeyImporter;
@@ -1870,6 +1939,13 @@ private:
     std::unique_ptr<MediaPlaybackController> m_playback;
     std::unique_ptr<VoicePlaybackController> m_voicePlayback;
     std::unique_ptr<SharedPlaybackController> m_sharedPlayback;
+    std::unique_ptr<DocumentController> m_document;
+    std::unique_ptr<SharedPlaybackPlayer> m_sharedPlaybackPlayer;
+    QVariantMap m_sharedPlaybackInvitation;
+    quint64 m_sharedPlaybackStartOpId = 0;
+    QVariantMap m_sharedPlaybackPendingSource;
+    QString m_sharedPlaybackPendingRoomId;
+    QString m_sharedPlaybackPendingEventId;
     void updateVoicePrefetch();
     void scheduleVoicePrefetchUpdate();
     void resetVoicePrefetch();
@@ -1954,6 +2030,7 @@ private:
     bool    m_roomKeyImportRunning = false;
     QStringList m_roomKeyImportAffectedRoomIds;
 
+    QTimer m_mainWindowDiscoveryTimer;
     bool m_animationsSuspended = false;
     void refreshAnimationsSuspended();
     // MPRIS for the voice/audio player. Declared last so it is destroyed

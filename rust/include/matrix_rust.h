@@ -1953,6 +1953,19 @@ char *mx_rust_save_document_version(void *client,
                                     const char *label,
                                     const char *heads,
                                     unsigned long long op_id);
+/* Named-version snapshot for one document root: a JSON array of
+   {event_id, label, sender, origin_server_ts_ms, heads}, or null when no
+   document with that identity is active and open (an empty array is the
+   authoritative snapshot of an open document). The text lookup answers a
+   JSON {ok, text} or {ok:false, category} object and never falls back to
+   the current document text. */
+char *mx_rust_document_versions(void *client,
+                                const char *room_id,
+                                const char *document_event_id);
+char *mx_rust_document_version_text(void *client,
+                                    const char *room_id,
+                                    const char *document_event_id,
+                                    const char *version_event_id);
 char *mx_rust_start_playback_session(void *client,
                                      const char *room_id,
                                      const char *source_event_id,
@@ -2493,8 +2506,9 @@ char *mx_rust_rtc_check_media_key_envelope(const char *json);
  * begin installs the one active binding for this bridge (room, slot, role,
  * handoff id and the exact member instances); finish tombstones it; send
  * carries one bounded envelope through SDK Olm to exactly the peer device.
- * Inbound controls arrive as call_handoff {op, handoff_id, room_id, slot_id,
- * source_member, target_member, source_epoch, previous_intent, reason}; send
+ * Inbound controls arrive as call_handoff {lifecycle, op, handoff_id, room_id,
+ * slot_id, source_device, target_device, source_member, target_member,
+ * source_epoch, previous_intent, reason}; send
  * outcomes as call_handoff_sent {op_id, lifecycle, op, ok, category}. The
  * envelope never carries a media key, access token, SFU JWT or SDP. */
 char *mx_rust_handoff_begin(void *client, const char *binding_json);
@@ -2610,6 +2624,28 @@ char *mx_rust_change_password(void *client,
                               bool logout_devices,
                               unsigned long long op_id);
 char *mx_rust_password_change_probe(void *client, unsigned long long op_id);
+/* Account management: the m.3pid_changes capability + OAuth account page
+   (account_probe), the email 3PIDs (account_emails), the email token/SID
+   (email_token_result), and UIA-parked add/deactivate (email_add_result,
+   account_deactivate_result). Neither an address, the client secret nor
+   the sid is logged in Rust; only categories cross back. */
+char *mx_rust_account_probe(void *client, unsigned long long op_id);
+char *mx_rust_account_emails(void *client, unsigned long long op_id);
+char *mx_rust_email_token_request(void *client,
+                                  const char *email,
+                                  const char *client_secret,
+                                  unsigned long long send_attempt,
+                                  unsigned long long op_id);
+char *mx_rust_add_email(void *client,
+                        const char *client_secret,
+                        const char *sid,
+                        unsigned long long op_id);
+char *mx_rust_delete_email(void *client,
+                           const char *email,
+                           unsigned long long op_id);
+char *mx_rust_deactivate_account(void *client,
+                                 bool erase,
+                                 unsigned long long op_id);
 /* About page: homeserver software/features; read-only account-data listing
    (secret types redacted in Rust); SDK event-cache clear. */
 char *mx_rust_homeserver_info(void *client, unsigned long long op_id);

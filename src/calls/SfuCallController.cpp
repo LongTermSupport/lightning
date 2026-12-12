@@ -559,6 +559,8 @@ void SfuCallController::setClient(MatrixClient *client)
             &SfuCallController::onHandChanged);
     connect(m_client, &MatrixClient::rtcHandsReceived, this,
             &SfuCallController::onHandsReceived);
+    connect(m_client, &MatrixClient::rtcHandsReadFailed, this,
+            &SfuCallController::onHandsReadFailed);
     connect(m_client, &MatrixClient::rtcCallReactionReceived, this,
             &SfuCallController::onCallReactionReceived);
     connect(m_client, &MatrixClient::rtcSendFinished, this,
@@ -2136,6 +2138,7 @@ bool SfuCallController::joinRoom(const QString &roomId, bool withVideo,
                                       ? QStringLiteral("<none>")
                                       : QStringLiteral("<set>"));
     ++m_generation;
+    m_handsReadOp = 0;
     ++m_deviceFallbackToken;
     m_waitingPortalReleaseCid.clear();
     m_releasedPortalCid.clear();
@@ -2434,7 +2437,7 @@ void SfuCallController::onMembershipPublished(quint64 opId, bool ok,
     m_refreshTimer.start();
 
     if (m_client && !m_roomId.isEmpty())
-        m_client->rtcReadRaisedHands(m_roomId);
+        m_handsReadOp = m_client->rtcReadRaisedHands(m_roomId);
 
     if (m_focusUrl.isEmpty()) {
         teardown(State::Failed,
@@ -5988,6 +5991,7 @@ void SfuCallController::teardown(State finalState, const QString &error)
     clearHandoffFence();
     resetHandoffStateMachines();
     ++m_generation;
+    m_handsReadOp = 0;
     ++m_deviceFallbackToken;
     m_waitingPortalReleaseCid.clear();
     m_releasedPortalCid.clear();
@@ -8617,11 +8621,27 @@ void SfuCallController::retryPendingAnnotations()
     }
 }
 
+bool SfuCallController::finishHandsRead(quint64 opId, const QString &roomId)
+{
+    if (opId == 0 || opId != m_handsReadOp || roomId != m_roomId
+        || m_roomId.isEmpty())
+        return false;
+    m_handsReadOp = 0;
+    return true;
+}
+
+void SfuCallController::onHandsReadFailed(quint64 opId, const QString &roomId,
+                                          const QString &category)
+{
+    if (finishHandsRead(opId, roomId))
+        qCInfo(lcSfuCall) << "raised-hand read ended without a typed answer"
+                         << "category=" << category;
+}
+
 void SfuCallController::onHandsReceived(quint64 opId, const QString &roomId,
                                         const QVariantList &hands)
 {
-    Q_UNUSED(opId);
-    if (roomId != m_roomId || m_roomId.isEmpty() || !m_participantModel)
+    if (!finishHandsRead(opId, roomId) || !m_participantModel)
         return;
     for (const QVariant &value : hands) {
         const QVariantMap hand = value.toMap();

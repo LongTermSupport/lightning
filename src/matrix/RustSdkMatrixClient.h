@@ -630,6 +630,13 @@ public:
                                 const QString &label,
                                 const QStringList &heads,
                                 quint64 viewGeneration) override;
+    bool namedDocumentVersions(const QString &roomId,
+                               const QString &documentEventId,
+                               QVariantList *versions) override;
+    bool documentVersionText(const QString &roomId,
+                             const QString &documentEventId,
+                             const QString &versionEventId,
+                             QString *text, QString *category) override;
     quint64 startPlaybackSession(const QString &roomId,
                                  const QString &sourceEventId,
                                  const QString &sourceRevision,
@@ -835,6 +842,14 @@ public:
                            const QString &newPassword,
                            bool logoutDevices) override;
     quint64 probePasswordChange() override;
+    bool supportsAccountManagement() const override { return true; }
+    quint64 probeAccountManagement() override;
+    quint64 listAccountEmails() override;
+    quint64 requestEmailToken(const QString &email, const QString &clientSecret,
+                              quint64 sendAttempt) override;
+    quint64 addEmail(const QString &clientSecret, const QString &sid) override;
+    quint64 deleteEmail(const QString &email) override;
+    quint64 deactivateAccount(bool erase) override;
     bool supportsRoomKeyExport() const override { return true; }
     quint64 exportRoomKeys(const QString &filePath,
                            const QString &passphrase) override;
@@ -1085,6 +1100,10 @@ private:
     void applyStoreProtection(const QString &slug);
     void applyMediaStoreKey(const QString &slug);
     bool applyNetworkRoute(const QString &slug);
+    // Set only around a sign-in's handle creation: that handle takes the
+    // login screen's pending route instead of the saved account's, so a
+    // re-sign-in can change a dead proxy. Restore never sets it.
+    bool m_usePendingRouteForNextHandle = false;
     void refreshMediaKeepState();
     void setMediaKeepState(const QString &state);
     void releaseRustHandle();
