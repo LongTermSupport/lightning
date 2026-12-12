@@ -2,6 +2,9 @@
 #include "app/SettingsManager.h"
 #include "matrix/MatrixClient.h"
 #include "matrix/MockMatrixClient.h"
+#include "matrix/TimelineEvent.h"
+#include "models/TimelineModel.h"
+#include "threads/ThreadController.h"
 #include "storage/SecretStore.h"
 
 #include <QSignalSpy>
@@ -208,7 +211,8 @@ private Q_SLOTS:
         QVERIFY(AppController::remoteInvitationSource(
                     resolved, QString(64, QLatin1Char('b')))
                     .isEmpty());
-        QVERIFY(AppController::remoteInvitationSource({}, kRevision)
+        QVERIFY(AppController::remoteInvitationSource(QVariantMap{},
+                                                      kRevision)
                     .isEmpty());
 
         const QVariantMap other{
@@ -275,6 +279,91 @@ private Q_SLOTS:
                      .value(QStringLiteral("sessionId"))
                      .toString(),
                  session2);
+    }
+
+    void threadModelSourceEnrichesRemoteInvitation()
+    {
+        AppController app(AppController::MockBackend);
+        FakeSecretStore secrets;
+        app.settings()->setSecretStore(&secrets);
+        app.settings()->saveSession(kHsOne, kAlice,
+                                    QStringLiteral("ALICEDEV"),
+                                    QStringLiteral("alice-token-fixture"));
+        app.switchToAccount(kAlice);
+        QTRY_VERIFY(!app.accountSwitching());
+        MockMatrixClient *mock = productMock(app);
+        QVERIFY(mock != nullptr);
+
+        const QString rootId = QStringLiteral("$root:one.example");
+        TimelineEvent root;
+        root.eventId = rootId;
+        root.roomId = kRoom;
+        root.sender = kBob;
+        root.body = QStringLiteral("root");
+        root.timestamp = QDateTime::fromMSecsSinceEpoch(1700000000000);
+        root.isThreadRoot = true;
+        root.threadReplyCount = 1;
+        TimelineEvent audio;
+        audio.eventId = kSource;
+        audio.roomId = kRoom;
+        audio.sender = kBob;
+        audio.body = QStringLiteral("voice.ogg");
+        audio.type = TimelineEvent::Audio;
+        audio.threadRootId = rootId;
+        audio.mediaKey = kSource;
+        audio.mediaMimetype = QStringLiteral("audio/ogg");
+        audio.mediaFilename = QStringLiteral("voice.ogg");
+        audio.mediaSourceAvailable = true;
+        audio.mediaSize = 4096;
+        audio.mediaDurationMs = 60000;
+        audio.timestamp =
+            QDateTime::fromMSecsSinceEpoch(1700000001000);
+        mock->resetTimelineForTest(kRoom, { root, audio }, 0);
+
+        app.openRoom(kRoom);
+        QTRY_COMPARE(app.currentRoomId(), kRoom);
+        app.thread()->openThread(kRoom, rootId);
+        TimelineModel *threadModel = app.thread()->model();
+        QVERIFY(threadModel != nullptr);
+        QTRY_COMPARE(threadModel->realRoomIdForEvent(kSource), kRoom);
+
+        const QVariantMap resolved = threadModel->sharedPlaybackSource(
+            kAlice, kRoom, kSource, true);
+        const QString revision =
+            resolved.value(QStringLiteral("revision")).toString();
+        QCOMPARE(revision.size(), 64);
+        const QString operationId =
+            resolved.value(QStringLiteral("operationId")).toString();
+        QVERIFY(!operationId.isEmpty());
+
+        app.setCurrentRoomId(kOtherRoom);
+        app.setCurrentRoomId(kRoom);
+        emitProduct(app, int(MatrixClient::ProductEventKind::PlaybackSession),
+                    kRoom, kSession, kSession, kBob,
+                    sessionContent({
+                        { QStringLiteral("source_event_id"), kSource },
+                        { QStringLiteral("source_revision"), revision },
+                    }));
+        const QVariantMap source =
+            app.sharedPlaybackInvitation().value(QStringLiteral("source"))
+                .toMap();
+        QCOMPARE(source.value(QStringLiteral("eventId")).toString(), kSource);
+        QCOMPARE(source.value(QStringLiteral("mediaKey")).toString(),
+                 resolved.value(QStringLiteral("mediaKey")).toString());
+        QCOMPARE(source.value(QStringLiteral("revision")).toString(),
+                 revision);
+
+        QSignalSpy changed(&app,
+                           &AppController::sharedPlaybackInvitationChanged);
+        QVERIFY(threadModel->recordSharedPlaybackSeekability(
+            kSource, operationId, true));
+        QTRY_VERIFY(changed.count() >= 1);
+        QCOMPARE(app.sharedPlaybackInvitation()
+                     .value(QStringLiteral("source"))
+                     .toMap()
+                     .value(QStringLiteral("seekability"))
+                     .toString(),
+                 QStringLiteral("verified"));
     }
 
     void endEventAndRoomSwitchClearRemoteInvitation()
