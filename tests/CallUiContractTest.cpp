@@ -655,7 +655,7 @@ public:
     QObject *rtc() const { return m_rtc; }
     QObject *appLock() const { return m_appLock; }
     QObject *settings() const { return m_settings; }
-    QObject *roomList() const { return m_roomList; }
+    QObject *roomList() const;
     QString emojiFontFamily() const { return {}; }
     bool softwareRenderer() const { return false; }
     Q_INVOKABLE void openRoom(const QString &) {}
@@ -813,6 +813,8 @@ inline HandoffStageApp::HandoffStageApp(QObject *groupCall, QObject *rtc,
     , m_roomList(new OtherRoomList(this))
 {
 }
+
+inline QObject *HandoffStageApp::roomList() const { return m_roomList; }
 
 class OtherRoomApp : public QObject
 {
