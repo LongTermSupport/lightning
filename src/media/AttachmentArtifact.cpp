@@ -508,9 +508,6 @@ bool AttachmentArtifactStore::discardEntry(const QString &id)
                 if (const quint64 request = m_permitRequests.take(task.key()))
                     m_permits->cancel(request);
                 m_jobPermits.remove(task.key());
-                task = m_liveTasks.erase(task);
-            } else {
-                ++task;
             }
         }
     }

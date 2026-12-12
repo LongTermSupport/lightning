@@ -15,6 +15,7 @@ pub(crate) const LEASE_MS: u64 = 20_000;
 pub(crate) const CHALLENGE_TTL_MS: u64 = 10_000;
 pub(crate) const REQUEST_INTERVAL_MS: u64 = 5_000;
 pub(crate) const SAMPLE_INTERVAL_MS: u64 = 1_000;
+pub(crate) const HEARTBEAT_INTERVAL_MS: u64 = 5_000;
 pub(crate) const MAX_BOOTSTRAP_ATTEMPTS: u8 = 3;
 pub(crate) const MAX_CANDIDATES: usize = 64;
 pub(crate) const MAX_SEEN_IDS: usize = 4096;
@@ -37,6 +38,7 @@ pub(crate) enum PlaybackError {
     ForgedSender,
     InvalidReplies,
     InvalidNonce,
+    InvalidControlId,
     StaleNonce,
     WrongAccount,
     StaleConsent,
@@ -73,6 +75,7 @@ impl PlaybackError {
             Self::ForgedSender => "forged_sender",
             Self::InvalidReplies => "invalid_replies",
             Self::InvalidNonce => "invalid_nonce",
+            Self::InvalidControlId => "invalid_control_id",
             Self::StaleNonce => "stale_nonce",
             Self::WrongAccount => "wrong_account",
             Self::StaleConsent => "stale_consent",
@@ -291,6 +294,14 @@ impl ReplyBatcher {
         if requester.is_empty() || requester.len() > MAX_USER_ID_BYTES {
             return Err(PlaybackError::InvalidReplies);
         }
+        let reply_bytes = serde_json::to_vec(&json!({
+            "request_id": nonce,
+            "requester_user_id": requester,
+        }))
+        .map_err(|_| PlaybackError::InvalidReplies)?;
+        if reply_bytes.len() > MAX_REPLY_BYTES {
+            return Err(PlaybackError::InvalidReplies);
+        }
         let request_key = format!("{nonce}:{requester}");
         if self.seen.contains(&request_key) {
             return Ok(false);
@@ -356,39 +367,63 @@ impl ReplyBatcher {
         }
     }
 
-    /// Returns the replies due in this one-second slot, if any.
-    pub(crate) fn take_batch(&mut self, now: u64) -> Option<Vec<Reply>> {
+    pub(crate) fn last_emit(&self) -> Option<u64> {
+        self.last_emit
+    }
+
+    pub(crate) fn can_emit(&self, now: u64) -> bool {
+        self.last_emit
+            .is_none_or(|last| now.saturating_sub(last) >= SAMPLE_INTERVAL_MS)
+    }
+
+    /// Returns the replies due in this one-second slot, if any. A reply stays
+    /// queued unless `fits` accepts the batch that would carry it.
+    pub(crate) fn take_batch(
+        &mut self,
+        now: u64,
+        fits: impl Fn(&[Reply]) -> bool,
+    ) -> Option<Vec<Reply>> {
         self.expire(now);
         if self.queues.is_empty() {
             return None;
         }
-        if let Some(last) = self.last_emit {
-            if now.saturating_sub(last) < SAMPLE_INTERVAL_MS {
-                return None;
-            }
+        if !self.can_emit(now) {
+            return None;
         }
-        let mut replies = Vec::new();
+        let mut replies: Vec<Reply> = Vec::new();
         while replies.len() < MAX_REPLIES && !self.users.is_empty() {
             let user = self.users.pop_front().expect("checked not empty");
-            let Some(queue) = self.queues.get_mut(&user) else {
-                continue;
-            };
-            let Some(challenge) = queue.pop_front() else {
+            let next = self
+                .queues
+                .get(&user)
+                .and_then(|queue| queue.front())
+                .map(|challenge| Reply {
+                    request_id: challenge.nonce.clone(),
+                    requester_user_id: challenge.requester.clone(),
+                });
+            let Some(reply) = next else {
                 self.queues.remove(&user);
                 continue;
             };
-            replies.push(Reply {
-                request_id: challenge.nonce,
-                requester_user_id: challenge.requester,
-            });
+            replies.push(reply);
+            if !fits(&replies) {
+                replies.pop();
+                self.users.push_front(user);
+                break;
+            }
+            let queue = self.queues.get_mut(&user).expect("front was present");
+            queue.pop_front();
             if queue.is_empty() {
                 self.queues.remove(&user);
             } else {
                 self.users.push_back(user);
             }
         }
+        if replies.is_empty() {
+            return None;
+        }
         self.last_emit = Some(now);
-        (!replies.is_empty()).then_some(replies)
+        Some(replies)
     }
 
     pub(crate) fn pending_count(&self) -> usize {
@@ -397,6 +432,10 @@ impl ReplyBatcher {
 
     pub(crate) fn pending_for(&self, user: &str) -> usize {
         self.queues.get(user).map(VecDeque::len).unwrap_or(0)
+    }
+
+    pub(crate) fn note_emit(&mut self, now: u64) {
+        self.last_emit = Some(now);
     }
 }
 
@@ -420,6 +459,8 @@ pub(crate) struct PlaybackReducer {
     used_nonces: SeenSet,
     joined_at: Option<u64>,
     session_expired: bool,
+    heartbeat_seq: u64,
+    last_heartbeat_at: Option<u64>,
     batcher: ReplyBatcher,
 }
 
@@ -445,6 +486,8 @@ impl PlaybackReducer {
             used_nonces: SeenSet::default(),
             joined_at: None,
             session_expired: false,
+            heartbeat_seq: 0,
+            last_heartbeat_at: None,
             batcher: ReplyBatcher::default(),
         }
     }
@@ -502,6 +545,51 @@ impl PlaybackReducer {
         (observed < MAX_CLOCK).then(|| observed + 1)
     }
 
+    /// Builds a local Play/Pause/Seek snapshot at max observed clock + 1.
+    /// Applying it stays the caller's send/echo step; this never emits a
+    /// remote control on its own.
+    pub(crate) fn local_control_content(
+        &self,
+        control_id: &str,
+        position_ms: u64,
+        playing: bool,
+    ) -> Result<Value, PlaybackError> {
+        if !is_lower_hex(control_id, 32) {
+            return Err(PlaybackError::InvalidControlId);
+        }
+        let clock = self
+            .next_local_clock()
+            .ok_or(PlaybackError::ClockExhausted)?;
+        Ok(json!({
+            "v": 1,
+            "kind": "control",
+            "clock": clock,
+            "control_id": control_id,
+            "source_revision": self.session.source_revision,
+            "position_ms": clamp_position(position_ms, self.session.max_duration_ms),
+            "playing": playing,
+            "rate_milli": 1000,
+            "m.relates_to": { "rel_type": "m.reference", "event_id": self.session.session_id },
+        }))
+    }
+
+    pub(crate) fn local_end_content(&self, control_id: &str) -> Result<Value, PlaybackError> {
+        if !is_lower_hex(control_id, 32) {
+            return Err(PlaybackError::InvalidControlId);
+        }
+        let clock = self
+            .next_local_clock()
+            .ok_or(PlaybackError::ClockExhausted)?;
+        Ok(json!({
+            "v": 1,
+            "kind": "end",
+            "clock": clock,
+            "control_id": control_id,
+            "source_revision": self.session.source_revision,
+            "m.relates_to": { "rel_type": "m.reference", "event_id": self.session.session_id },
+        }))
+    }
+
     pub(crate) fn arm_follow(&mut self) {
         self.follow_armed = true;
         self.consent_generation = self.consent_generation.wrapping_add(1);
@@ -538,6 +626,8 @@ impl PlaybackReducer {
         self.outstanding = None;
         self.last_request_at = None;
         self.bootstrap_attempts = 0;
+        self.heartbeat_seq = 0;
+        self.last_heartbeat_at = None;
         self.batcher = ReplyBatcher::default();
     }
 
@@ -607,7 +697,57 @@ impl PlaybackReducer {
 
     pub(crate) fn due_sample(&mut self, now: u64) -> Option<Vec<Reply>> {
         self.tick(now);
-        self.batcher.take_batch(now)
+        self.batcher.take_batch(now, |_| true)
+    }
+
+    pub(crate) fn pending_replies(&self) -> usize {
+        self.batcher.pending_count()
+    }
+
+    /// Emits one outgoing sample at most per second: queued replies first,
+    /// otherwise a heartbeat only while this account owns the winning playing
+    /// control. A paused winner still answers queued requests. A winner change
+    /// resets the sequence and the heartbeat.
+    pub(crate) fn due_local_sample(&mut self, now: u64, position_ms: u64) -> Option<Value> {
+        self.tick(now);
+        if self.session_expired {
+            return None;
+        }
+        let winner = self.controls.values().next_back()?.clone();
+        if winner.end || winner.stamp.sender != self.account {
+            return None;
+        }
+        if !self.batcher.can_emit(now) {
+            return None;
+        }
+        let heartbeat_due = winner.playing
+            && match self.last_heartbeat_at {
+                Some(last) => now.saturating_sub(last) >= HEARTBEAT_INTERVAL_MS,
+                None => {
+                    self.last_heartbeat_at = Some(now);
+                    false
+                }
+            };
+        let seq = self.heartbeat_seq.wrapping_add(1);
+        let position = clamp_position(position_ms, self.session.max_duration_ms);
+        let base = sample_base(&self.session, &winner.stamp, seq, position, winner.playing);
+        if !sample_fits(&base, &[]) {
+            return None;
+        }
+        let replies = self
+            .batcher
+            .take_batch(now, |batch| sample_fits(&base, batch))
+            .unwrap_or_default();
+        if replies.is_empty() && !heartbeat_due {
+            return None;
+        }
+        let value = sample_value(&base, &replies);
+        self.heartbeat_seq = seq;
+        if self.batcher.last_emit().is_none_or(|last| last != now) {
+            self.batcher.note_emit(now);
+        }
+        self.last_heartbeat_at = Some(now);
+        Some(value)
     }
 
     pub(crate) fn tick(&mut self, now: u64) {
@@ -702,9 +842,12 @@ impl PlaybackReducer {
                     position_ms,
                     playing,
                     false,
+                    now,
                 )
             }
-            Some("end") => self.apply_control(stamp, incoming.event_id.to_owned(), 0, false, true),
+            Some("end") => {
+                self.apply_control(stamp, incoming.event_id.to_owned(), 0, false, true, now)
+            }
             Some("sample") => {
                 let position_ms = position_ms(object)?;
                 let playing = playing(object)?;
@@ -742,6 +885,7 @@ impl PlaybackReducer {
         position_ms: u64,
         playing: bool,
         end: bool,
+        now: u64,
     ) -> Result<Ingest, PlaybackError> {
         if let Some(existing) = self.controls.get(&stamp) {
             if existing.event_id <= event_id {
@@ -768,6 +912,8 @@ impl PlaybackReducer {
         if after != before {
             self.last_sample_seq = None;
             self.last_sample_event = None;
+            self.heartbeat_seq = 0;
+            self.last_heartbeat_at = None;
             self.outstanding = None;
             self.lease_until = None;
             self.lease_live = false;
@@ -775,6 +921,9 @@ impl PlaybackReducer {
                 self.position_ms = winner.position_ms;
                 self.remote_playing = winner.playing;
                 self.batcher.set_stamp(Some(winner.stamp.clone()));
+                if winner.stamp.sender == self.account && winner.playing {
+                    self.last_heartbeat_at = Some(now);
+                }
                 if winner.end {
                     self.follow_armed = false;
                     self.consent_generation = self.consent_generation.wrapping_add(1);
@@ -852,8 +1001,7 @@ impl PlaybackReducer {
         // A batch can include earlier attempts from the same requester.
         let matching = self.outstanding.as_ref().and_then(|outstanding| {
             replies.iter().find(|reply| {
-                reply.request_id == outstanding.nonce
-                    && reply.requester_user_id == self.account
+                reply.request_id == outstanding.nonce && reply.requester_user_id == self.account
             })
         });
         for reply in matching.map(std::slice::from_ref).unwrap_or(replies) {
@@ -1007,6 +1155,49 @@ pub(crate) fn sample_replies(
         });
     }
     Ok(replies)
+}
+
+fn sample_base(
+    session: &Session,
+    stamp: &Stamp,
+    sample_seq: u64,
+    position_ms: u64,
+    playing: bool,
+) -> Value {
+    json!({
+        "v": 1,
+        "kind": "sample",
+        "clock": stamp.clock,
+        "control_id": stamp.control_id,
+        "source_revision": session.source_revision,
+        "position_ms": position_ms,
+        "sample_seq": sample_seq,
+        "playing": playing,
+        "m.relates_to": { "rel_type": "m.reference", "event_id": session.session_id },
+    })
+}
+
+fn sample_value(base: &Value, replies: &[Reply]) -> Value {
+    let mut value = base.clone();
+    if !replies.is_empty() {
+        value["replies"] = Value::Array(
+            replies
+                .iter()
+                .map(|reply| {
+                    json!({
+                        "request_id": reply.request_id,
+                        "requester_user_id": reply.requester_user_id,
+                    })
+                })
+                .collect(),
+        );
+    }
+    value
+}
+
+fn sample_fits(base: &Value, replies: &[Reply]) -> bool {
+    serde_json::to_vec(&sample_value(base, replies))
+        .is_ok_and(|bytes| bytes.len() <= MAX_SAMPLE_BYTES)
 }
 
 fn is_lower_hex(value: &str, len: usize) -> bool {
@@ -1313,7 +1504,10 @@ mod tests {
         r.revoke_follow();
         let older_reply = sample_json(5, MID_ID, 11, 10_000, true, Some(reply(&hex32(90), ALICE)));
         let ingest = r
-            .ingest(history(&older_reply, BOB, "$retired-history:localhost"), 200)
+            .ingest(
+                history(&older_reply, BOB, "$retired-history:localhost"),
+                200,
+            )
             .unwrap();
         assert!(ingest.applied);
         assert!(!ingest.renewed_lease);
@@ -1345,6 +1539,72 @@ mod tests {
         assert!(ingest.applied);
         assert!(!r.state().lease_live);
         assert!(!r.state().playing);
+    }
+
+    #[test]
+    fn buffered_heartbeats_from_a_dead_controller_never_renew_the_lease() {
+        let mut r = reducer(ALICE);
+        winner_control(&mut r, 5, BOB, MID_ID);
+        r.arm_follow();
+        let nonce = hex32(70);
+        request_nonce(&mut r, &nonce, 0);
+        let accepted = sample_json(5, MID_ID, 1, 1_000, true, Some(reply(&nonce, ALICE)));
+        assert!(
+            r.ingest(live(&accepted, BOB, "$accepted:localhost"), 100)
+                .unwrap()
+                .renewed_lease
+        );
+        let deadline = r.lease_deadline_ms().unwrap();
+
+        for seq in 2..=4 {
+            let beat = sample_json(5, MID_ID, seq, 1_000 + seq, true, None);
+            let event_id = format!("$beat-{seq}:localhost");
+            let ingest = r.ingest(live(&beat, BOB, &event_id), 100 + seq).unwrap();
+            assert!(!ingest.renewed_lease);
+            assert_eq!(r.lease_deadline_ms(), Some(deadline));
+            assert!(r.state().lease_live);
+        }
+
+        r.tick(deadline);
+        assert!(!r.state().lease_live);
+        assert!(!r.state().follow_armed);
+        let late = sample_json(5, MID_ID, 500, 9_000, true, None);
+        r.ingest(live(&late, BOB, "$late:localhost"), deadline + 1)
+            .unwrap();
+        assert!(!r.state().lease_live);
+        assert!(!r.state().playing);
+    }
+
+    #[test]
+    fn late_decryption_needs_current_consent_and_a_matching_live_reply() {
+        let mut r = reducer(ALICE);
+        winner_control(&mut r, 5, BOB, MID_ID);
+        let guessed = sample_json(5, MID_ID, 1, 1_000, true, Some(reply(&hex32(80), ALICE)));
+        let ingest = r
+            .ingest(history(&guessed, BOB, "$unarmed:localhost"), 100)
+            .unwrap();
+        assert!(!ingest.renewed_lease);
+        assert!(!r.state().lease_live);
+        assert!(!r.state().playing);
+
+        r.arm_follow();
+        let nonce = hex32(81);
+        request_nonce(&mut r, &nonce, 0);
+        let late = sample_json(5, MID_ID, 2, 2_000, true, Some(reply(&nonce, ALICE)));
+        let ingest = r
+            .ingest(history(&late, BOB, "$late:localhost"), 100)
+            .unwrap();
+        assert!(!ingest.renewed_lease);
+        assert!(!r.state().lease_live);
+        assert!(!r.state().playing);
+
+        let fresh = sample_json(5, MID_ID, 3, 2_000, true, Some(reply(&nonce, ALICE)));
+        let ingest = r
+            .ingest(live(&fresh, BOB, "$fresh:localhost"), 200)
+            .unwrap();
+        assert!(ingest.renewed_lease);
+        assert!(r.state().lease_live);
+        assert!(r.state().playing);
     }
 
     #[test]
@@ -1513,10 +1773,11 @@ mod tests {
         r.join(0);
         let max = r.session().max_duration_ms;
         let pending = request_json(5, MID_ID, &hex32(70));
-        assert!(r
-            .ingest(live(&pending, BOB, "$pending:localhost"), max - 1)
-            .unwrap()
-            .applied);
+        assert!(
+            r.ingest(live(&pending, BOB, "$pending:localhost"), max - 1)
+                .unwrap()
+                .applied
+        );
         assert_eq!(r.batcher.pending_count(), 1);
         assert!(r.due_sample(max).is_none());
         assert!(r.state().session_expired);
@@ -1715,7 +1976,7 @@ mod tests {
         assert_eq!(batcher.admit(&nonce, CAROL, &stamp, 0), Ok(true));
         assert_eq!(batcher.admit(&nonce, BOB, &stamp, 0), Ok(true));
         assert_eq!(batcher.admit(&nonce, BOB, &stamp, 1), Ok(false));
-        let replies = batcher.take_batch(1).unwrap();
+        let replies = batcher.take_batch(1, |_| true).unwrap();
         assert_eq!(replies.len(), 2);
         for requester in [BOB, CAROL] {
             assert!(replies.iter().any(|reply| {
@@ -1741,7 +2002,7 @@ mod tests {
         }
         let mut delivered = 0;
         for second in 0..5u64 {
-            let batch = batcher.take_batch(second * SAMPLE_INTERVAL_MS);
+            let batch = batcher.take_batch(second * SAMPLE_INTERVAL_MS, |_| true);
             if second == 0 {
                 let batch = batch.expect("first batch");
                 assert_eq!(batch.len(), MAX_REPLIES);
@@ -1763,7 +2024,56 @@ mod tests {
         }
         assert_eq!(delivered, MAX_CHALLENGES);
         assert_eq!(batcher.pending_count(), 0);
-        assert!(batcher.take_batch(5_000).is_none());
+        assert!(batcher.take_batch(5_000, |_| true).is_none());
+    }
+
+    #[test]
+    fn a_reply_that_does_not_fit_stays_queued_until_it_is_served() {
+        let mut batcher = ReplyBatcher::default();
+        let stamp = Stamp {
+            clock: 1,
+            sender: ALICE.to_owned(),
+            control_id: MID_ID.to_owned(),
+        };
+        batcher.set_stamp(Some(stamp.clone()));
+        assert_eq!(batcher.admit(&hex32(0), BOB, &stamp, 0), Ok(true));
+        assert_eq!(batcher.admit(&hex32(1), BOB, &stamp, 0), Ok(true));
+        assert_eq!(batcher.admit(&hex32(2), CAROL, &stamp, 0), Ok(true));
+
+        let first = batcher
+            .take_batch(0, |batch| batch.len() <= 2)
+            .expect("two replies fit");
+        assert_eq!(first.len(), 2);
+        let mut served: Vec<String> = first.iter().map(|r| r.request_id.clone()).collect();
+        assert_eq!(batcher.pending_count(), 1);
+
+        assert!(batcher.take_batch(1_000, |_| false).is_none());
+        assert_eq!(batcher.pending_count(), 1);
+
+        let rest = batcher.take_batch(2_000, |_| true).expect("the held reply");
+        served.extend(rest.iter().map(|r| r.request_id.clone()));
+        served.sort();
+        assert_eq!(served, vec![hex32(0), hex32(1), hex32(2)]);
+        assert_eq!(batcher.pending_count(), 0);
+    }
+
+    #[test]
+    fn a_requester_whose_encoded_reply_exceeds_the_budget_is_refused() {
+        let mut batcher = ReplyBatcher::default();
+        let stamp = Stamp {
+            clock: 1,
+            sender: ALICE.to_owned(),
+            control_id: MID_ID.to_owned(),
+        };
+        batcher.set_stamp(Some(stamp.clone()));
+        let escaped = format!("@{}:localhost", "\"".repeat(244));
+        assert_eq!(escaped.len(), MAX_USER_ID_BYTES);
+        assert_eq!(
+            batcher.admit(&hex32(0), &escaped, &stamp, 0),
+            Err(PlaybackError::InvalidReplies)
+        );
+        assert_eq!(batcher.pending_count(), 0);
+        assert_eq!(batcher.admit(&hex32(1), BOB, &stamp, 0), Ok(true));
     }
 
     #[test]
@@ -1795,7 +2105,10 @@ mod tests {
         let nonce = hex32(20);
         let long_user = format!("@{}:localhost", "u".repeat(MAX_USER_ID_BYTES));
         let content = sample_json(5, MID_ID, 1, 1_000, true, Some(reply(&nonce, &long_user)));
-        assert_eq!(sample_replies(content.as_object().unwrap()), Err(PlaybackError::InvalidReplies));
+        assert_eq!(
+            sample_replies(content.as_object().unwrap()),
+            Err(PlaybackError::InvalidReplies)
+        );
         let too_many = json!((0..(MAX_REPLIES + 1))
             .map(|index| json!({
                 "request_id": hex32(index),
@@ -1803,7 +2116,10 @@ mod tests {
             }))
             .collect::<Vec<_>>());
         let content = sample_json(5, MID_ID, 1, 1_000, true, Some(too_many));
-        assert_eq!(sample_replies(content.as_object().unwrap()), Err(PlaybackError::InvalidReplies));
+        assert_eq!(
+            sample_replies(content.as_object().unwrap()),
+            Err(PlaybackError::InvalidReplies)
+        );
         let mut oversized_reply =
             sample_json(5, MID_ID, 1, 1_000, true, Some(reply(&nonce, ALICE)));
         oversized_reply["replies"][0]["pad"] = json!("x".repeat(MAX_REPLY_BYTES));
@@ -1811,6 +2127,212 @@ mod tests {
             sample_replies(oversized_reply.as_object().unwrap()),
             Err(PlaybackError::Schema(Refusal::Oversized))
         );
+    }
+
+    #[test]
+    fn a_local_control_is_a_complete_snapshot_at_the_next_clock() {
+        let mut r = reducer(ALICE);
+        winner_control(&mut r, 5, BOB, MID_ID);
+        let control = r.local_control_content(HIGH_ID, 2_500, true).unwrap();
+        assert_eq!(control["v"], 1);
+        assert_eq!(control["kind"], "control");
+        assert_eq!(control["clock"], 6);
+        assert_eq!(control["control_id"], HIGH_ID);
+        assert_eq!(control["source_revision"], REV);
+        assert_eq!(control["position_ms"], 2_500);
+        assert_eq!(control["playing"], true);
+        assert_eq!(control["rate_milli"], 1_000);
+        assert_eq!(control["m.relates_to"]["event_id"], SESSION);
+        assert_eq!(r.next_local_clock(), Some(6));
+
+        let end = r.local_end_content(ZERO_ID).unwrap();
+        assert_eq!(end["kind"], "end");
+        assert_eq!(end["clock"], 6);
+        assert_eq!(
+            r.local_control_content("not-hex", 0, true),
+            Err(PlaybackError::InvalidControlId)
+        );
+
+        r.ingest(live(&control, ALICE, "$local-control:localhost"), 0)
+            .unwrap();
+        assert_eq!(r.state().winning.unwrap().clock, 6);
+        assert_eq!(r.next_local_clock(), Some(7));
+    }
+
+    #[test]
+    fn a_clock_at_the_cap_refuses_new_local_controls() {
+        let mut r = reducer(ALICE);
+        winner_control(&mut r, MAX_CLOCK, BOB, MID_ID);
+        assert_eq!(
+            r.local_control_content(MID_ID, 0, true),
+            Err(PlaybackError::ClockExhausted)
+        );
+        assert_eq!(
+            r.local_end_content(MID_ID),
+            Err(PlaybackError::ClockExhausted)
+        );
+    }
+
+    #[test]
+    fn only_the_winning_local_playing_controller_publishes_five_second_heartbeats() {
+        let mut r = reducer(ALICE);
+        let local = r.local_control_content(MID_ID, 1_000, true).unwrap();
+        r.ingest(live(&local, ALICE, "$local:localhost"), 0)
+            .unwrap();
+
+        assert!(r
+            .due_local_sample(HEARTBEAT_INTERVAL_MS - 1, 1_400)
+            .is_none());
+        let first = r
+            .due_local_sample(HEARTBEAT_INTERVAL_MS, 1_500)
+            .expect("first heartbeat");
+        assert_eq!(first["kind"], "sample");
+        assert_eq!(first["sample_seq"], 1);
+        assert_eq!(first["clock"], 1);
+        assert_eq!(first["position_ms"], 1_500);
+        assert_eq!(first["playing"], true);
+        assert!(first.get("replies").is_none());
+        assert!(r
+            .due_local_sample(2 * HEARTBEAT_INTERVAL_MS - 1, 2_900)
+            .is_none());
+        let second = r
+            .due_local_sample(2 * HEARTBEAT_INTERVAL_MS, 3_000)
+            .expect("second heartbeat");
+        assert_eq!(second["sample_seq"], 2);
+
+        let newer = control_json(2, HIGH_ID, 2_000, true);
+        r.ingest(
+            live(&newer, BOB, "$newer:localhost"),
+            2 * HEARTBEAT_INTERVAL_MS,
+        )
+        .unwrap();
+        assert!(r
+            .due_local_sample(3 * HEARTBEAT_INTERVAL_MS, 4_000)
+            .is_none());
+
+        let local = r.local_control_content(ZERO_ID, 4_000, true).unwrap();
+        assert_eq!(local["clock"], 3);
+        r.ingest(
+            live(&local, ALICE, "$local-again:localhost"),
+            3 * HEARTBEAT_INTERVAL_MS,
+        )
+        .unwrap();
+        assert!(r
+            .due_local_sample(4 * HEARTBEAT_INTERVAL_MS - 1, 4_900)
+            .is_none());
+        let restarted = r
+            .due_local_sample(4 * HEARTBEAT_INTERVAL_MS, 5_000)
+            .expect("heartbeat after the new winner");
+        assert_eq!(restarted["sample_seq"], 1);
+        assert_eq!(restarted["control_id"], ZERO_ID);
+
+        let paused = r.local_control_content(MID_ID, 5_000, false).unwrap();
+        r.ingest(
+            live(&paused, ALICE, "$local-paused:localhost"),
+            5 * HEARTBEAT_INTERVAL_MS,
+        )
+        .unwrap();
+        assert!(r
+            .due_local_sample(10 * HEARTBEAT_INTERVAL_MS, 5_000)
+            .is_none());
+    }
+
+    #[test]
+    fn a_paused_winner_answers_requests_but_sends_no_heartbeat() {
+        let mut r = reducer(ALICE);
+        let paused = r.local_control_content(MID_ID, 1_000, false).unwrap();
+        r.ingest(live(&paused, ALICE, "$local-paused:localhost"), 0)
+            .unwrap();
+        assert!(r.due_local_sample(HEARTBEAT_INTERVAL_MS, 1_000).is_none());
+        let nonce = hex32(71);
+        let request = request_json(1, MID_ID, &nonce);
+        assert!(
+            r.ingest(live(&request, BOB, "$request-paused:localhost"), 6_000)
+                .unwrap()
+                .applied
+        );
+        let sample = r
+            .due_local_sample(6_000, 1_000)
+            .expect("reply to a paused winner");
+        assert_eq!(sample["replies"][0]["request_id"], nonce.as_str());
+        assert_eq!(sample["playing"], false);
+        assert!(r.due_local_sample(12_000, 1_000).is_none());
+    }
+
+    #[test]
+    fn replies_and_heartbeats_share_one_outgoing_sample_per_second() {
+        let mut r = reducer(ALICE);
+        let local = r.local_control_content(MID_ID, 0, true).unwrap();
+        r.ingest(live(&local, ALICE, "$local:localhost"), 0)
+            .unwrap();
+        let nonce = hex32(70);
+        let request = request_json(1, MID_ID, &nonce);
+        assert!(
+            r.ingest(live(&request, BOB, "$request:localhost"), 0)
+                .unwrap()
+                .applied
+        );
+        let sample = r.due_local_sample(1_000, 1_000).expect("reply sample");
+        assert_eq!(sample["replies"][0]["request_id"], nonce.as_str());
+        assert_eq!(sample["sample_seq"], 1);
+        assert!(r.due_local_sample(1_500, 1_500).is_none());
+        assert!(r.due_local_sample(2_000, 2_000).is_none());
+        let heartbeat = r.due_local_sample(6_000, 6_000).expect("heartbeat");
+        assert_eq!(heartbeat["sample_seq"], 2);
+        assert!(heartbeat.get("replies").is_none());
+    }
+
+    #[test]
+    fn accepted_challenges_survive_a_flood_and_every_sample_stays_bounded() {
+        let mut r = reducer(ALICE);
+        let local = r.local_control_content(MID_ID, 0, true).unwrap();
+        r.ingest(live(&local, ALICE, "$local:localhost"), 0)
+            .unwrap();
+        let users: Vec<String> = (0..8)
+            .map(|index| format!("@{}{}:localhost", "u".repeat(239), index))
+            .collect();
+        for index in 0..MAX_CHALLENGES {
+            let user = &users[index % users.len()];
+            let request = request_json(1, MID_ID, &hex32(index));
+            assert!(
+                r.ingest(
+                    live(&request, user, &format!("$accepted-{index}:localhost")),
+                    0,
+                )
+                .unwrap()
+                .applied
+            );
+        }
+        assert_eq!(r.pending_replies(), MAX_CHALLENGES);
+
+        for index in 1_000..1_200 {
+            let request = request_json(1, MID_ID, &hex32(index));
+            let _ = r.ingest(
+                live(
+                    &request,
+                    "@abuser:localhost",
+                    &format!("$flood-{index}:localhost"),
+                ),
+                0,
+            );
+        }
+        assert_eq!(r.pending_replies(), MAX_CHALLENGES);
+
+        let mut served = HashSet::new();
+        let mut at = 0;
+        while r.pending_replies() > 0 {
+            let sample = r.due_local_sample(at, 0).expect("queued sample");
+            let replies = sample["replies"].as_array().expect("replies");
+            assert!(replies.len() <= MAX_REPLIES);
+            assert!(serde_json::to_vec(&sample).unwrap().len() <= MAX_SAMPLE_BYTES);
+            for reply in replies {
+                served.insert(reply["request_id"].as_str().unwrap().to_owned());
+            }
+            at += SAMPLE_INTERVAL_MS;
+            assert!(at < 60_000);
+        }
+        assert_eq!(served.len(), MAX_CHALLENGES);
+        assert!(!served.contains(&hex32(1_000)));
     }
 
     #[test]
@@ -1859,6 +2381,264 @@ mod tests {
             r.ingest(live(content, sender, event_id), 0).unwrap();
         }
         r.state()
+    }
+
+    #[test]
+    fn an_end_and_a_newer_control_converge_in_either_order() {
+        for reverse in [false, true] {
+            let mut r = reducer(ALICE);
+            winner_control(&mut r, 5, BOB, MID_ID);
+            r.arm_follow();
+            let nonce = hex32(120);
+            request_nonce(&mut r, &nonce, 0);
+            let lease = sample_json(5, MID_ID, 1, 1_000, true, Some(reply(&nonce, ALICE)));
+            assert!(r.ingest(live(&lease, BOB, "$lease:localhost"), 100).unwrap().renewed_lease);
+            assert!(r.state().playing);
+
+            let end = end_json(6, HIGH_ID);
+            let newer = control_json(7, MID_ID, 3_000, true);
+            if reverse {
+                r.ingest(live(&newer, BOB, "$newer:localhost"), 200).unwrap();
+                r.ingest(live(&end, CAROL, "$end:localhost"), 200).unwrap();
+            } else {
+                r.ingest(live(&end, CAROL, "$end:localhost"), 200).unwrap();
+                r.ingest(live(&newer, BOB, "$newer:localhost"), 200).unwrap();
+            }
+            let state = r.state();
+            assert!(!state.ended);
+            assert_eq!(state.winning.unwrap().clock, 7);
+            assert_eq!(state.position_ms, 3_000);
+            assert!(!state.playing);
+            assert!(!state.lease_live);
+        }
+
+        for reverse in [false, true] {
+            let mut r = reducer(ALICE);
+            let end = end_json(8, MID_ID);
+            let older = control_json(7, MID_ID, 3_000, true);
+            if reverse {
+                r.ingest(live(&end, BOB, "$end:localhost"), 0).unwrap();
+                r.ingest(live(&older, BOB, "$older:localhost"), 0).unwrap();
+            } else {
+                r.ingest(live(&older, BOB, "$older:localhost"), 0).unwrap();
+                r.ingest(live(&end, BOB, "$end:localhost"), 0).unwrap();
+            }
+            assert!(r.state().ended);
+            assert_eq!(r.state().winning.unwrap().clock, 8);
+            assert!(!r.state().playing);
+        }
+    }
+
+    #[test]
+    fn malformed_playback_fields_are_rejected_without_state_change() {
+        let mut r = reducer(ALICE);
+        winner_control(&mut r, 5, BOB, MID_ID);
+        let before = r.state();
+        let seen_before = r.seen_count();
+
+        let mut mutations: Vec<Value> = Vec::new();
+        let mut control = control_json(6, MID_ID, 9_000, true);
+        control["clock"] = json!(0);
+        mutations.push(control);
+        let mut control = control_json(6, MID_ID, 9_000, true);
+        control["clock"] = json!(u64::MAX);
+        mutations.push(control);
+        let mut control = control_json(6, MID_ID, 9_000, true);
+        control["control_id"] = json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        mutations.push(control);
+        let mut control = control_json(6, MID_ID, 9_000, true);
+        control["control_id"] = json!("not-hex");
+        mutations.push(control);
+        let mut control = control_json(6, MID_ID, 9_000, true);
+        control["rate_milli"] = json!(999);
+        mutations.push(control);
+        let mut control = control_json(6, MID_ID, 9_000, true);
+        control["rate_milli"] = json!("1000");
+        mutations.push(control);
+        let mut control = control_json(6, MID_ID, 9_000, true);
+        control["position_ms"] = json!(-1);
+        mutations.push(control);
+        let mut control = control_json(6, MID_ID, 9_000, true);
+        control["position_ms"] = json!(u64::MAX);
+        mutations.push(control);
+        let mut control = control_json(6, MID_ID, 9_000, true);
+        control["position_ms"] = json!(SESSION_MAX_MS + 1);
+        mutations.push(control);
+        let mut control = control_json(6, MID_ID, 9_000, true);
+        control["playing"] = json!("true");
+        mutations.push(control);
+        let mut control = control_json(6, MID_ID, 9_000, true);
+        control["source"] = json!("https://example.org/media.wav");
+        mutations.push(control);
+        let mut sample = sample_json(5, MID_ID, 1, 9_000, true, None);
+        sample["sample_seq"] = json!(-1);
+        mutations.push(sample);
+        let mut sample = sample_json(5, MID_ID, 1, 9_000, true, None);
+        sample.as_object_mut().unwrap().remove("sample_seq");
+        mutations.push(sample);
+        let mut sample = sample_json(5, MID_ID, 1, 9_000, true, None);
+        sample["position_ms"] = json!(-500);
+        mutations.push(sample);
+        let mut sample = sample_json(5, MID_ID, 1, 9_000, true, None);
+        sample["playing"] = json!(1);
+        mutations.push(sample);
+        let mut many_replies = Vec::new();
+        for index in 0..9 {
+            many_replies.push(json!({
+                "request_id": hex32(200 + index),
+                "requester_user_id": BOB,
+            }));
+        }
+        mutations.push(sample_json(5, MID_ID, 2, 9_000, true, Some(json!(many_replies))));
+        mutations.push(sample_json(
+            5,
+            MID_ID,
+            3,
+            9_000,
+            true,
+            Some(json!([{ "request_id": hex32(300), "requester_user_id": "alice" }])),
+        ));
+        mutations.push(sample_json(
+            5,
+            MID_ID,
+            4,
+            9_000,
+            true,
+            Some(json!([{ "request_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "requester_user_id": ALICE }])),
+        ));
+        mutations.push(sample_json(
+            5,
+            MID_ID,
+            5,
+            9_000,
+            true,
+            Some(json!([{ "request_id": hex32(301), "requester_user_id": ALICE, "extra": 1 }])),
+        ));
+
+        for (index, content) in mutations.iter().enumerate() {
+            let event_id = format!("$malformed-{index}:localhost");
+            assert!(
+                r.ingest(live(content, BOB, &event_id), 100).is_err(),
+                "mutation {index} was accepted"
+            );
+            assert_eq!(r.state(), before, "mutation {index} changed state");
+            assert_eq!(r.seen_count(), seen_before);
+            assert_eq!(r.candidate_count(), 1);
+        }
+    }
+
+    #[test]
+    fn replayed_event_id_with_mutated_content_is_ignored() {
+        let mut r = reducer(ALICE);
+        let first = control_json(5, MID_ID, 1_000, false);
+        r.ingest(live(&first, BOB, "$duplicate:localhost"), 0).unwrap();
+        let mutated = control_json(6, MID_ID, 9_000, true);
+        let ingest = r.ingest(live(&mutated, BOB, "$duplicate:localhost"), 0).unwrap();
+        assert!(!ingest.applied);
+        assert_eq!(r.state().winning.unwrap().clock, 5);
+        assert_eq!(r.state().position_ms, 1_000);
+        assert_eq!(r.candidate_count(), 1);
+
+        let legit = control_json(6, MID_ID, 2_000, false);
+        r.ingest(live(&legit, BOB, "$legit:localhost"), 0).unwrap();
+        assert_eq!(r.state().position_ms, 2_000);
+        assert_eq!(r.candidate_count(), 2);
+    }
+
+    #[test]
+    fn content_supplied_author_fields_are_rejected() {
+        let mut r = reducer(ALICE);
+        winner_control(&mut r, 5, BOB, MID_ID);
+        let mut control = control_json(6, MID_ID, 9_000, true);
+        control["sender"] = json!(CAROL);
+        assert!(r.ingest(live(&control, BOB, "$spoof-control:localhost"), 0).is_err());
+        let mut sample = sample_json(5, MID_ID, 1, 9_000, true, None);
+        sample["sender"] = json!(BOB);
+        sample["author"] = json!(BOB);
+        assert_eq!(
+            r.ingest(live(&sample, CAROL, "$spoof-sample:localhost"), 100),
+            Err(PlaybackError::Schema(Refusal::InvalidContent))
+        );
+        assert_eq!(r.state().winning.unwrap().sender, BOB);
+        assert_eq!(r.state().last_sample_seq, None);
+    }
+
+    #[test]
+    fn a_maximum_sample_sequence_cannot_wrap_back_to_zero() {
+        let mut r = reducer(ALICE);
+        winner_control(&mut r, 5, BOB, MID_ID);
+        let max = sample_json(5, MID_ID, u64::MAX, 1_000, true, None);
+        assert!(r.ingest(live(&max, BOB, "$max:localhost"), 100).unwrap().applied);
+        assert_eq!(r.state().last_sample_seq, Some(u64::MAX));
+
+        let wrapped = sample_json(5, MID_ID, 0, 9_000, true, None);
+        assert!(!r.ingest(live(&wrapped, BOB, "$wrapped:localhost"), 100).unwrap().applied);
+        assert_eq!(r.state().position_ms, 1_000);
+        assert_eq!(r.state().last_sample_seq, Some(u64::MAX));
+    }
+
+    #[test]
+    fn an_oversized_envelope_is_rejected_before_the_event_id_is_seen() {
+        let mut r = reducer(ALICE);
+        winner_control(&mut r, 5, BOB, MID_ID);
+        let mut over = control_json(6, MID_ID, 9_000, true);
+        over["pad"] = json!("x".repeat(61 * 1024));
+        assert_eq!(
+            r.ingest(live(&over, BOB, "$over:localhost"), 0),
+            Err(PlaybackError::Schema(Refusal::Oversized))
+        );
+        assert_eq!(r.seen_count(), 1);
+
+        let legit = control_json(6, MID_ID, 2_000, true);
+        assert!(r.ingest(live(&legit, BOB, "$over:localhost"), 0).unwrap().applied);
+        assert_eq!(r.state().position_ms, 2_000);
+    }
+
+    #[test]
+    fn shuffled_samples_converge_on_the_same_state() {
+        let samples: Vec<Value> = (1..=5u64)
+            .map(|seq| sample_json(5, MID_ID, seq, seq * 1_000, seq % 2 == 1, None))
+            .collect();
+        let mut forward = reducer(ALICE);
+        winner_control(&mut forward, 5, BOB, MID_ID);
+        for (index, sample) in samples.iter().enumerate() {
+            let event_id = format!("$s{}:localhost", index + 1);
+            forward.ingest(live(sample, BOB, &event_id), 100).unwrap();
+        }
+        let mut reversed = reducer(ALICE);
+        winner_control(&mut reversed, 5, BOB, MID_ID);
+        for (index, sample) in samples.iter().enumerate().rev() {
+            let event_id = format!("$s{}:localhost", index + 1);
+            reversed.ingest(live(sample, BOB, &event_id), 100).unwrap();
+        }
+        assert_eq!(reversed.state(), forward.state());
+        assert_eq!(forward.state().position_ms, 5_000);
+        assert_eq!(forward.state().last_sample_seq, Some(5));
+    }
+
+    #[test]
+    fn switch_account_retires_consent_candidates_and_seen_state() {
+        let mut r = reducer(ALICE);
+        winner_control(&mut r, 5, BOB, MID_ID);
+        r.arm_follow();
+        let nonce = hex32(400);
+        request_nonce(&mut r, &nonce, 0);
+
+        r.switch_account(BOB, 2);
+        let state = r.state();
+        assert!(state.winning.is_none());
+        assert!(!state.follow_armed);
+        assert!(!state.lease_live);
+        assert!(!state.playing);
+        assert_eq!(r.candidate_count(), 0);
+        assert_eq!(r.seen_count(), 0);
+        assert_eq!(r.lease_deadline_ms(), None);
+
+        let sample = sample_json(5, MID_ID, 1, 1_000, true, Some(reply(&nonce, BOB)));
+        assert_eq!(
+            r.ingest(live(&sample, BOB, "$after-switch:localhost"), 100),
+            Err(PlaybackError::NoWinner)
+        );
     }
 }
 
@@ -1958,15 +2738,18 @@ mod live_delivery_tests {
             let server = MatrixMockServer::new().await;
             server.mock_room_state_encryption().plain().mount().await;
             let client = server.client_builder().build().await;
-            let mut response =
-                matrix_sdk::ruma::api::client::sync::sync_events::v5::Response::new("pos-1".to_owned());
-            let mut plain = matrix_sdk::ruma::api::client::sync::sync_events::v5::response::Room::default();
+            let mut response = matrix_sdk::ruma::api::client::sync::sync_events::v5::Response::new(
+                "pos-1".to_owned(),
+            );
+            let mut plain =
+                matrix_sdk::ruma::api::client::sync::sync_events::v5::response::Room::default();
             plain.required_state = vec![create(), member(ME)];
             response.rooms.insert(
                 matrix_sdk::ruma::room_id!("!plain:localhost").to_owned(),
                 plain,
             );
-            let mut locked = matrix_sdk::ruma::api::client::sync::sync_events::v5::response::Room::default();
+            let mut locked =
+                matrix_sdk::ruma::api::client::sync::sync_events::v5::response::Room::default();
             locked.required_state = vec![create(), encryption(), member(ME)];
             response.rooms.insert(
                 matrix_sdk::ruma::room_id!("!locked:localhost").to_owned(),
@@ -1991,9 +2774,11 @@ mod live_delivery_tests {
         );
 
         rt.block_on(async {
-            let mut response =
-                matrix_sdk::ruma::api::client::sync::sync_events::v5::Response::new("pos-2".to_owned());
-            let mut plain = matrix_sdk::ruma::api::client::sync::sync_events::v5::response::Room::default();
+            let mut response = matrix_sdk::ruma::api::client::sync::sync_events::v5::Response::new(
+                "pos-2".to_owned(),
+            );
+            let mut plain =
+                matrix_sdk::ruma::api::client::sync::sync_events::v5::response::Room::default();
             plain.timeline = vec![
                 raw(control("$live-control:localhost")),
                 raw(message("$plain-barrier:localhost")),
@@ -2002,7 +2787,8 @@ mod live_delivery_tests {
                 matrix_sdk::ruma::room_id!("!plain:localhost").to_owned(),
                 plain,
             );
-            let mut locked = matrix_sdk::ruma::api::client::sync::sync_events::v5::response::Room::default();
+            let mut locked =
+                matrix_sdk::ruma::api::client::sync::sync_events::v5::response::Room::default();
             locked.timeline = vec![
                 raw(control("$injected:localhost")),
                 raw(message("$locked-barrier:localhost")),
@@ -2033,6 +2819,5 @@ mod live_delivery_tests {
         assert_eq!(delivered[0]["sender"], "@bob:localhost");
         assert_eq!(delivered[0]["encrypted"], false);
         assert_eq!(delivered[0]["from_history"], false);
-
     }
 }

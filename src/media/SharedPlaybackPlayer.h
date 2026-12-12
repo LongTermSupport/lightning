@@ -53,6 +53,9 @@ public:
     void setMediaBridge(MediaBridge *bridge);
     void setAudibility(MediaPlaybackController *playback);
     void setSharedPlayback(SharedPlaybackController *controller);
+    // The account the app has bound this player to; a source load is refused
+    // while the joined controller names a different account.
+    void setAccount(const QString &accountId, quint64 generation);
     // Tests: the audio gate to ask before play() (QtAudioGate.h). Production
     // uses the process's installed gate.
     void setAudioGateForTest(lightning::media::QtAudioGate *gate);
@@ -62,8 +65,8 @@ public:
 
     // Starts a paused load for a join generation. Returns the load
     // generation, or 0 when the arguments cannot name a source.
-    quint64 load(quint64 joinGeneration, const QString &mediaKey);
-    void unload();
+    Q_INVOKABLE quint64 load(quint64 joinGeneration, const QString &mediaKey);
+    Q_INVOKABLE void unload();
     Q_INVOKABLE void play(qint64 positionMs = 0);
     Q_INVOKABLE void pause();
     Q_INVOKABLE void seek(qint64 positionMs);
@@ -150,10 +153,13 @@ private:
     std::unique_ptr<QVideoSink> m_videoSink;
     QList<QPointer<QObject>> m_videoSinks;
 
+    QString m_accountId;
+    quint64 m_accountGeneration = 0;
     QString m_mediaKey;
     QString m_pinnedMediaKey;
     quint64 m_joinGeneration = 0;
     quint64 m_loadGeneration = 0;
+    quint64 m_loadAccountGeneration = 0;
     quint64 m_nextLoadGeneration = 0;
     bool m_loaded = false;
     bool m_fetching = false;
