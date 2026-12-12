@@ -485,3 +485,32 @@ with publisher-stop measurement at the peer, then the loss, partition,
 revocation, permission-denial and reverse-move cases above. Until then no
 live handoff claim stands; timeout or partition must never be reported as
 a successful move.
+
+### Re-run (PJ-HO-12 review round, 2026-12-12, rtcrig)
+
+Binary: flatpak build job 18906480877 (package pipeline 3188732088) at
+c8cce3fc, version 0.10.7+git20261212.c8cce3f; Qt 6.11.3 (app log). Same rig
+and device roles as the first run. The target banner now detects the other
+own device ("You're in this call on another device"), so the
+protocol-member-id plumbing works live. The Move button still did not
+appear: the cross-sign eligibility resolver (now wired in AppController)
+never reported the source device eligible in the target's SDK view, even
+after opening Sessions (device-list refresh) and after an ordinary join
+that made the SDK fetch the source device's keys. Server-side, both
+devices carry signatures from the account self-signing key, so the
+remaining gap is in the target SDK's device/identity store completion on
+this homeserver (its keys/query responses omit `cross_signing_keys`),
+not in the candidate or trust-rule code. All move-dependent checks from
+the first run therefore remain NOT TESTED on this binary; the successful
+move, loss/partition/timeout/revocation/permission cases, reverse move
+and join-anyway still require a rig where the target SDK completes the
+identity chain, or a device-list fetch that populates it. Timeout or
+partition was not observed and is not claimed as success anywhere here.
+
+validate-flatpak (pipeline 3188732088, job 18906480878) passes the ELF
+GNU-stack check after the alignment patch (also verified directly:
+`check-elf-stacks.sh` accepts the patched helper, PT_GNU_STACK RW
+0x10) and then fails on an unrelated pre-existing packaging check:
+the packaged GStreamer lacks the `faad` element ("sound formats
+missing: faad"), although M4A/AAC decoding itself succeeds through
+another decoder. That failure is in packaging-ci, outside this card.
