@@ -19,6 +19,10 @@ Dialog {
 
     property var controller: (typeof app !== "undefined" && app && app.document)
                              ? app.document : null
+    property var _capturedController: null
+    readonly property var _activeController: _capturedController !== null
+                                             && _capturedController !== undefined
+                                             ? _capturedController : controller
     property string titleText: ""
     property var versions: controller && controller.versions !== undefined
                            ? controller.versions : []
@@ -26,17 +30,17 @@ Dialog {
     property bool confirmCloseVisible: false
     readonly property bool undoBlocked: true
 
-    readonly property bool _canEdit: !!controller && controller.canEdit === true
-    readonly property string _status: controller ? (controller.status || "") : "unavailable"
-    readonly property string _error: controller ? (controller.error || "") : ""
+    readonly property bool _canEdit: !!_activeController && _activeController.canEdit === true
+    readonly property string _status: _activeController ? (_activeController.status || "") : "unavailable"
+    readonly property string _error: _activeController ? (_activeController.error || "") : ""
     readonly property bool _appOffline: {
         if (typeof app === "undefined" || !app
                 || app.connectionStatus === undefined || app.connectionStatus === "")
             return false
         return app.connectionStatus !== qsTr("Connected")
     }
-    readonly property bool hasUnsavedChanges: !!controller
-        && (controller.pendingLocalEdits || 0) > 0
+    readonly property bool hasUnsavedChanges: !!_activeController
+        && (_activeController.pendingLocalEdits || 0) > 0
     readonly property bool _busy: _status === "creating" || _status === "loading"
                                   || _status === "saving"
     property bool _syncing: false
@@ -45,6 +49,12 @@ Dialog {
     property string _compositionBaseText: ""
     property string _compAreaStartText: ""
     property string _lastSyncedAreaText: ""
+    property string _lastControllerText: ""
+    property var _bufferedRemote: []
+    property bool _bufferOverflow: false
+    property bool _openedHere: false
+    property bool _closeReleased: false
+    readonly property int _maxBufferedRemote: 64
 
     signal saveVersionRequested(string label)
 
@@ -72,6 +82,8 @@ Dialog {
     }
 
     function detailText() {
+        if (_bufferOverflow)
+            return qsTr("A remote change could not be applied.")
         switch (_error) {
         case "unsupported":
             return qsTr("Documents are not available in this build.")
@@ -126,41 +138,60 @@ Dialog {
     }
 
     function syncFromController() {
-        if (!controller)
+        if (!_activeController)
             return
+        var wanted = _activeController.text || ""
         if (area.inputMethodComposing || root._compositionActive) {
+            var span = root.spanBetween(root._lastControllerText, wanted)
+            if ((span.deleteCount > 0 || span.inserted.length > 0)
+                    && !root._bufferOverflow) {
+                if (root._bufferedRemote.length >= root._maxBufferedRemote) {
+                    root._bufferOverflow = true
+                    root._bufferedRemote = []
+                } else {
+                    root._bufferedRemote.push({
+                        start: span.start,
+                        deleteCount: span.deleteCount,
+                        insertedLength: span.inserted.length
+                    })
+                }
+            }
+            root._lastControllerText = wanted
             root._syncPending = true
             return
         }
         root._syncing = true
-        var wanted = controller.text || ""
         if (area.text !== wanted)
             area.text = wanted
-        var selStart = Math.max(0, Math.min(controller.selectionStart || 0, area.length))
+        var selStart = Math.max(0, Math.min(_activeController.selectionStart || 0, area.length))
         var selEnd = Math.max(selStart,
-                              Math.min(controller.selectionEnd || 0, area.length))
+                              Math.min(_activeController.selectionEnd || 0, area.length))
         if (area.selectionStart !== selStart || area.selectionEnd !== selEnd)
             area.select(selStart, selEnd)
         root._lastSyncedAreaText = wanted
+        root._lastControllerText = wanted
         root._syncing = false
     }
 
     function reportSelection() {
-        if (root._syncing || !root.controller || root._compositionActive
+        if (root._syncing || !_activeController || root._compositionActive
                 || area.inputMethodComposing)
             return
-        if (typeof root.controller.setSelection !== "function")
+        if (typeof _activeController.setSelection !== "function")
             return
-        root.controller.setSelection(area.selectionStart, area.selectionEnd)
+        _activeController.setSelection(area.selectionStart, area.selectionEnd)
     }
 
     function beginCompositionCapture() {
         if (root._compositionActive)
             return
         root._compositionActive = true
-        root._compositionBaseText = root.controller
-                                    ? (root.controller.text || "")
+        root._bufferedRemote = []
+        root._bufferOverflow = false
+        root._lastControllerText = _activeController
+                                    ? (_activeController.text || "")
                                     : root._lastSyncedAreaText
+        root._compositionBaseText = root._lastControllerText
         root._compAreaStartText = root._lastSyncedAreaText
         root._syncPending = false
     }
@@ -170,44 +201,71 @@ Dialog {
             root.syncFromController()
             return
         }
-        var base = root._compositionBaseText
         var areaStart = root._compAreaStartText
+        var buffered = root._bufferedRemote
+        var overflow = root._bufferOverflow
         root._compositionActive = false
         root._compositionBaseText = ""
         root._compAreaStartText = ""
+        root._bufferedRemote = []
+        if (!overflow)
+            root._bufferOverflow = false
         root._syncPending = false
-        if (!root.controller)
+        if (!_activeController)
             return
         var local = root.spanBetween(areaStart, area.text)
         if (local.deleteCount === 0 && local.inserted.length === 0) {
             root.syncFromController()
             return
         }
-        var current = root.controller.text || ""
-        var remote = root.spanBetween(base, current)
-        var overlap = remote.start < local.start + local.deleteCount
-                      && local.start < remote.start + remote.deleteCount
-        if (remote.deleteCount === 0 && remote.inserted.length > 0
-                && remote.start > local.start
-                && remote.start < local.start + local.deleteCount)
-            overlap = true
-        if (overlap) {
+        if (overflow || !root._canEdit) {
             root.syncFromController()
             return
         }
-        var newStart = remote.start + remote.deleteCount <= local.start
-                       ? local.start + remote.inserted.length - remote.deleteCount
-                       : local.start
-        if (newStart < 0 || newStart + local.deleteCount > current.length) {
+        var current = _activeController.text || ""
+        var start = local.start
+        var deleteCount = local.deleteCount
+        var conflict = false
+        for (var i = 0; i < buffered.length; ++i) {
+            var remote = buffered[i]
+            var remoteEnd = remote.start + remote.deleteCount
+            if (remoteEnd <= start) {
+                start += remote.insertedLength - remote.deleteCount
+            } else if (!conflict && remote.start >= start + deleteCount) {
+                // Remote edit lands after the composed span.
+            } else if (!conflict) {
+                // Same-region edits: keep both sides by inserting at the seam.
+                conflict = true
+                deleteCount = 0
+                start = remote.start + remote.insertedLength
+            } else if (remote.start < start) {
+                start = remote.start + remote.insertedLength
+            }
+        }
+        if (start < 0 || start > current.length
+                || start + deleteCount > current.length) {
             root.syncFromController()
             return
         }
-        root.controller.applyLocalEdit(newStart, local.deleteCount, local.inserted)
-        root.syncFromController()
+        if (!_activeController.applyLocalEdit(start, deleteCount, local.inserted))
+            root.syncFromController()
+    }
+
+    function releaseController() {
+        if (!root._openedHere || root._closeReleased)
+            return
+        root._closeReleased = true
+        root._openedHere = false
+        if (_activeController && typeof _activeController.close === "function")
+            _activeController.close()
     }
 
     function openEditor() {
         root.confirmCloseVisible = false
+        root._bufferOverflow = false
+        root._capturedController = controller
+        root._openedHere = true
+        root._closeReleased = false
         open()
         root.syncFromController()
         Qt.callLater(function () {
@@ -218,8 +276,7 @@ Dialog {
 
     function finishClose() {
         root.confirmCloseVisible = false
-        if (controller && typeof controller.close === "function")
-            controller.close()
+        root.releaseController()
         root.close()
     }
 
@@ -235,9 +292,9 @@ Dialog {
     }
 
     function saveAndClose() {
-        if (controller && typeof controller.flush === "function")
-            controller.flush()
-        if (controller && controller.status === "failed") {
+        if (_activeController && typeof _activeController.flush === "function")
+            _activeController.flush()
+        if (_activeController && _activeController.status === "failed") {
             root.confirmCloseVisible = true
             return
         }
@@ -246,13 +303,15 @@ Dialog {
 
     onClosed: {
         versionsSheet.close()
+        root.releaseController()
         if (returnFocusItem && typeof returnFocusItem.forceActiveFocus === "function")
             returnFocusItem.forceActiveFocus()
     }
     onControllerChanged: root.syncFromController()
+    Component.onDestruction: root.releaseController()
 
     Connections {
-        target: root.controller
+        target: root._activeController
         ignoreUnknownSignals: true
         function onTextChanged() { root.syncFromController() }
         function onChanged() { root.syncFromController() }
@@ -262,6 +321,7 @@ Dialog {
         sequence: "Escape"
         context: Qt.WindowShortcut
         enabled: root.visible && !versionsSheet.visible
+                   && (!root._compositionActive || !root._canEdit)
         onActivated: root.requestClose()
     }
     Shortcut {
@@ -286,6 +346,9 @@ Dialog {
     contentItem: ColumnLayout {
         Accessible.role: Accessible.Dialog
         Accessible.name: qsTr("Document editor")
+        LayoutMirroring.enabled: (typeof app !== "undefined" && app && app.localization)
+                                 ? app.localization.rightToLeft : false
+        LayoutMirroring.childrenInherit: true
         spacing: AppTheme.spacing12
 
         Label {
@@ -298,6 +361,7 @@ Dialog {
             font.pixelSize: AppTheme.textTitle
             font.weight: AppTheme.weightStrong
             elide: Label.ElideRight
+            horizontalAlignment: LayoutMirroring.enabled ? Text.AlignRight : Text.AlignLeft
         }
         RowLayout {
             Layout.fillWidth: true
@@ -314,11 +378,19 @@ Dialog {
                 color: AppTheme.stormTextMuted
                 font.family: AppTheme.uiFont
                 font.pixelSize: AppTheme.textMeta
+                Layout.minimumWidth: 0
+                elide: Text.ElideRight
+                horizontalAlignment: LayoutMirroring.enabled ? Text.AlignRight : Text.AlignLeft
+                Accessible.role: Accessible.StaticText
+                Accessible.name: root.statusText()
+                                 + (root.detailText().length > 0
+                                    ? ". " + root.detailText() : "")
             }
             Item { Layout.fillWidth: true }
             AppButton {
                 id: versionsButton
                 objectName: "documentVersionsButton"
+                Layout.minimumWidth: 0
                 text: qsTr("Versions")
                 kind: "ghost"
                 storm: true
@@ -327,6 +399,7 @@ Dialog {
             }
             AppButton {
                 objectName: "documentCloseButton"
+                Layout.minimumWidth: 0
                 text: qsTr("Close")
                 kind: "ghost"
                 storm: true
@@ -380,8 +453,9 @@ Dialog {
                 else
                     root.finishComposition()
             }
+            horizontalAlignment: LayoutMirroring.enabled ? TextEdit.AlignRight : TextEdit.AlignLeft
             onTextChanged: {
-                if (root._syncing || !root.controller)
+                if (root._syncing || !_activeController)
                     return
                 if (area.inputMethodComposing) {
                     root.beginCompositionCapture()
@@ -395,11 +469,11 @@ Dialog {
                     root.syncFromController()
                     return
                 }
-                var span = root.spanBetween(root.controller.text || "", area.text)
+                var span = root.spanBetween(_activeController.text || "", area.text)
                 if (span.deleteCount === 0 && span.inserted.length === 0)
                     return
-                if (!root.controller.applyLocalEdit(span.start, span.deleteCount,
-                                                     span.inserted))
+                if (!_activeController.applyLocalEdit(span.start, span.deleteCount,
+                                                      span.inserted))
                     root.syncFromController()
             }
         }
@@ -432,6 +506,7 @@ Dialog {
                 AppButton {
                     id: keepEditingButton
                     objectName: "documentKeepEditingButton"
+                    Layout.minimumWidth: 0
                     text: qsTr("Keep editing")
                     storm: true
                     Accessible.name: qsTr("Keep editing")
@@ -442,15 +517,17 @@ Dialog {
                 }
                 AppButton {
                     objectName: "documentSaveCloseButton"
+                    Layout.minimumWidth: 0
                     text: qsTr("Save and close")
                     storm: true
-                    enabled: !!root.controller
+                    enabled: !!root._activeController
                     Accessible.name: qsTr("Save and close")
                     onClicked: root.saveAndClose()
                 }
                 AppButton {
                     id: discardButton
                     objectName: "documentDiscardButton"
+                    Layout.minimumWidth: 0
                     text: qsTr("Discard changes")
                     kind: "dangerPrimary"
                     storm: true
@@ -464,7 +541,7 @@ Dialog {
         id: versionsSheet
         objectName: "documentVersionsSheetHost"
         parent: Overlay.overlay
-        controller: root.controller
+        controller: root._activeController
         versions: root.versions
         returnFocusItem: versionsButton
         onSaveVersionRequested: (label) => root.saveVersionRequested(label)

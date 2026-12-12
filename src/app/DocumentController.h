@@ -155,9 +155,9 @@ private:
 
     static constexpr int kMaxBatchChanges = 8;
     static constexpr int kMaxBatchBytes = 32 * 1024;
-    static constexpr int kMaxBufferedChanges = 1024;
     // Well below the SDK queue's 512-request cap.
     static constexpr int kMaxInFlightBatches = 32;
+    static constexpr int kMaxBufferedChanges = 1024;
     static constexpr int kMaxPendingSpans = 1024;
     static constexpr int kMaxTextUtf8Bytes = 64 * 1024;
     static constexpr int kMaxHeads = 256;
@@ -172,7 +172,7 @@ private:
                                 const QString &category);
     void flushBuffered();
     void resetState();
-    int bufferedBatchCount() const;
+    void setBlocked(const QString &category);
     void updateStatus();
     void setStatus(const QString &status, const QString &error = QString());
     void clearScope();
@@ -191,6 +191,7 @@ private:
     static bool dedupHeads(QStringList *heads);
     static bool splitBatches(const QStringList &changes,
                              QVector<QStringList> *batches);
+    int bufferedBatchCount() const;
     static bool isUtf16Boundary(const QString &text, int pos);
     static int snapToBoundary(const QString &text, int pos);
     static bool hasUnpairedSurrogate(const QString &text);
@@ -236,6 +237,7 @@ private:
     QHash<quint64, Batch> m_batches;
     QStringList m_buffer;
     bool m_bufferFailed = false;
+    bool m_blocked = false;
     quint64 m_nextSeq = 0;
     QTimer m_idleTimer;
     QTimer m_maxTimer;
