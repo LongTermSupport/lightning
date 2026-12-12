@@ -2,6 +2,7 @@
 """Contracts for scripts/sample-combined-workload.py (stdlib only)."""
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -15,12 +16,21 @@ _spec = importlib.util.spec_from_file_location(
 sampler = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sampler)
 
+BUDGETS = {"rss_growth_bytes": 100, "cpu_percent_mean_max": 200.0,
+           "cpu_percent_peak_max": 300.0}
 
-def record(rss, cpu=None):
-    return {"type": "sample",
-            "processes": [{"pid": 1, "cpu_ticks": 0, "rss_bytes": rss,
-                           "unavailable": []}],
-            "cpu_percent": {"1": cpu} if cpu is not None else {}}
+
+def record(samples):
+    """samples: {pid: (rss_bytes, cpu_percent_or_None)}"""
+    processes = []
+    cpu = {}
+    for pid, (rss, value) in samples.items():
+        unavailable = [] if rss is not None else ["rss_bytes"]
+        processes.append({"pid": pid, "cpu_ticks": 0, "rss_bytes": rss,
+                          "unavailable": unavailable})
+        if value is not None:
+            cpu[str(pid)] = value
+    return {"type": "sample", "processes": processes, "cpu_percent": cpu}
 
 
 class CombinedWorkloadSamplerTest(unittest.TestCase):
@@ -41,27 +51,62 @@ class CombinedWorkloadSamplerTest(unittest.TestCase):
         self.assertGreater(verdict["cpu_ticks_delta"], 0)
 
     def test_budget_pass_fail_and_blocked(self):
-        budgets = {"rss_growth_bytes": 100, "cpu_percent_mean_max": 200.0,
-                   "cpu_percent_peak_max": 300.0}
-        ok = sampler.check_samples([record(1000, 10.0)], budgets,
-                                   baseline_rss=1000)
-        self.assertEqual(ok["rss_growth_bytes"]["status"], "PASS")
+        ok = sampler.check_samples([record({1: (1000, 10.0)})], BUDGETS,
+                                   baseline_rss={1: 1000})
+        self.assertEqual(ok["rss_growth_bytes"]["per_pid"]["1"]["status"], "PASS")
         self.assertEqual(ok["_overall"], "PASS")
 
-        over = sampler.check_samples([record(5000, 10.0)], budgets,
-                                     baseline_rss=1000)
-        self.assertEqual(over["rss_growth_bytes"]["status"], "FAIL")
+        over = sampler.check_samples([record({1: (5000, 10.0)})], BUDGETS,
+                                     baseline_rss={1: 1000})
+        self.assertEqual(over["rss_growth_bytes"]["per_pid"]["1"]["status"], "FAIL")
         self.assertEqual(over["_overall"], "FAIL")
 
-        missing = sampler.check_samples([record(None)], budgets,
-                                        baseline_rss=1000)
+        missing = sampler.check_samples([record({1: (None, None)})], BUDGETS,
+                                        baseline_rss={1: 1000})
         self.assertEqual(missing["rss_growth_bytes"]["status"], "BLOCKED")
         self.assertEqual(missing["cpu_percent"]["status"], "BLOCKED")
         self.assertEqual(missing["_overall"], "FAIL")
 
-        hot = sampler.check_samples([record(1000, 500.0)], budgets,
-                                    baseline_rss=1000)
+        hot = sampler.check_samples([record({1: (1000, 500.0)})], BUDGETS,
+                                    baseline_rss={1: 1000})
         self.assertEqual(hot["cpu_percent"]["status"], "FAIL")
+
+        incomplete = sampler.check_samples([record({1: (1000, 10.0)})], BUDGETS,
+                                           baseline_rss={1: 1000},
+                                           phase_complete=False)
+        self.assertEqual(incomplete["phase_complete"]["status"], "FAIL")
+        self.assertEqual(incomplete["_overall"], "FAIL")
+
+    def test_two_pid_unavailable_and_hot_pid_block_overall(self):
+        records = [record({1: (1000, 10.0), 2: (None, None)}),
+                   record({1: (1000, 10.0), 2: (None, None)})]
+        verdict = sampler.check_samples(
+            records, BUDGETS, baseline_rss={1: 1000, 2: 1000})
+        self.assertEqual(verdict["rss_growth_bytes"]["per_pid"]["1"]["status"],
+                         "PASS")
+        self.assertEqual(verdict["rss_growth_bytes"]["per_pid"]["2"]["status"],
+                         "BLOCKED")
+        self.assertEqual(verdict["rss_growth_bytes"]["status"], "BLOCKED")
+        self.assertEqual(verdict["_overall"], "FAIL")
+
+        records = [record({1: (1000, 500.0), 2: (1000, 1.0)})]
+        verdict = sampler.check_samples(
+            records, BUDGETS, baseline_rss={1: 1000, 2: 1000})
+        self.assertEqual(verdict["cpu_percent"]["per_pid"]["1"]["status"], "FAIL")
+        self.assertEqual(verdict["cpu_percent"]["per_pid"]["2"]["status"], "PASS")
+        self.assertEqual(verdict["_overall"], "FAIL")
+
+    def test_measurement_identity_is_recorded(self):
+        identity = sampler.measurement_identity(
+            [os.getpid()], "combined", 600, 1)
+        self.assertEqual(identity["phase"], "combined")
+        self.assertEqual(identity["seconds"], 600)
+        self.assertEqual(identity["interval"], 1)
+        self.assertTrue(identity["cpu_model"])
+        self.assertTrue(identity["uname"]["sysname"])
+        self.assertTrue(identity["exe_path"])
+        self.assertEqual(len(identity["exe_sha256"]), 64)
+        int(identity["exe_sha256"], 16)
 
     def test_cli_selftest_exit_code(self):
         done = subprocess.run(

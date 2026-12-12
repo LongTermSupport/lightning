@@ -3028,7 +3028,6 @@ void MediaBridge::clear()
     m_saveWrites.clear();
     m_cancelRequestedSaves.clear();
     m_failed.clear();
-    m_failedEvictions.clear();
     m_animatedFiles.clear();
     m_animatedSizes.clear();
     m_animatedLru.clear();
@@ -3211,22 +3210,10 @@ void MediaBridge::invalidateEvent(const QString &roomId, const QString &eventId)
     if (report.failures > 0) {
         qCWarning(lcMedia) << "media eviction refused keys=" << report.keys
                            << "queued=" << report.queued
-                           << "blobs=" << report.blobs
                            << "failures=" << report.failures;
-        const bool known = std::any_of(
-            m_failedEvictions.cbegin(), m_failedEvictions.cend(),
-            [&roomId, &eventId](const FailedEviction &f) {
-                return f.roomId == roomId && f.eventId == eventId;
-            });
-        if (!known) {
-            if (m_failedEvictions.size() >= 64)
-                m_failedEvictions.removeFirst();
-            m_failedEvictions.append({ roomId, eventId });
-        }
     } else {
         qCInfo(lcMedia) << "media invalidated keys=" << report.keys
-                        << "queued=" << report.queued
-                        << "blobs=" << report.blobs << "cached=" << dropped;
+                        << "queued=" << report.queued << "cached=" << dropped;
     }
     const qsizetype activeBefore = m_activeSaves.size();
     m_activeSaves.removeIf([&](const ActiveSave &save) {
@@ -3264,23 +3251,6 @@ void MediaBridge::retryMediaEviction()
         if (!remaining.isEmpty())
             qCWarning(lcMedia) << "media scratch removal still failing count="
                                << remaining.size();
-    }
-    if (!m_client || m_failedEvictions.isEmpty())
-        return;
-    const QList<FailedEviction> pending = m_failedEvictions;
-    m_failedEvictions.clear();
-    for (const FailedEviction &failed : pending) {
-        const MediaEvictionReport report =
-            m_client->evictEventMedia(failed.roomId, failed.eventId);
-        if (report.failures > 0) {
-            qCWarning(lcMedia) << "media eviction retry still failing failures="
-                               << report.failures;
-            if (m_failedEvictions.size() < 64)
-                m_failedEvictions.append(failed);
-        } else {
-            qCInfo(lcMedia) << "media eviction retry recovered blobs="
-                            << report.blobs << "queued=" << report.queued;
-        }
     }
 }
 

@@ -12060,7 +12060,6 @@ MediaEvictionReport RustSdkMatrixClient::evictEventMedia(
     const QJsonObject out = QJsonDocument::fromJson(result.toUtf8()).object();
     report.keys = out.value(QStringLiteral("keys")).toInt();
     report.queued = out.value(QStringLiteral("queued")).toInt();
-    report.blobs = out.value(QStringLiteral("removed")).toInt();
     report.failures = out.value(QStringLiteral("failed")).toInt();
     return report;
 }

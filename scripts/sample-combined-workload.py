@@ -9,6 +9,7 @@ known allocation and CPU load before any measurement is trusted.
 """
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import statistics
@@ -73,45 +74,124 @@ def cpu_percent(previous_ticks, current_ticks, elapsed):
     return (current_ticks - previous_ticks) / elapsed / ticks_per_second() * 100.0
 
 
-def check_samples(records, budgets=BUDGETS, baseline_rss=None):
-    """Verdicts for one phase; UNAVAILABLE/BLOCKED is never a pass."""
-    results = {}
-    rss_values = [r["rss_bytes"] for p in records for r in p["processes"]
-                  if r["rss_bytes"] is not None]
-    cpu_values = [v for p in records for v in p["cpu_percent"].values()
-                  if v is not None]
-    if baseline_rss is None and rss_values:
-        results["rss_growth_bytes"] = {
-            "status": "BLOCKED", "measured": None,
-            "budget": budgets["rss_growth_bytes"],
-            "reason": "no idle baseline supplied"}
-    elif not rss_values:
-        results["rss_growth_bytes"] = {
-            "status": "BLOCKED", "measured": None,
-            "budget": budgets["rss_growth_bytes"],
-            "reason": "rss_bytes unavailable in every sample"}
-    else:
-        growth = max(rss_values) - baseline_rss
-        results["rss_growth_bytes"] = {
-            "status": "PASS" if growth <= budgets["rss_growth_bytes"] else "FAIL",
-            "measured": growth, "budget": budgets["rss_growth_bytes"]}
-    if not cpu_values:
-        results["cpu_percent"] = {
-            "status": "BLOCKED", "measured": None,
-            "budget": budgets["cpu_percent_mean_max"],
-            "reason": "cpu_ticks unavailable in every sample"}
-    else:
-        mean_cpu = statistics.fmean(cpu_values)
-        peak_cpu = max(cpu_values)
-        results["cpu_percent"] = {
-            "status": ("PASS" if mean_cpu <= budgets["cpu_percent_mean_max"]
-                       and peak_cpu <= budgets["cpu_percent_peak_max"] else "FAIL"),
-            "measured": {"mean": mean_cpu, "peak": peak_cpu},
-            "budget": {"mean_max": budgets["cpu_percent_mean_max"],
-                       "peak_max": budgets["cpu_percent_peak_max"]}}
+def _combine(statuses):
+    if any(s == "FAIL" for s in statuses):
+        return "FAIL"
+    if any(s != "PASS" for s in statuses):
+        return "BLOCKED"
+    return "PASS"
+
+
+def check_samples(records, budgets=BUDGETS, baseline_rss=None,
+                  phase_complete=True):
+    """Per-PID verdicts; any unavailable counter blocks that PID's metric."""
+    baseline = {}
+    if isinstance(baseline_rss, dict):
+        baseline = {str(k): v for k, v in baseline_rss.items()}
+    elif baseline_rss is not None:
+        baseline = {"*": baseline_rss}
+    pids = []
+    for record in records:
+        for process in record["processes"]:
+            if process["pid"] not in pids:
+                pids.append(process["pid"])
+    rss_per_pid = {}
+    cpu_per_pid = {}
+    for pid in pids:
+        key = str(pid)
+        rss_values = []
+        cpu_values = []
+        unavailable = False
+        seen = False
+        for record in records:
+            for process in record["processes"]:
+                if process["pid"] != pid:
+                    continue
+                seen = True
+                if process["rss_bytes"] is None or process["unavailable"]:
+                    unavailable = True
+                else:
+                    rss_values.append(process["rss_bytes"])
+            value = record["cpu_percent"].get(key)
+            if value is None:
+                unavailable = True
+            else:
+                cpu_values.append(value)
+        base = baseline.get(key, baseline.get("*"))
+        if unavailable or not rss_values:
+            rss_per_pid[key] = {"status": "BLOCKED", "measured": None,
+                                "budget": budgets["rss_growth_bytes"]}
+        elif base is None:
+            rss_per_pid[key] = {"status": "BLOCKED", "measured": None,
+                                "budget": budgets["rss_growth_bytes"],
+                                "reason": "no idle baseline for this PID"}
+        else:
+            growth = max(rss_values) - base
+            rss_per_pid[key] = {
+                "status": "PASS" if growth <= budgets["rss_growth_bytes"] else "FAIL",
+                "measured": growth, "budget": budgets["rss_growth_bytes"]}
+        if unavailable or not cpu_values:
+            cpu_per_pid[key] = {"status": "BLOCKED", "measured": None,
+                                "budget": {"mean_max": budgets["cpu_percent_mean_max"],
+                                           "peak_max": budgets["cpu_percent_peak_max"]}}
+        else:
+            mean_cpu = statistics.fmean(cpu_values)
+            peak_cpu = max(cpu_values)
+            cpu_per_pid[key] = {
+                "status": ("PASS" if mean_cpu <= budgets["cpu_percent_mean_max"]
+                           and peak_cpu <= budgets["cpu_percent_peak_max"] else "FAIL"),
+                "measured": {"mean": mean_cpu, "peak": peak_cpu},
+                "budget": {"mean_max": budgets["cpu_percent_mean_max"],
+                           "peak_max": budgets["cpu_percent_peak_max"]}}
+    results = {
+        "rss_growth_bytes": {"status": _combine([v["status"] for v in rss_per_pid.values()]),
+                             "per_pid": rss_per_pid,
+                             "budget": budgets["rss_growth_bytes"]},
+        "cpu_percent": {"status": _combine([v["status"] for v in cpu_per_pid.values()]),
+                        "per_pid": cpu_per_pid,
+                        "budget": {"mean_max": budgets["cpu_percent_mean_max"],
+                                   "peak_max": budgets["cpu_percent_peak_max"]}},
+        "phase_complete": {"status": "PASS" if phase_complete else "FAIL",
+                           "measured": phase_complete},
+    }
     results["_overall"] = ("PASS" if all(v["status"] == "PASS"
                                          for v in results.values()) else "FAIL")
     return results
+
+
+def measurement_identity(pids, phase, seconds, interval):
+    """Hardware/binary identity recorded before any phase measurement."""
+    cpu_model = None
+    try:
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("model name"):
+                cpu_model = line.split(":", 1)[1].strip()
+                break
+    except OSError:
+        pass
+    exe_path = None
+    exe_sha256 = None
+    if pids:
+        try:
+            exe_path = str(Path("/proc") / str(pids[0]) / "exe")
+            exe_path = os.readlink(exe_path)
+            digest = hashlib.sha256()
+            with open(exe_path, "rb") as handle:
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            exe_sha256 = digest.hexdigest()
+        except OSError:
+            exe_path = None
+            exe_sha256 = None
+    return {"phase": phase, "seconds": seconds, "interval": interval,
+            "cpu_model": cpu_model or os.uname().machine,
+            "uname": {"sysname": os.uname().sysname,
+                      "nodename": os.uname().nodename,
+                      "release": os.uname().release,
+                      "version": os.uname().version,
+                      "machine": os.uname().machine},
+            "exe_path": exe_path, "exe_sha256": exe_sha256,
+            "pids": list(pids)}
 
 
 def run_selftest():
@@ -159,8 +239,9 @@ def main():
     parser.add_argument("--seconds", type=float, default=120)
     parser.add_argument("--interval", type=float, default=1)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--baseline-rss", type=int, default=None,
-                        help="idle-phase median RSS bytes for combined checks")
+    parser.add_argument("--baseline-rss", action="append", default=None,
+                        metavar="PID:BYTES",
+                        help="idle median RSS per PID for checks; repeatable")
     parser.add_argument("--check-only", action="store_true",
                         help="only evaluate an existing JSONL run")
     args = parser.parse_args()
@@ -169,7 +250,15 @@ def main():
         records = [json.loads(line) for line in args.output.read_text().splitlines()
                    if line.strip()]
         samples = [r for r in records if r.get("type") == "sample"]
-        verdict = check_samples(samples, baseline_rss=args.baseline_rss)
+        summaries = [r for r in records if r.get("type") == "summary"]
+        phase_complete = all(s.get("complete", False) for s in summaries) \
+            if summaries else False
+        baseline = {}
+        for item in args.baseline_rss or []:
+            pid_text, _, bytes_text = item.partition(":")
+            baseline[pid_text] = int(bytes_text)
+        verdict = check_samples(samples, baseline_rss=baseline,
+                                phase_complete=phase_complete)
         print(json.dumps(verdict, indent=2))
         return 0 if verdict["_overall"] == "PASS" else 1
 
@@ -195,10 +284,12 @@ def main():
         for line in Path("/proc/meminfo").read_text().splitlines():
             if line.startswith("MemTotal:"):
                 hardware["mem_total_bytes"] = int(line.split()[1]) * 1024
-        output.write(json.dumps({
-            "type": "start", "phase": args.phase, "pids": args.pids,
-            "start_ticks": identities, "hardware": hardware,
-            "budgets": BUDGETS}) + "\n")
+        start_record = {"type": "start",
+                        "start_ticks": identities, "hardware": hardware,
+                        "budgets": BUDGETS}
+        start_record.update(measurement_identity(
+            args.pids, args.phase, args.seconds, args.interval))
+        output.write(json.dumps(start_record) + "\n")
         previous = {pid: sample_process(pid) for pid in args.pids}
         begin = last = time.monotonic()
         while last - begin < args.seconds:
