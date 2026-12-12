@@ -2532,13 +2532,12 @@ mod tests {
                 "the live binding must stay current"
             );
             assert_eq!(live_after.handoff_id, HANDOFF_ID);
-            assert!(
-                !registry()
+            assert_eq!(
+                registry()
                     .lock()
                     .expect("registry")
-                    .tombstones
-                    .get(&BRIDGE_E)
-                    .is_some_and(|marks| marks.contains(HANDOFF_ID, Instant::now())),
+                    .tombstone_count(BRIDGE_E, Instant::now()),
+                0,
                 "the live binding must not be tombstoned"
             );
             drop(guards);
