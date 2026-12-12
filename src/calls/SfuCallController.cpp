@@ -8046,7 +8046,8 @@ void SfuCallController::sendHandoffCommand(
             ? (m_handoffTarget ? m_handoffTarget->activeHandoffId() : QString())
             : (m_handoffSource ? m_handoffSource->activeHandoffId() : QString());
         const bool competingReject =
-            !targetRole && command.type == HandoffCommandType::SendReject
+            !targetRole
+            && command.type == lightning::calls::HandoffCommandType::SendReject
             && m_handoffSourceDoneIds.contains(activeId);
         if (!activeId.isEmpty() && activeId != out.handoffId
             && !competingReject) {

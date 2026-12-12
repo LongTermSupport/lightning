@@ -1217,16 +1217,23 @@ async fn admit_inbound(
     let Some(own_device) = client.device_id().map(ToString::to_string) else {
         return;
     };
-    let value = match serde_json::to_value(&ev.content) {
-        Ok(value) => value,
-        Err(_) => return,
+    let event_type = ev.get_field::<String>("type").ok().flatten();
+    if event_type.as_deref() != Some(EVENT_TYPE) {
+        return;
+    }
+    let Ok(Some(content)) = ev.get_field::<Raw<Value>>("content") else {
+        return;
     };
-    let Ok(env) = decode(&value) else {
+    let Ok(env) = decode_raw_content(content.json().get()) else {
         return;
     };
     let sender_user = encryption.sender.to_string();
     let sender_device = encryption.sender_device.as_ref().map(ToString::to_string);
-    let envelope_sender = Some(ev.sender.to_string());
+    let envelope_sender = ev
+        .get_field::<matrix_sdk::ruma::OwnedUserId>("sender")
+        .ok()
+        .flatten()
+        .map(|sender| sender.to_string());
     let auth = AdmissionAuth {
         own_user: &own_user,
         own_device: &own_device,
