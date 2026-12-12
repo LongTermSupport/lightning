@@ -281,6 +281,16 @@ struct SummaryFixture {
 
     quint64 lastJob() const { return nextJob - 1; }
 
+    void reseedTimeline()
+    {
+        QList<TimelineEvent> events;
+        events.append(makeEvent(eventIds.at(0), QStringLiteral("First body"), 5));
+        events.append(makeEvent(eventIds.at(1), QStringLiteral("Second body"), 7));
+        model.setRoomId(QString());
+        client.resetTimelineForTest(room, events, 0);
+        model.setRoomId(room);
+    }
+
     JobResult resultFor(quint64 jobId, const QString &text) const
     {
         JobResult job;
@@ -459,6 +469,7 @@ private Q_SLOTS:
         Q_EMIT backupA.loggedOut();
         Q_EMIT summary.client.loggedOut();
         summary.account = kBob;
+        summary.reseedTimeline();
         summary.nextJob = summaryJobA;
         summary.controller.summarizeSelection(summary.room, summary.eventIds);
         QCOMPARE(summary.lastJob(), summaryJobA);
