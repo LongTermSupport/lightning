@@ -749,6 +749,17 @@ struct Registry {
 impl Registry {
     fn begin(&mut self, bridge_id: u64, value: &str, now: Instant) -> Result<(), String> {
         let binding = Binding::parse(value)?;
+        self.begin_binding(bridge_id, binding, now)
+            .map(|_| ())
+            .ok_or_else(|| "replayed handoff".to_owned())
+    }
+
+    fn begin_binding(
+        &mut self,
+        bridge_id: u64,
+        binding: Binding,
+        now: Instant,
+    ) -> Option<Arc<Binding>> {
         if self
             .bindings
             .get(&bridge_id)
@@ -761,10 +772,24 @@ impl Registry {
             .get_mut(&bridge_id)
             .is_some_and(|marks| marks.contains(&binding.handoff_id, now))
         {
-            return Err("replayed handoff".to_owned());
+            return None;
+        }
+        if let Some(prev) = self.bindings.get(&bridge_id) {
+            if prev.handoff_id == binding.handoff_id
+                && prev.room_id == binding.room_id
+                && prev.slot_id == binding.slot_id
+                && prev.role == binding.role
+                && prev.source_device == binding.source_device
+                && prev.target_device == binding.target_device
+                && prev.source_member == binding.source_member
+                && prev.target_member == binding.target_member
+            {
+                return Some(Arc::clone(prev));
+            }
         }
         let new_id = binding.handoff_id.clone();
-        if let Some(prev) = self.bindings.insert(bridge_id, Arc::new(binding)) {
+        let shared = Arc::new(binding);
+        if let Some(prev) = self.bindings.insert(bridge_id, Arc::clone(&shared)) {
             if prev.handoff_id != new_id {
                 self.tombstones
                     .entry(bridge_id)
@@ -772,7 +797,7 @@ impl Registry {
                     .insert(prev.handoff_id.clone(), now);
             }
         }
-        Ok(())
+        Some(shared)
     }
 
     fn finish(&mut self, bridge_id: u64, handoff_id: &str, now: Instant) {
@@ -843,6 +868,27 @@ impl Registry {
             return None;
         }
         expected.admit(env, auth, trust).ok()
+    }
+
+    fn rollback_provisional(
+        &mut self,
+        bridge_id: u64,
+        expected: &Arc<Binding>,
+        previous: Option<Arc<Binding>>,
+    ) -> bool {
+        let current = self.bindings.get(&bridge_id);
+        if !current.is_some_and(|binding| Arc::ptr_eq(binding, expected)) {
+            return false;
+        }
+        self.bindings.remove(&bridge_id);
+        if let Some(previous) = previous {
+            let previous_id = previous.handoff_id.clone();
+            self.bindings.insert(bridge_id, previous);
+            if let Some(marks) = self.tombstones.get_mut(&bridge_id) {
+                marks.set.remove(&previous_id);
+            }
+        }
+        true
     }
 
     fn commit_current(&self, bridge_id: u64, expected: &Arc<Binding>, env: &Envelope) -> bool {
@@ -1227,6 +1273,100 @@ async fn admit_inbound(
     let Ok(env) = decode_raw_content(content.json().get()) else {
         return;
     };
+    let mut binding = registry()
+        .lock()
+        .ok()
+        .and_then(|guard| guard.current(bridge_id));
+    let mut provisional_arc: Option<Arc<Binding>> = None;
+    let mut provisional_previous: Option<Arc<Binding>> = None;
+    if binding.as_ref().is_none_or(|binding| binding.matches(&env).is_err()) {
+        // The source cannot have a binding for this operation before its
+        // first request names it (or holds only a completed binding from
+        // an earlier operation in the other role). Admit that request
+        // provisionally only when the Olm-authenticated sender is the
+        // envelope's cross-signed target device and we are its source.
+        if env.op != Op::Request || env.source_device != own_device {
+            return;
+        }
+        let sender_user = encryption.sender.to_string();
+        let sender_device =
+            encryption.sender_device.as_ref().map(ToString::to_string);
+        if sender_user != own_user
+            || sender_device.as_deref() != Some(env.target_device.as_str())
+        {
+            return;
+        }
+        let Some((_, own_trusted, peer_trusted)) = cross_signed_devices(
+            client,
+            &own_user,
+            &own_device,
+            &env.target_device,
+        )
+        .await
+        else {
+            return;
+        };
+        if !own_trusted || !peer_trusted {
+            return;
+        }
+        let provisional = Binding {
+            room_id: env.room_id.clone(),
+            slot_id: env.slot_id.clone(),
+            handoff_id: env.handoff_id.clone(),
+            role: Role::Source,
+            source_device: env.source_device.clone(),
+            target_device: env.target_device.clone(),
+            source_member: env.source_member.clone(),
+            target_member: env.target_member.clone(),
+            state: Mutex::new(State {
+                phase: Some(Phase::Idle),
+                ..Default::default()
+            }),
+        };
+        let mut guard = match registry().lock() {
+            Ok(guard) => guard,
+            Err(_) => return,
+        };
+        let replaceable = match guard.current(bridge_id) {
+            None => true,
+            Some(current) => {
+                let phase = current
+                    .state
+                    .lock()
+                    .map(|state| state.phase)
+                    .unwrap_or_default();
+                matches!(
+                    phase,
+                    None | Some(Phase::Idle | Phase::Closed | Phase::Failed)
+                ) || (current.role == Role::Target
+                    && phase == Some(Phase::Active))
+            }
+        };
+        if !replaceable {
+            return;
+        }
+        let before = guard.current(bridge_id);
+        binding = guard.begin_binding(bridge_id, provisional, Instant::now());
+        if let Some(created) = &binding {
+            if before
+                .as_ref()
+                .is_none_or(|previous| !Arc::ptr_eq(previous, created))
+            {
+                provisional_arc = Some(Arc::clone(created));
+                provisional_previous = before;
+            }
+        }
+    }
+    let Some(binding) = binding else {
+        return;
+    };
+    if binding.matches(&env).is_err() {
+        return;
+    }
+    let peer_device = match binding.role {
+        Role::Source => binding.target_device.as_str(),
+        Role::Target => binding.source_device.as_str(),
+    };
     let sender_user = encryption.sender.to_string();
     let sender_device = encryption.sender_device.as_ref().map(ToString::to_string);
     let envelope_sender = ev
@@ -1234,6 +1374,27 @@ async fn admit_inbound(
         .ok()
         .flatten()
         .map(|sender| sender.to_string());
+    let Some((_peer, own_trusted, peer_trusted)) =
+        cross_signed_devices(client, &own_user, &own_device, peer_device).await
+    else {
+        if let Some(created) = &provisional_arc {
+            if let Ok(mut guard) = registry().lock() {
+                let previous = provisional_previous.take();
+                guard.rollback_provisional(bridge_id, created, previous);
+            }
+        }
+        return;
+    };
+    let trust = match binding.role {
+        Role::Source => TrustFacts {
+            source: own_trusted,
+            target: peer_trusted,
+        },
+        Role::Target => TrustFacts {
+            source: peer_trusted,
+            target: own_trusted,
+        },
+    };
     let auth = AdmissionAuth {
         own_user: &own_user,
         own_device: &own_device,
@@ -1242,68 +1403,17 @@ async fn admit_inbound(
         envelope_sender: envelope_sender.as_deref(),
         encrypted: true,
     };
-    let existing = registry()
-        .lock()
-        .ok()
-        .and_then(|guard| guard.current(bridge_id));
-    let existing_phase = existing.as_ref().map(|binding| binding.phase());
-    let (binding, trust) = match existing {
-        Some(binding) if !binding.is_terminal() => {
-            if binding.matches(&env).is_err() {
-                return;
-            }
-            let peer_device = match binding.role {
-                Role::Source => binding.target_device.as_str(),
-                Role::Target => binding.source_device.as_str(),
-            };
-            let Some((_peer, own_trusted, peer_trusted)) =
-                cross_signed_devices(client, &own_user, &own_device, peer_device).await
-            else {
-                return;
-            };
-            let trust = match binding.role {
-                Role::Source => TrustFacts {
-                    source: own_trusted,
-                    target: peer_trusted,
-                },
-                Role::Target => TrustFacts {
-                    source: peer_trusted,
-                    target: own_trusted,
-                },
-            };
-            (binding, trust)
-        }
-        _ => {
-            if env.op != Op::Request {
-                return;
-            }
-            let Some((_peer, own_trusted, peer_trusted)) =
-                cross_signed_devices(client, &own_user, &own_device, &env.target_device).await
-            else {
-                return;
-            };
-            let trust = TrustFacts {
-                source: own_trusted,
-                target: peer_trusted,
-            };
-            let Some(candidate) = unbound_install_allowed(existing_phase, &env, &auth, trust)
-            else {
-                return;
-            };
-            let installed = registry().lock().ok().and_then(|mut guard| {
-                guard.install_unbound_source(bridge_id, candidate, Instant::now())
-            });
-            let Some(binding) = installed else {
-                return;
-            };
-            (binding, trust)
-        }
-    };
     let Some(admission) = registry()
         .lock()
         .ok()
         .and_then(|guard| guard.admit_current(bridge_id, &binding, &env, &auth, trust))
     else {
+        if let Some(created) = &provisional_arc {
+            if let Ok(mut guard) = registry().lock() {
+                let previous = provisional_previous.take();
+                guard.rollback_provisional(bridge_id, created, previous);
+            }
+        }
         return;
     };
     if !admission.emit {
@@ -1963,6 +2073,97 @@ mod tests {
         );
     }
 
+    #[test]
+    fn handoff_rebegin_same_operation_keeps_admission_state() {
+        let now = Instant::now();
+        let mut registry = Registry::default();
+        let bridge = 9;
+        let first = registry
+            .begin_binding(bridge, binding(Role::Source), now)
+            .expect("provisional binding");
+        let request = envelope(Op::Request);
+        assert!(
+            registry
+                .admit_current(
+                    bridge,
+                    &first,
+                    &request,
+                    &source_auth(Some("TARGET")),
+                    trusted(),
+                )
+                .is_some()
+        );
+        registry
+            .begin(bridge, &binding_json(Role::Source), now)
+            .expect("re-begin same operation");
+        let current = registry.current(bridge).expect("current binding");
+        assert!(Arc::ptr_eq(&first, &current));
+        let mut ready = envelope(Op::Ready);
+        ready.source_device = "SOURCE".to_owned();
+        ready.target_device = "TARGET".to_owned();
+        assert_eq!(current.commit_outbound(&ready), Ok(()));
+    }
+
+    #[test]
+    fn handoff_provisional_rollback_restores_previous_binding() {
+        let now = Instant::now();
+        let mut registry = Registry::default();
+        let bridge = 11;
+        let previous = registry
+            .begin_binding(bridge, binding(Role::Target), now)
+            .expect("previous binding");
+        previous
+            .commit_outbound(&envelope(Op::Request))
+            .expect("previous request out");
+        let ready = envelope(Op::Ready);
+        assert!(
+            registry
+                .admit_current(
+                    bridge,
+                    &previous,
+                    &ready,
+                    &target_auth(Some("SOURCE")),
+                    trusted(),
+                )
+                .is_some(),
+            "previous ready admitted"
+        );
+        previous
+            .commit_outbound(&envelope(Op::Complete))
+            .expect("previous complete out");
+        assert_eq!(
+            previous.state.lock().expect("state").phase,
+            Some(Phase::Active),
+            "fixture: previous binding is Target-Active"
+        );
+
+        let mut provisional = binding(Role::Source);
+        provisional.handoff_id = "11112222333344445555666677778888".to_owned();
+        let created = registry
+            .begin_binding(bridge, provisional, now)
+            .expect("provisional binding");
+        assert!(!Arc::ptr_eq(&previous, &created));
+        assert_eq!(
+            registry.tombstone_count(bridge, now),
+            1,
+            "replacing tombstones the previous operation"
+        );
+
+        assert!(registry.rollback_provisional(bridge, &created, Some(Arc::clone(&previous))));
+        let current = registry.current(bridge).expect("restored binding");
+        assert!(Arc::ptr_eq(&previous, &current));
+        assert_eq!(
+            registry.tombstone_count(bridge, now),
+            0,
+            "rollback removes the tombstone added for the previous binding"
+        );
+        assert_eq!(
+            current.state.lock().expect("state").phase,
+            Some(Phase::Active),
+            "the restored binding keeps its phase"
+        );
+    }
+
     fn binding_json(role: Role) -> String {
         let binding = binding(role);
         binding_json_for(&binding)
@@ -2275,6 +2476,414 @@ mod tests {
             "the canonical form is small, so only the raw bound can reject this"
         );
         assert!(decode_raw_content(&compact).is_ok());
+    }
+
+    async fn mock_cross_signed_pair(
+    ) -> (
+        matrix_sdk::test_utils::mocks::MatrixMockServer,
+        matrix_sdk::Client,
+        matrix_sdk::Client,
+        matrix_sdk::ruma::OwnedUserId,
+    ) {
+        use matrix_sdk::ruma::{device_id, user_id};
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        let server = MatrixMockServer::new().await;
+        server.mock_crypto_endpoints_preset().await;
+        let user = user_id!("@me:example.org");
+        let src = server
+            .client_builder_for_crypto_end_to_end(user, device_id!("SOURCE"))
+            .build()
+            .await;
+        let tgt = server
+            .client_builder_for_crypto_end_to_end(user, device_id!("TARGET"))
+            .build()
+            .await;
+        for client in [&src, &tgt] {
+            client.update_tracked_users_for_testing([&*user]).await;
+            client
+                .encryption()
+                .wait_for_e2ee_initialization_tasks()
+                .await;
+        }
+        for client in [&src, &tgt] {
+            server.mock_sync().ok_and_run(client, |_| {}).await;
+        }
+        tgt.encryption()
+            .bootstrap_cross_signing(None)
+            .await
+            .expect("bootstrap the owner identity");
+        if let Ok(Some(identity)) = tgt.encryption().get_user_identity(user).await {
+            let _ = identity.verify().await;
+        }
+        for client in [&src, &tgt, &src, &tgt] {
+            server
+                .mock_sync()
+                .ok_and_run(client, |builder| {
+                    builder.add_change_device(user);
+                })
+                .await;
+        }
+        let _ = tgt.encryption().request_user_identity(user).await;
+        let src_device = tgt
+            .encryption()
+            .get_device(user, device_id!("SOURCE"))
+            .await
+            .expect("store")
+            .expect("source device known to the target");
+        src_device.verify().await.expect("sign the source device");
+        for client in [&tgt, &src] {
+            server
+                .mock_sync()
+                .ok_and_run(client, |builder| {
+                    builder.add_change_device(user);
+                })
+                .await;
+        }
+        let _ = tgt.encryption().request_user_identity(user).await;
+        let _ = src.encryption().request_user_identity(user).await;
+        let (_, src_own, src_peer) =
+            cross_signed_devices(&src, user.as_str(), "SOURCE", "TARGET")
+                .await
+                .expect("source devices");
+        assert!(src_own && src_peer, "fixture: source cross-signs both");
+        let (_, tgt_own, tgt_peer) =
+            cross_signed_devices(&tgt, user.as_str(), "TARGET", "SOURCE")
+                .await
+                .expect("target devices");
+        assert!(tgt_own && tgt_peer, "fixture: target cross-signs both");
+        (server, src, tgt, user.to_owned())
+    }
+
+    async fn send_olm_handoff(
+        server: &matrix_sdk::test_utils::mocks::MatrixMockServer,
+        src: &matrix_sdk::Client,
+        sender: &matrix_sdk::Client,
+        user: &matrix_sdk::ruma::UserId,
+        content: Value,
+        recipient: &str,
+    ) {
+        let recipient_id = matrix_sdk::ruma::OwnedDeviceId::from(recipient);
+        let src_device = sender
+            .encryption()
+            .get_device(user, &recipient_id)
+            .await
+            .expect("store")
+            .expect("recipient device known to the sender");
+        let raw = Raw::new(&content)
+            .expect("raw content")
+            .cast_unchecked::<AnyToDeviceEventContent>();
+        let delivery = server
+            .mock_capture_put_to_device_then_sync_back(user, src)
+            .await;
+        let failures = sender
+            .encryption()
+            .encrypt_and_send_raw_to_device(
+                vec![&src_device],
+                EVENT_TYPE,
+                raw,
+                CollectStrategy::AllDevices,
+            )
+            .await
+            .expect("manual olm send");
+        match tokio::time::timeout(Duration::from_secs(10), delivery).await {
+            Ok(_event) => assert!(
+                failures.is_empty(),
+                "manual send failures after the PUT arrived: {failures:?}"
+            ),
+            Err(_) => panic!("the capture never received the PUT; failures: {failures:?}"),
+        }
+    }
+
+    fn drain_handoff_events(events: &Arc<Mutex<VecDeque<String>>>) -> Vec<Value> {
+        events
+            .lock()
+            .expect("handler events")
+            .drain(..)
+            .filter_map(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .filter(|value| value["type"] == "call_handoff")
+            .collect()
+    }
+
+    #[test]
+    fn handoff_first_request_admits_without_prior_binding() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            use matrix_sdk::ruma::device_id;
+
+            let (server, src, tgt, user) = mock_cross_signed_pair().await;
+            let events = Arc::new(Mutex::new(VecDeque::new()));
+            let timelines = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+            let mut guards = Vec::new();
+
+            // (a) No super::begin: the cross-signed target's Request is
+            // admitted provisionally and emitted.
+            const BRIDGE_A: u64 = 424_242;
+            guards.push(register_handoff_handlers(&src, &events, &timelines, BRIDGE_A));
+            send_olm_handoff(&server, &src, &tgt, &user, content(Op::Request), "SOURCE").await;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+            let emitted = loop {
+                let found = drain_handoff_events(&events);
+                if let Some(first) = found.into_iter().next() {
+                    break first;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the first request was dropped without a prior binding"
+                );
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            };
+            assert_eq!(emitted["op"], "request");
+            assert!(
+                registry()
+                    .lock()
+                    .expect("registry")
+                    .current(BRIDGE_A)
+                    .is_some(),
+                "provisional source binding must exist after admission"
+            );
+            registry()
+                .lock()
+                .expect("registry")
+                .finish(BRIDGE_A, HANDOFF_ID, Instant::now());
+            registry().lock().expect("registry").forget(BRIDGE_A);
+            drop(guards);
+            guards = Vec::new();
+
+            // (b) Olm sender != envelope target: nothing emitted, no binding.
+            const BRIDGE_B: u64 = 424_243;
+            guards.push(register_handoff_handlers(&src, &events, &timelines, BRIDGE_B));
+            let _ = drain_handoff_events(&events);
+            let mut altered = content(Op::Request);
+            altered["target_device"] = json!("OTHERDEV");
+            send_olm_handoff(&server, &src, &tgt, &user, altered, "SOURCE").await;
+            tokio::time::sleep(Duration::from_millis(750)).await;
+            assert!(
+                drain_handoff_events(&events).is_empty(),
+                "a sender/envelope mismatch must emit nothing"
+            );
+            assert!(
+                registry()
+                    .lock()
+                    .expect("registry")
+                    .current(BRIDGE_B)
+                    .is_none(),
+                "a sender/envelope mismatch must not create a binding"
+            );
+
+            drop(guards);
+            guards = Vec::new();
+
+            // (c) Sender device not cross-signed by the owner: nothing
+            // emitted, no binding, even though its keys are known.
+            const BRIDGE_C: u64 = 424_244;
+            guards.push(register_handoff_handlers(&src, &events, &timelines, BRIDGE_C));
+            let third = server
+                .client_builder_for_crypto_end_to_end(&*user, device_id!("THIRD"))
+                .build()
+                .await;
+            third.update_tracked_users_for_testing([&*user]).await;
+            third
+                .encryption()
+                .wait_for_e2ee_initialization_tasks()
+                .await;
+            for client in [&third, &src, &third] {
+                server
+                    .mock_sync()
+                    .ok_and_run(client, |builder| {
+                        builder.add_change_device(&*user);
+                    })
+                    .await;
+            }
+            let _ = third.encryption().get_user_devices(&user).await;
+            let _ = src.encryption().get_user_devices(&user).await;
+            let third_on_src = src
+                .encryption()
+                .get_device(&user, device_id!("THIRD"))
+                .await
+                .expect("store")
+                .expect("third device known to the source");
+            assert!(
+                !third_on_src.is_cross_signed_by_owner(),
+                "fixture: the third device is not cross-signed"
+            );
+            let _ = drain_handoff_events(&events);
+            let src_on_third = third
+                .encryption()
+                .get_device(&user, device_id!("SOURCE"))
+                .await
+                .expect("store")
+                .expect("source device known to the third device");
+            let _ = src_on_third;
+            let mut third_content = content(Op::Request);
+            third_content["target_device"] = json!("THIRD");
+            send_olm_handoff(&server, &src, &third, &user, third_content, "SOURCE").await;
+            tokio::time::sleep(Duration::from_millis(750)).await;
+            assert!(
+                drain_handoff_events(&events).is_empty(),
+                "an unsigned peer request must emit nothing"
+            );
+            assert!(
+                registry()
+                    .lock()
+                    .expect("registry")
+                    .current(BRIDGE_C)
+                    .is_none(),
+                "an unsigned peer request must not create a binding"
+            );
+
+            drop(guards);
+            guards = Vec::new();
+
+            // (d) A stale completed binding from an earlier operation in
+            // the other role must not block a new authenticated request:
+            // the reverse-direction request replaces it provisionally.
+            const BRIDGE_D: u64 = 424_245;
+            super::begin(BRIDGE_D, &binding_json(Role::Target))
+                .expect("arm stale target binding");
+            {
+                let stale = registry()
+                    .lock()
+                    .expect("registry")
+                    .current(BRIDGE_D)
+                    .expect("stale binding");
+                stale
+                    .commit_outbound(&envelope(Op::Request))
+                    .expect("stale request out");
+                let ready = envelope(Op::Ready);
+                assert!(
+                    registry()
+                        .lock()
+                        .expect("registry")
+                        .admit_current(
+                            BRIDGE_D,
+                            &stale,
+                            &ready,
+                            &target_auth(Some("SOURCE")),
+                            trusted(),
+                        )
+                        .is_some(),
+                    "stale ready admitted"
+                );
+                stale
+                    .commit_outbound(&envelope(Op::Complete))
+                    .expect("stale complete out");
+                assert_eq!(
+                    stale.state.lock().expect("state").phase,
+                    Some(Phase::Active),
+                    "fixture: stale binding reached Active"
+                );
+            }
+            guards.push(register_handoff_handlers(&tgt, &events, &timelines, BRIDGE_D));
+            let _ = drain_handoff_events(&events);
+            let mut reverse = content(Op::Request);
+            reverse["handoff_id"] = json!("ffeeddccbbaa99887766554433221100");
+            reverse["source_device"] = json!("TARGET");
+            reverse["target_device"] = json!("SOURCE");
+            reverse["source_member"] = json!({
+                "protocol": "stable4143",
+                "id": "target-instance",
+            });
+            reverse["target_member"] = json!({
+                "protocol": "stable4143",
+                "id": "source-instance",
+            });
+            send_olm_handoff(&server, &tgt, &src, &user, reverse, "TARGET").await;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+            let emitted = loop {
+                let found = drain_handoff_events(&events);
+                if let Some(first) = found.into_iter().next() {
+                    break first;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the reverse request was dropped behind a stale binding"
+                );
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            };
+            assert_eq!(emitted["handoff_id"], "ffeeddccbbaa99887766554433221100");
+            assert_eq!(
+                registry()
+                    .lock()
+                    .expect("registry")
+                    .current(BRIDGE_D)
+                    .expect("replacement binding")
+                    .handoff_id,
+                "ffeeddccbbaa99887766554433221100"
+            );
+            drop(guards);
+            guards = Vec::new();
+
+            // (e) A live Quiescing source binding must not be replaced by
+            // a competing authenticated request with a different id.
+            const BRIDGE_E: u64 = 424_246;
+            super::begin(BRIDGE_E, &binding_json(Role::Source))
+                .expect("arm live source binding");
+            guards.push(register_handoff_handlers(&src, &events, &timelines, BRIDGE_E));
+            {
+                let live = registry()
+                    .lock()
+                    .expect("registry")
+                    .current(BRIDGE_E)
+                    .expect("live binding");
+                assert!(
+                    registry()
+                        .lock()
+                        .expect("registry")
+                        .admit_current(
+                            BRIDGE_E,
+                            &live,
+                            &envelope(Op::Request),
+                            &source_auth(Some("TARGET")),
+                            trusted(),
+                        )
+                        .is_some(),
+                    "first request admitted"
+                );
+                assert_eq!(
+                    live.state.lock().expect("state").phase,
+                    Some(Phase::Quiescing),
+                    "fixture: live binding is Quiescing"
+                );
+            }
+            let live_before = registry()
+                .lock()
+                .expect("registry")
+                .current(BRIDGE_E)
+                .expect("live binding");
+            let _ = drain_handoff_events(&events);
+            let mut competing = content(Op::Request);
+            competing["handoff_id"] = json!("11112222333344445555666677778888");
+            send_olm_handoff(&server, &src, &tgt, &user, competing, "SOURCE").await;
+            tokio::time::sleep(Duration::from_millis(750)).await;
+            assert!(
+                drain_handoff_events(&events).is_empty(),
+                "a competing request during Quiescing must emit nothing"
+            );
+            let live_after = registry()
+                .lock()
+                .expect("registry")
+                .current(BRIDGE_E)
+                .expect("live binding kept");
+            assert!(
+                Arc::ptr_eq(&live_before, &live_after),
+                "the live binding must stay current"
+            );
+            assert_eq!(live_after.handoff_id, HANDOFF_ID);
+            assert_eq!(
+                registry()
+                    .lock()
+                    .expect("registry")
+                    .tombstone_count(BRIDGE_E, Instant::now()),
+                0,
+                "the live binding must not be tombstoned"
+            );
+            drop(guards);
+        });
     }
 
     #[test]

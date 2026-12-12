@@ -5445,6 +5445,105 @@ Item {
         QCOMPARE(call.handoffState(), QStringLiteral("idle"));
     }
 
+    void appControllerHandoffTrustFlipsCandidateAndAllowsMove()
+    {
+        AppController controller(AppController::MockBackend);
+        QSignalSpy loginSpy(controller.auth(),
+                            &AuthManager::loginSucceeded);
+        controller.auth()->login(QStringLiteral("https://mock.local"),
+                                 QStringLiteral("alice"),
+                                 QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+
+        FakeHandoffClient client;
+        SfuCallController *call = controller.groupCall();
+        RtcController *rtc = controller.rtc();
+        call->setClient(&client);
+        rtc->setClient(&client);
+        call->setHandoffJoinHookForTest(
+            [](const QString &, bool, bool) { return true; });
+
+        const QString room = QStringLiteral("!handoff:mock.local");
+        controller.openRoom(room);
+        rtc->setCurrentRoom(room, true);
+        rtc->refresh(room);
+        Q_EMIT client.rtcSessionReceived(
+            client.lastReadOp,
+            handoffSession(room,
+                           { handoffParticipant(QStringLiteral("SOURCEDEV"),
+                                                QStringLiteral("source-instance"),
+                                                false, 1000) }));
+        settle();
+
+        const auto firstCandidateTrusted = [&rtc, &room] {
+            const QVariantList rows = rtc->ownOtherDeviceCandidates(room);
+            if (rows.size() != 1)
+                return false;
+            return rows.first().toMap()
+                .value(QStringLiteral("trusted")).toBool();
+        };
+        QVERIFY(!firstCandidateTrusted());
+        QVERIFY(!call->moveCallHere(room, QStringLiteral("SOURCEDEV"), true,
+                                     false));
+
+        QSignalSpy sessionSpy(rtc, &RtcController::sessionChanged);
+        const auto sawRoomSessionChanged = [&sessionSpy, &room] {
+            for (const QList<QVariant> &args : sessionSpy) {
+                if (args.at(0).toString() == room)
+                    return true;
+            }
+            return false;
+        };
+        sessionSpy.clear();
+        controller.crypto()->noteOwnDeviceTrustListRequest();
+        controller.crypto()->applyOwnDeviceTrustList(
+            true,
+            { QVariantMap{
+                  {QStringLiteral("deviceId"), QStringLiteral("SOURCEDEV")},
+                  {QStringLiteral("hasCryptoIdentity"), true},
+                  {QStringLiteral("crossSigned"), true}},
+              QVariantMap{
+                  {QStringLiteral("deviceId"), QStringLiteral("OWNDEV")},
+                  {QStringLiteral("hasCryptoIdentity"), true},
+                  {QStringLiteral("crossSigned"), true}} });
+        settle();
+        QVERIFY2(sawRoomSessionChanged(),
+                 "applying trust must re-evaluate the banner without a new "
+                 "participant row");
+        QVERIFY(firstCandidateTrusted());
+        QVERIFY(call->moveCallHere(room, QStringLiteral("SOURCEDEV"), true,
+                                    false));
+        QCOMPARE(call->handoffState(), QStringLiteral("joining"));
+
+        sessionSpy.clear();
+        controller.crypto()->clearOwnDeviceTrust();
+        settle();
+        QVERIFY(!firstCandidateTrusted());
+        QVERIFY2(sawRoomSessionChanged(),
+                 "clearing trust must re-evaluate the banner");
+        QVERIFY2(!controller.crypto()->noteOwnDeviceTrustListRequest(),
+                 "clearing trust must re-attempt the device-list fetch");
+
+        const QVariantList trustRows{
+            QVariantMap{
+                {QStringLiteral("deviceId"), QStringLiteral("SOURCEDEV")},
+                {QStringLiteral("hasCryptoIdentity"), true},
+                {QStringLiteral("crossSigned"), true}},
+            QVariantMap{
+                {QStringLiteral("deviceId"), QStringLiteral("OWNDEV")},
+                {QStringLiteral("hasCryptoIdentity"), true},
+                {QStringLiteral("crossSigned"), true}}};
+        controller.crypto()->applyOwnDeviceTrustList(true, trustRows);
+        controller.crypto()->applyOwnDeviceTrustList(true, trustRows);
+        settle();
+        QVERIFY(firstCandidateTrusted());
+        controller.crypto()->retireOwnDeviceTrust();
+        settle();
+        QVERIFY2(controller.crypto()->noteOwnDeviceTrustListRequest(),
+                 "retiring trust must leave no device-list request in "
+                 "flight");
+    }
+
     void aPausedSourceCanReverseTheMove()
     {
         FakeHandoffClient client;

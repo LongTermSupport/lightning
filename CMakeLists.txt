@@ -2106,6 +2106,7 @@ endfunction()
 # `cmake -B build` never requires the Rust toolchain.
 # ---------------------------------------------------------------------------
 include(cmake/LightningDocumentWorker.cmake)
+find_package(Python3 COMPONENTS Interpreter)
 if(ENABLE_RUST_SDK_BACKEND)
     # No find_package(SQLite3): the Rust staticlib bundles SQLite (matrix-sdk
     # `bundled-sqlite`), and linking the system library too would put two
@@ -2137,6 +2138,18 @@ if(ENABLE_RUST_SDK_BACKEND)
     # CONFIGURE_DEPENDS picks up added or removed files.
     file(GLOB_RECURSE _rust_sources CONFIGURE_DEPENDS "${_rust_dir}/src/*.rs")
 
+    set(_patch_gnu_stack_cmd "")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        if(NOT Python3_Interpreter_FOUND)
+            message(FATAL_ERROR
+                "Python3 interpreter is required to align the document helper GNU stack on Linux.")
+        endif()
+        set(_patch_gnu_stack_cmd
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/cmake/PatchGnuStackAlign.py"
+                "${_rust_document_worker}")
+    endif()
+
     add_custom_command(
         OUTPUT ${_rust_staticlib} "${_rust_document_worker}"
         COMMAND ${CMAKE_COMMAND} -E env
@@ -2145,7 +2158,10 @@ if(ENABLE_RUST_SDK_BACKEND)
                 --offline --locked
                 ${LIGHTNING_CARGO_FEATURE_ARGS}
                 --manifest-path ${_rust_dir}/Cargo.toml
+        ${_patch_gnu_stack_cmd}
         DEPENDS ${_rust_sources}
+                "${CMAKE_SOURCE_DIR}/cmake/PatchGnuStackAlign.py"
+                ${_rust_dir}/build.rs
                 ${_rust_dir}/include/matrix_rust.h
                 ${_rust_dir}/Cargo.toml
                 ${_rust_dir}/Cargo.lock
@@ -2261,7 +2277,6 @@ endif()
 if(BUILD_TESTING)
     # Stdlib-only source contracts need no Qt test target. Run each file
     # separately so CTest reports a missing or failing contract by name.
-    find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
         foreach(_py_contract IN ITEMS
                 camera-fixed-modes
