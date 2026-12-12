@@ -1354,6 +1354,12 @@ AppController::AppController(Backend backend, bool screenshotDemo,
         return !m_callSounds || m_callSounds->policy().allowsNotificationSound();
     });
     m_reminders = std::make_unique<RemindersController>(this);
+    m_messageExpiry = std::make_unique<MessageExpiryController>(this);
+    m_messageExpiry->setEnabled(m_settings->labsMessageExpiry());
+    connect(m_settings.get(), &SettingsManager::labsMessageExpiryChanged, this,
+            [this] {
+                m_messageExpiry->setEnabled(m_settings->labsMessageExpiry());
+            });
     m_roomCards->setReminders(m_reminders.get());
     m_followUps = std::make_unique<FollowUpController>(this);
     m_roomKnowledge = std::make_unique<RoomKnowledgeController>(this);
@@ -2113,6 +2119,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 // (onLoggedOut() and removeAccount()).
                 m_gif->closeStarredStore();
                 m_reminders->close();
+                m_messageExpiry->close();
                 m_followUps->close();
                 m_messageSearch->closeSavedSearches();
                 m_savedMessages->closeMetaStore();
@@ -2864,6 +2871,7 @@ true, ringSeconds, acceptOffered,
     primaryPane()->pinned()->setClient(m_client.get());
     m_savedMessages->setClient(m_client.get());
     m_reminders->setClient(m_client.get());
+    m_messageExpiry->setClient(m_client.get());
     m_notificationTroubleshooter->setClient(m_client.get());
     m_roomUpgrade->setClient(m_client.get());
     primaryPane()->openRoomPermissions()->setClient(m_client.get());
@@ -3122,6 +3130,10 @@ true, ringSeconds, acceptOffered,
             m_resourcePolicy->mediaMaxConcurrent(),
             m_resourcePolicy->mediaMaxHeavyConcurrent(),
             m_resourcePolicy->prefetchAllowed());
+        const auto permits = m_resourcePolicy->workPermits();
+        m_mediaBridge->setWorkPermits(permits);
+        m_composer->attachments()->setWorkPermits(permits);
+        m_thread->attachments()->setWorkPermits(permits);
     };
     connect(m_resourcePolicy.get(), &lightning::ResourcePolicy::changed,
             this, applyResourcePolicy);
@@ -3167,6 +3179,10 @@ true, ringSeconds, acceptOffered,
     // was open, and a clip whose event was already redacted when its room is
     // reopened. A redaction in a room that is open in neither timeline is
     // caught when that room is next opened.
+    // Only this event's media keys are released; another event sharing the
+    // same MXC keeps its own.
+    connect(m_client.get(), &MatrixClient::eventRedacted,
+            m_mediaBridge.get(), &MediaBridge::invalidateEvent);
     connect(m_client.get(), &MatrixClient::eventRedacted, this,
             [this](const QString &roomId, const QString &eventId) {
         m_voicePlayback->handleRedaction(roomId, eventId);
@@ -3540,8 +3556,11 @@ true, ringSeconds, acceptOffered,
                 [this](Qt::ApplicationState state) {
                     refreshMainWindowState();
                     refreshAnimationsSuspended();
-                    if (state == Qt::ApplicationActive)
+                    if (state == Qt::ApplicationActive) {
                         refreshOwnProfile(kOwnProfileActivationRefreshMs);
+                        if (m_messageExpiry)
+                            m_messageExpiry->recheck();
+                    }
                 });
         connect(guiApp, &QGuiApplication::focusWindowChanged, this,
                 [this](QWindow *) { refreshMainWindowState(); });
@@ -10205,6 +10224,8 @@ void AppController::onLoginSucceeded()
     m_bridgeLabels.openFor(
         matrix::app_data::bridgeLabelsFile(m_sessionAccountRoot));
     m_reminders->openFor(matrix::app_data::remindersFile(m_sessionAccountRoot));
+    m_messageExpiry->openFor(
+        uid, matrix::app_data::messageExpiryFile(m_sessionAccountRoot));
     m_followUps->openFor(matrix::app_data::followUpsFile(m_sessionAccountRoot));
     m_messageSearch->openSavedSearches(
         matrix::app_data::savedSearchesFile(m_sessionAccountRoot));
@@ -11249,6 +11270,7 @@ constexpr AccountFileFn kAccountFiles[] = {
     &matrix::app_data::scrollPositionsFile,
     &matrix::app_data::personalBackgroundsDir,
     &matrix::app_data::remindersFile,
+    &matrix::app_data::messageExpiryFile,
     &matrix::app_data::followUpsFile,
     &matrix::app_data::savedSearchesFile,
     &matrix::app_data::savedMessageMetaFile,
@@ -11281,6 +11303,7 @@ void AppController::removeSignedOutAccountFiles(const QString &userId)
 {
     m_gif->closeStarredStore(); // never delete a directory still "open"
     m_reminders->close();
+    m_messageExpiry->close();
     m_followUps->close();
     m_messageSearch->closeSavedSearches();
     m_savedMessages->closeMetaStore();
@@ -11400,6 +11423,14 @@ bool AppController::removeAccountLocalStateFiles(
     if (m_reminders->filePath()
         == matrix::app_data::remindersFile(identity.accountRoot))
         m_reminders->close();
+    const QString expiryFile =
+        matrix::app_data::messageExpiryFile(identity.accountRoot);
+    if (m_messageExpiry->filePath() == expiryFile)
+        m_messageExpiry->close();
+    if (!MessageExpiryStore::removeStore(identity.accountRoot, expiryFile)) {
+        qCWarning(lcApp) << "removing account remove-later store FAILED"
+                         << "slug=" << identity.slug;
+    }
     if (m_followUps->filePath()
         == matrix::app_data::followUpsFile(identity.accountRoot))
         m_followUps->close();
