@@ -3281,7 +3281,7 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
         <translation type="unfinished">Anuluj</translation>
     </message>
     <message>
-        <location line="+71"/>
+        <location line="+70"/>
         <source>(redacted)</source>
         <translation type="unfinished"></translation>
     </message>

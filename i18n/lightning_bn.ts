@@ -3268,7 +3268,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation type="unfinished">বাতিল</translation>
     </message>
     <message>
-        <location line="+71"/>
+        <location line="+70"/>
         <source>(redacted)</source>
         <translation type="unfinished"></translation>
     </message>
