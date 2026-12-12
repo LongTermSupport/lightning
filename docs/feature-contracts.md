@@ -4587,8 +4587,8 @@ passcode or preserving the local encryption identity.
   truncation labelled complete. Limits are never inferred from input byte
   size alone.
 - Asserted bounds observed on the Linux CI runner (GitLab
-  `saas-linux-2xlarge-amd64`, Rust backend tree, focused pipelines
-  3186282767 and 3185392301 on 2026-12-11): a 64 KiB rendered ingest
+  `saas-linux-2xlarge-amd64`, Rust backend tree, focused pipeline
+  3190313912 on 2026-12-12): a 64 KiB rendered ingest
   and the full 512-actor budget (init actor plus 511 ingested) each
   completed within the asserted 10 s bound; 12 repeated
   helper admit/exchange/terminate cycles (echo, over-memory and hanging
