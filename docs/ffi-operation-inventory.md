@@ -56,7 +56,7 @@ case (`ffi-wrapper-contract`) unless a runtime suite already owns the row (`oper
 
 ## Totals
 
-- Exported declarations: **388** (358 string/buffer-returning `char*`/`unsigned char*`, 30 handle/status/void/number returns).
+- Exported declarations: **388** (360 string/buffer-returning `char*`/`unsigned char*`, 28 handle/status/void/number returns).
 - Kinds: accepted 175, send 68, auth 35, sub 36, sync 42, control 18, job 14.
 - Asynchronous rows without a usable correlation key: **51** (recorded per row above).
 - Asynchronous rows without a usable correlation key: **122** (recorded per row in the residual block below).
