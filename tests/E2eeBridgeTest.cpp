@@ -426,8 +426,10 @@ private Q_SLOTS:
                  "follow-up, not claim a second outstanding request");
         QVERIFY(crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
         disconnect(connection);
-        QVERIFY2(!crypto.applyOwnDeviceTrustList(true, QVariantList{}),
-                 "the follow-up was the single outstanding request");
+        QVERIFY2(crypto.applyOwnDeviceTrustList(true, QVariantList{}),
+                 "the slot-queued request is released exactly once");
+        QVERIFY2(!crypto.applyOwnDeviceTrustList(false, QVariantList{}),
+                 "nothing remains queued after it");
         QVERIFY2(crypto.noteOwnDeviceTrustListRequest(),
                  "all requests settled; a fresh one may be issued");
     }

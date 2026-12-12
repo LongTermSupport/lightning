@@ -513,10 +513,10 @@ current (source) device and the target device both as
 `Verification: Verified, Cross-signing: Cross-signed` (hasCryptoIdentity
 rows with owner signatures, matching the server keys/query signatures
 from the account self-signing key). The first move attempt in this run
-was rejected Untrusted before the source SDK had fetched the target
-device's keys (attempted ~20 s after sign-in); after a Sessions visit
-forced the fetch, the retry succeeded. The rejecting gate on that
-first attempt was not isolated to one line in the time available.
+(attempted ~20 s after sign-in) was rejected Untrusted; after a
+Sessions visit, the retry succeeded. Which gate rejected the first
+attempt was not isolated in the time available, so no SDK-fetch-timing
+cause is asserted here.
 
 | Check | Result | Evidence |
 |---|---|---|

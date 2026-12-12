@@ -5104,6 +5104,25 @@ Item {
                  "clearing trust must re-evaluate the banner");
         QVERIFY2(!controller.crypto()->noteOwnDeviceTrustListRequest(),
                  "clearing trust must re-attempt the device-list fetch");
+
+        const QVariantList trustRows{
+            QVariantMap{
+                {QStringLiteral("deviceId"), QStringLiteral("SOURCEDEV")},
+                {QStringLiteral("hasCryptoIdentity"), true},
+                {QStringLiteral("crossSigned"), true}},
+            QVariantMap{
+                {QStringLiteral("deviceId"), QStringLiteral("OWNDEV")},
+                {QStringLiteral("hasCryptoIdentity"), true},
+                {QStringLiteral("crossSigned"), true}}};
+        controller.crypto()->applyOwnDeviceTrustList(true, trustRows);
+        controller.crypto()->applyOwnDeviceTrustList(true, trustRows);
+        settle();
+        QVERIFY(firstCandidateTrusted());
+        controller.crypto()->retireOwnDeviceTrust();
+        settle();
+        QVERIFY2(controller.crypto()->noteOwnDeviceTrustListRequest(),
+                 "retiring trust must leave no device-list request in "
+                 "flight");
     }
 
     void aPausedSourceCanReverseTheMove()

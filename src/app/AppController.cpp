@@ -984,6 +984,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
         });
     connect(m_crypto.get(), &CryptoManager::ownDeviceTrustChanged, this,
             [this] {
+                if (m_retiringOwnDeviceTrust)
+                    return;
                 if (!m_currentRoomId.isEmpty()) {
                     bool anyTrusted = false;
                     for (const QVariant &value :
@@ -4060,7 +4062,9 @@ true, ringSeconds, acceptOffered,
                 m_ownDeviceKeyTimer.start();
             // Start a fresh crypto epoch for the new session, then capture it
             // at dispatch so a logout before the answer arrives rejects it.
+            m_retiringOwnDeviceTrust = true;
             m_crypto->retireOwnDeviceTrust();
+            m_retiringOwnDeviceTrust = false;
             m_handoffTrustFetchKey.clear();
             m_cryptoHealth->resetForNewGeneration();
             m_cryptoQueryGeneration = m_cryptoHealth->generation();
@@ -4215,7 +4219,9 @@ true, ringSeconds, acceptOffered,
             m_sessionDeviceId.clear();
             m_ownIdentityAvailable = false;
             m_crossSigningAvailable = false;
+            m_retiringOwnDeviceTrust = true;
             m_crypto->retireOwnDeviceTrust();
+            m_retiringOwnDeviceTrust = false;
             m_handoffTrustFetchKey.clear();
             m_ownDeviceKeyTimer.stop();
             const bool wasBroken = m_ownDeviceKeyWatch.broken();
@@ -11009,7 +11015,9 @@ void AppController::clearCrossAccountCaches()
     m_sessionDevicesLoading = false;
     m_sessionDevicesFailed = false;
     Q_EMIT sessionDevicesChanged();
+    m_retiringOwnDeviceTrust = true;
     m_crypto->retireOwnDeviceTrust();
+    m_retiringOwnDeviceTrust = false;
     m_handoffTrustFetchKey.clear();
     retireOwnDisplayNameWrite();
     retireOwnAvatarWrite();

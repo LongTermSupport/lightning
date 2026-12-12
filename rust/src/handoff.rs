@@ -819,6 +819,16 @@ impl Registry {
         expected.admit(env, auth, trust).ok()
     }
 
+    fn rollback_provisional(&mut self, bridge_id: u64, expected: &Arc<Binding>) -> bool {
+        let current = self.bindings.get(&bridge_id);
+        if current.is_some_and(|binding| Arc::ptr_eq(binding, expected)) {
+            self.bindings.remove(&bridge_id);
+            true
+        } else {
+            false
+        }
+    }
+
     fn commit_current(&self, bridge_id: u64, expected: &Arc<Binding>, env: &Envelope) -> bool {
         let Some(current) = self.bindings.get(&bridge_id) else {
             return false;
@@ -1153,6 +1163,7 @@ async fn admit_inbound(
         .lock()
         .ok()
         .and_then(|guard| guard.current(bridge_id));
+    let mut provisional_arc: Option<Arc<Binding>> = None;
     if binding.as_ref().is_none_or(|binding| binding.matches(&env).is_err()) {
         // The source cannot have a binding for this operation before its
         // first request names it (or holds only a completed binding from
@@ -1197,12 +1208,38 @@ async fn admit_inbound(
                 ..Default::default()
             }),
         };
-        binding = registry()
-            .lock()
-            .ok()
-            .and_then(|mut guard| {
-                guard.begin_binding(bridge_id, provisional, Instant::now())
-            });
+        let mut guard = match registry().lock() {
+            Ok(guard) => guard,
+            Err(_) => return,
+        };
+        let replaceable = match guard.current(bridge_id) {
+            None => true,
+            Some(current) => {
+                let phase = current
+                    .state
+                    .lock()
+                    .map(|state| state.phase)
+                    .unwrap_or_default();
+                matches!(
+                    phase,
+                    None | Some(Phase::Idle | Phase::Closed | Phase::Failed)
+                ) || (current.role == Role::Target
+                    && phase == Some(Phase::Active))
+            }
+        };
+        if !replaceable {
+            return;
+        }
+        let before = guard.current(bridge_id);
+        binding = guard.begin_binding(bridge_id, provisional, Instant::now());
+        if let Some(created) = &binding {
+            if before
+                .as_ref()
+                .is_none_or(|previous| !Arc::ptr_eq(previous, created))
+            {
+                provisional_arc = Some(Arc::clone(created));
+            }
+        }
     }
     let Some(binding) = binding else {
         return;
@@ -1249,6 +1286,11 @@ async fn admit_inbound(
         .ok()
         .and_then(|guard| guard.admit_current(bridge_id, &binding, &env, &auth, trust))
     else {
+        if let Some(created) = &provisional_arc {
+            if let Ok(mut guard) = registry().lock() {
+                guard.rollback_provisional(bridge_id, created);
+            }
+        }
         return;
     };
     if !admission.emit {
@@ -2267,6 +2309,8 @@ mod tests {
                 .expect("registry")
                 .finish(BRIDGE_A, HANDOFF_ID, Instant::now());
             registry().lock().expect("registry").forget(BRIDGE_A);
+            drop(guards);
+            guards = Vec::new();
 
             // (b) Olm sender != envelope target: nothing emitted, no binding.
             const BRIDGE_B: u64 = 424_243;
@@ -2288,6 +2332,9 @@ mod tests {
                     .is_none(),
                 "a sender/envelope mismatch must not create a binding"
             );
+
+            drop(guards);
+            guards = Vec::new();
 
             // (c) Sender device not cross-signed by the owner: nothing
             // emitted, no binding, even though its keys are known.
@@ -2347,12 +2394,48 @@ mod tests {
                 "an unsigned peer request must not create a binding"
             );
 
+            drop(guards);
+            guards = Vec::new();
+
             // (d) A stale completed binding from an earlier operation in
             // the other role must not block a new authenticated request:
             // the reverse-direction request replaces it provisionally.
             const BRIDGE_D: u64 = 424_245;
             super::begin(BRIDGE_D, &binding_json(Role::Target))
                 .expect("arm stale target binding");
+            {
+                let stale = registry()
+                    .lock()
+                    .expect("registry")
+                    .current(BRIDGE_D)
+                    .expect("stale binding");
+                stale
+                    .commit_outbound(&envelope(Op::Request))
+                    .expect("stale request out");
+                let ready = envelope(Op::Ready);
+                assert!(
+                    registry()
+                        .lock()
+                        .expect("registry")
+                        .admit_current(
+                            BRIDGE_D,
+                            &stale,
+                            &ready,
+                            &target_auth(Some("SOURCE")),
+                            trusted(),
+                        )
+                        .is_some(),
+                    "stale ready admitted"
+                );
+                stale
+                    .commit_outbound(&envelope(Op::Complete))
+                    .expect("stale complete out");
+                assert_eq!(
+                    stale.state.lock().expect("state").phase,
+                    Some(Phase::Active),
+                    "fixture: stale binding reached Active"
+                );
+            }
             guards.push(register_handoff_handlers(&tgt, &events, &timelines, BRIDGE_D));
             let _ = drain_handoff_events(&events);
             let mut reverse = content(Op::Request);
@@ -2389,6 +2472,74 @@ mod tests {
                     .expect("replacement binding")
                     .handoff_id,
                 "ffeeddccbbaa99887766554433221100"
+            );
+            drop(guards);
+            guards = Vec::new();
+
+            // (e) A live Quiescing source binding must not be replaced by
+            // a competing authenticated request with a different id.
+            const BRIDGE_E: u64 = 424_246;
+            super::begin(BRIDGE_E, &binding_json(Role::Source))
+                .expect("arm live source binding");
+            guards.push(register_handoff_handlers(&src, &events, &timelines, BRIDGE_E));
+            {
+                let live = registry()
+                    .lock()
+                    .expect("registry")
+                    .current(BRIDGE_E)
+                    .expect("live binding");
+                assert!(
+                    registry()
+                        .lock()
+                        .expect("registry")
+                        .admit_current(
+                            BRIDGE_E,
+                            &live,
+                            &envelope(Op::Request),
+                            &source_auth(Some("TARGET")),
+                            trusted(),
+                        )
+                        .is_some(),
+                    "first request admitted"
+                );
+                assert_eq!(
+                    live.state.lock().expect("state").phase,
+                    Some(Phase::Quiescing),
+                    "fixture: live binding is Quiescing"
+                );
+            }
+            let live_before = registry()
+                .lock()
+                .expect("registry")
+                .current(BRIDGE_E)
+                .expect("live binding");
+            let _ = drain_handoff_events(&events);
+            let mut competing = content(Op::Request);
+            competing["handoff_id"] = json!("11112222333344445555666677778888");
+            send_olm_handoff(&server, &src, &tgt, &user, competing, "SOURCE").await;
+            tokio::time::sleep(Duration::from_millis(750)).await;
+            assert!(
+                drain_handoff_events(&events).is_empty(),
+                "a competing request during Quiescing must emit nothing"
+            );
+            let live_after = registry()
+                .lock()
+                .expect("registry")
+                .current(BRIDGE_E)
+                .expect("live binding kept");
+            assert!(
+                Arc::ptr_eq(&live_before, &live_after),
+                "the live binding must stay current"
+            );
+            assert_eq!(live_after.handoff_id, HANDOFF_ID);
+            assert!(
+                !registry()
+                    .lock()
+                    .expect("registry")
+                    .tombstones
+                    .get(&BRIDGE_E)
+                    .is_some_and(|marks| marks.contains(HANDOFF_ID, Instant::now())),
+                "the live binding must not be tombstoned"
             );
             drop(guards);
         });
