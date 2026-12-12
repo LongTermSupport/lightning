@@ -24,7 +24,8 @@ Dialog {
                                              && _capturedController !== undefined
                                              ? _capturedController : controller
     property string titleText: ""
-    property var versions: []
+    property var versions: controller && controller.versions !== undefined
+                           ? controller.versions : []
     property var returnFocusItem: null
     property bool confirmCloseVisible: false
     readonly property bool undoBlocked: true
@@ -438,7 +439,8 @@ Dialog {
     Shortcut {
         sequence: "Escape"
         context: Qt.WindowShortcut
-        enabled: root.visible && (!root._compositionActive || !root._canEdit)
+        enabled: root.visible && !versionsSheet.visible
+                 && (!root._compositionActive || !root._canEdit)
         onActivated: root.requestClose()
     }
     Shortcut {

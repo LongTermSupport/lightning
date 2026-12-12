@@ -51,6 +51,8 @@ Rectangle {
     readonly property bool isFocusedPane: root.pane === app.focusedPane
     readonly property bool focusedContextActive:
         root.isFocusedPane && app.eventContext.active
+    readonly property bool downloadsActive:
+        app.downloads ? app.downloads.hasActiveDownloads : false
 
     readonly property bool selectionCanRedactOthers:
         !!pane.openRoomPermissions
@@ -1042,6 +1044,7 @@ Rectangle {
             border.color: AppTheme.stormBorder
             border.width: 2
             radius: AppTheme.menuRadius + 6
+
         }
         function formatReadTime(tsMs) {
             if (!tsMs || tsMs <= 0)
@@ -1220,6 +1223,12 @@ Rectangle {
     InvitePeopleDialog {
         id: roomInviteDialog
         objectName: "roomInviteDialog"
+        parent: Overlay.overlay
+    }
+
+    IdentityReviewDialog {
+        id: identityReviewDialog
+        objectName: "identityReviewDialogHost"
         parent: Overlay.overlay
     }
 
@@ -2395,6 +2404,70 @@ Rectangle {
                     onClicked: app.dismissCallResultNotice(pane.roomId)
                     Accessible.role: Accessible.Button
                     Accessible.name: qsTr("Dismiss this call notice")
+                }
+            }
+        }
+
+        Rectangle {
+            id: identityWarningBanner
+            objectName: "identityWarningBanner"
+            readonly property int warningsRevision:
+                app.identityChanges.warningsRevision
+            readonly property int warningCount:
+                warningsRevision >= 0 && root.pane
+                && root.pane.roomId.length > 0
+                ? app.identityChanges.warningCount(root.pane.roomId) : 0
+            Layout.fillWidth: true
+            Layout.leftMargin: AppTheme.spacing16
+            Layout.rightMargin: AppTheme.spacing16
+            Layout.topMargin: visible ? AppTheme.spacing8 : 0
+            visible: warningCount > 0
+            implicitHeight: identityWarningRow.implicitHeight
+                            + AppTheme.spacing8 * 2
+            radius: AppTheme.radiusLg
+            color: AppTheme.chipWarningFill
+            border.color: AppTheme.chipWarningBorder
+            border.width: 1
+
+            RowLayout {
+                id: identityWarningRow
+                anchors.fill: parent
+                anchors.margins: AppTheme.spacing8
+                spacing: AppTheme.spacingS
+
+                Icon {
+                    Layout.alignment: Qt.AlignVCenter
+                    name: "warning"
+                    size: 18
+                    color: AppTheme.chipWarningInk
+                }
+                Text {
+                    objectName: "identityWarningBannerText"
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: identityWarningBanner.warningCount === 1
+                          ? qsTr("One member's identity changed.")
+                          : qsTr("%1 members' identities changed.")
+                                .arg(identityWarningBanner.warningCount)
+                    color: AppTheme.textPrimary
+                    font.pixelSize: AppTheme.textBody
+                    font.weight: AppTheme.weightMedium
+                    font.family: AppTheme.uiFont
+                    wrapMode: Text.WordWrap
+                    lineHeight: AppTheme.lineHeightBody
+                    lineHeightMode: Text.ProportionalHeight
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+                AppButton {
+                    objectName: "identityWarningReviewButton"
+                    text: qsTr("Review")
+                    kind: "secondary"
+                    onClicked: identityReviewDialog.openFor(
+                                   root.pane.roomId, "")
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Review identity warnings")
+                    Accessible.description: qsTr("Opens the list of members whose identity changed.")
                 }
             }
         }
@@ -3867,6 +3940,7 @@ Rectangle {
                     case "timeline.copyMessageText":
                     case "timeline.copyMessageLink":
                     case "timeline.copyMessages":
+                    case "timeline.quoteMessage":
                     case "timeline.viewMessageSource":
                         if (action === "timeline.forwardMessage" && messageRangeIds.length > 1) {
                             root.forwardKeyboardRange(pane.timeline, messageRangeIds)
@@ -5935,8 +6009,7 @@ Rectangle {
                 // The loading bar keeps the top band above the pills; only the
                 // status chip, centred where they are, moves below them.
                 anchors.topMargin: {
-                    if (pane.pagination.presentationState
-                            === PaginationController.Loading)
+                    if (pane.pagination.presentationState === PaginationController.Loading || root.downloadsActive)
                         return 0
                     const pill = jumpToFirstUnreadButton.visible
                                ? jumpToFirstUnreadButton
@@ -5948,26 +6021,22 @@ Rectangle {
                 anchors.right: parent.right
                 z: 15
                 clip: true
-                height: pane.pagination.presentationState
-                        === PaginationController.Hidden ? 0 : 32
-                visible: pane.roomId !== ""
-                         && pane.pagination.presentationState
-                            !== PaginationController.Hidden
+                height: (pane.pagination.presentationState === PaginationController.Hidden ? 0 : 32) + ((root.downloadsActive && pane.pagination.presentationState === PaginationController.Hidden) ? 3 : 0)
+                visible: pane.roomId !== "" && (pane.pagination.presentationState !== PaginationController.Hidden || root.downloadsActive)
                 AppProgressBar {
                     objectName: "paginationLoadingBar"
-                    visible: pane.pagination.presentationState
-                             === PaginationController.Loading
-                    indeterminate: visible
+                    visible: pane.pagination.presentationState === PaginationController.Loading || root.downloadsActive
+                    indeterminate: !(root.downloadsActive && app.downloads.downloadProgress > 0)
+                    value: app.downloads ? app.downloads.downloadProgress : 0
                     anchors.top: parent.top
                     anchors.left: parent.left
                     anchors.right: parent.right
                     implicitHeight: 3
                     height: 3
-                    Accessible.name: qsTr("Loading older messages…")
+                    Accessible.name: root.downloadsActive && pane.pagination.presentationState !== PaginationController.Loading ? qsTr("Downloading files…") : qsTr("Loading older messages…")
                 }
                 Rectangle {
-                    visible: pane.pagination.presentationState
-                             !== PaginationController.Loading
+                    visible: pane.pagination.presentationState !== PaginationController.Hidden && pane.pagination.presentationState !== PaginationController.Loading
                     anchors.centerIn: parent
                     height: 26
                     width: paginationPill.implicitWidth + 20
@@ -6910,6 +6979,7 @@ Rectangle {
     RoomInfoPanel {
         id: infoPanel
         objectName: "roomInfoPanel"
+        identityReview: identityReviewDialog
         Layout.fillHeight: true
         Layout.preferredWidth: root.infoOpen
                                ? (sideSurface.infoTakesPane ? root.width
@@ -7557,7 +7627,9 @@ Rectangle {
                     }
 
                     Flow {
+                        objectName: "spaceHomeButtonsFlow"
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         spacing: AppTheme.spacingS
                         AppButton {
                             objectName: "spaceCreateRoomButton"
@@ -7804,6 +7876,7 @@ Rectangle {
                     SpaceLobby {
                         id: spaceLobby
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         sections: spaceHome.lobbySections
                         canManage: spaceHome.canManageChildren
                         selectedIds: spaceHome.selectedChildIds

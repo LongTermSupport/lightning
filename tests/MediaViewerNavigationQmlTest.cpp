@@ -162,6 +162,8 @@ QVariantMap historyEntry(const QString &key)
 {
     return QVariantMap{
         { QStringLiteral("row"), 0 },
+        { QStringLiteral("eventId"), key },
+        { QStringLiteral("roomId"), QStringLiteral("!general:mock.local") },
         { QStringLiteral("mediaKey"), key },
         { QStringLiteral("filename"), key + QStringLiteral(".png") },
         { QStringLiteral("sender"), QStringLiteral("@alice:mock.local") },
@@ -353,6 +355,53 @@ private Q_SLOTS:
         QCOMPARE(call("currentKey").toString(), QStringLiteral("$c"));
     }
 
+    void aRedactedImageLeavesTheViewerOnlyWithItsOwnEntries()
+    {
+        const QString room = QStringLiteral("!general:mock.local");
+        const QVariantList history = { historyEntry(QStringLiteral("$redact1")),
+                                       historyEntry(QStringLiteral("$keep2")) };
+        QVERIFY(QMetaObject::invokeMethod(
+            m_root, "openAt", Q_ARG(QVariant, QVariant(history)),
+            Q_ARG(QVariant, QVariant(0))));
+        QVERIFY(call("isOpen").toBool());
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$redact1"));
+
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        QVERIFY(QMetaObject::invokeMethod(
+            mock, "eventRedacted", Qt::DirectConnection,
+            Q_ARG(QString, room), Q_ARG(QString, QStringLiteral("$redact1"))));
+        QTRY_COMPARE(call("currentKey").toString(), QStringLiteral("$keep2"));
+        QVERIFY(call("isOpen").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(
+            mock, "eventRedacted", Qt::DirectConnection,
+            Q_ARG(QString, room), Q_ARG(QString, QStringLiteral("$keep2"))));
+        QTRY_VERIFY(!call("isOpen").toBool());
+    }
+
+    void aRedactedEditClosesTheViewerForItsRootMedia()
+    {
+        const QString room = QStringLiteral("!general:mock.local");
+        const QString root = QStringLiteral("$editroot");
+        const QString edit = QStringLiteral("$editid");
+        const QString key = root + QStringLiteral("#edit:") + edit;
+        QVariantMap entry = historyEntry(key);
+        entry.insert(QStringLiteral("eventId"), root);
+        QVERIFY(QMetaObject::invokeMethod(
+            m_root, "openAt", Q_ARG(QVariant, QVariant(QVariantList{entry})),
+            Q_ARG(QVariant, QVariant(0))));
+        QVERIFY(call("isOpen").toBool());
+        QCOMPARE(call("currentKey").toString(), key);
+
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        QVERIFY(QMetaObject::invokeMethod(
+            mock, "eventRedacted", Qt::DirectConnection,
+            Q_ARG(QString, room), Q_ARG(QString, edit)));
+        QTRY_VERIFY(!call("isOpen").toBool());
+    }
+
     void aMediaTabEntryRenamesItsSenderWhenTheMembersArrive()
     {
         const QString room = QStringLiteral("!general:mock.local");
@@ -445,9 +494,9 @@ private Q_SLOTS:
         QTest::keyClick(m_window, Qt::Key_Space);
         QCOMPARE(call("currentKey").toString(), QStringLiteral("$c"));
         QTest::keyClick(m_window, Qt::Key_Right);
-        QCOMPARE(call("currentKey").toString(), QStringLiteral("$a"));
-        QTest::keyClick(m_window, Qt::Key_Left);
         QCOMPARE(call("currentKey").toString(), QStringLiteral("$c"));
+        QTest::keyClick(m_window, Qt::Key_Left);
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$b"));
 
         QTest::keyClick(m_window, Qt::Key_Escape);
         QVERIFY2(!call("isOpen").toBool(),
@@ -807,6 +856,46 @@ private Q_SLOTS:
         QVERIFY2(call("entryCount").toInt() <= 81,
                  qPrintable(QStringLiteral("End built %1 entries")
                                 .arg(call("entryCount").toInt())));
+    }
+
+    void nextAtTheLoadedEndDoesNotWrapAndTheWindowExtendsAtItsEdge()
+    {
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString room = QStringLiteral("!general:mock.local");
+        const int before = m_controller->timeline()->imageEntries().size();
+        for (int i = 0; i < 120; ++i)
+            mock->appendEventForTest(room, windowImage(QStringLiteral("$edge%1").arg(i)));
+        QTRY_VERIFY(m_controller->timeline()->imageEntries().size() >= before + 120);
+
+        QVERIFY(QMetaObject::invokeMethod(
+            m_root, "openFor", Q_ARG(QVariant, QStringLiteral("$edge0")),
+            Q_ARG(QVariant, QString())));
+        QVERIFY(call("isOpen").toBool());
+        QVERIFY(call("windowed").toBool());
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$edge0"));
+
+        for (int i = 0; i < 85; ++i)
+            QTest::keyClick(m_window, Qt::Key_Right);
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$edge85"));
+        QVERIFY2(call("entryCount").toInt() <= 81,
+                 qPrintable(QStringLiteral("crossing the window edge built %1 entries")
+                                .arg(call("entryCount").toInt())));
+        QCOMPARE(call("currentOrdinal").toInt(),
+                 m_controller->timeline()->imageIndexFor(QStringLiteral("$edge85"),
+                                                         QString()));
+
+        QTest::keyClick(m_window, Qt::Key_End);
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$edge119"));
+        QCOMPARE(call("currentOrdinal").toInt(), call("totalEntries").toInt() - 1);
+        QTest::keyClick(m_window, Qt::Key_Right);
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$edge119"));
+        QCOMPARE(call("currentOrdinal").toInt(), call("totalEntries").toInt() - 1);
+
+        QTest::keyClick(m_window, Qt::Key_Home);
+        QCOMPARE(call("currentOrdinal").toInt(), 0);
+        QTest::keyClick(m_window, Qt::Key_Left);
+        QCOMPARE(call("currentOrdinal").toInt(), 0);
     }
 
     void homeEndAndPageKeysNavigate()

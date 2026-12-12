@@ -15,6 +15,7 @@
 #include <QSignalSpy>
 
 #include "app/AppController.h"
+#include "app/DocumentVersionsModel.h"
 #include "auth/AuthManager.h"
 #include "matrix/MockMatrixClient.h"
 #include "models/RoomListModel.h"
@@ -31,6 +32,7 @@ QtObject {
     property int selectionStart: 0
     property int selectionEnd: 0
     property var heads: []
+    property var versions: []
     property int pendingLocalEdits: 0
     property int pendingBatches: 0
     property string accountId: "@me:example.org"
@@ -978,8 +980,15 @@ private Q_SLOTS:
         QCOMPARE(currentText->property("text").toString(),
                  QStringLiteral("edited remotely"));
 
+        auto *checkpointField =
+            f.item(QStringLiteral("documentRestoreCheckpointField"));
+        QVERIFY(checkpointField);
+        QVERIFY(checkpointField->setProperty(
+            "text", QStringLiteral("Restored checkpoint")));
         QVERIFY(clickItem(confirm));
         Fixture::settle();
+        QCOMPARE(f.controller->property("lastCheckpoint").toString(),
+                 QStringLiteral("Restored checkpoint"));
         QTRY_COMPARE(f.controller->property("text").toString(),
                      QStringLiteral("old text"));
         QCOMPARE(f.controller->property("localEditCalls").toInt(), 1);
@@ -988,6 +997,362 @@ private Q_SLOTS:
         QCOMPARE(f.controller->property("lastSpanInsert").toString(),
                  QStringLiteral("old text"));
         QTRY_VERIFY(!preview->isVisible());
+        QVERIFY2(realWarnings(f.warnings).isEmpty(),
+                 qPrintable(realWarnings(f.warnings).join('\n')));
+    }
+
+    void versionsSheetLongPreviewKeepsConfirmReachable()
+    {
+        Fixture f;
+        QVERIFY(f.create());
+        const QString longCurrent =
+            QString(QStringLiteral("current line\n")).repeated(300);
+        const QString longVersion =
+            QString(QStringLiteral("saved line\n")).repeated(300);
+        f.setController("shared", "", true, longCurrent);
+        QVERIFY(f.controller->setProperty(
+            "heads", QVariantList{ QStringLiteral("h1") }));
+        QVERIFY(f.controller->setProperty(
+            "versionTexts",
+            QVariantMap{ { QStringLiteral("$v1:example.org"), longVersion } }));
+        QVERIFY(f.open(kEditorWindowQml));
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
+
+        QVariantList versions;
+        versions.append(QVariantMap{
+            { QStringLiteral("eventId"), QStringLiteral("$v1:example.org") },
+            { QStringLiteral("label"), QStringLiteral("Old") },
+            { QStringLiteral("sender"), QStringLiteral("@bob:example.org") },
+        });
+        QVERIFY(f.editor()->setProperty("versions", versions));
+        Fixture::settle();
+        QVERIFY(clickItem(f.item(QStringLiteral("documentVersionsButton"))));
+        Fixture::settle();
+
+        QList<QQuickItem *> rows = findItems(f.window->contentItem(),
+                                             QStringLiteral("documentVersionRow"));
+        if (rows.isEmpty())
+            rows = f.window->findChildren<QQuickItem *>(
+                QStringLiteral("documentVersionRow"));
+        QCOMPARE(rows.size(), 1);
+        auto *restore = findItem(rows.first(),
+                                 QStringLiteral("documentVersionRestoreButton"));
+        QVERIFY(restore);
+        QVERIFY(clickItem(restore));
+        Fixture::settle();
+
+        auto *flickable = f.item(QStringLiteral("documentVersionsFlickable"));
+        auto *confirm = f.item(QStringLiteral("documentRestoreConfirmButton"));
+        QVERIFY(flickable && confirm);
+        QVERIFY(flickable->height() <= f.window->height());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                const QPointF mapped =
+                    confirm->mapToItem(f.window->contentItem(), QPointF(0, 0));
+                return mapped.y() >= 0 && mapped.y() < f.window->height();
+            }(),
+            3000);
+        QVERIFY2(realWarnings(f.warnings).isEmpty(),
+                 qPrintable(realWarnings(f.warnings).join('\n')));
+    }
+
+    void versionsSheetPrepareFailureShowsErrorOutsidePreview()
+    {
+        Fixture f;
+        QVERIFY(f.create());
+        f.setController("shared", "", true, QStringLiteral("body"));
+        QVERIFY(f.controller->setProperty(
+            "heads", QVariantList{ QStringLiteral("h1") }));
+        QVERIFY(f.open(kEditorWindowQml));
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
+
+        QVariantList versions;
+        versions.append(QVariantMap{
+            { QStringLiteral("eventId"), QStringLiteral("$missing:example.org") },
+            { QStringLiteral("label"), QStringLiteral("Gone") },
+            { QStringLiteral("sender"), QStringLiteral("@bob:example.org") },
+        });
+        QVERIFY(f.editor()->setProperty("versions", versions));
+        Fixture::settle();
+        QVERIFY(clickItem(f.item(QStringLiteral("documentVersionsButton"))));
+        Fixture::settle();
+
+        QList<QQuickItem *> rows = findItems(f.window->contentItem(),
+                                             QStringLiteral("documentVersionRow"));
+        if (rows.isEmpty())
+            rows = f.window->findChildren<QQuickItem *>(
+                QStringLiteral("documentVersionRow"));
+        QCOMPARE(rows.size(), 1);
+        auto *restore = findItem(rows.first(),
+                                 QStringLiteral("documentVersionRestoreButton"));
+        QVERIFY(restore);
+        QVERIFY(clickItem(restore));
+        Fixture::settle();
+
+        auto *error = f.item(QStringLiteral("documentRestoreError"));
+        auto *preview = f.item(QStringLiteral("documentRestorePreview"));
+        QVERIFY(error && preview);
+        QTRY_VERIFY(error->isVisible());
+        QCOMPARE(error->property("text").toString(),
+                 QStringLiteral("That version is no longer available."));
+        QVERIFY(!preview->isVisible());
+        QVERIFY2(realWarnings(f.warnings).isEmpty(),
+                 qPrintable(realWarnings(f.warnings).join('\n')));
+    }
+
+    void versionsSheetBindsControllerVersionsModel()
+    {
+        Fixture f;
+        QVERIFY(f.create());
+        f.setController("shared", "", true, QStringLiteral("current text"));
+        QVERIFY(f.controller->setProperty(
+            "heads", QVariantList{ QStringLiteral("h1") }));
+        QVERIFY(f.controller->setProperty(
+            "versionTexts",
+            QVariantMap{ { QStringLiteral("$v1:example.org"),
+                           QStringLiteral("old text") } }));
+
+        QQmlComponent listComponent(f.engine.get());
+        listComponent.setData(
+            QByteArray("import QtQuick\n"
+                       "ListModel {\n"
+                       "    ListElement {\n"
+                       "        eventId: \"$v1:example.org\"\n"
+                       "        label: \"Old\"\n"
+                       "        sender: \"@bob:example.org\"\n"
+                       "    }\n"
+                       "}\n"),
+            QUrl());
+        QVERIFY(!listComponent.isError());
+        QObject *model = listComponent.create();
+        QVERIFY(model);
+        model->setParent(f.engine.get());
+        QVERIFY(f.controller->setProperty(
+            "versions", QVariant::fromValue<QObject *>(model)));
+
+        QVERIFY(f.open(kEditorWindowQml));
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
+        QVERIFY(clickItem(f.item(QStringLiteral("documentVersionsButton"))));
+        Fixture::settle();
+
+        QList<QQuickItem *> rows = findItems(f.window->contentItem(),
+                                             QStringLiteral("documentVersionRow"));
+        if (rows.isEmpty())
+            rows = f.window->findChildren<QQuickItem *>(
+                QStringLiteral("documentVersionRow"));
+        QCOMPARE(rows.size(), 1);
+        auto *rowLabel = findItem(rows.first(),
+                                  QStringLiteral("documentVersionLabel"));
+        auto *restore = findItem(rows.first(),
+                                 QStringLiteral("documentVersionRestoreButton"));
+        QVERIFY(rowLabel && restore);
+        QCOMPARE(rowLabel->property("text").toString(), QStringLiteral("Old"));
+        QTRY_VERIFY(restore->property("enabled").toBool());
+        QVERIFY(clickItem(restore));
+        Fixture::settle();
+        auto *preview = f.item(QStringLiteral("documentRestorePreview"));
+        QVERIFY(preview);
+        QTRY_VERIFY(preview->isVisible());
+        QVERIFY2(realWarnings(f.warnings).isEmpty(),
+                 qPrintable(realWarnings(f.warnings).join('\n')));
+    }
+
+    void versionsSheetReflectsAppendedVersionRowWhileOpen()
+    {
+        Fixture f;
+        QVERIFY(f.create());
+        f.setController("shared", "", true, QStringLiteral("current text"));
+        QVERIFY(f.controller->setProperty(
+            "heads", QVariantList{ QStringLiteral("h1") }));
+
+        QQmlComponent listComponent(f.engine.get());
+        listComponent.setData(
+            QByteArray("import QtQuick\n"
+                       "ListModel {\n"
+                       "    id: m\n"
+                       "    ListElement {\n"
+                       "        eventId: \"$v1:example.org\"\n"
+                       "        label: \"Old\"\n"
+                       "        sender: \"@bob:example.org\"\n"
+                       "    }\n"
+                       "    function addRow(eid, lbl, snd) {\n"
+                       "        m.append({\"eventId\": eid, \"label\": lbl,"
+                       " \"sender\": snd})\n"
+                       "    }\n"
+                       "}\n"),
+            QUrl());
+        QVERIFY(!listComponent.isError());
+        QObject *model = listComponent.create();
+        QVERIFY(model);
+        model->setParent(f.engine.get());
+        QVERIFY(f.controller->setProperty(
+            "versions", QVariant::fromValue<QObject *>(model)));
+
+        QVERIFY(f.open(kEditorWindowQml));
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
+        QVERIFY(clickItem(f.item(QStringLiteral("documentVersionsButton"))));
+        Fixture::settle();
+
+        QList<QQuickItem *> rows = findItems(f.window->contentItem(),
+                                             QStringLiteral("documentVersionRow"));
+        if (rows.isEmpty())
+            rows = f.window->findChildren<QQuickItem *>(
+                QStringLiteral("documentVersionRow"));
+        QCOMPARE(rows.size(), 1);
+
+        QVERIFY(QMetaObject::invokeMethod(
+            model, "addRow", Qt::DirectConnection,
+            Q_ARG(QVariant, QStringLiteral("$v2:example.org")),
+            Q_ARG(QVariant, QStringLiteral("Newer")),
+            Q_ARG(QVariant, QStringLiteral("@me:example.org"))));
+        Fixture::settle();
+
+        rows = findItems(f.window->contentItem(),
+                         QStringLiteral("documentVersionRow"));
+        if (rows.isEmpty())
+            rows = f.window->findChildren<QQuickItem *>(
+                QStringLiteral("documentVersionRow"));
+        QCOMPARE(rows.size(), 2);
+        auto *secondLabel = findItem(rows.at(1),
+                                     QStringLiteral("documentVersionLabel"));
+        QVERIFY(secondLabel);
+        QCOMPARE(secondLabel->property("text").toString(),
+                 QStringLiteral("Newer"));
+        QVERIFY2(realWarnings(f.warnings).isEmpty(),
+                 qPrintable(realWarnings(f.warnings).join('\n')));
+    }
+
+    void versionsSheetBindsRealVersionsModelAndLiveAppend()
+    {
+        Fixture f;
+        QVERIFY(f.create());
+        f.setController("shared", "", true, QStringLiteral("current text"));
+        QVERIFY(f.controller->setProperty(
+            "heads", QVariantList{ QStringLiteral("h1") }));
+
+        auto *model = new DocumentVersionsModel(f.engine.get());
+        QVERIFY(model->addVersion(DocumentVersionEntry{
+            QStringLiteral("$v1:example.org"), QStringLiteral("Old"),
+            QStringLiteral("@bob:example.org"), -1, {}}));
+        QVERIFY(f.controller->setProperty(
+            "versions", QVariant::fromValue<QObject *>(model)));
+
+        QVERIFY(f.open(kEditorWindowQml));
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
+        QVERIFY(clickItem(f.item(QStringLiteral("documentVersionsButton"))));
+        Fixture::settle();
+
+        QList<QQuickItem *> rows = findItems(f.window->contentItem(),
+                                             QStringLiteral("documentVersionRow"));
+        if (rows.isEmpty())
+            rows = f.window->findChildren<QQuickItem *>(
+                QStringLiteral("documentVersionRow"));
+        QCOMPARE(rows.size(), 1);
+        auto *rowLabel = findItem(rows.first(),
+                                  QStringLiteral("documentVersionLabel"));
+        auto *restore = findItem(rows.first(),
+                                 QStringLiteral("documentVersionRestoreButton"));
+        QVERIFY(rowLabel && restore);
+        QCOMPARE(rowLabel->property("text").toString(), QStringLiteral("Old"));
+        QTRY_VERIFY(restore->property("enabled").toBool());
+
+        QVERIFY(model->addVersion(DocumentVersionEntry{
+            QStringLiteral("$v2:example.org"), QStringLiteral("Newer"),
+            QStringLiteral("@me:example.org"), -1, {}}));
+        Fixture::settle();
+
+        rows = findItems(f.window->contentItem(),
+                         QStringLiteral("documentVersionRow"));
+        if (rows.isEmpty())
+            rows = f.window->findChildren<QQuickItem *>(
+                QStringLiteral("documentVersionRow"));
+        QCOMPARE(rows.size(), 2);
+        auto *secondLabel = findItem(rows.at(1),
+                                     QStringLiteral("documentVersionLabel"));
+        QVERIFY(secondLabel);
+        QCOMPARE(secondLabel->property("text").toString(),
+                 QStringLiteral("Newer"));
+        QVERIFY2(realWarnings(f.warnings).isEmpty(),
+                 qPrintable(realWarnings(f.warnings).join('\n')));
+    }
+
+    void versionsSheetDismissalClearsPreviewAndCheckpointField()
+    {
+        Fixture f;
+        QVERIFY(f.create());
+        f.setController("shared", "", true, QStringLiteral("current text"));
+        QVERIFY(f.controller->setProperty(
+            "heads", QVariantList{ QStringLiteral("h1") }));
+        QVERIFY(f.controller->setProperty(
+            "versionTexts",
+            QVariantMap{ { QStringLiteral("$v1:example.org"),
+                           QStringLiteral("old text") } }));
+        QVERIFY(f.open(kEditorWindowQml));
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
+
+        QVariantList versions;
+        versions.append(QVariantMap{
+            { QStringLiteral("eventId"), QStringLiteral("$v1:example.org") },
+            { QStringLiteral("label"), QStringLiteral("Old") },
+            { QStringLiteral("sender"), QStringLiteral("@bob:example.org") },
+        });
+        QVERIFY(f.editor()->setProperty("versions", versions));
+        Fixture::settle();
+        QVERIFY(clickItem(f.item(QStringLiteral("documentVersionsButton"))));
+        Fixture::settle();
+
+        QList<QQuickItem *> rows = findItems(f.window->contentItem(),
+                                             QStringLiteral("documentVersionRow"));
+        if (rows.isEmpty())
+            rows = f.window->findChildren<QQuickItem *>(
+                QStringLiteral("documentVersionRow"));
+        QCOMPARE(rows.size(), 1);
+        auto *restore = findItem(rows.first(),
+                                 QStringLiteral("documentVersionRestoreButton"));
+        QVERIFY(restore);
+        QVERIFY(clickItem(restore));
+        Fixture::settle();
+        auto *preview = f.item(QStringLiteral("documentRestorePreview"));
+        auto *checkpoint =
+            f.item(QStringLiteral("documentRestoreCheckpointField"));
+        QVERIFY(preview && checkpoint);
+        QTRY_VERIFY(preview->isVisible());
+        QVERIFY(checkpoint->setProperty("text",
+                                        QStringLiteral("Draft checkpoint")));
+
+        QVERIFY(clickItem(f.item(
+            QStringLiteral("documentVersionsCloseButton"))));
+        Fixture::settle();
+        QVERIFY(!f.controller->property("hasRestorePreview").toBool());
+
+        QVERIFY(clickItem(f.item(QStringLiteral("documentVersionsButton"))));
+        Fixture::settle();
+        QTRY_VERIFY(!preview->isVisible());
+        QCOMPARE(checkpoint->property("text").toString(), QString());
+        QVERIFY2(realWarnings(f.warnings).isEmpty(),
+                 qPrintable(realWarnings(f.warnings).join('\n')));
+    }
+
+    void editorEscapeClosesSheetNotEditor()
+    {
+        Fixture f;
+        QVERIFY(f.create());
+        f.setController("shared", "", true, QStringLiteral("body"));
+        QVERIFY(f.open(kEditorWindowQml));
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
+        QVERIFY(clickItem(f.item(QStringLiteral("documentVersionsButton"))));
+        Fixture::settle();
+
+        auto *sheetClose =
+            f.item(QStringLiteral("documentVersionsCloseButton"));
+        QVERIFY(sheetClose);
+        QTRY_VERIFY(sheetClose->isVisible());
+        QVERIFY(f.editor()->property("visible").toBool());
+
+        QTest::keyClick(f.window, Qt::Key_Escape);
+        Fixture::settle();
+        QTRY_VERIFY(!sheetClose->isVisible());
+        QVERIFY(f.editor()->property("visible").toBool());
         QVERIFY2(realWarnings(f.warnings).isEmpty(),
                  qPrintable(realWarnings(f.warnings).join('\n')));
     }

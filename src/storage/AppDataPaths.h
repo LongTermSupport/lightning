@@ -61,6 +61,17 @@ QString accountRoot(const QString &userId);
 
 QString rustSdkStorePath(const QString &userId);
 
+// One store generation under the recorded Rust store root: the legacy
+// generation is the root itself, later ones live in generations/<name>.
+// Empty when the name is not a safe relative generation identifier.
+bool isValidStoreGeneration(const QString &generation);
+QString generationStoreDir(const QString &storeRootDir, const QString &generation);
+QString migrationJournalFile(const QString &storeRootDir);
+// The single authoritative generation directory from the protection marker
+// and migration journal in the store root, resolved once per startup.
+// Empty on missing/inconsistent records; never a guessed fallback.
+QString resolveActiveGenerationDir(const QString &storeRootDir);
+
 // includeCanonical: false when the canonical root is another account's store.
 RemovalSummary removePersonalBackgrounds(const AccountIdentity &identity,
                                          bool includeCanonical);
@@ -156,6 +167,38 @@ QString rustSdkSmokeSessionTempPath(const QString &userId);
 // one direct child of primaryRoot(). Existing symlinked account roots are
 // rejected so recursive deletion cannot escape through a link.
 bool isSafeAccountIdentity(const AccountIdentity &identity);
+
+// One artefact an explicit account removal must delete, named by category so
+// a failed cleanup can report exactly what is left.
+struct CleanupArtefact {
+    QString category;
+    QString path;
+    bool exists = false;
+};
+
+// Every protected-store artefact of the recorded account: the SDK store and
+// its marker, both event-cache placements, the search index, both media
+// stores, generation directories, the passphrase vault, the smoke session
+// and quarantined stores. Paths are derived only from the recorded identity.
+QList<CleanupArtefact> accountCleanupInventory(const AccountIdentity &identity);
+
+QString storeProtectionMarkerPath(const AccountIdentity &identity);
+QString searchIndexPath(const AccountIdentity &identity);
+QString passphraseVaultPath(const AccountIdentity &identity);
+
+struct StoreProtectionRecord {
+    bool markerPresent = false;
+    bool markerValid = false;
+    QString activeGeneration;
+    // Rust marker store names ("state", "event_cache", ...) whose recorded
+    // mode needs a key.
+    QStringList keyedKinds;
+};
+
+// Bounded read of lightning-store-protection.json beside the recorded store.
+// An unreadable or malformed marker reports markerPresent without validity
+// and never yields a generation or kinds.
+StoreProtectionRecord storeProtectionRecord(const AccountIdentity &identity);
 
 RemovalSummary removeAccountRustState(const AccountIdentity &identity);
 

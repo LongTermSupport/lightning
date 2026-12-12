@@ -513,7 +513,6 @@ fn discard_previous_view_events(events: &EventQueue, room: &str, root: Option<&s
 }
 
 const SEND_STEP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-const CANCEL_IN_FLIGHT_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 async fn bounded<T>(step: impl std::future::Future<Output = T>) -> Option<T> {
     tokio::time::timeout(SEND_STEP_TIMEOUT, step).await.ok()
@@ -567,6 +566,27 @@ pub(crate) enum MediaPrivacy {
     Unknown,
 }
 
+fn stored_media_uris(media: &StoredMedia) -> Vec<String> {
+    let mut out = Vec::new();
+    for source in [Some(&media.source), media.thumbnail.as_ref()].into_iter().flatten() {
+        let uri = match source {
+            MediaSource::Plain(uri) => uri,
+            MediaSource::Encrypted(file) => &file.url,
+        };
+        if !uri.as_str().is_empty() {
+            let text = uri.to_string();
+            if !out.contains(&text) {
+                out.push(text);
+            }
+        }
+    }
+    out
+}
+
+fn is_local_media_uri(uri: &str) -> bool {
+    uri.starts_with("mxc://send-queue.localhost/")
+}
+
 struct MediaRegistry {
     entries: HashMap<String, (StoredMedia, u64)>,
     order: VecDeque<(u64, String)>,
@@ -576,7 +596,12 @@ struct MediaRegistry {
 
 impl MediaRegistry {
     fn with_cap(cap: usize) -> Self {
-        Self { entries: HashMap::new(), order: VecDeque::new(), clock: 0, cap: cap.max(1) }
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            clock: 0,
+            cap: cap.max(1),
+        }
     }
 
     fn stamp(&mut self, key: &str) -> u64 {
@@ -819,6 +844,7 @@ pub struct TimelineRegistry {
     media_sources: Mutex<MediaRegistry>,
     encrypted_room_media: Mutex<EncryptedRoomMedia>,
     export_media: Mutex<HashMap<String, (StoredMedia, bool)>>,
+    pending_media_evictions: Mutex<Vec<String>>,
     reaction_inflight: Mutex<std::collections::HashSet<String>>,
     send_lanes: Mutex<HashMap<String, SendLane>>,
     attachment_reads: AttachmentReads,
@@ -894,6 +920,7 @@ impl TimelineRegistry {
             media_sources: Mutex::new(MediaRegistry::with_cap(MEDIA_SOURCE_CAP)),
             encrypted_room_media: Mutex::new(EncryptedRoomMedia::default()),
             export_media: Mutex::new(HashMap::new()),
+            pending_media_evictions: Mutex::new(Vec::new()),
             reaction_inflight: Mutex::new(std::collections::HashSet::new()),
             send_lanes: Mutex::new(HashMap::new()),
             attachment_reads: AttachmentReads::default(),
@@ -1299,6 +1326,106 @@ impl TimelineRegistry {
         }
     }
 
+    pub(crate) fn release_event_media(&self, event_id: &str) -> Result<usize, String> {
+        if event_id.is_empty() {
+            return Ok(0);
+        }
+        let edit_suffix = format!("#edit:{event_id}");
+        let owned = |key: &str| {
+            key == event_id
+                || key.strip_prefix(event_id).is_some_and(|rest| rest.starts_with('#'))
+                || key.ends_with(&edit_suffix)
+        };
+        let mut sources = self.media_sources.lock()
+            .map_err(|_| "media registry unavailable".to_owned())?;
+        let mut marks = self.encrypted_room_media.lock()
+            .map_err(|_| "media registry unavailable".to_owned())?;
+        let before = sources.entries.len();
+        sources.entries.retain(|key, _| !owned(key));
+        sources.order.retain(|(_, key)| !owned(key));
+        marks.pending.retain(|key, _| !owned(key));
+        marks.private.retain(|key| !owned(key));
+        marks.public.retain(|key| !owned(key));
+        Ok(before - sources.entries.len())
+    }
+
+    /// Drops every media key an event owns and returns unreferenced on-disk
+    /// URIs (local unsent attachments excluded); a URI another key still
+    /// points at is kept. Failed deletions are retried on the next take.
+    pub(crate) fn take_event_media(&self, event_id: &str) -> (usize, Vec<String>) {
+        if event_id.is_empty() {
+            return (0, Vec::new());
+        }
+        let edit_suffix = format!("#edit:{event_id}");
+        let owned = |key: &str| {
+            key == event_id
+                || key.strip_prefix(event_id).is_some_and(|rest| rest.starts_with('#'))
+                || key.ends_with(&edit_suffix)
+        };
+        let mut retry = self
+            .pending_media_evictions
+            .lock()
+            .map(|mut pending| std::mem::take(&mut *pending))
+            .unwrap_or_default();
+        let keys;
+        {
+            let Ok(mut sources) = self.media_sources.lock() else {
+                return (0, retry);
+            };
+            let removed_keys: Vec<String> = sources
+                .entries
+                .keys()
+                .filter(|key| owned(key))
+                .cloned()
+                .collect();
+            let mut removed = Vec::with_capacity(removed_keys.len());
+            for key in removed_keys {
+                if let Some((media, _)) = sources.entries.remove(&key) {
+                    removed.push(media);
+                }
+            }
+            keys = removed.len();
+            sources.order.retain(|(_, key)| !owned(key));
+            for media in &removed {
+                for uri in stored_media_uris(media) {
+                    if retry.contains(&uri) || is_local_media_uri(&uri) {
+                        continue;
+                    }
+                    let shared = sources
+                        .entries
+                        .values()
+                        .any(|(media, _)| stored_media_uris(media).contains(&uri));
+                    if !shared && !retry.contains(&uri) {
+                        retry.push(uri);
+                    }
+                }
+            }
+        }
+        if let Ok(mut marks) = self.encrypted_room_media.lock() {
+            marks.pending.retain(|key, _| !owned(key));
+            marks.private.retain(|key| !owned(key));
+            marks.public.retain(|key| !owned(key));
+        }
+        (keys, retry)
+    }
+
+    pub(crate) fn retry_media_eviction(&self, uris: Vec<String>) {
+        if uris.is_empty() {
+            return;
+        }
+        if let Ok(mut pending) = self.pending_media_evictions.lock() {
+            for uri in uris {
+                if !pending.contains(&uri) {
+                    pending.push(uri);
+                }
+            }
+            if pending.len() > MEDIA_SOURCE_CAP {
+                let drop = pending.len() - MEDIA_SOURCE_CAP;
+                pending.drain(..drop);
+            }
+        }
+    }
+
     pub fn media_source(
         &self,
         key: &str,
@@ -1364,6 +1491,9 @@ impl TimelineRegistry {
         }
         if let Ok(mut guard) = self.encrypted_room_media.lock() {
             *guard = EncryptedRoomMedia::default();
+        }
+        if let Ok(mut guard) = self.pending_media_evictions.lock() {
+            guard.clear();
         }
     }
 
@@ -4022,7 +4152,7 @@ impl TimelineRegistry {
                             timeline.room(),
                             handle,
                             &txn,
-                            CANCEL_IN_FLIGHT_WAIT,
+                            crate::sendrecovery::CANCEL_IN_FLIGHT_WAIT,
                         )
                         .await,
                     )
@@ -4041,7 +4171,11 @@ impl TimelineRegistry {
                             .or(target)
                             .and_then(|item| item.event_id().map(|id| id.to_string())),
                     };
-                    Some("cancel_too_late")
+                    Some(if event_id.is_some() {
+                        "cancel_too_late"
+                    } else {
+                        "cancel_unknown_outcome"
+                    })
                 }
             };
             if let Some(category) = category {
@@ -6756,8 +6890,34 @@ pub(crate) fn state_sentence(kind: &str) -> &'static str {
         "m.call" => "call_started",
         "m.call.video" => "video_call_started",
         kind if is_policy_rule_type(kind) => "policy_rule_updated",
+        kind if kind == crate::backdrop::ROOM_BACKGROUND_EVENT => "room_background_changed",
+        kind if kind == crate::stickers::ROOM_EMOTES
+            || kind == crate::stickers::STABLE_ROOM_PACK =>
+        {
+            "sticker_pack_updated"
+        }
         _ => "settings_updated",
     }
+}
+
+fn room_background_sentence(content: &serde_json::Value) -> &'static str {
+    let has_picture = content
+        .get("url")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(crate::backdrop::is_usable_url);
+    if has_picture {
+        "room_background_changed"
+    } else {
+        "room_background_removed"
+    }
+}
+
+fn event_content(event: &EventTimelineItem) -> serde_json::Value {
+    event
+        .original_json()
+        .and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok())
+        .and_then(|value| value.get("content").cloned())
+        .unwrap_or(serde_json::Value::Null)
 }
 
 fn membership_sentence(change: Option<matrix_sdk_ui::timeline::MembershipChange>) -> &'static str {
@@ -6789,6 +6949,13 @@ fn state_sentence_english(sentence: &str, actor: &str, target: &str) -> String {
         "call_started" => format!("{actor} started a call."),
         "video_call_started" => format!("{actor} started a video call."),
         "policy_rule_updated" => format!("{actor} updated a moderation rule."),
+        "room_background_changed" => format!("{actor} changed the room background."),
+        "room_background_removed" => format!("{actor} removed the room background."),
+        "sticker_pack_updated" => {
+            format!("{actor} updated the sticker pack {target}.")
+        }
+        "sticker_pack_removed" => format!("{actor} removed the sticker pack."),
+        "sticker_pack_changed" => format!("{actor} updated the sticker pack."),
         "space_parent_removed" => format!("{actor} removed this room from a space."),
         "policy_rule_removed" => format!("{actor} removed a moderation rule."),
         "member_joined" => format!("{target} joined the room."),
@@ -7297,10 +7464,33 @@ fn event_item_to_json(
         TimelineItemContent::OtherState(state) => {
             let kind = state.content().event_type().to_string();
             let actor = event.sender().to_string();
+            let content = event_content(event);
+            let (sentence, target) =
+                if kind == crate::backdrop::ROOM_BACKGROUND_EVENT {
+                    (room_background_sentence(&content), String::new())
+                } else if kind == crate::stickers::ROOM_EMOTES
+                    || kind == crate::stickers::STABLE_ROOM_PACK
+                {
+                    let name = crate::stickers::pack_state_name(&content);
+                    if !name.is_empty() {
+                        ("sticker_pack_updated", name)
+                    } else if content.as_object().is_some_and(|object| {
+                        !object.contains_key("images") && !object.contains_key("pack")
+                    }) {
+                        ("sticker_pack_removed", String::new())
+                    } else {
+                        ("sticker_pack_changed", String::new())
+                    }
+                } else {
+                    (state_sentence(&kind), String::new())
+                };
             out["msgtype"] = "state".into();
-            out["state_kind"] = kind.clone().into();
-            out["state_sentence"] = state_sentence(&kind).into();
-            out["body"] = state_row_text(&kind, &actor).into();
+            out["state_kind"] = kind.into();
+            out["state_sentence"] = sentence.into();
+            if !target.is_empty() {
+                out["state_target"] = target.clone().into();
+            }
+            out["body"] = state_sentence_english(sentence, &actor, &target).into();
         }
         TimelineItemContent::FailedToParseMessageLike { .. } => {
             out["msgtype"] = "unsupported".into();
@@ -9132,7 +9322,7 @@ mod tests {
     use super::{
         backup_attempt_allowed, backup_attempt_backoff, failed_state_parse_body,
         failed_state_sentence, find_img_tag, membership_sentence, state_sentence,
-        state_sentence_english,
+        state_sentence_english, room_background_sentence,
         is_rtc_membership_event, raw_displayed_formatted_body,
         sessions_by_room_from_import, state_row_text, substitute_emoticons,
         attachment_config, parse_reply_target, TimelineRegistry, MAX_BACKUP_ATTEMPTS,
@@ -9615,6 +9805,7 @@ mod tests {
             let is_send = SENDS.iter().any(|n| stmt.contains(n))
                 && stmt.contains("timeline")
                 && !stmt.contains("fn ")
+                && !stmt.contains("count(\"")
                 && !stmt.contains("const SENDS");
             if !is_send {
                 continue;
@@ -9636,6 +9827,52 @@ mod tests {
             "expected 10 queue-backed sends in timeline.rs; found {sends}. \
              If a send was added or removed, update this number AND confirm \
              every site is still guarded."
+        );
+    }
+
+    /// Reply sends must go through the SDK calls that infer the reply
+    /// mention (`AddMentions::Yes`, skipped when the target is our own
+    /// message) instead of building the relation by hand (source scan).
+    #[test]
+    fn reply_sends_go_through_the_sdk_mention_inference() {
+        let source = include_str!("timeline.rs");
+        let code: String = source
+            .lines()
+            .map(|l| {
+                let trimmed = l.trim();
+                if trimmed.starts_with("//") { "" } else { l }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let statements: Vec<String> = code
+            .split(|c| c == ';' || c == '{' || c == '}')
+            .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|s| !s.is_empty())
+            .collect();
+        let count = |needle: &str| {
+            statements
+                .iter()
+                .filter(|s| s.contains(needle) && !s.contains("count(\""))
+                .count()
+        };
+
+        assert_eq!(
+            count("timeline.send_reply(content, reply_to)"),
+            2,
+            "room and thread text replies must both use timeline.send_reply \
+             so the SDK adds the replied-to sender to m.mentions"
+        );
+        assert_eq!(
+            count("attachment_config(info, thumbnail, caption, in_reply_to, mentions)"),
+            2,
+            "room and thread attachment sends must both preserve in_reply_to \
+             in the AttachmentConfig"
+        );
+        assert_eq!(
+            count(".send_attachment(source, mime, config)"),
+            1,
+            "the shared attachment send must pass the config through to \
+             Timeline::send_attachment unchanged"
         );
     }
 
@@ -10179,6 +10416,9 @@ mod tests {
             ("org.example.custom", "settings_updated"),
             ("m.policy.rule.userx", "settings_updated"),
             ("m.room.name.extra", "settings_updated"),
+            ("org.lightning_matrix.room.background", "room_background_changed"),
+            ("im.ponies.room_emotes", "sticker_pack_updated"),
+            ("m.room.image_pack", "sticker_pack_updated"),
         ] {
             assert_eq!(state_sentence(kind), sentence, "{kind}");
         }
@@ -10191,6 +10431,38 @@ mod tests {
             Some("policy_rule_removed")
         );
         assert_eq!(failed_state_sentence("m.space.parent", "invalid type"), None);
+    }
+
+    #[test]
+    fn lightning_custom_state_has_its_own_words() {
+        assert_eq!(
+            room_background_sentence(&serde_json::json!({"url": "mxc://example.org/a"})),
+            "room_background_changed"
+        );
+        assert_eq!(
+            room_background_sentence(&serde_json::json!({})),
+            "room_background_removed"
+        );
+        assert_eq!(
+            state_sentence_english("room_background_changed", "@a:b.c", ""),
+            "@a:b.c changed the room background."
+        );
+        assert_eq!(
+            state_sentence_english("room_background_removed", "@a:b.c", ""),
+            "@a:b.c removed the room background."
+        );
+        assert_eq!(
+            state_sentence_english("sticker_pack_updated", "@a:b.c", "Cats"),
+            "@a:b.c updated the sticker pack Cats."
+        );
+        assert_eq!(
+            state_sentence_english("sticker_pack_removed", "@a:b.c", ""),
+            "@a:b.c removed the sticker pack."
+        );
+        assert_eq!(
+            state_sentence_english("sticker_pack_changed", "@a:b.c", ""),
+            "@a:b.c updated the sticker pack."
+        );
     }
 
     #[test]
@@ -11768,6 +12040,255 @@ mod gallery_tests {
         assert!(registry.contains("k0") && registry.contains("k3"));
     }
 
+    fn media_at(mxc: &str) -> StoredMedia {
+        StoredMedia {
+            source: MediaSource::Plain(mxc.into()),
+            thumbnail: None,
+            filename: "x".to_owned(),
+            mimetype: None,
+            declared_size: None,
+        }
+    }
+
+    #[test]
+    fn releasing_an_event_keeps_a_uri_another_event_still_uses() {
+        let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
+        registry.remember_media("!media:localhost", "$a".to_owned(), media_at("mxc://sable.example/shared"));
+        registry.remember_media("!media:localhost", "$b".to_owned(), media_at("mxc://sable.example/shared"));
+        let (keys, uris) = registry.take_event_media("$a");
+        assert_eq!(keys, 1);
+        assert!(uris.is_empty(), "a URI another event points at must stay: {uris:?}");
+        assert!(registry.media_source("$a", false).is_none());
+        assert!(registry.media_source("$b", false).is_some());
+    }
+    #[test]
+    fn event_media_release_drops_only_owned_lookup_keys() {
+        let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
+        let uri = "mxc://sable.example/shared";
+        for key in ["$a", "$a#item1", "$a#edit:$edit", "$ab", "$b"] {
+            registry.remember_media("!media:localhost", key.to_owned(), media_at(uri));
+            registry.mark_media_from_encrypted_room(key);
+        }
+        assert_eq!(registry.release_event_media("$a").unwrap(), 3);
+        assert_eq!(registry.release_event_media("$a").unwrap(), 0);
+        for key in ["$a", "$a#item1", "$a#edit:$edit"] {
+            assert!(registry.media_source(key, false).is_none());
+            assert!(!registry.encrypted_room_media.lock().unwrap().private.contains(key));
+        }
+        for key in ["$ab", "$b"] {
+            assert!(registry.media_source(key, false).is_some());
+            assert!(registry.encrypted_room_media.lock().unwrap().private.contains(key));
+        }
+    }
+    #[test]
+    fn releasing_an_event_offers_an_unreferenced_uri_once() {
+        let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
+        registry.remember_media("!media:localhost", "$a".to_owned(), media_at("mxc://sable.example/one"));
+        registry.remember_media("!media:localhost", "$a#item1".to_owned(), media_at("mxc://sable.example/one"));
+        registry.remember_media("!media:localhost", "$a#item2".to_owned(), media_at("mxc://sable.example/two"));
+        let (keys, uris) = registry.take_event_media("$a");
+        assert_eq!(keys, 3);
+        assert_eq!(uris.len(), 2, "{uris:?}");
+        assert!(!registry.media_source("$a#item1", false).is_some());
+    }
+    #[test]
+    fn event_media_release_by_edit_id_drops_the_root_edit_key() {
+        let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
+        let uri = "mxc://sable.example/shared-edit";
+        for key in ["$root", "$root#item1", "$root#edit:$edit", "$ab"] {
+            registry.remember_media("!media:localhost", key.to_owned(), media_at(uri));
+        }
+        assert_eq!(registry.release_event_media("$edit").unwrap(), 1);
+        assert!(registry.media_source("$root#edit:$edit", false).is_none());
+        for key in ["$root", "$root#item1", "$ab"] {
+            assert!(registry.media_source(key, false).is_some());
+        }
+    }
+    #[test]
+    fn releasing_an_event_never_offers_an_unsent_local_uri() {
+        let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
+        registry.remember_media(
+            "!media:localhost", "$a".to_owned(),
+            media_at("mxc://send-queue.localhost/txn1"),
+        );
+        let (keys, uris) = registry.take_event_media("$a");
+        assert_eq!(keys, 1);
+        assert!(uris.is_empty(), "an unsent attachment must not be evicted");
+    }
+    #[test]
+    fn a_failed_eviction_is_retried_on_the_next_release() {
+        let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
+        registry.remember_media("!media:localhost", "$a".to_owned(), media_at("mxc://sable.example/one"));
+        let (_, uris) = registry.take_event_media("$a");
+        assert_eq!(uris, vec!["mxc://sable.example/one".to_owned()]);
+        registry.retry_media_eviction(uris);
+        let (keys, retried) = registry.take_event_media("$unrelated");
+        assert_eq!(keys, 0);
+        assert_eq!(retried, vec!["mxc://sable.example/one".to_owned()]);
+    }
+    #[test]
+    fn event_media_release_keeps_export_lookup_keys() {
+        let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
+        let uri = "mxc://sable.example/exported";
+        registry.remember_media("!media:localhost", "$a".to_owned(), media_at(uri));
+        assert!(registry.remember_export_media("export:1".to_owned(), media_at(uri), false));
+        assert_eq!(registry.release_event_media("$a").unwrap(), 1);
+        assert!(registry.export_media.lock().unwrap().contains_key("export:1"));
+    }
+
+    fn with_event_media_store(
+        label: &str,
+        test: impl FnOnce(&crate::RustClient, &matrix_sdk::Client),
+    ) {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        let dir = std::env::temp_dir()
+            .join(format!("lightning-event-media-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bridge = crate::RustClient::new(dir.clone()).unwrap();
+        let (server, client) = bridge.runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder()
+                .on_builder(|builder| builder.sqlite_store(&dir, None))
+                .build().await;
+            (server, client)
+        });
+        *bridge.client.lock().unwrap() = Some(client.clone());
+        test(&bridge, &client);
+        // The store close spawns tasks, so both clients drop inside the runtime.
+        bridge.runtime.block_on(async {
+            drop(client);
+            *bridge.client.lock().unwrap() = None;
+            drop(server);
+        });
+        drop(bridge);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn release_via_ffi(bridge: &crate::RustClient, event: &str) -> Value {
+        use std::ffi::{CStr, CString};
+
+        let room = CString::new("!media:sable.example").unwrap();
+        let event = CString::new(event).unwrap();
+        let ptr = unsafe {
+            crate::mx_rust_forget_event_media(
+                (bridge as *const crate::RustClient).cast_mut().cast(),
+                room.as_ptr(), event.as_ptr(),
+            )
+        };
+        assert!(!ptr.is_null());
+        let result = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_owned();
+        unsafe { crate::mx_rust_free_cstring(ptr) };
+        serde_json::from_str(&result).unwrap()
+    }
+
+    fn media_request(uri: &str) -> matrix_sdk::media::MediaRequestParameters {
+        use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
+        MediaRequestParameters {
+            source: MediaSource::Plain(uri.into()),
+            format: MediaFormat::File,
+        }
+    }
+
+    fn seed_media(
+        bridge: &crate::RustClient, client: &matrix_sdk::Client, uri: &str, pinned: bool,
+    ) {
+        use matrix_sdk_base::media::store::IgnoreMediaRetentionPolicy;
+        let pin = if pinned { IgnoreMediaRetentionPolicy::Yes }
+                  else { IgnoreMediaRetentionPolicy::No };
+        bridge.runtime.block_on(async {
+            let store = client.media_store().lock().await.unwrap();
+            store.add_media_content(&media_request(uri), b"attachment".to_vec(), pin)
+                .await.unwrap();
+        });
+    }
+
+    fn assert_media_retained(bridge: &crate::RustClient, client: &matrix_sdk::Client, uri: &str) {
+        bridge.runtime.block_on(async {
+            let store = client.media_store().lock().await.unwrap();
+            assert_eq!(store.get_media_content(&media_request(uri)).await.unwrap(),
+                       Some(b"attachment".to_vec()));
+        });
+    }
+
+    #[test]
+    fn event_media_unprojected_live_owner_keeps_sdk_bytes() {
+        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, event_id, room_id, serde::Raw};
+        use matrix_sdk_base::RequestedRequiredStates;
+
+        with_event_media_store("unprojected", |bridge, client| {
+            let uri = "mxc://sable.example/shared";
+            seed_media(bridge, client, uri, false);
+            bridge.runtime.block_on(async {
+                client.event_cache().subscribe().unwrap();
+                let room = room_id!("!media:sable.example");
+                let mut response = v5::Response::new("pos-1".to_owned());
+                let mut entry = v5::response::Room::default();
+                entry.timeline = vec![Raw::from_json_string(json!({
+                    "type": "m.room.message", "event_id": "$outside",
+                    "sender": "@bob:sable.example", "origin_server_ts": 1,
+                    "content": { "msgtype": "m.image", "body": "x.png", "url": uri }
+                }).to_string()).unwrap()];
+                response.rooms.insert(room.to_owned(), entry);
+                client.process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+                    .await.unwrap();
+                let room = client.get_room(room).unwrap();
+                let (cache, _handles) = room.event_cache().await.unwrap();
+                assert!(cache.find_event(event_id!("$outside")).await.unwrap().is_some());
+            });
+            bridge.timelines.remember_media("!media:sable.example", "$a".to_owned(), media_at(uri));
+            assert!(bridge.timelines.media_source("$outside", false).is_none());
+            let report = release_via_ffi(bridge, "$a");
+            assert_eq!(report, json!({ "keys": 1, "queued": 0 }));
+            assert!(bridge.timelines.media_source("$a", false).is_none());
+            assert_media_retained(bridge, client, uri);
+        });
+    }
+
+    #[test]
+    fn event_media_aged_out_live_owner_keeps_sdk_bytes() {
+        with_event_media_store("aged-out", |bridge, client| {
+            let uri = "mxc://sable.example/aged";
+            seed_media(bridge, client, uri, false);
+            *bridge.timelines.media_sources.lock().unwrap() = MediaRegistry::with_cap(1);
+            bridge.timelines.remember_media("!media:sable.example", "$outside".to_owned(), media_at(uri));
+            bridge.timelines.remember_media("!media:sable.example", "$a".to_owned(), media_at(uri));
+            assert!(bridge.timelines.media_source("$outside", false).is_none());
+            assert_eq!(release_via_ffi(bridge, "$a"), json!({ "keys": 1, "queued": 0 }));
+            assert_media_retained(bridge, client, uri);
+        });
+    }
+
+    #[test]
+    fn event_media_pinned_store_entry_is_not_evicted() {
+        with_event_media_store("pinned", |bridge, client| {
+            for (event, uri) in [("$remote", "mxc://sable.example/pinned"),
+                                 ("$local", "mxc://send-queue.localhost/txn1")] {
+                seed_media(bridge, client, uri, true);
+                bridge.timelines.remember_media("!media:sable.example", event.to_owned(), media_at(uri));
+                assert_eq!(release_via_ffi(bridge, event), json!({ "keys": 1, "queued": 0 }));
+                assert!(bridge.timelines.media_source(event, false).is_none());
+                assert_media_retained(bridge, client, uri);
+            }
+        });
+    }
+
+    #[test]
+    fn event_media_repeated_release_after_new_owner_keeps_sdk_bytes() {
+        with_event_media_store("retry", |bridge, client| {
+            let uri = "mxc://sable.example/retry";
+            seed_media(bridge, client, uri, false);
+            bridge.timelines.remember_media("!media:sable.example", "$a".to_owned(), media_at(uri));
+            let first = release_via_ffi(bridge, "$a");
+            bridge.timelines.remember_media("!media:sable.example", "$b".to_owned(), media_at(uri));
+            let retried = release_via_ffi(bridge, "$a");
+            assert_eq!(first, json!({ "keys": 1, "queued": 0 }));
+            assert_eq!(retried, json!({ "keys": 0, "queued": 0 }));
+            assert!(bridge.timelines.media_source("$b", false).is_some());
+            assert_media_retained(bridge, client, uri);
+        });
+    }
     #[test]
     fn a_captioned_image_keeps_caption_and_name_apart() {
         let wire = content(json!({
@@ -12707,6 +13228,108 @@ mod attachment_handoff_tests {
     }
 }
 
+#[cfg(test)]
+mod attachment_offline_handoff_tests {
+    use super::TimelineRegistry;
+    use matrix_sdk::ruma::room_id;
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk_ui::timeline::{AttachmentSource, TimelineBuilder};
+    use serde_json::Value;
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    const ROOM: &str = "!attach:localhost";
+
+    fn results(events: &Mutex<VecDeque<String>>, kind: &str) -> Vec<Value> {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| serde_json::from_str::<Value>(e).ok())
+            .filter(|e| e["type"] == kind)
+            .collect()
+    }
+
+    #[test]
+    fn offline_attachment_send_result_carries_the_local_echo_transaction_id() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let (_server, client, room, timeline) = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            client.event_cache().subscribe().unwrap();
+            let room = server
+                .sync_joined_room(&client, room_id!("!attach:localhost"))
+                .await;
+            server.mock_room_state_encryption().plain().mount().await;
+            server.mock_authenticated_media_config().ok_default().mount().await;
+            room.latest_encryption_state().await.unwrap();
+            let timeline = TimelineBuilder::new(&room)
+                .build()
+                .await
+                .expect("timeline");
+            (server, client, room, Arc::new(timeline))
+        });
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+        registry.set_active_timeline_for_test(ROOM, timeline);
+        let (_, mut updates) = runtime
+            .block_on(async { room.send_queue().subscribe().await })
+            .unwrap();
+        registry
+            .send_attachment(
+                &runtime,
+                ROOM.to_owned(),
+                AttachmentSource::Data {
+                    bytes: b"reviewed bytes".to_vec(),
+                    filename: "note.txt".to_owned(),
+                },
+                "text/plain".to_owned(),
+                None,
+                None,
+                None,
+                None,
+                9,
+            )
+            .expect("a live timeline takes the attachment");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut echo_txn = None;
+        loop {
+            if echo_txn.is_none() {
+                if let Ok(Ok(update)) = runtime.block_on(async {
+                    tokio::time::timeout(Duration::from_millis(20), updates.recv()).await
+                }) {
+                    if let matrix_sdk::send_queue::RoomSendQueueUpdate::NewLocalEvent(echo) = update {
+                        echo_txn = Some(echo.transaction_id.to_string());
+                    }
+                }
+            }
+            if echo_txn.is_some() && !results(&events, "attachment_send_result").is_empty() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the attachment send was never answered"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let echoed = echo_txn.expect("the queue emitted no local echo");
+        let reported = results(&events, "attachment_send_result");
+        let result = &reported[0];
+        assert_eq!(result["op_id"], 9);
+        assert_eq!(result["accepted"], true);
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["transaction_id"], echoed);
+        assert_eq!(result["category"], "");
+        registry.shutdown(&runtime);
+        let _ = client;
+    }
+}
+
 
 /// Plain thread message through the thread-focused send path; answered by
 /// `acked_send_result`.
@@ -12934,6 +13557,38 @@ mod hidden_event_tests {
             "redacts": id, "content": { "redacts": id } });
         event["unsigned"] = unsigned;
         event
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_nameless_pack_removal_does_not_end_in_an_empty_pack_name() {
+        let mut pack = wire(
+            "$pack:hidden.example",
+            "im.ponies.room_emotes",
+            json!({}),
+        );
+        pack["state_key"] = json!("");
+        let mut changed = wire(
+            "$packchanged:hidden.example",
+            "im.ponies.room_emotes",
+            json!({ "images": { "x": {} }, "pack": {} }),
+        );
+        changed["state_key"] = json!("");
+        let (_timeline, rows) = live_timeline_of(vec![pack, changed], true).await;
+        let row = |id: &str| {
+            rows.iter()
+                .find(|(row_id, _)| row_id == id)
+                .map(|(_, row)| row.clone())
+                .unwrap_or_else(|| panic!("{id} has no row: {rows:?}"))
+        };
+        let removed = row("$pack:hidden.example");
+        assert_eq!(removed["state_sentence"], "sticker_pack_removed");
+        assert_eq!(removed["body"], "@bob:hidden.example removed the sticker pack.");
+        assert!(!removed["body"].as_str().unwrap_or_default().contains("sticker pack ."));
+        let updated = row("$packchanged:hidden.example");
+        assert_eq!(updated["state_sentence"], "sticker_pack_changed");
+        assert_eq!(updated["body"], "@bob:hidden.example updated the sticker pack.");
+        assert!(!updated["body"].as_str().unwrap_or_default()
+            .contains("removed the sticker pack"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

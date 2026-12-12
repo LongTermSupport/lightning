@@ -1,4 +1,5 @@
 #include "app/ResourcePolicy.h"
+#include "app/ResourceTrace.h"
 
 #include <QTimer>
 
@@ -82,6 +83,24 @@ ResourcePolicy::ResourcePolicy(QObject *parent)
     });
     m_current = compute();
     m_emitted = m_current;
+    m_workPermits->setOptionalLimit(m_current.optionalPrepPermits);
+    if (resourcetrace::enabled()) {
+        auto *traceTimer = new QTimer(this);
+        traceTimer->setInterval(10000);
+        connect(traceTimer, &QTimer::timeout, this, [this] {
+            resourcetrace::logSummary(
+                "periodic", m_workPermits->optionalActive(),
+                m_workPermits->optionalQueued());
+        });
+        traceTimer->start();
+    }
+}
+
+ResourcePolicy::~ResourcePolicy()
+{
+    resourcetrace::logSummary("policy-shutdown", m_workPermits->optionalActive(),
+                              m_workPermits->optionalQueued());
+    m_workPermits->shutdown();
 }
 
 void ResourcePolicy::setWindowActive(bool active)
@@ -667,6 +686,7 @@ void ResourcePolicy::refresh()
     if (next == m_current)
         return;
     m_current = next;
+    m_workPermits->setOptionalLimit(m_current.optionalPrepPermits);
     if (next == m_emitted) {
         m_pending = false;
         m_coalesce->stop();

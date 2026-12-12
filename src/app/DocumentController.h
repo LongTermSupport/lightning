@@ -89,18 +89,15 @@ public:
     Q_INVOKABLE bool createDocument(const QString &roomId,
                                     const QString &title,
                                     const QString &initChangeBase64);
-    // Captures account/room/root for one existing document and subscribes to
-    // its product events. Text arrives through applyRemotePatch; until the
-    // first patch the editor stays in "loading" and cannot edit.
+    // Text arrives through applyRemotePatch; the editor stays in "loading" until then.
     Q_INVOKABLE bool openDocument(const QString &accountId,
                                   const QString &roomId,
                                   const QString &rootEventId,
                                   const QString &docUuid,
                                   const QString &actorNonce);
     Q_INVOKABLE bool appendEdits(const QStringList &base64Changes);
-    // Applies one local UTF-16 edit span to the mirror text. The span is
-    // handed to the CRDT layer through localEditRequested; it is never
-    // emitted for remote patches.
+    Q_INVOKABLE void acknowledgeLocalEdits(int count);
+    // Spans reach the CRDT layer only through localEditRequested, never for remote patches.
     Q_INVOKABLE bool applyLocalEdit(int startUtf16, int deleteCountUtf16,
                                     const QString &insertedText);
     Q_INVOKABLE void setSelection(int startUtf16, int endUtf16);
@@ -123,9 +120,7 @@ public:
     Q_INVOKABLE bool confirmRestore(const QString &checkpointLabel = QString());
     Q_INVOKABLE void cancelRestore();
 
-    // Applies a remote CRDT patch result (full current text + heads) under
-    // the echo-suppression guard: no localEditRequested, no send. Stale
-    // generations and foreign scopes are ignored.
+    // Echo-suppressed: never emits localEditRequested or sends.
     bool applyRemotePatch(const QString &newText, const QStringList &newHeads,
                           quint64 viewGeneration);
     // Admits one SDK-delivered version event under the captured scope.
@@ -154,10 +149,11 @@ private:
     struct Batch {
         BatchKind kind = BatchKind::Change;
         BatchState state = BatchState::Saving;
-        QString label;
-        QStringList heads;
         QStringList changes;
         bool admitted = false;
+        quint64 seq = 0;
+        QString label;
+        QStringList heads;
     };
 
     static constexpr int kMaxBatchChanges = 8;
@@ -178,12 +174,13 @@ private:
                                 const QString &eventId,
                                 const QString &category);
     void flushBuffered();
+    void resetState();
     int bufferedBatchCount() const;
     void updateStatus();
     void setStatus(const QString &status, const QString &error = QString());
     void clearScope();
     void retireScope(const QString &error);
-    void subscribeToCaptured();
+    bool subscribeToCaptured();
     void unsubscribeCaptured();
     void clearVersionView();
     void setVersionError(const QString &error);
@@ -237,9 +234,12 @@ private:
     QString m_restoreError;
     quint64 m_restoreGeneration = 0;
     QString m_pendingRestoreCheckpoint;
+    QString m_pendingRestoreText;
+    QStringList m_pendingRestoreHeads;
     QHash<quint64, Batch> m_batches;
     QStringList m_buffer;
     bool m_bufferFailed = false;
+    quint64 m_nextSeq = 0;
     QTimer m_idleTimer;
     QTimer m_maxTimer;
     QMetaObject::Connection m_finished;
