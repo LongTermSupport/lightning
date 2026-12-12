@@ -3281,7 +3281,7 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
         <translation type="unfinished">Atšaukti</translation>
     </message>
     <message>
-        <location line="+71"/>
+        <location line="+70"/>
         <source>(redacted)</source>
         <translation type="unfinished"></translation>
     </message>
