@@ -53,7 +53,7 @@ matrix-sdk-ui = { version = "=0.20.0", default-features = false, features = ["un
 matrix-sdk-base = { version = "=0.20.0", default-features = false, features = ["e2e-encryption"] }
 # Direct dependency for the connection-key hook and the generic copy adapter:
 # this is the same pinned crate matrix-sdk uses, extended in patched/.
-matrix-sdk-sqlite = { version = "=0.20.0", default-features = false, features = ["state-store", "crypto-store", "event-cache"] }
+matrix-sdk-sqlite = { version = "=0.20.0", default-features = false, features = ["state-store", "crypto-store", "event-cache-store", "media-store"] }
 futures-util = { version = "0.3", default-features = false }
 # gzip/deflate: without them reqwest sends no Accept-Encoding and cannot
 # decode compressed responses, which breaks some link previews (CDN/WAF

@@ -3093,6 +3093,7 @@ mod migration_tests {
             db_path,
             pool_config: deadpool::managed::PoolConfig::default(),
             runtime_config: crate::RuntimeConfig::default(),
+            connection_key: None,
         };
         this.run_migrations(1, Some(version)).await?;
 
