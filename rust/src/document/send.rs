@@ -672,7 +672,7 @@ mod tests {
 
     #[test]
     fn durable_root_emits_queued_then_one_sent_terminal() {
-        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, event_id, room_id};
+        use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, event_id, room_id};
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use matrix_sdk_base::RequestedRequiredStates;
         use std::time::{Duration, Instant};
