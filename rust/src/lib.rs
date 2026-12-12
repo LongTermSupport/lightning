@@ -188,6 +188,630 @@ mod syncnotify;
 mod timeline;
 mod sendorder;
 
+/// Feeds the account's sticky store from the SDK's per-room MSC4354 map.
+/// The map is fed by the single authoritative sliding sync; this only
+/// subscribes, so no second sync client or crypto path exists.
+mod sticky_adapter {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    use matrix_sdk::ruma::OwnedRoomId;
+    use matrix_sdk::{Client, Room, RoomState};
+    use matrix_sdk_base::sticky::{RemovalReason, StickyEvent, StickyEventsUpdate};
+    use serde_json::Value;
+    use tokio::sync::broadcast;
+
+    use crate::rtc::AuthenticatedDevice;
+    use crate::sticky::{self, StickyEventInput, StickyIngest, StickyStore};
+
+    fn now_ms() -> u64 {
+        crate::push_verdict::now_ms()
+    }
+
+    pub(super) fn register_redaction(
+        client: &Client,
+        store: Arc<Mutex<StickyStore>>,
+        generation: u64,
+        events: super::EventQueueRef,
+    ) -> matrix_sdk::event_handler::EventHandlerDropGuard {
+        let handle = client.add_event_handler(
+            move |ev: matrix_sdk::ruma::events::room::redaction::SyncRoomRedactionEvent,
+                  room: Room| {
+                let store = Arc::clone(&store);
+                let events = Arc::clone(&events);
+                async move {
+                    let Some(original) = ev.as_original() else { return };
+                    let Some(redacts) = original
+                        .redacts
+                        .as_ref()
+                        .or(original.content.redacts.as_ref())
+                    else {
+                        return;
+                    };
+                    let applied = store.lock().is_ok_and(|mut store| {
+                        let room_id = room.room_id().as_str();
+                        let room_generation = store.room_generation(room_id);
+                        store.redact(
+                            generation,
+                            room_generation,
+                            room_id,
+                            redacts.as_str(),
+                            now_ms(),
+                        ) == StickyIngest::Applied
+                    });
+                    if applied {
+                        changed(&events, room.room_id().as_str());
+                    }
+                }
+            },
+        );
+        client.event_handler_drop_guard(handle)
+    }
+
+    pub(super) fn spawn(
+        client: Client,
+        store: Arc<Mutex<StickyStore>>,
+        generation: u64,
+        events: super::EventQueueRef,
+    ) -> super::AbortOnDrop {
+        super::AbortOnDrop(
+            tokio::spawn(run(client, store, generation, events)).abort_handle(),
+        )
+    }
+
+    fn changed(events: &super::EventQueueRef, room_id: &str) {
+        super::enqueue(events, serde_json::json!({
+            "type": "rtc_session_changed",
+            "room_id": room_id,
+        }));
+    }
+
+    async fn run(
+        client: Client,
+        store: Arc<Mutex<StickyStore>>,
+        generation: u64,
+        events: super::EventQueueRef,
+    ) {
+        let mut updates = client.subscribe_to_all_room_updates();
+        let mut subscribed = HashMap::new();
+        let mut tasks = tokio::task::JoinSet::new();
+        for room in client.joined_rooms() {
+            subscribe(&room, &store, generation, &events, &mut subscribed, &mut tasks);
+        }
+        loop {
+            tokio::select! {
+                _ = tasks.join_next(), if !tasks.is_empty() => {}
+                update = updates.recv() => match update {
+                    Ok(updates) => {
+                        for room_id in updates.left.keys() {
+                            unsubscribe(room_id, &store, generation, &events, &mut subscribed);
+                        }
+                        for room_id in updates.joined.keys() {
+                            if subscribed.contains_key(room_id) {
+                                continue;
+                            }
+                            if let Some(room) = client.get_room(room_id) {
+                                if room.state() == RoomState::Joined {
+                                    subscribe(&room, &store, generation, &events,
+                                              &mut subscribed, &mut tasks);
+                                }
+                            }
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let left: Vec<_> = subscribed.keys().filter(|room_id| {
+                            !client.get_room(room_id).is_some_and(|room| room.state() == RoomState::Joined)
+                        }).cloned().collect();
+                        for room_id in left {
+                            unsubscribe(&room_id, &store, generation, &events, &mut subscribed);
+                        }
+                        for room in client.joined_rooms() {
+                            subscribe(&room, &store, generation, &events,
+                                      &mut subscribed, &mut tasks);
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }
+        tasks.shutdown().await;
+    }
+
+    fn unsubscribe(
+        room_id: &OwnedRoomId,
+        store: &Mutex<StickyStore>,
+        generation: u64,
+        events: &super::EventQueueRef,
+        subscribed: &mut HashMap<OwnedRoomId, tokio::task::AbortHandle>,
+    ) {
+        let Some(task) = subscribed.remove(room_id) else { return };
+        task.abort();
+        if let Ok(mut store) = store.lock() {
+            store.retire_room(generation, room_id.as_str());
+        }
+        changed(events, room_id.as_str());
+    }
+
+    fn subscribe(
+        room: &Room,
+        store: &Arc<Mutex<StickyStore>>,
+        generation: u64,
+        events: &super::EventQueueRef,
+        subscribed: &mut HashMap<OwnedRoomId, tokio::task::AbortHandle>,
+        tasks: &mut tokio::task::JoinSet<()>,
+    ) {
+        let id = room.room_id().to_owned();
+        if subscribed.contains_key(&id) {
+            return;
+        }
+        let sticky = room.sticky_events().clone();
+        let room = room.clone();
+        let room_id = id.to_string();
+        let store = Arc::clone(store);
+        let events = Arc::clone(events);
+        let initial_generation = store
+            .lock()
+            .map(|store| store.room_generation(&room_id))
+            .unwrap_or(0);
+        let task = tasks.spawn(async move {
+            let mut room_generation = initial_generation;
+            let mut updates = sticky.subscribe();
+            let seeded = sticky.unexpired();
+            for event in &seeded {
+                ingest(&store, generation, room_generation, &room_id, event);
+            }
+            if !seeded.is_empty() {
+                changed(&events, &room_id);
+            }
+            loop {
+                match updates.recv().await {
+                    Ok(update) => {
+                        let touched = !update.is_empty();
+                        if let Some(next) = apply(
+                            &store, generation, room_generation, &room_id, update, now_ms(),
+                        ) {
+                            room_generation = next;
+                        }
+                        if touched {
+                            changed(&events, &room_id);
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        if room.state() != RoomState::Joined {
+                            if let Ok(mut store) = store.lock() {
+                                if let Some(next) = store.retire_room(generation, &room_id) {
+                                    room_generation = next;
+                                }
+                            }
+                        } else {
+                            for event in sticky.unexpired() {
+                                ingest(&store, generation, room_generation, &room_id, &event);
+                            }
+                        }
+                        changed(&events, &room_id);
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+        subscribed.insert(id, task);
+    }
+
+    fn apply(
+        store: &Mutex<StickyStore>,
+        generation: u64,
+        room_generation: u64,
+        room_id: &str,
+        update: StickyEventsUpdate,
+        now: u64,
+    ) -> Option<u64> {
+        let Ok(mut store) = store.lock() else { return None };
+        for event in update.added.iter().chain(update.updated.iter()) {
+            ingest_locked(&mut store, generation, room_generation, room_id, event, now);
+        }
+        let mut next_generation = None;
+        for removal in update.removed {
+            match removal.reason {
+                RemovalReason::RoomLeft => {
+                    next_generation = store.retire_room(generation, room_id);
+                }
+                RemovalReason::Replaced => {
+                    if let Some(tombstone) = removal.tombstone.as_ref() {
+                        ingest_locked(
+                            &mut store, generation, room_generation, room_id, tombstone, now);
+                    }
+                }
+                RemovalReason::Expired => {}
+            }
+        }
+        next_generation
+    }
+
+    fn ingest(
+        store: &Mutex<StickyStore>,
+        generation: u64,
+        room_generation: u64,
+        room_id: &str,
+        event: &StickyEvent,
+    ) {
+        if let Ok(mut store) = store.lock() {
+            ingest_locked(
+                &mut store, generation, room_generation, room_id, event, now_ms());
+        }
+    }
+
+    fn ingest_locked(
+        store: &mut StickyStore,
+        generation: u64,
+        room_generation: u64,
+        room_id: &str,
+        event: &StickyEvent,
+        now_ms: u64,
+    ) -> StickyIngest {
+        let Ok(raw) = serde_json::from_str::<Value>(event.raw().json().get()) else {
+            return StickyIngest::Ignored;
+        };
+        let Some(content) = raw.get("content") else {
+            return StickyIngest::Ignored;
+        };
+        let origin_server_ts_ms = raw
+            .get("origin_server_ts")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let sticky_duration_ms = raw
+            .get("msc4354_sticky")
+            .and_then(|sticky| sticky.get("duration_ms"))
+            .and_then(Value::as_u64);
+        // The SDK computes the deadline at receipt, so a pending event's wait
+        // for its room key is part of the remaining lifetime, never added.
+        let remaining_ms = u64::from(event.expires_at.0)
+            .saturating_sub(now_ms)
+            .min(sticky::MAX_STICKY_LIFETIME_MS);
+        let event_type = event.key.event_type.to_string();
+        store.apply(
+            StickyEventInput {
+                account_generation: generation,
+                room_generation,
+                room_id,
+                event_type: &event_type,
+                event_id: event.event_id.as_str(),
+                sender: event.key.sender.as_str(),
+                content,
+                authenticated: authenticated_device(event),
+                server_ttl_ms: Some(remaining_ms),
+                origin_server_ts_ms,
+                sticky_duration_ms,
+            },
+            now_ms,
+            now_ms,
+        )
+    }
+
+    fn authenticated_device(event: &StickyEvent) -> Option<AuthenticatedDevice> {
+        let info = event.encryption_info()?;
+        if info.sender != event.key.sender {
+            return None;
+        }
+        let device = info.sender_device.as_ref()?;
+        Some(AuthenticatedDevice {
+            user_id: info.sender.to_string(),
+            device_id: device.to_string(),
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::sync::Arc;
+
+        use matrix_sdk::deserialized_responses::{
+            AlgorithmInfo, DecryptedRoomEvent, EncryptionInfo, TimelineEventKind,
+            VerificationLevel, VerificationState,
+        };
+        use matrix_sdk::ruma::events::{AnySyncTimelineEvent, AnyTimelineEvent, TimelineEventType};
+        use matrix_sdk::ruma::serde::Raw;
+        use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedDeviceId, OwnedUserId};
+        use matrix_sdk_base::sticky::{
+            RemovalReason, StickyEvent, StickyEventRemoval, StickyKey, StickyEventsUpdate,
+        };
+        use serde_json::{json, Value};
+
+        use super::*;
+
+        const ROOM: &str = "!r:x";
+
+        fn join_content(member: &str) -> Value {
+            json!({
+                "slot_id": "m.call#room",
+                "sticky_key": member,
+                "member": { "id": member, "membership": "join" },
+                "application": { "type": "m.call", "intent": "m.audio" },
+            })
+        }
+
+        fn event(
+            sender: &str,
+            event_id: &str,
+            sticky_key: &str,
+            content: Value,
+            expires_at: u64,
+            encryption_info: Option<Arc<EncryptionInfo>>,
+        ) -> StickyEvent {
+            event_at(10, sender, event_id, sticky_key, content, expires_at, encryption_info)
+        }
+
+        fn event_at(
+            origin_server_ts: u64,
+            sender: &str,
+            event_id: &str,
+            sticky_key: &str,
+            content: Value,
+            expires_at: u64,
+            encryption_info: Option<Arc<EncryptionInfo>>,
+        ) -> StickyEvent {
+            let value = json!({
+                "type": "m.rtc.member",
+                "sender": sender,
+                "event_id": event_id,
+                "origin_server_ts": origin_server_ts,
+                "content": content,
+                "msc4354_sticky": { "duration_ms": 600_000u64 },
+            });
+            let raw = serde_json::from_value::<Raw<AnySyncTimelineEvent>>(value.clone())
+                .expect("raw sticky event");
+            let kind = match encryption_info {
+                Some(encryption_info) => TimelineEventKind::Decrypted(DecryptedRoomEvent {
+                    event: serde_json::from_value::<Raw<AnyTimelineEvent>>(value)
+                        .expect("raw timeline event"),
+                    encryption_info,
+                    unsigned_encryption_info: None,
+                }),
+                None => TimelineEventKind::PlainText { event: raw },
+            };
+            StickyEvent {
+                key: StickyKey {
+                    sender: OwnedUserId::try_from(sender).expect("sender"),
+                    event_type: serde_json::from_value::<TimelineEventType>(
+                        json!("m.rtc.member"),
+                    )
+                    .expect("event type"),
+                    sticky_key: sticky_key.to_owned(),
+                },
+                event_id: matrix_sdk::ruma::OwnedEventId::try_from(event_id)
+                    .expect("event id"),
+                kind,
+                expires_at: MilliSecondsSinceUnixEpoch(
+                    u32::try_from(expires_at).expect("expires").into()
+                ),
+            }
+        }
+
+        fn encryption_info(sender: &str, device: Option<&str>) -> Arc<EncryptionInfo> {
+            Arc::new(EncryptionInfo {
+                sender: OwnedUserId::try_from(sender).expect("sender"),
+                sender_device: device.map(|device| OwnedDeviceId::from(device)),
+                forwarder: None,
+                algorithm_info: AlgorithmInfo::MegolmV1AesSha2 {
+                    curve25519_key: String::new(),
+                    sender_claimed_keys: Default::default(),
+                    session_id: None,
+                },
+                verification_state: VerificationState::Unverified(
+                    VerificationLevel::UnverifiedIdentity,
+                ),
+            })
+        }
+
+        fn apply_event(store: &mut StickyStore, value: &StickyEvent, now: u64) -> StickyIngest {
+            ingest_locked(store, 1, 0, ROOM, value, now)
+        }
+
+        #[test]
+        fn the_remaining_ttl_is_measured_from_receipt_not_decryption() {
+            let mut store = StickyStore::new(1);
+            let issued = 1_000_000u64;
+            let expires = issued + 600_000;
+            let value = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"), expires, None);
+            let now = issued + 300_000;
+            assert_eq!(apply_event(&mut store, &value, now), StickyIngest::Applied);
+            let view = store.room_view(ROOM, now);
+            assert_eq!(view.members.len(), 1);
+            assert_eq!(view.members[0].expires_at_ms, expires,
+                       "a late handoff extended the server deadline");
+            assert_eq!(view.members[0].received_at_ms, now);
+            assert_eq!(view.members[0].member_id, "ALICE1");
+        }
+
+        #[test]
+        fn a_repeated_delivery_keeps_one_member() {
+            let mut store = StickyStore::new(1);
+            let now = 2_000u64;
+            let value = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"),
+                              now + 600_000, None);
+            assert_eq!(apply_event(&mut store, &value, now), StickyIngest::Applied);
+            let deadline = store.room_view(ROOM, now).members[0].expires_at_ms;
+            assert_eq!(apply_event(&mut store, &value, now), StickyIngest::Duplicate);
+            let view = store.room_view(ROOM, now);
+            assert_eq!(view.members.len(), 1, "a resumed sync duplicated the member");
+            assert_eq!(view.members[0].expires_at_ms, deadline,
+                       "a resumed sync extended the member's deadline");
+        }
+
+        #[test]
+        fn an_already_expired_late_decryption_is_not_joined() {
+            let mut store = StickyStore::new(1);
+            let now = 9_000u64;
+            let value = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"),
+                              now - 1, None);
+            assert_eq!(apply_event(&mut store, &value, now), StickyIngest::NotJoined);
+            assert!(store.room_view(ROOM, now).members.is_empty());
+        }
+
+        #[test]
+        fn a_redaction_blocks_the_event_it_names() {
+            let mut store = StickyStore::new(1);
+            let now = 10_000u64;
+            let join = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"),
+                             now + 600_000, None);
+            assert_eq!(apply_event(&mut store, &join, now), StickyIngest::Applied);
+            assert_eq!(
+                store.redact(1, 0, ROOM, join.event_id.as_str(), now),
+                StickyIngest::Applied,
+            );
+            assert!(store.room_view(ROOM, now).members.is_empty());
+            assert_eq!(apply_event(&mut store, &join, now), StickyIngest::Redacted);
+            assert!(store.room_view(ROOM, now).members.is_empty(),
+                    "a redacted event came back on redelivery");
+        }
+
+        #[test]
+        fn a_device_is_trusted_only_from_matching_decryption_metadata() {
+            let now = 3_000u64;
+            let expires = now + 600_000;
+
+            let mut store = StickyStore::new(1);
+            let matching = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"),
+                                 expires, Some(encryption_info("@alice:x", Some("ALICE1"))));
+            apply_event(&mut store, &matching, now);
+            assert_eq!(
+                store.room_view(ROOM, now).members[0]
+                    .authenticated.as_ref().map(|auth| auth.device_id.as_str()),
+                Some("ALICE1"),
+            );
+
+            let mut store = StickyStore::new(1);
+            let forged_sender = event("@alice:x", "$b:x", "ALICE1", join_content("ALICE1"),
+                                      expires, Some(encryption_info("@mallory:x", Some("ALICE1"))));
+            apply_event(&mut store, &forged_sender, now);
+            assert!(store.room_view(ROOM, now).members[0].authenticated.is_none(),
+                    "a decryption sender that disagrees with the envelope was trusted");
+
+            let mut store = StickyStore::new(1);
+            let no_device = event("@alice:x", "$c:x", "ALICE1", join_content("ALICE1"),
+                                  expires, Some(encryption_info("@alice:x", None)));
+            apply_event(&mut store, &no_device, now);
+            assert!(store.room_view(ROOM, now).members[0].authenticated.is_none(),
+                    "an event without a sending device was treated as authenticated");
+        }
+
+        #[test]
+        fn a_replacement_tombstone_removes_the_member() {
+            let now = 4_000u64;
+            let mut store = StickyStore::new(1);
+            let join = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"),
+                             now + 600_000, None);
+            apply_event(&mut store, &join, now);
+            let tombstone = event("@alice:x", "$b:x", "ALICE1",
+                                  json!({ "sticky_key": "ALICE1" }), now + 600_000, None);
+            let store = Mutex::new(store);
+            let _ = apply(&store, 1, 0, ROOM, StickyEventsUpdate {
+                removed: vec![StickyEventRemoval {
+                    key: join.key.clone(),
+                    reason: RemovalReason::Replaced,
+                    tombstone: Some(tombstone),
+                }],
+                ..Default::default()
+            }, now);
+            assert!(store.lock().unwrap().room_view(ROOM, now).members.is_empty());
+            let older = event_at(5, "@alice:x", "$older:x", "ALICE1",
+                                 join_content("ALICE1"), now + 600_000, None);
+            assert_eq!(
+                apply_event(&mut store.lock().unwrap(), &older, now),
+                StickyIngest::Ignored,
+            );
+            assert!(store.lock().unwrap().room_view(ROOM, now).members.is_empty(),
+                    "an older delivery replaced a tombstoned member");
+        }
+
+        #[test]
+        fn leaving_the_room_forgets_its_members() {
+            let now = 5_000u64;
+            let mut store = StickyStore::new(1);
+            let join = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"),
+                             now + 600_000, None);
+            apply_event(&mut store, &join, now);
+            let store = Mutex::new(store);
+            let _ = apply(&store, 1, 0, ROOM, StickyEventsUpdate {
+                removed: vec![StickyEventRemoval {
+                    key: join.key.clone(),
+                    reason: RemovalReason::RoomLeft,
+                    tombstone: None,
+                }],
+                ..Default::default()
+            }, now);
+            assert!(store.lock().unwrap().room_view(ROOM, now).members.is_empty());
+        }
+
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_redaction_handler_removes_the_member() {
+            use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id,
+                                   serde::Raw};
+            use matrix_sdk::test_utils::mocks::MatrixMockServer;
+            use matrix_sdk_base::RequestedRequiredStates;
+
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            let room_id = room_id!("!redaction:example.org");
+            let mut response = v5::Response::new("pos-0".to_owned());
+            response.rooms.insert(room_id.to_owned(), v5::response::Room::default());
+            client
+                .process_sliding_sync_test_helper(
+                    &response, &RequestedRequiredStates::default())
+                .await
+                .unwrap();
+
+            let store = Arc::new(Mutex::new(StickyStore::new(1)));
+            let events: crate::EventQueueRef =
+                Arc::new(Mutex::new(std::collections::VecDeque::new()));
+            let _guard =
+                register_redaction(&client, Arc::clone(&store), 1, Arc::clone(&events));
+
+            let now = 20_000u64;
+            let join = event("@alice:x", "$sticky:x", "ALICE1", join_content("ALICE1"),
+                             now + 600_000, None);
+            assert_eq!(
+                ingest_locked(&mut store.lock().unwrap(), 1, 0, room_id.as_str(), &join, now),
+                StickyIngest::Applied,
+            );
+
+            let mut response = v5::Response::new("pos-1".to_owned());
+            let mut entry = v5::response::Room::default();
+            entry.timeline = vec![Raw::from_json_string(json!({
+                "type": "m.room.redaction",
+                "sender": "@alice:x",
+                "event_id": "$redact:x",
+                "origin_server_ts": 21,
+                "redacts": "$sticky:x",
+                "content": { "redacts": "$sticky:x" }
+            }).to_string()).unwrap()];
+            response.rooms.insert(room_id.to_owned(), entry);
+            client
+                .process_sliding_sync_test_helper(
+                    &response, &RequestedRequiredStates::default())
+                .await
+                .unwrap();
+
+            assert!(store.lock().unwrap().room_view(room_id.as_str(), now).members.is_empty(),
+                    "the redaction handler did not remove the sticky member");
+        }
+
+        #[test]
+        fn a_late_update_from_a_retired_generation_is_ignored() {
+            let now = 6_000u64;
+            let store = Mutex::new(StickyStore::new(1));
+            assert!(store.lock().unwrap().retire(1));
+            let value = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"),
+                              now + 600_000, None);
+            let _ = apply(&store, 1, 0, ROOM, StickyEventsUpdate {
+                added: vec![value],
+                ..Default::default()
+            }, now);
+            assert!(store.lock().unwrap().room_view(ROOM, now).members.is_empty(),
+                    "a retired generation was revived by a late update");
+        }
+    }
+}
+
 pub(crate) const USER_AGENT: &str = concat!("Lightning/", env!("CARGO_PKG_VERSION"));
 
 pub(crate) type EventQueueRef = Arc<Mutex<VecDeque<String>>>;
@@ -264,6 +888,9 @@ struct RustClient {
     rtc_membership_delays: Arc<tokio::sync::Mutex<rtc::MembershipDelayRegistry>>,
     rtc_membership_operations: Arc<Mutex<rtc::MembershipOperations>>,
     sfu_generation: Arc<std::sync::atomic::AtomicU64>,
+    // Memory-only MSC4354 memberships, fed from the SDK's per-room sticky map.
+    sticky: Arc<Mutex<sticky::StickyStore>>,
+    sticky_generation: u64,
     room_list_service: Arc<Mutex<Option<Arc<RoomListService>>>>,
     // The dynamic adapter that owns the room-list index space; C++ indexes its
     // registry by the positions its diffs carry. `set_filter` makes it re-emit
@@ -371,9 +998,11 @@ impl RustClient {
         };
         let command_events: EventQueueRef = Arc::new(Mutex::new(VecDeque::new()));
         register_terminal_delivery(&command_events);
+        let serial = labs::next_handle_serial();
+        let sticky = Arc::new(Mutex::new(sticky::StickyStore::new(serial)));
         Ok(Self {
             store_path,
-            serial: labs::next_handle_serial(),
+            serial,
             custody: Arc::new(labs::CustodyFacts::default()),
             trust,
             bg: None,
@@ -454,11 +1083,19 @@ impl RustClient {
             rtc_membership_delays: Arc::new(tokio::sync::Mutex::new(rtc::MembershipDelayRegistry::default())),
             rtc_membership_operations: Arc::new(Mutex::new(rtc::MembershipOperations::default())),
             sfu_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            sticky: Arc::clone(&sticky),
+            sticky_generation: serial,
         })
     }
 
     fn enqueue(&self, value: serde_json::Value) {
         enqueue(&self.events, value);
+    }
+
+    fn retire_sticky(&self) {
+        if let Ok(mut store) = self.sticky.lock() {
+            store.retire(self.sticky_generation);
+        }
     }
 
     fn token_sink(&self) -> sessiontokens::Sink {
@@ -631,6 +1268,7 @@ impl RustClient {
         // published anything. The same holds for the blank-preview looks'
         // remembered results, which are decrypted text in memory (R1-M8).
         self.forget_account_state_once(self.account_identity());
+        self.retire_sticky();
         if let Some(bg) = &self.bg {
             bg.set_aggregator(None);
         }
@@ -2706,6 +3344,8 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
         let sync_index_all = Arc::clone(&bridge.index_all);
         let sync_index_shutdown = Arc::clone(&bridge.index_shutdown);
         let sync_notify = Arc::clone(&bridge.sync_notify);
+        let sync_sticky = Arc::clone(&bridge.sticky);
+        let sync_sticky_generation = bridge.sticky_generation;
         let sync_bridge_id = bridge.bridge_id;
         let sync_trust = bridge.trust;
         let bg_slot = bridge.bg.as_ref().map(|bg| bg.profile.slot.clone());
@@ -2727,7 +3367,8 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
                         sync_index_shutdown, sync_mode, room_list_slot,
                         entries_slot, active_subscription, sync_timelines,
                         sync_media_capable, sync_rtc_call, sync_verification_live,
-                        sync_notify, sync_bridge_id, sync_trust, cancel_rx,
+                        sync_notify, sync_sticky, sync_sticky_generation,
+                        sync_bridge_id, sync_trust, cancel_rx,
                     )) => {}
                     _ = stale_invites => {}
                     _ = lost_rooms => {}
@@ -13772,6 +14413,66 @@ pub unsafe extern "C" fn mx_rust_rtc_publish_membership(
     })
 }
 
+/// The MSC4354 memberships the sticky adapter currently holds for a room,
+/// plus the redacted event IDs it still remembers. `ttl_ms` is the remaining
+/// server lifetime; `authenticated` is set only from SDK decryption metadata.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_rtc_sticky_view(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let mode = bridge.sync_mode.lock().map_err(|_| "sync unavailable")?;
+        if *mode != SyncMode::SlidingSync || bridge.bg.is_some() {
+            return Err("sticky events unavailable".to_owned());
+        }
+        let room_ref = RoomId::parse(&room_id).map_err(|_| "invalid room")?;
+        let joined = bridge.client.lock().ok().and_then(|client| {
+            client.as_ref()?.get_room(&room_ref)
+        }).is_some_and(|room| room.state() == matrix_sdk::RoomState::Joined);
+        if !joined {
+            return Err("room not joined".to_owned());
+        }
+        let now = push_verdict::now_ms();
+        let (view, redacted_event_ids) = {
+            let mut store = bridge.sticky.lock().map_err(|_| "sticky events unavailable")?;
+            (store.room_view(&room_id, now), store.redacted_events(&room_id))
+        };
+        let members: Vec<_> = view.members.iter().map(|member| {
+            json!({
+                "event_id": &member.event_id,
+                "sender": &member.sender,
+                "member_id": &member.member_id,
+                "slot_id": &member.slot_id,
+                "intent": member.intent.map(|intent| match intent {
+                    rtc::CallIntent::Audio => "audio",
+                    rtc::CallIntent::Video => "video",
+                }),
+                "ttl_ms": member.expires_at_ms.saturating_sub(now),
+                "expires_at_ms": member.expires_at_ms,
+                "authenticated": member.authenticated.as_ref().map(|auth| json!({
+                    "user_id": &auth.user_id,
+                    "device_id": &auth.device_id,
+                })),
+            })
+        }).collect();
+        let mut action = bridge.admit_correlated_action(opoutcome::Family::Calls, op_id)
+            .ok_or("operation unavailable")?;
+        let event = json!({
+            "type": "rtc_sticky_view",
+            "room_id": room_id,
+            "incomplete": view.incomplete,
+            "members": members,
+            "redacted_event_ids": redacted_event_ids,
+        });
+        action.complete(opoutcome::Terminal::Succeeded, event.as_object().cloned());
+        Ok(String::new())
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_rtc_restart_delayed_leave(
     ptr: *mut c_void,
@@ -16928,6 +17629,8 @@ async fn run_authoritative_sync(
     rtc_call: rtc::RtcCallRegistry,
     verification_live: VerificationLive,
     sync_notify: Arc<syncnotify::SyncNotify>,
+    sticky: Arc<Mutex<sticky::StickyStore>>,
+    sticky_generation: u64,
     bridge_id: u64,
     trust: labs::TrustPolicy,
     mut cancel: tokio::sync::oneshot::Receiver<()>,
@@ -16991,14 +17694,17 @@ async fn run_authoritative_sync(
 
     set_sync_mode(&sync_mode, &events, SyncMode::Probing, None);
 
-    let modern_supported = loop {
+    let (modern_supported, sticky_feature) = loop {
         let probe = tokio::select! {
             _ = &mut cancel => return,
             result = tokio::time::timeout(
                 SYNC_PROBE_BUDGET, client.supported_versions()) => result,
         };
         match probe {
-            Ok(Ok(versions)) => break versions.features.contains(&FeatureFlag::Msc4186),
+            Ok(Ok(versions)) => break (
+                versions.features.contains(&FeatureFlag::Msc4186),
+                versions.features.contains(&FeatureFlag::from("org.matrix.msc4354")),
+            ),
             Ok(Err(_)) | Err(_) => {
                 enqueue(&events, json!({
                     "type": "room_list_sync_state", "state": "offline"
@@ -17016,6 +17722,22 @@ async fn run_authoritative_sync(
         }
     };
 
+    let sticky_live = modern_supported && sticky_feature && background.is_none();
+    enqueue(&events, json!({
+        "type": "rtc_sticky_support",
+        "room_id": "",
+        "supported": sticky_live,
+    }));
+    let sticky_redaction = sticky_live.then(|| {
+        sticky_adapter::register_redaction(
+            &client, Arc::clone(&sticky), sticky_generation, Arc::clone(&events))
+    });
+    let sticky_adapter = sticky_live.then(|| {
+        sticky_adapter::spawn(
+            client.clone(), Arc::clone(&sticky), sticky_generation,
+            Arc::clone(&events))
+    });
+
     if modern_supported {
         if let Some(cancel) = run_modern_sync(
             client.clone(), Arc::clone(&events), Arc::clone(&sync_mode),
@@ -17025,6 +17747,15 @@ async fn run_authoritative_sync(
             set_sync_mode(
                 &sync_mode, &events, SyncMode::ClassicSyncFallback, Some("unsupported")
             );
+            drop(sticky_adapter);
+            drop(sticky_redaction);
+            if sticky_live {
+                enqueue(&events, json!({
+                    "type": "rtc_sticky_support",
+                    "room_id": "",
+                    "supported": false,
+                }));
+            }
             run_classic_sync(client, events, verification_live, sync_notify, cancel).await;
         }
     } else {
@@ -33724,6 +34455,7 @@ mod sync_probe_selection_tests {
         Supported,
         Absent,
         TransientThenAbsent { transient: usize },
+        Sticky,
     }
 
     #[derive(Default)]
@@ -33735,6 +34467,32 @@ mod sync_probe_selection_tests {
 
     const SUPPORTED_VERSIONS: &str =
         r#"{"versions":["v1.1","v1.11"],"unstable_features":{"org.matrix.simplified_msc3575":true}}"#;
+
+    const STICKY_VERSIONS: &str =
+        r#"{"versions":["v1.1","v1.11"],"unstable_features":{"org.matrix.simplified_msc3575":true,"org.matrix.msc4354":true}}"#;
+
+    fn sticky_sync_response() -> String {
+        let timeline = "[]";
+        format!(r#"{{
+          "pos":"1",
+          "rooms":{{"!sticky:example.org":{{
+            "membership":"join",
+            "required_state":[
+              {{"type":"m.room.member","state_key":"@me:example.org","sender":"@me:example.org","event_id":"$join:example.org","origin_server_ts":2,"content":{{"membership":"join"}}}}
+            ],
+            "timeline":{timeline},
+            "initial":true,
+            "limited":false,
+            "notification_count":0,
+            "highlight_count":0
+          }}}},
+          "extensions":{{"org.matrix.msc4354.sticky_events":{{"rooms":{{"!sticky:example.org":{{"events":[
+            {{"type":"m.rtc.member","sender":"@alice:example.org","event_id":"$sticky:example.org","origin_server_ts":3,
+             "content":{{"slot_id":"m.call#room","sticky_key":"ALICE1","member":{{"id":"ALICE1","membership":"join"}},"application":{{"type":"m.call","intent":"m.audio"}}}},
+             "msc4354_sticky":{{"duration_ms":600000}},"unsigned":{{"msc4354_sticky_duration_ttl_ms":600000}}}}
+          ]}}}}}}}}
+        }}"#)
+    }
 
     fn serve(versions: Versions, refuse_sliding: bool, seen: Arc<Seen>) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
@@ -33748,7 +34506,7 @@ mod sync_probe_selection_tests {
                 let seen = Arc::clone(&seen);
                 let pos = Arc::clone(&pos);
                 thread::spawn(move || {
-                    let (line, _) = read_request(&mut stream);
+                    let (line, body) = read_request(&mut stream);
                     let target = line.split_whitespace().nth(1).unwrap_or("");
                     let path = target.split_once('?').map_or(target, |(p, _)| p).to_owned();
                     if path.starts_with("/_matrix/client/versions") {
@@ -33756,6 +34514,8 @@ mod sync_probe_selection_tests {
                         match versions {
                             Versions::Supported => respond(&mut stream, "200 OK",
                                                            SUPPORTED_VERSIONS),
+                            Versions::Sticky =>
+                                respond(&mut stream, "200 OK", STICKY_VERSIONS),
                             Versions::Absent => respond(&mut stream, "200 OK",
                                 r#"{"versions":["v1.1","v1.11"],"unstable_features":{}}"#),
                             Versions::TransientThenAbsent { transient } => {
@@ -33778,8 +34538,21 @@ mod sync_probe_selection_tests {
                                 r#"{"errcode":"M_UNRECOGNIZED","error":"no sliding sync here"}"#);
                         } else {
                             thread::sleep(Duration::from_millis(50));
-                            let n = pos.fetch_add(1, Ordering::SeqCst) + 1;
-                            respond(&mut stream, "200 OK", &format!(r#"{{"pos":"{n}"}}"#));
+                            let request: serde_json::Value =
+                                serde_json::from_str(&body).unwrap_or_default();
+                            let conn_id = request.get("conn_id").and_then(|v| v.as_str());
+                            let initial = request.get("pos").is_none();
+                            let fixture = match versions {
+                                Versions::Sticky
+                                    if conn_id == Some("room-list") && initial =>
+                                    Some(sticky_sync_response()),
+                                _ => None,
+                            };
+                            let payload = fixture.unwrap_or_else(|| {
+                                let n = pos.fetch_add(1, Ordering::SeqCst) + 1;
+                                format!(r#"{{"pos":"{n}"}}"#)
+                            });
+                            respond(&mut stream, "200 OK", &payload);
                         }
                     } else if path.contains("/keys/upload") {
                         respond(&mut stream, "200 OK",
@@ -33895,6 +34668,8 @@ mod sync_probe_selection_tests {
                     Arc::new(Mutex::new(None)),
                     verification_live,
                     Arc::new(syncnotify::SyncNotify::default()),
+                    Arc::new(Mutex::new(crate::sticky::StickyStore::new(0))),
+                    0,
                     0,
                     crate::labs::TrustPolicy::default(),
                     cancel_rx,
@@ -33927,6 +34702,9 @@ mod sync_probe_selection_tests {
                 "the modern sync endpoint was never used: {events:?}");
         assert_eq!(seen.classic_syncs.load(Ordering::SeqCst), 0,
                    "a supported server also ran classic sync: {events:?}");
+        assert!(events.iter().any(|v| v["type"] == "rtc_sticky_support"
+                                      && v["supported"] == false),
+                "missing sticky support was not reported: {events:?}");
     }
 
     #[test]
@@ -33960,6 +34738,102 @@ mod sync_probe_selection_tests {
         assert_eq!(mode, SyncMode::ClassicSyncFallback, "{events:?}");
         assert!(seen.classic_syncs.load(Ordering::SeqCst) >= 1, "{events:?}");
     }
+
+    #[test]
+    fn sticky_support_is_withdrawn_when_sliding_sync_is_refused() {
+        let (events, mode, _) = run(
+            Versions::Sticky, true, Want::ClassicServed, Duration::from_secs(40),
+        );
+        assert_eq!(mode, SyncMode::ClassicSyncFallback);
+        let support: Vec<_> = events.iter()
+            .filter(|event| event["type"] == "rtc_sticky_support")
+            .map(|event| event["supported"].as_bool())
+            .collect();
+        assert_eq!(support, [Some(true), Some(false)]);
+    }
+
+    #[test]
+    fn sticky_events_reach_the_store_through_sliding_sync() {
+        use crate::sticky::StickyStore;
+
+        let seen = Arc::new(Seen::default());
+        let addr = serve(Versions::Sticky, false, Arc::clone(&seen));
+        let events: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let sync_mode = Arc::new(Mutex::new(SyncMode::Probing));
+        let store = Arc::new(Mutex::new(StickyStore::new(7)));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let client = restored_client(&addr).await;
+            let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+            let watched_store = Arc::clone(&store);
+            let watcher = async move {
+                let end = tokio::time::Instant::now() + Duration::from_secs(60);
+                while tokio::time::Instant::now() < end {
+                    let reached = watched_store
+                        .lock()
+                        .map(|mut store| {
+                            !store.view(super::push_verdict::now_ms()).members.is_empty()
+                        })
+                        .unwrap_or(false);
+                    if reached {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                let _ = cancel_tx.send(());
+            };
+            let verification_live: VerificationLive = Arc::new(|| false);
+            let timelines = Arc::new(timeline::TimelineRegistry::new(Arc::clone(&events)));
+            tokio::join!(
+                run_authoritative_sync(
+                    client,
+                    Arc::clone(&events),
+                    Arc::new(Mutex::new(None)),
+                    Arc::new(indexall::Control::new(Path::new(""))),
+                    Arc::new(AtomicBool::new(false)),
+                    Arc::clone(&sync_mode),
+                    Arc::new(Mutex::new(None)),
+                    Arc::new(Mutex::new(None)),
+                    Arc::new(Mutex::new(Default::default())),
+                    timelines,
+                    Arc::new(AtomicBool::new(false)),
+                    Arc::new(Mutex::new(None)),
+                    verification_live,
+                    Arc::new(syncnotify::SyncNotify::default()),
+                    Arc::clone(&store),
+                    7,
+                    0,
+                    crate::labs::TrustPolicy::default(),
+                    cancel_rx,
+                ),
+                watcher
+            );
+        });
+        assert!(seen.sliding_syncs.load(Ordering::SeqCst) >= 1,
+                "the extension was never requested through sliding sync");
+        assert_eq!(seen.classic_syncs.load(Ordering::SeqCst), 0,
+                "a sticky-capable server was synced through classic /sync");
+        let view = store
+            .lock()
+            .unwrap()
+            .room_view("!sticky:example.org", super::push_verdict::now_ms());
+        assert_eq!(view.members.len(), 1, "the sticky extension never reached the store");
+        let member = &view.members[0];
+        assert_eq!(member.sender, "@alice:example.org");
+        assert_eq!(member.event_id, "$sticky:example.org");
+        assert_eq!(member.member_id, "ALICE1");
+        assert!(member.authenticated.is_none(),
+                "a plaintext event must not claim an authenticated device");
+        assert!(member.expires_at_ms > member.received_at_ms);
+        let events = drain(&events);
+        assert!(events.iter().any(|v| v["type"] == "rtc_sticky_support"
+                                      && v["supported"] == true),
+                "sticky support was not reported: {events:?}");
+    }
+
 }
 
 #[cfg(test)]

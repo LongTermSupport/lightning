@@ -29,11 +29,12 @@ can see its type or room. `rust/src/rtc.rs` turns a receipt for the live call
 registration into that call's media-block warning and never installs a refused
 key. No cryptography changes.
 
-Against the published crypto crate, `src/lib.rs` lines 22 and 88 declare and
-export the new receipt module. `src/error.rs` after line 95 adds the internal
-refusal variant. `src/olm/account.rs` line 1551 classifies the refused event
-after the existing trust check, and `src/machine/mod.rs` lines 1733–1747 scope
-and consume the receipt while dropping the refused event.
+Against the published crypto crate, `src/call_key_receipts.rs` is a new file,
+`src/lib.rs` line 23 declares the new receipt module and lines 90–93 export it.
+`src/error.rs` after line 95 adds the internal refusal variant.
+`src/olm/account.rs` line 1551 classifies the refused event after the existing
+trust check, and `src/machine/mod.rs` line 1734 scopes the receipt and lines
+1752–1756 consume it while dropping the refused event.
 
 Remove the local changes and the `[patch.crates-io]` entries in
 `rust/Cargo.toml` when a matrix-sdk release includes the pagination change,

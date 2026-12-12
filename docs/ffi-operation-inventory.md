@@ -56,8 +56,8 @@ case (`ffi-wrapper-contract`) unless a runtime suite already owns the row (`oper
 
 ## Totals
 
-- Exported declarations: **412** (368 string/buffer-returning `char*`/`unsigned char*`, 44 handle/status/void/number returns).
-- Kinds: accepted 175, send 68, auth 35, sub 36, sync 57, control 27, job 14.
+- Exported declarations: **413** (369 string/buffer-returning `char*`/`unsigned char*`, 44 handle/status/void/number returns).
+- Kinds: accepted 176, send 68, auth 35, sub 36, sync 57, control 27, job 14.
 - Asynchronous rows without a usable correlation key: **131** (recorded per row in the residual block below).
 - Ignored-return call sites in `src/matrix/RustSdkMatrixClient.cpp`: **56**
   (32 legacy-contract, 24 fire-and-forget).
@@ -464,6 +464,7 @@ mx_rust_rtc_notify	send	rtcNotify	op_id	checked (error string)	rtc_send_result	l
 mx_rust_rtc_send_call_reaction	send	rtcSendCallReaction	op_id	checked (error string)	rtc_send_result	lifecycle+room	handleRoomCommandEvent	operation-ledger	Correlated typed send; completion is rtc_send_result keyed by op_id.
 mx_rust_rtc_set_hand	send	rtcSetHandRaised	op_id	checked (error string)	rtc_hand_result	lifecycle+room	handleRoomCommandEvent	operation-ledger	Correlated typed send; completion is rtc_hand_result keyed by op_id.
 mx_rust_rtc_read_hands	accepted	rtcReadRaisedHands	op_id	checked (error string)	rtc_hands	lifecycle	handleRoomCommandEvent	operation-ledger	Correlated one-shot read; rtc_hands is the typed success, and generic outcomes without hands data emit rtcHandsReadFailed keyed by op_id and admitted room.
+mx_rust_rtc_sticky_view	accepted	rtcStickyView	op_id	checked (error string)	rtc_sticky_view	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_rtc_publish_membership	send	rtcPublishMembership	op_id	checked (error string)	rtc_membership_published	lifecycle+room	handleRoomCommandEvent	operation-ledger	Correlated typed send; rtc_membership_published is the terminal on the reserved command lane, including preamble refusals.
 mx_rust_rtc_restart_delayed_leave	send	rtcRestartDelayedLeave	op_id	checked (error string)	rtc_delayed_updated	lifecycle+room	handleRoomCommandEvent	operation-ledger	Correlated typed send; rtc_delayed_updated is the terminal on the reserved command lane.
 mx_rust_rtc_retract_membership	send	rtcRetractMembership	op_id	checked (error string)	rtc_membership_retracted	lifecycle+room	handleRoomCommandEvent	operation-ledger	Correlated typed send; rtc_membership_retracted is the terminal on the reserved command lane, including the superseded preamble.

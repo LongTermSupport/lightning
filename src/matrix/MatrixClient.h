@@ -8,6 +8,7 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -1494,6 +1495,8 @@ public:
     { Q_UNUSED(roomId); Q_UNUSED(preferServer); return 0; }
     virtual quint64 rtcTransports(const QString &roomId)
     { Q_UNUSED(roomId); return 0; }
+    virtual quint64 rtcStickyView(const QString &roomId)
+    { Q_UNUSED(roomId); return 0; }
     /// protocol is "legacy3401" (empty means legacy) or "stable4143"; the
     /// stable writer is not implemented and is refused. freshSession asks for
     /// a new membership instance instead of inheriting created_ts.
@@ -2408,6 +2411,9 @@ Q_SIGNALS:
     // The accepted read ended without a session payload; release its interest.
     void rtcSessionReadFinished(quint64 opId, bool ok, const QString &category);
     void rtcSessionChanged(const QString &roomId);
+    void rtcStickyViewReceived(quint64 opId, const QString &roomId,
+                               const QJsonObject &view);
+    void rtcStickySupport(const QString &roomId, bool supported);
     void rtcTransportsReceived(quint64 opId, bool serverAnswered,
                                const QString &category,
                                const QStringList &serverServiceUrls,

@@ -183,18 +183,19 @@ async fn wrong_or_missing_key_is_refused_without_rewriting_or_creating() {
     let pool = SqliteStoreConfig::new(&scratch.0)
         .build_pool_of_connections(STATE_STORE_DATABASE_NAME)
         .unwrap();
-    let conn = pool.get().await.unwrap();
-    let read = conn
-        .interact(|conn| {
-            conn.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
-                row.get::<_, i64>(0)
+    // 0.20 pool checkout applies connection pragmas, so it may refuse here.
+    let refused = match pool.get().await {
+        Ok(conn) => conn
+            .interact(|conn| {
+                conn.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
+                    row.get::<_, i64>(0)
+                })
             })
-        })
-        .await;
-    assert!(
-        matches!(read, Ok(Err(_))),
-        "an unkeyed connection read a keyed database: {read:?}"
-    );
+            .await
+            .is_ok_and(|read| read.is_err()),
+        Err(_) => true,
+    };
+    assert!(refused, "an unkeyed connection read a keyed database");
 }
 
 #[tokio::test]

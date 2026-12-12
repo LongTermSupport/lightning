@@ -13379,6 +13379,17 @@ quint64 RustSdkMatrixClient::rtcTransports(const QString &roomId)
         });
 }
 
+quint64 RustSdkMatrixClient::rtcStickyView(const QString &roomId)
+{
+    if (!m_rustHandle || roomId.isEmpty())
+        return 0;
+    const quint64 opId = nextOpId();
+    const QByteArray room = roomId.toUtf8();
+    const QString result = takeRustString(
+        mx_rust_rtc_sticky_view(m_rustHandle, room.constData(), opId));
+    return result.isEmpty() ? opId : 0;
+}
+
 quint64 RustSdkMatrixClient::rtcPublishMembership(const QString &roomId,
                                                  const QString &focusUrl,
                                                  const QString &intent,
@@ -15623,6 +15634,17 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
                 .toObject()
                 .value(QStringLiteral("livekit_service_url"))
                 .toString());
+        return true;
+    }
+    if (type == QLatin1String("rtc_sticky_support")) {
+        Q_EMIT rtcStickySupport(
+            event.value(QStringLiteral("room_id")).toString(),
+            event.value(QStringLiteral("supported")).toBool());
+        return true;
+    }
+    if (type == QLatin1String("rtc_sticky_view")) {
+        Q_EMIT rtcStickyViewReceived(
+            opId(), event.value(QStringLiteral("room_id")).toString(), event);
         return true;
     }
     if (type == QLatin1String("rtc_membership_published")) {
