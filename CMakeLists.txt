@@ -705,6 +705,8 @@ set(APP_SOURCES
     src/app/FollowUpController.cpp
     src/app/DocumentController.h
     src/app/DocumentController.cpp
+    src/app/DocumentVersionsModel.h
+    src/app/DocumentVersionsModel.cpp
     src/app/MeetingNotesController.h
     src/app/MeetingNotesController.cpp
     src/app/RoomKnowledgeController.h
@@ -1687,6 +1689,9 @@ set(APP_QML_FILES
     qml/CatchUpCard.qml
     qml/FollowUpsList.qml
     qml/OutboxList.qml
+    qml/DocumentsSheet.qml
+    qml/DocumentEditor.qml
+    qml/DocumentVersionsSheet.qml
     qml/CallAgendaPanel.qml
     qml/LabsConcurrentAccountsCard.qml
     qml/LocalAiSettings.qml
@@ -2847,6 +2852,19 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME document-worker-linux-limits
             COMMAND document-worker-linux-limits-test)
+        qt_add_executable(document-worker-test
+            tests/DocumentWorkerTest.cpp
+            src/app/DocumentWorkerLimitsLinux.cpp)
+        target_include_directories(document-worker-test PRIVATE src)
+        target_compile_definitions(document-worker-test PRIVATE
+            LIGHTNING_DOCUMENT_WORKER_PROTOCOL_VERSION=${LIGHTNING_DOCUMENT_WORKER_PROTOCOL_VERSION}
+            DOCUMENT_WORKER_BUDGET_FIXTURE="$<TARGET_FILE:document-worker-budget-fixture>")
+        target_link_libraries(document-worker-test
+            PRIVATE Qt6::Core Qt6::Test)
+        add_dependencies(document-worker-test
+            document-worker-budget-fixture)
+        add_test(NAME document-worker
+            COMMAND document-worker-test)
     endif()
 
     # The document publish state machine: a root is editable only after its
@@ -7975,6 +7993,16 @@ if(BUILD_TESTING)
     target_link_libraries(outbox-list-qml-test PRIVATE Qt6::Test)
     add_test(NAME outbox-list-qml COMMAND outbox-list-qml-test)
     set_tests_properties(outbox-list-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    qt_add_executable(document-editor-qml-test
+        tests/DocumentEditorQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(document-editor-qml-test)
+    target_link_libraries(document-editor-qml-test PRIVATE Qt6::Test)
+    add_test(NAME document-editor-qml COMMAND document-editor-qml-test)
+    set_tests_properties(document-editor-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # The saved-messages panel: the backdrop close is withheld while a row is edited.

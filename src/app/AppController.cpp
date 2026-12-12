@@ -1710,6 +1710,16 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                     m_sharedPlayback->handleReconnected();
                 }
             });
+    m_document = std::make_unique<DocumentController>(this);
+    m_document->setClient(m_client.get());
+    connect(m_client.get(), &MatrixClient::loggedOut, this, [this] {
+        m_document->handleAccountRetired();
+    });
+    connect(m_client.get(), &MatrixClient::roomMembershipLost, this,
+            [this](const QString &roomId, const QString &, const QString &) {
+                if (m_document->roomId() == roomId)
+                    m_document->handleRoomLeft();
+            });
     m_mpris = std::make_unique<MprisServer>(m_voicePlayback.get());
     connect(m_mpris.get(), &MprisServer::raiseRequested, this,
             &AppController::trayShowRequested);
@@ -3222,8 +3232,12 @@ true, ringSeconds, acceptOffered,
             m_resourcePolicy->prefetchAllowed());
         const auto permits = m_resourcePolicy->workPermits();
         m_mediaBridge->setWorkPermits(permits);
-        primaryPane()->composer()->attachments()->setWorkPermits(permits);
-        primaryPane()->thread()->attachments()->setWorkPermits(permits);
+        for (ConversationPane *pane : m_panes->panes()) {
+            if (pane->composer())
+                pane->composer()->attachments()->setWorkPermits(permits);
+            if (pane->thread())
+                pane->thread()->attachments()->setWorkPermits(permits);
+        }
     };
     connect(m_resourcePolicy.get(), &lightning::ResourcePolicy::changed,
             this, applyResourcePolicy);

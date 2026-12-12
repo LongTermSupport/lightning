@@ -516,6 +516,7 @@ bool AttachmentArtifactStore::discardEntry(const QString &id)
          revision != it.value().revisions.end();) {
         revision.value().superseded = true;
         if (revision.value().readers == 0) {
+            QFile::remove(revision.value().path);
             revision = it.value().revisions.erase(revision);
         } else {
             ++revision;
@@ -597,6 +598,7 @@ void AttachmentArtifactStore::onCopyFinished(
         removeOwned();
         return;
     }
+    m_liveTasks.erase(task);
     if (generation != m_generation) {
         removeOwned();
         return;

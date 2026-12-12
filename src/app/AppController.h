@@ -96,6 +96,7 @@
 #include "media/StagedImageStore.h"
 #include "media/ImageCropper.h"
 #include "media/MediaPlaybackController.h"
+#include "app/DocumentController.h"
 #include "media/SharedPlaybackController.h"
 #include "media/SharedPlaybackPlayer.h"
 #include "media/VoicePlaybackController.h"

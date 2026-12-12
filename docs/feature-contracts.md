@@ -4739,3 +4739,37 @@ settings, caches or the search index, and logs carry scope kind, counts,
 durations and error category only. Model choice lives in Settings -> Labs ->
 Local AI; summaries make no network request, inference runs in the separate
 runtime process.
+### Collaborative documents: replay limits and measured bounds
+
+- Budgets (pinned by `document_default_limits_match_the_reviewed_budgets`):
+  64 KiB rendered UTF-8, 4 MiB total accepted encoded changes, 20,000 changes,
+  512 actors, 256 heads, 256 unresolved changes and 1 MiB unresolved bytes;
+  helper frames are capped at 16 KiB headers and 64 KiB payloads. Exceeding a
+  budget is a finite `limit_*` refusal with the prior state unchanged, never
+  truncation labelled complete. Limits are never inferred from input byte
+  size alone.
+- Measured on the Linux CI runner (GitLab `saas-linux-2xlarge-amd64`, Rust
+  backend tree, 2026-12-11): a 64 KiB rendered change and the full
+  512-actor budget (init actor plus 511 ingested) each completed within the
+  asserted 10 s bound; 12 repeated
+  helper admit/exchange/terminate cycles (echo, over-memory and hanging
+  fixtures) left no helper process alive and parent `VmRSS` growth within
+  16 MiB of the post-warmup baseline; a hanging helper exchange returned at
+  its 800 ms deadline while the parent event loop kept ticking. Gates:
+  `document-worker` (`frameCapsAcceptAtTheCapAndRefuseOneByteOver`,
+  `repeatedCyclesLeaveNoHelperAndNoParentGrowth`,
+  `hangingHelperKeepsParentEventLoopResponsive`), the Rust tests
+  `document_rendered_text_at_cap_accepted_over_cap_rejected_unchanged`,
+  `document_actors_at_cap_accepted_next_actor_rejected_unchanged`,
+  `document_heads_at_cap_accepted_next_head_rejected_unchanged`,
+  `document_pending_at_cap_accepted_next_unresolved_rejected_then_drains`,
+  `document_pending_bytes_rejected_before_the_count_cap`,
+  `document_change_count_at_reduced_cap_accepted_next_rejected_unchanged`,
+  `document_total_change_bytes_at_cap_accepted_next_change_rejected_unchanged`,
+  `document_hostile_garbage_changes_are_rejected_without_state_change` and
+  `document_dependency_heavy_change_waits_for_every_head`. The 20,000-change
+  and 4 MiB totals are exercised exactly at reduced caps through the same
+  checks; their default values are pinned, not re-ingested at full size.
+- Windows and macOS helper guards: NOT RUN (pj-doc-22/23 parked for the
+  platform lanes). No unchecked helper runs on those platforms; the document
+  feature must not be advertised there until a guard lane qualifies it.

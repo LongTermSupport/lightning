@@ -2510,6 +2510,8 @@ void TimelineModel::appendMediaEntryMaps(const TimelineEvent &e, int raw,
                 continue;
             QVariantMap entry;
             entry.insert(QStringLiteral("row"), raw);
+            entry.insert(QStringLiteral("eventId"), e.eventId);
+            entry.insert(QStringLiteral("roomId"), e.roomId);
             entry.insert(QStringLiteral("mediaKey"), g.mediaKey);
             entry.insert(QStringLiteral("filename"), g.filename);
             entry.insert(QStringLiteral("kind"), g.kind);
@@ -2532,6 +2534,7 @@ void TimelineModel::appendMediaEntryMaps(const TimelineEvent &e, int raw,
         return;
     QVariantMap entry;
     entry.insert(QStringLiteral("row"), raw);
+    entry.insert(QStringLiteral("roomId"), e.roomId);
     entry.insert(QStringLiteral("mediaKey"), e.mediaKey);
     entry.insert(QStringLiteral("filename"), e.mediaFilename);
     entry.insert(QStringLiteral("kind"),

@@ -32,6 +32,8 @@ pub(crate) enum SendRefusal {
     ChangeTooLarge,
     EnvelopeTooLarge,
     Malformed,
+    NotJoined,
+    Forbidden,
 }
 
 impl SendRefusal {
@@ -43,6 +45,8 @@ impl SendRefusal {
             Self::ChangeTooLarge => "change_too_large",
             Self::EnvelopeTooLarge => "envelope_too_large",
             Self::Malformed => "malformed",
+            Self::NotJoined => "not_joined",
+            Self::Forbidden => "forbidden",
         }
     }
 }
@@ -61,6 +65,23 @@ impl ServerRoot {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SendState {
+    Saving,
+    SavedLocally,
+    Shared,
+    Failed,
+    Blocked,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QueueOutcome {
+    Retry,
+    Sent,
+    Failed,
+    Cancelled,
 }
 
 /// Changes are queued exactly as the engine produced them; only the wire form
@@ -116,6 +137,48 @@ pub(crate) fn decode_changes(changes: &[String]) -> Result<Vec<Vec<u8>>, SendRef
         return Err(SendRefusal::ChangeTooLarge);
     }
     Ok(decoded)
+}
+
+/// Splits a local paste into the 1-8 change, 32 KiB event batches the wire
+/// contract allows. The flattened result preserves byte order and identity.
+pub(crate) fn pack_changes(changes: &[Vec<u8>]) -> Result<Vec<Vec<Vec<u8>>>, SendRefusal> {
+    if changes.is_empty() {
+        return Err(SendRefusal::EmptyBatch);
+    }
+    let mut batches = Vec::new();
+    let mut current = Vec::new();
+    let mut bytes = 0usize;
+    for change in changes {
+        if change.is_empty() {
+            return Err(SendRefusal::Malformed);
+        }
+        if change.len() > MAX_BATCH_BYTES {
+            return Err(SendRefusal::ChangeTooLarge);
+        }
+        if !current.is_empty()
+            && (current.len() == MAX_BATCH_CHANGES || bytes + change.len() > MAX_BATCH_BYTES)
+        {
+            batches.push(std::mem::take(&mut current));
+            bytes = 0;
+        }
+        bytes += change.len();
+        current.push(change.clone());
+    }
+    if !current.is_empty() {
+        batches.push(current);
+    }
+    Ok(batches)
+}
+
+/// Membership/power facts read immediately before queue admission; the server stays authoritative for queued work.
+pub(crate) fn admission_gate(joined: bool, can_send: bool) -> Result<(), SendRefusal> {
+    if !joined {
+        return Err(SendRefusal::NotJoined);
+    }
+    if !can_send {
+        return Err(SendRefusal::Forbidden);
+    }
+    Ok(())
 }
 
 fn validate_batch(changes: &[Vec<u8>]) -> Result<(), SendRefusal> {
@@ -177,6 +240,139 @@ fn lagged_outcome<'a>(
     LaggedOutcome::Gone
 }
 
+/// One editor session's sends. A failed queue write stays unsaved in memory;
+/// a failed server send keeps the existing SDK job and never re-admits it.
+#[derive(Debug, Default)]
+pub(crate) struct DocumentSend {
+    root: Option<ServerRoot>,
+    batcher: EditBatcher,
+    pending: BTreeMap<String, SendState>,
+    unsaved: Vec<Vec<u8>>,
+    blocked: bool,
+}
+
+impl DocumentSend {
+    pub(crate) fn set_root(&mut self, root: ServerRoot) {
+        self.root = Some(root);
+    }
+
+    pub(crate) fn root(&self) -> Option<&ServerRoot> {
+        self.root.as_ref()
+    }
+
+    pub(crate) fn queue_change(
+        &mut self,
+        change: Vec<u8>,
+        now: Instant,
+    ) -> Result<(), SendRefusal> {
+        if self.blocked {
+            return Err(SendRefusal::Forbidden);
+        }
+        if self.root.is_none() {
+            return Err(SendRefusal::NoRoot);
+        }
+        self.batcher.push(change, now)
+    }
+
+    pub(crate) fn take_ready(&mut self, now: Instant) -> Result<Option<Vec<Vec<u8>>>, SendRefusal> {
+        if self.blocked {
+            return Err(SendRefusal::Forbidden);
+        }
+        if !self.batcher.flush_due(now) {
+            return Ok(None);
+        }
+        if self.root.is_none() {
+            return Err(SendRefusal::NoRoot);
+        }
+        self.batcher.take().map(Some)
+    }
+
+    /// Lost permission: buffered work stays put, admitted entries keep their states.
+    pub(crate) fn set_blocked(&mut self, blocked: bool) {
+        self.blocked = blocked;
+    }
+
+    pub(crate) fn is_blocked(&self) -> bool {
+        self.blocked
+    }
+
+    pub(crate) fn buffered_count(&self) -> usize {
+        self.batcher.len()
+    }
+
+    pub(crate) fn admit(&mut self, transaction_id: String) -> SendState {
+        self.pending.insert(transaction_id, SendState::SavedLocally);
+        SendState::SavedLocally
+    }
+
+    pub(crate) fn write_failed(&mut self, changes: Vec<Vec<u8>>) -> SendState {
+        self.unsaved.extend(changes);
+        SendState::Failed
+    }
+
+    /// Returns the new state, or `None` for a duplicate sent callback.
+    pub(crate) fn update(
+        &mut self,
+        transaction_id: &str,
+        outcome: QueueOutcome,
+    ) -> Option<SendState> {
+        let state = match outcome {
+            QueueOutcome::Retry => SendState::Saving,
+            QueueOutcome::Sent => SendState::Shared,
+            QueueOutcome::Failed | QueueOutcome::Cancelled => SendState::Failed,
+        };
+        match self.pending.get(transaction_id).copied() {
+            Some(SendState::Shared) if outcome == QueueOutcome::Sent => None,
+            Some(_) => {
+                self.pending.insert(transaction_id.to_owned(), state);
+                Some(state)
+            }
+            None => None,
+        }
+    }
+
+    pub(crate) fn status(&self) -> Option<SendState> {
+        if self.blocked && (!self.batcher.is_empty() || !self.unsaved.is_empty()) {
+            return Some(SendState::Blocked);
+        }
+        if !self.unsaved.is_empty() {
+            return Some(SendState::Failed);
+        }
+        let mut failed = false;
+        let mut saving = false;
+        let mut saved = false;
+        let mut shared = false;
+        for state in self.pending.values() {
+            match state {
+                SendState::Failed => failed = true,
+                SendState::Saving => saving = true,
+                SendState::SavedLocally => saved = true,
+                SendState::Shared => shared = true,
+                SendState::Blocked => saving = true,
+            }
+        }
+        if failed {
+            Some(SendState::Failed)
+        } else if saving {
+            Some(SendState::Saving)
+        } else if saved {
+            Some(SendState::SavedLocally)
+        } else if shared {
+            Some(SendState::Shared)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn pending_count(&self) -> usize {
+        self.pending.len()
+    }
+
+    pub(crate) fn unsaved_count(&self) -> usize {
+        self.unsaved.len()
+    }
+}
+
 fn send_result(
     op_id: u64,
     room_id: &str,
@@ -223,7 +419,9 @@ pub(crate) fn send_durable(
         let plan = match plan(
             &event_type,
             &room_id,
-            RoomFacts { joined: true },
+            RoomFacts {
+                joined: room.state() == matrix_sdk::RoomState::Joined,
+            },
             &content,
             None,
         ) {
@@ -273,6 +471,28 @@ pub(crate) fn send_durable(
         };
         if !timelines.lifecycle_current(lifecycle) {
             return Value::Null;
+        }
+        let can_send = room.power_levels().await.is_ok_and(|levels| {
+            levels.user_can_send_message(
+                room.own_user_id(),
+                matrix_sdk::ruma::events::MessageLikeEventType::from(event_type.as_str()),
+            )
+        });
+        if let Err(refusal) = admission_gate(
+            room.state() == matrix_sdk::RoomState::Joined,
+            can_send,
+        ) {
+            return send_result(
+                op_id,
+                &room_id,
+                false,
+                false,
+                "refused",
+                "",
+                refusal.label(),
+                true,
+                None,
+            );
         }
         // Subscribe before the write so the immediate local echo cannot race
         // the first status update.
@@ -773,5 +993,66 @@ mod tests {
         drop(bridge);
         drop(server);
         drop(rt);
+    }
+
+    #[test]
+    fn admission_gate_refuses_unjoined_and_power_loss_before_queueing() {
+        assert_eq!(admission_gate(true, true), Ok(()));
+        assert_eq!(
+            admission_gate(false, true),
+            Err(SendRefusal::NotJoined)
+        );
+        assert_eq!(
+            admission_gate(true, false),
+            Err(SendRefusal::Forbidden)
+        );
+        assert_eq!(SendRefusal::NotJoined.label(), "not_joined");
+        assert_eq!(SendRefusal::Forbidden.label(), "forbidden");
+    }
+
+    #[test]
+    fn blocked_send_preserves_buffered_and_admitted_work() {
+        let now = Instant::now();
+        let mut send = DocumentSend::default();
+        send.set_root(ServerRoot::parse("$root:example.org").unwrap());
+        send.queue_change(b"one".to_vec(), now).unwrap();
+        let admitted = send
+            .take_ready(now + Duration::from_secs(2))
+            .unwrap()
+            .unwrap();
+        assert_eq!(admitted, vec![b"one".to_vec()]);
+        assert_eq!(send.admit("txn-1".to_owned()), SendState::SavedLocally);
+        send.queue_change(b"two".to_vec(), now).unwrap();
+
+        send.set_blocked(true);
+        assert!(send.is_blocked());
+        assert_eq!(
+            send.queue_change(b"three".to_vec(), now),
+            Err(SendRefusal::Forbidden)
+        );
+        assert_eq!(
+            send.take_ready(now + Duration::from_secs(4)),
+            Err(SendRefusal::Forbidden)
+        );
+        assert_eq!(send.buffered_count(), 1);
+        assert_eq!(send.pending_count(), 1);
+        assert_eq!(send.status(), Some(SendState::Blocked));
+
+        assert_eq!(
+            send.update("txn-1", QueueOutcome::Sent),
+            Some(SendState::Shared)
+        );
+        assert_eq!(send.pending_count(), 1);
+        assert_eq!(send.status(), Some(SendState::Blocked));
+
+        send.set_blocked(false);
+        assert!(!send.is_blocked());
+        let preserved = send
+            .take_ready(now + Duration::from_secs(4))
+            .unwrap()
+            .unwrap();
+        assert_eq!(preserved, vec![b"two".to_vec()]);
+        assert_eq!(send.buffered_count(), 0);
+        assert_eq!(send.status(), Some(SendState::Shared));
     }
 }
