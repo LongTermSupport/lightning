@@ -816,6 +816,25 @@ mod tests {
         assert_eq!(lagged_outcome(echoes, "txn-missing"), LaggedOutcome::Gone);
     }
 
+    #[test]
+    fn production_encoding_refuses_oversized_and_malformed_batches() {
+        let root = ServerRoot::parse("$root:example.org").unwrap();
+        let many = vec![vec![1u8]; MAX_BATCH_CHANGES + 1];
+        assert_eq!(
+            encoded_change_content(&root, DOC_UUID, ACTOR_NONCE, &many),
+            Err(SendRefusal::TooManyChanges)
+        );
+        let oversized = vec![vec![0u8; MAX_BATCH_BYTES + 1]];
+        assert_eq!(
+            encoded_change_content(&root, DOC_UUID, ACTOR_NONCE, &oversized),
+            Err(SendRefusal::ChangeTooLarge)
+        );
+        assert_eq!(
+            decode_changes(&["not base64!".to_owned()]),
+            Err(SendRefusal::Malformed)
+        );
+    }
+
     fn actor(hex: &str) -> ActorId {
         ActorId::from_str(hex).expect("hex actor")
     }
@@ -1060,5 +1079,121 @@ mod tests {
         assert_eq!(preserved, vec![b"two".to_vec()]);
         assert_eq!(send.buffered_count(), 0);
         assert_eq!(send.status(), Some(SendState::Shared));
+    }
+
+    #[test]
+    fn durable_root_emits_queued_then_one_sent_terminal() {
+        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, event_id, room_id};
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use matrix_sdk_base::RequestedRequiredStates;
+        use std::time::{Duration, Instant};
+
+        fn raw<T>(value: Value) -> Raw<T> {
+            Raw::from_json_string(value.to_string()).unwrap()
+        }
+
+        let room = room_id!("!product:localhost");
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        let (server, client) = rt.block_on(async {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            server
+                .mock_room_send()
+                .ok(event_id!("$root:localhost"))
+                .mount()
+                .await;
+            let client = server.client_builder().build().await;
+            let me = client.user_id().unwrap().to_string();
+            let mut pl_users = serde_json::Map::new();
+            pl_users.insert(me.clone(), json!(100));
+            let mut response = v5::Response::new("pos-1".to_owned());
+            let mut entry = v5::response::Room::default();
+            entry.required_state = vec![
+                raw(json!({
+                    "type": "m.room.create", "state_key": "", "sender": me,
+                    "event_id": "$create", "origin_server_ts": 1_700_000_000_000u64,
+                    "content": { "creator": me, "room_version": "10" },
+                })),
+                raw(json!({
+                    "type": "m.room.member", "state_key": &me, "sender": me,
+                    "event_id": "$me", "origin_server_ts": 1_700_000_000_000u64,
+                    "content": { "membership": "join" },
+                })),
+                raw(json!({
+                    "type": "m.room.power_levels", "state_key": "", "sender": me,
+                    "event_id": "$pl", "origin_server_ts": 1_700_000_000_000u64,
+                    "content": {
+                        "users": pl_users, "users_default": 0,
+                        "events_default": 0, "state_default": 50,
+                        "ban": 50, "kick": 50, "redact": 50, "invite": 50,
+                    },
+                })),
+            ];
+            response.rooms.insert(room.to_owned(), entry);
+            client
+                .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+                .await
+                .expect("sync processed");
+            (server, client)
+        });
+        let dir =
+            std::env::temp_dir().join(format!("lightning-document-send-{}", std::process::id()));
+        let bridge = crate::RustClient::new(dir).expect("bridge");
+        *bridge.client.lock().unwrap() = Some(client);
+        let content =
+            crate::product_document_content(DOC_UUID, "Meeting notes", ACTOR_NONCE, "AAAA");
+        crate::send_typed_product_event(
+            &bridge,
+            "org.lightning.document",
+            room.to_string(),
+            content,
+            None,
+            4242,
+        )
+        .expect("admitted");
+
+        let started = Instant::now();
+        let results = loop {
+            let mut found = Vec::new();
+            for queue in [&bridge.events, &bridge.command_events] {
+                let guard = queue.lock().unwrap();
+                for raw in guard.iter() {
+                    if let Ok(value) = serde_json::from_str::<Value>(raw) {
+                        if value["type"] == json!("product_event_result")
+                            && value["op_id"] == json!(4242)
+                        {
+                            found.push(value);
+                        }
+                    }
+                }
+            }
+            if found.iter().any(|value| value["terminal"] == json!(true)) {
+                break found;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "no terminal document result: {found:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+
+        let queued: Vec<_> = results
+            .iter()
+            .filter(|value| value["stage"] == json!("queued"))
+            .collect();
+        let terminal: Vec<_> = results
+            .iter()
+            .filter(|value| value["terminal"] == json!(true))
+            .collect();
+        assert_eq!(queued.len(), 1, "{results:?}");
+        assert_eq!(queued[0]["shared"], json!(false));
+        assert_eq!(queued[0]["terminal"], json!(false));
+        assert_eq!(terminal.len(), 1, "{results:?}");
+        assert_eq!(terminal[0]["stage"], json!("sent"));
+        assert_eq!(terminal[0]["shared"], json!(true));
+        assert_eq!(terminal[0]["event_id"], json!("$root:localhost"));
+        drop(bridge);
+        drop(server);
+        drop(rt);
     }
 }
