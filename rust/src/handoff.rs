@@ -734,15 +734,40 @@ struct Registry {
 impl Registry {
     fn begin(&mut self, bridge_id: u64, value: &str, now: Instant) -> Result<(), String> {
         let binding = Binding::parse(value)?;
+        self.begin_binding(bridge_id, binding, now)
+            .map(|_| ())
+            .ok_or_else(|| "replayed handoff".to_owned())
+    }
+
+    fn begin_binding(
+        &mut self,
+        bridge_id: u64,
+        binding: Binding,
+        now: Instant,
+    ) -> Option<Arc<Binding>> {
         if self
             .tombstones
             .get_mut(&bridge_id)
             .is_some_and(|marks| marks.contains(&binding.handoff_id, now))
         {
-            return Err("replayed handoff".to_owned());
+            return None;
+        }
+        if let Some(prev) = self.bindings.get(&bridge_id) {
+            if prev.handoff_id == binding.handoff_id
+                && prev.room_id == binding.room_id
+                && prev.slot_id == binding.slot_id
+                && prev.role == binding.role
+                && prev.source_device == binding.source_device
+                && prev.target_device == binding.target_device
+                && prev.source_member == binding.source_member
+                && prev.target_member == binding.target_member
+            {
+                return Some(Arc::clone(prev));
+            }
         }
         let new_id = binding.handoff_id.clone();
-        if let Some(prev) = self.bindings.insert(bridge_id, Arc::new(binding)) {
+        let shared = Arc::new(binding);
+        if let Some(prev) = self.bindings.insert(bridge_id, Arc::clone(&shared)) {
             if prev.handoff_id != new_id {
                 self.tombstones
                     .entry(bridge_id)
@@ -750,7 +775,7 @@ impl Registry {
                     .insert(prev.handoff_id.clone(), now);
             }
         }
-        Ok(())
+        Some(shared)
     }
 
     fn finish(&mut self, bridge_id: u64, handoff_id: &str, now: Instant) {
@@ -1124,11 +1149,61 @@ async fn admit_inbound(
     let Ok(env) = decode_raw_content(content.json().get()) else {
         return;
     };
-    let Some(binding) = registry()
+    let mut binding = registry()
         .lock()
         .ok()
-        .and_then(|guard| guard.current(bridge_id))
-    else {
+        .and_then(|guard| guard.current(bridge_id));
+    if binding.is_none() {
+        // The source cannot have a binding before the first request names
+        // the operation. Admit that first request provisionally only when
+        // the Olm-authenticated sender is the envelope's cross-signed
+        // target device and we are the envelope's source.
+        if env.op != Op::Request || env.source_device != own_device {
+            return;
+        }
+        let sender_user = encryption.sender.to_string();
+        let sender_device =
+            encryption.sender_device.as_ref().map(ToString::to_string);
+        if sender_user != own_user
+            || sender_device.as_deref() != Some(env.target_device.as_str())
+        {
+            return;
+        }
+        let Some((_, own_trusted, peer_trusted)) = cross_signed_devices(
+            client,
+            &own_user,
+            &own_device,
+            &env.target_device,
+        )
+        .await
+        else {
+            return;
+        };
+        if !own_trusted || !peer_trusted {
+            return;
+        }
+        let provisional = Binding {
+            room_id: env.room_id.clone(),
+            slot_id: env.slot_id.clone(),
+            handoff_id: env.handoff_id.clone(),
+            role: Role::Source,
+            source_device: env.source_device.clone(),
+            target_device: env.target_device.clone(),
+            source_member: env.source_member.clone(),
+            target_member: env.target_member.clone(),
+            state: Mutex::new(State {
+                phase: Some(Phase::Idle),
+                ..Default::default()
+            }),
+        };
+        binding = registry()
+            .lock()
+            .ok()
+            .and_then(|mut guard| {
+                guard.begin_binding(bridge_id, provisional, Instant::now())
+            });
+    }
+    let Some(binding) = binding else {
         return;
     };
     if binding.matches(&env).is_err() {
@@ -1671,6 +1746,37 @@ mod tests {
             Ok(()),
             "an expired tombstone no longer blocks a new operation"
         );
+    }
+
+    #[test]
+    fn handoff_rebegin_same_operation_keeps_admission_state() {
+        let now = Instant::now();
+        let mut registry = Registry::default();
+        let bridge = 9;
+        let first = registry
+            .begin_binding(bridge, binding(Role::Source), now)
+            .expect("provisional binding");
+        let request = envelope(Op::Request);
+        assert!(
+            registry
+                .admit_current(
+                    bridge,
+                    &first,
+                    &request,
+                    &source_auth(Some("TARGET")),
+                    trusted(),
+                )
+                .is_some()
+        );
+        registry
+            .begin(bridge, &binding_json(Role::Source), now)
+            .expect("re-begin same operation");
+        let current = registry.current(bridge).expect("current binding");
+        assert!(Arc::ptr_eq(&first, &current));
+        let mut ready = envelope(Op::Ready);
+        ready.source_device = "SOURCE".to_owned();
+        ready.target_device = "TARGET".to_owned();
+        assert_eq!(current.commit_outbound(&ready), Ok(()));
     }
 
     fn binding_json(role: Role) -> String {
