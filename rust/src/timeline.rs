@@ -12807,11 +12807,7 @@ mod thread_utd_tests {
             .expect("sync processed");
 
         let room = client.get_room(room).expect("room known");
-        // Production hides threaded replies in the live timeline by default,
-        // so the reply is found through the thread timeline, and again below
-        // through a live timeline with threaded events shown (the
-        // threads-in-live setting), where only the cleartext fallback can
-        // name its thread.
+        // The live timeline below (threaded events shown) surfaces it through the cleartext fallback.
         let timeline = TimelineBuilder::new(&room)
             .event_filter(lightning_event_filter)
             .with_focus(TimelineFocus::Thread {
