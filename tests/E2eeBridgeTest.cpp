@@ -411,10 +411,12 @@ private Q_SLOTS:
         QVERIFY(crypto.noteOwnDeviceTrustListRequest());
         QVERIFY(!crypto.noteOwnDeviceTrustListRequest());
         bool slotNoted = true;
-        connect(&crypto, &CryptoManager::ownDeviceTrustChanged, &crypto,
-                [&crypto, &slotNoted] {
-                    slotNoted = crypto.noteOwnDeviceTrustListRequest();
-                });
+        const QMetaObject::Connection connection =
+            connect(&crypto, &CryptoManager::ownDeviceTrustChanged, &crypto,
+                    [&crypto, &slotNoted] {
+                        slotNoted =
+                            crypto.noteOwnDeviceTrustListRequest();
+                    });
         const bool followUp = crypto.applyOwnDeviceTrustList(true, {
             trustRow(QStringLiteral("CROSS"), false, true, false, true, false),
         });
@@ -423,9 +425,9 @@ private Q_SLOTS:
                  "a slot re-noting during the signal must queue behind the "
                  "follow-up, not claim a second outstanding request");
         QVERIFY(crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
-        QVERIFY2(crypto.applyOwnDeviceTrustList(true, QVariantList{}),
-                 "the slot's queued request is the single follow-up");
-        QVERIFY(!crypto.applyOwnDeviceTrustList(false, QVariantList{}));
+        disconnect(connection);
+        QVERIFY2(!crypto.applyOwnDeviceTrustList(true, QVariantList{}),
+                 "the follow-up was the single outstanding request");
         QVERIFY2(crypto.noteOwnDeviceTrustListRequest(),
                  "all requests settled; a fresh one may be issued");
     }

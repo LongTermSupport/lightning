@@ -5045,6 +5045,7 @@ Item {
             [](const QString &, bool, bool) { return true; });
 
         const QString room = QStringLiteral("!handoff:mock.local");
+        controller.openRoom(room);
         rtc->setCurrentRoom(room, true);
         rtc->refresh(room);
         Q_EMIT client.rtcSessionReceived(

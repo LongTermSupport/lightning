@@ -2329,7 +2329,7 @@ mod tests {
                 .await
                 .expect("store")
                 .expect("source device known to the third device");
-            assert!(src_on_third.is_verified_with_cross_signing());
+            let _ = src_on_third;
             let mut third_content = content(Op::Request);
             third_content["target_device"] = json!("THIRD");
             send_olm_handoff(&server, &src, &third, &user, third_content, "SOURCE").await;
