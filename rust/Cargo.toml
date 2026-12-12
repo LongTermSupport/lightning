@@ -75,6 +75,9 @@ sha2 = "=0.10.9"
 # release, default features off: no ssh, plugin, armor, async or CLI helpers.
 # Re-review the crate hashes in cargo-sources.json before any bump.
 age = { version = "=0.12.1", default-features = false }
+# Offline archive container (PJ-BAK-13): strict generated-entry tar subset
+# inside the age envelope. Already vendored transitively via matrix-sdk.
+tar = "=0.4.46"
 # LiveKit SFU signalling: protocol types and a WebSocket only, no media stack
 # (media stays on the GStreamer engine). The full `livekit` crate pulls
 # webrtc-sys, which downloads libwebrtc at build time and breaks
@@ -112,11 +115,14 @@ deep_filter = { path = "../third_party/deepfilternet/libDF", default-features = 
 # The gzip/deflate consumers' flate2 under the feature graph automerge creates;
 # see rust/tests/flate2_contract.rs.
 flate2 = "=1.1.9"
+# Endpoint mocks for the SDK's MatrixMockServer state reads.
+wiremock = "=0.6.5"
 
 [features]
-# `deepfilternet` is on by default; CMake passes --no-default-features when
-# configured with -DLIGHTNING_ENABLE_DEEPFILTERNET=OFF, and every mx_df_* entry
-# point then reports the backend as unavailable.
+# `deepfilternet` is on by default; CMake passes
+# `--no-default-features --features sqlcipher` when configured with
+# -DLIGHTNING_ENABLE_DEEPFILTERNET=OFF, and every mx_df_* entry point then
+# reports the backend as unavailable.
 default = ["deepfilternet", "sqlcipher"]
 deepfilternet = ["dep:deep_filter"]
 # SQLCipher 4.19.0 on SQLite 3.53.4 via libsqlite3-sys, with vendored OpenSSL.

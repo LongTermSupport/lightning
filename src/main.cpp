@@ -26,6 +26,7 @@
 #include <QtMultimedia/private/qplatformmediaintegration_p.h>
 #endif
 #include <functional>
+#include <memory>
 #include <QQuickItem>
 #include "app/FontManager.h"
 #include "app/StorageController.h"
@@ -61,6 +62,11 @@
 #include "text/SpellBackend.h"
 #include "storage/AppDataPaths.h"
 #include "storage/PortableMode.h"
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
+#include "ai/AiEngineRegistry.h"
+#include "ai/AiRuntimeClient.h"
+#include "ai/AiTypes.h"
+#endif
 
 #ifdef ENABLE_RUST_SDK_BACKEND
 #include "smoke/RustSdkSmokeTest.h"
@@ -442,6 +448,7 @@ struct PreflightResult {
         RunSmokeTest,
         RunGifStatus,
         RunGifSelfTest,
+        RunAiStatus,
         RunCallMediaStatus,
         RunCallQueueSelfTest,
         RunCallSoundsStatus,
@@ -459,6 +466,7 @@ struct PreflightResult {
     bool mockAliasUsed = false;
     bool smokeTestRequested = false;
     bool consoleRequested = false;
+    bool renderStats = false;
     QString logFilePath;
     bool screenshotDemo = false;
     QString demoScenario;
@@ -535,6 +543,9 @@ PreflightResult preflightParse(int argc, char *argv[])
                 "  --console            Windows: open a visible diagnostic console\n"
                 "                       for the GUI-subsystem binary. No effect\n"
                 "                       elsewhere.\n"
+                "  --render-stats       Log rendered frames per second and running\n"
+                "                       animation/timer candidates (same as\n"
+                "                       LIGHTNING_RENDER_TRACE=1).\n"
                 "  --mock               Alias for --backend=mock.\n"
                 "                       Note: --http and --rust are NOT accepted;\n"
                 "                       use --backend=http / --backend=rust instead.\n"
@@ -628,6 +639,12 @@ PreflightResult preflightParse(int argc, char *argv[])
                 "  --gif-selftest       As --gif-status plus a bounded live trending\n"
                 "                       request per configured provider. Exit 0 only if\n"
                 "                       every provider is configured and responds.\n"
+                "  --ai-status          Probe each installed Local AI runtime with\n"
+                "                       a hello exchange and print one line per known\n"
+                "                       engine plus whether Local AI is compiled in,\n"
+                "                       then exit. No accounts, models, settings or\n"
+                "                       network. Booleans, engine ids, versions and\n"
+                "                       capabilities only; no paths.\n"
                 "\n"
                 "See docs/build-and-test.md and docs/backend-contract.md for details.\n")
                 .arg(backendNameFor(lightning::defaultBackend()));
@@ -666,6 +683,10 @@ PreflightResult preflightParse(int argc, char *argv[])
         }
         if (a == QLatin1String("--console")) {
             r.consoleRequested = true;
+            continue;
+        }
+        if (a == QLatin1String("--render-stats")) {
+            r.renderStats = true;
             continue;
         }
         if (a == QLatin1String("--mock")) {
@@ -806,6 +827,10 @@ PreflightResult preflightParse(int argc, char *argv[])
         }
         if (a == QLatin1String("--gif-selftest")) {
             r.action = PreflightResult::RunGifSelfTest;
+            return r;
+        }
+        if (a == QLatin1String("--ai-status")) {
+            r.action = PreflightResult::RunAiStatus;
             return r;
         }
         if (a == QLatin1String("--reset-crypto-store")) {
@@ -1821,6 +1846,85 @@ static int printCallMediaStatus()
 }
 #endif
 
+namespace {
+
+const QStringList kAiStatusEngines = {
+    QStringLiteral("whisper"), QStringLiteral("tesseract"),
+    QStringLiteral("bergamot"), QStringLiteral("llama"),
+};
+
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
+QString aiStatusVersion(const QString &version)
+{
+    QString cleaned;
+    for (const QChar c : version) {
+        cleaned += (c.isLetterOrNumber() || c == QLatin1Char('.')
+                    || c == QLatin1Char('-') || c == QLatin1Char('_')
+                    || c == QLatin1Char('+') || c == QLatin1Char('~'))
+            ? c
+            : QLatin1Char('_');
+        if (cleaned.size() >= 64)
+            break;
+    }
+    return cleaned.isEmpty() ? QStringLiteral("unknown") : cleaned;
+}
+#endif
+
+} // namespace
+
+int printAiStatus()
+{
+    DiagnosticStream out(stdout);
+#ifdef LIGHTNING_ENABLE_LOCAL_AI
+    using namespace lightning::ai;
+    ProcessRuntimeFactory factory;
+    AiEngineRegistry registry(&factory);
+    registry.refresh();
+
+    for (const QString &id : kAiStatusEngines) {
+        const bool pathFound = registry.engine(id).has_value();
+        auto answer = std::make_shared<EngineInfo>();
+        if (pathFound) {
+            auto done = std::make_shared<bool>(false);
+            registry.ensureHello(id,
+                                 [answer, done](const EngineInfo &info) {
+                                     *answer = info;
+                                     *done = true;
+                                 });
+            QElapsedTimer waited;
+            waited.start();
+            while (!*done && waited.elapsed() < 20000) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+            }
+            if (!*done)
+                *answer = EngineInfo{};
+        }
+        if (pathFound && answer->verified) {
+            QStringList caps;
+            for (const Capability capability : answer->capabilities)
+                caps << capabilityId(capability);
+            out << "engine=" << id
+                << " installed=yes path-found=yes version="
+                << aiStatusVersion(answer->version)
+                << " capabilities="
+                << (caps.isEmpty() ? QStringLiteral("none")
+                                   : caps.join(QLatin1Char(',')))
+                << "\n";
+        } else {
+            out << "engine=" << id << " installed=no path-found="
+                << (pathFound ? "yes" : "no") << "\n";
+        }
+    }
+    factory.shutdownAll();
+    out << "local-ai compiled-in: yes\n";
+#else
+    for (const QString &id : kAiStatusEngines)
+        out << "engine=" << id << " installed=no path-found=no\n";
+    out << "local-ai compiled-in: no\n";
+#endif
+    return 0;
+}
+
 int main(int argc, char *argv[])
 {
     lightning::applyAllocatorPolicy();
@@ -1831,6 +1935,8 @@ int main(int argc, char *argv[])
         lightning::sanitizeForeignQtEnvironment();
 
     const PreflightResult pf = preflightParse(argc, argv);
+    if (pf.renderStats && !qEnvironmentVariableIsSet("LIGHTNING_RENDER_TRACE"))
+        qputenv("LIGHTNING_RENDER_TRACE", "1");
 
 #ifdef Q_OS_WIN
     configureWindowsConsole(pf.consoleRequested);
@@ -1845,7 +1951,8 @@ int main(int argc, char *argv[])
         const bool headless = platform.startsWith("offscreen")
                            || platform.startsWith("minimal")
                            || pf.action == PreflightResult::RunSmokeTest
-                           || pf.action == PreflightResult::RunGifSelfTest;
+                           || pf.action == PreflightResult::RunGifSelfTest
+                           || pf.action == PreflightResult::RunAiStatus;
         if (headless)
             qputenv("QT_FORCE_STDERR_LOGGING", "1");
     }
@@ -2269,6 +2376,12 @@ int main(int argc, char *argv[])
         QCoreApplication selftestApp(argc, argv);
         return gif::runProviderSelfTest();
     }
+    if (pf.action == PreflightResult::RunAiStatus) {
+        QCoreApplication::setOrganizationName(QStringLiteral("MatrixClient"));
+        QCoreApplication::setApplicationName(QStringLiteral("matrix-client"));
+        QCoreApplication aiStatusApp(argc, argv);
+        return printAiStatus();
+    }
 #ifdef ENABLE_RUST_SDK_BACKEND
     if (pf.action == PreflightResult::RunSmokeTest) {
         std::unique_ptr<lightning::SingleInstanceGuard::RootLock> profileLock;
@@ -2554,6 +2667,7 @@ int main(int argc, char *argv[])
         QGuiApplication::translate("main",
             "Windows: open a visible diagnostic console."));
     parser.addOption(consoleOpt);
+    parser.addOption(QCommandLineOption(QStringLiteral("render-stats")));
     QCommandLineOption logFileOpt(
         QStringLiteral("log-file"),
         QGuiApplication::translate("main",
@@ -2840,12 +2954,18 @@ int main(int argc, char *argv[])
                         }
                     }
                     const QScreen *screen = win->screen();
+                    QByteArray renderLoop = qgetenv("QSG_RENDER_LOOP");
+                    if (renderLoop.isEmpty())
+                        renderLoop = "qt-default";
                     qInfo("lightning: scene graph backend=%s software=%d "
-                          "platform=%s refreshHz=%.1f dpr=%.2f",
+                          "platform=%s refreshHz=%.1f dpr=%.2f "
+                          "swap_interval=%d render_loop=%s",
                           name, software ? 1 : 0,
                           qUtf8Printable(QGuiApplication::platformName()),
                           screen ? screen->refreshRate() : 0.0,
-                          win->effectiveDevicePixelRatio());
+                          win->effectiveDevicePixelRatio(),
+                          win->format().swapInterval(),
+                          renderLoop.constData());
                     controller.setSoftwareRenderer(software);
                 },
                 Qt::SingleShotConnection);

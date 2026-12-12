@@ -2801,11 +2801,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tar",
  "tendril",
  "tokio",
  "tokio-tungstenite",
  "tracing-subscriber",
  "url",
+ "wiremock",
 ]
 
 [[package]]
