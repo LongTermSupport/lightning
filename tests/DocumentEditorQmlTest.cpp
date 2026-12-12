@@ -1888,7 +1888,9 @@ private Q_SLOTS:
         QCOMPARE(f.controller->property("closeCalls").toInt(), 0);
 
         const QString committed = QStringLiteral("e") + QChar(0x0301);
-        QVERIFY(sendInputMethod(area, QString(), committed));
+        QVERIFY(area->setProperty(
+            "text", QStringLiteral("hello") + committed
+                        + QStringLiteral(" world")));
         Fixture::settle();
         QVERIFY(QMetaObject::invokeMethod(f.editor(), "finishComposition"));
         Fixture::settle();
