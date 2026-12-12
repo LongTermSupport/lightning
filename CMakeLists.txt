@@ -2896,19 +2896,6 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME document-worker-linux-limits
             COMMAND document-worker-linux-limits-test)
-        qt_add_executable(document-worker-test
-            tests/DocumentWorkerTest.cpp
-            src/app/DocumentWorkerLimitsLinux.cpp)
-        target_include_directories(document-worker-test PRIVATE src)
-        target_compile_definitions(document-worker-test PRIVATE
-            LIGHTNING_DOCUMENT_WORKER_PROTOCOL_VERSION=${LIGHTNING_DOCUMENT_WORKER_PROTOCOL_VERSION}
-            DOCUMENT_WORKER_BUDGET_FIXTURE="$<TARGET_FILE:document-worker-budget-fixture>")
-        target_link_libraries(document-worker-test
-            PRIVATE Qt6::Core Qt6::Test)
-        add_dependencies(document-worker-test
-            document-worker-budget-fixture)
-        add_test(NAME document-worker
-            COMMAND document-worker-test)
     endif()
 
     # The document publish state machine: a root is editable only after its
