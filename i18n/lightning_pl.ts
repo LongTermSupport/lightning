@@ -14213,7 +14213,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location filename="../qml/MessageDelegate.qml" line="+6930"/>
+        <location filename="../qml/MessageDelegate.qml" line="+6934"/>
         <source>Image %1 of %2</source>
         <translation>Obraz %1 z %2</translation>
     </message>
@@ -18632,7 +18632,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
 <context>
     <name>MessageDelegate</name>
     <message>
-        <location filename="../qml/MessageDelegate.qml" line="-6529"/>
+        <location filename="../qml/MessageDelegate.qml" line="-6533"/>
         <source>sending…</source>
         <translation>wysyłanie…</translation>
     </message>
@@ -18643,18 +18643,18 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+2973"/>
+        <location line="+2977"/>
         <source>(edited)</source>
         <translation>(edytowano)</translation>
     </message>
     <message>
-        <location line="-2971"/>
-        <location line="+3885"/>
+        <location line="-2975"/>
+        <location line="+3889"/>
         <source>in thread</source>
         <translation>w wątku</translation>
     </message>
     <message>
-        <location line="-3441"/>
+        <location line="-3445"/>
         <source>%1 B</source>
         <translation>%1 B</translation>
     </message>
@@ -18670,52 +18670,52 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     </message>
     <message>
         <location line="+19"/>
-        <location line="+719"/>
+        <location line="+720"/>
         <source>Sticker</source>
         <translation>Naklejka</translation>
     </message>
     <message>
-        <location line="-718"/>
+        <location line="-719"/>
         <location line="+57"/>
-        <location line="+658"/>
-        <location line="+5546"/>
+        <location line="+659"/>
+        <location line="+5549"/>
         <location line="+1076"/>
         <location line="+93"/>
         <source>Video</source>
         <translation>Wideo</translation>
     </message>
     <message>
-        <location line="-7428"/>
+        <location line="-7432"/>
         <source>Voice message</source>
         <translation>Wiadomość głosowa</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+713"/>
+        <location line="+714"/>
         <source>Audio</source>
         <translation>Dźwięk</translation>
     </message>
     <message>
-        <location line="-711"/>
-        <location line="+709"/>
-        <location line="+4655"/>
+        <location line="-712"/>
+        <location line="+710"/>
+        <location line="+4658"/>
         <location line="+468"/>
         <location line="+805"/>
         <source>GIF</source>
         <translation>GIF</translation>
     </message>
     <message>
-        <location line="-6637"/>
+        <location line="-6641"/>
         <location line="+53"/>
-        <location line="+655"/>
-        <location line="+5548"/>
+        <location line="+656"/>
+        <location line="+5551"/>
         <source>Image</source>
         <translation>Obraz</translation>
     </message>
     <message>
-        <location line="-6255"/>
-        <location line="+711"/>
-        <location line="+5650"/>
+        <location line="-6259"/>
+        <location line="+712"/>
+        <location line="+5653"/>
         <location line="+1279"/>
         <location line="+2"/>
         <location line="+29"/>
@@ -18723,7 +18723,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Plik</translation>
     </message>
     <message>
-        <location line="-7670"/>
+        <location line="-7674"/>
         <source>Attachment</source>
         <translation>Załącznik</translation>
     </message>
@@ -18739,7 +18739,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Skopiowano</translation>
     </message>
     <message numerus="yes">
-        <location line="+241"/>
+        <location line="+242"/>
         <source>%n image(s)</source>
         <translation>
             <numerusform>%n obraz</numerusform>
@@ -18788,12 +18788,12 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     </message>
     <message>
         <location line="+14"/>
-        <location line="+1174"/>
+        <location line="+1177"/>
         <source>Retry decryption</source>
         <translation>Ponów odszyfrowanie</translation>
     </message>
     <message>
-        <location line="-959"/>
+        <location line="-962"/>
         <location line="+185"/>
         <source>Avatar for %1</source>
         <translation>Awatar: %1</translation>
@@ -18810,7 +18810,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Nadawca: %1</translation>
     </message>
     <message>
-        <location line="+1800"/>
+        <location line="+1803"/>
         <source>Back to the room</source>
         <translation>Wróć do pokoju</translation>
     </message>
@@ -18825,12 +18825,12 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>wątek</translation>
     </message>
     <message>
-        <location line="-1767"/>
+        <location line="-1770"/>
         <source>Go to message from %1</source>
         <translation>Przejdź do wiadomości od %1</translation>
     </message>
     <message>
-        <location line="-2480"/>
+        <location line="-2481"/>
         <source>Watch together</source>
         <translation type="unfinished"></translation>
     </message>
@@ -18913,12 +18913,12 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     <message>
         <location line="+438"/>
         <location line="+30"/>
-        <location line="+2881"/>
+        <location line="+2885"/>
         <source>Review identity</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-917"/>
+        <location line="-920"/>
         <source>Your message, replied to by %1</source>
         <translation type="unfinished"></translation>
     </message>
@@ -18934,14 +18934,14 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     </message>
     <message>
         <location line="+108"/>
-        <location line="+1125"/>
+        <location line="+1128"/>
         <location line="+1633"/>
         <location line="+1637"/>
         <source>Reply</source>
         <translation>Odpowiedz</translation>
     </message>
     <message>
-        <location line="-4381"/>
+        <location line="-4384"/>
         <source>Original message removed</source>
         <translation>Oryginalna wiadomość usunięta</translation>
     </message>
@@ -18977,6 +18977,11 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     </message>
     <message>
         <location line="+4"/>
+        <source>Unable to decrypt this message</source>
+        <translation type="unfinished">Nie można odszyfrować tej wiadomości</translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Sent before you joined</source>
         <translation>Wysłano przed Twoim dołączeniem</translation>
     </message>
@@ -19001,7 +19006,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Oczekiwanie na klucze…</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
         <source>Security settings</source>
         <translation>Ustawienia bezpieczeństwa</translation>
     </message>
@@ -36995,7 +37000,12 @@ Escape i kilka klawiszy używanych przez Lightning są zarezerwowane. Klawisz, k
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-404"/>
+        <location line="+5692"/>
+        <source>Matrix engine: matrix-sdk 0.20.0 / matrix-sdk-ui 0.20.0 (Rust)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-6096"/>
         <source>Send read receipts</source>
         <translation>Wysyłaj potwierdzenia odczytu</translation>
     </message>
@@ -39025,12 +39035,7 @@ Escape i kilka klawiszy używanych przez Lightning są zarezerwowane. Klawisz, k
         <translation>Natywny klient Matrix na komputery w C++/Qt. Bez Electron, bez widoku przeglądarki.</translation>
     </message>
     <message>
-        <location line="+13"/>
-        <source>Matrix engine: matrix-sdk 0.18.0 / matrix-sdk-ui 0.18.0 (Rust)</source>
-        <translation>Silnik Matrix: matrix-sdk 0.18.0 / matrix-sdk-ui 0.18.0 (Rust)</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="+22"/>
         <source>License: GPL-3.0-or-later</source>
         <translation>Licencja: GPL-3.0-or-later</translation>
     </message>

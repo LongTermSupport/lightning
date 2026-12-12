@@ -1,5 +1,5 @@
 use super::*;
-use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id, serde::Raw};
+use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id, serde::Raw};
 use matrix_sdk::test_utils::mocks::MatrixMockServer;
 use matrix_sdk_base::RequestedRequiredStates;
 use std::time::{Duration, Instant};
@@ -18,7 +18,7 @@ fn edit(id: &str, target: &str, body: &str, ts: u64) -> serde_json::Value {
 }
 async fn cached(client: &Client, ids: &[String]) {
     let room = client.get_room(room_id!("!edits:localhost")).unwrap();
-    let (cache, _handles) = room.event_cache().await.unwrap();
+    let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     for id in ids {
         let id = matrix_sdk::ruma::EventId::parse(id).unwrap();
@@ -97,7 +97,6 @@ async fn wait_body(timeline: &Timeline, id: &str, expected: &str) -> serde_json:
 async fn live_edits_keep_identity_and_use_new_content() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let mut original = message("$original", "original", 1000);
     original["content"]["format"] = json!("org.matrix.custom.html");
     original["content"]["formatted_body"] = json!("<b>original</b>");
@@ -139,7 +138,6 @@ async fn live_edits_keep_identity_and_use_new_content() {
 async fn an_edit_received_without_a_timeline_survives_reopen() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     sync(&client, vec![message("$original", "original", 1000)], "1").await;
     {
         let timeline = build(&client).await;
@@ -160,7 +158,6 @@ async fn an_edit_received_without_a_timeline_survives_reopen() {
 async fn an_edit_refreshes_a_reply_quote() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let mut reply = message("$reply", "a reply", 2000);
     reply["content"]["m.relates_to"] = json!({"m.in_reply_to":{"event_id":"$original"}});
     sync(
@@ -200,7 +197,6 @@ async fn an_edit_refreshes_thread_reply_and_main_summary() {
         })
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     let mut reply = message("$reply", "thread original", 2000);
     reply["content"]["m.relates_to"] = json!({"rel_type":"m.thread", "event_id":"$root",
         "is_falling_back":true, "m.in_reply_to":{"event_id":"$root"}});
@@ -210,7 +206,7 @@ async fn an_edit_refreshes_thread_reply_and_main_summary() {
     let thread = TimelineBuilder::new(&room)
         .event_filter(lightning_event_filter)
         .with_focus(TimelineFocus::Thread {
-            root_event_id: matrix_sdk::ruma::EventId::parse("$root").unwrap(),
+            thread_id: matrix_sdk::ruma::EventId::parse("$root").unwrap(),
         })
         .build()
         .await
@@ -240,12 +236,11 @@ async fn thread_card(
     main: &Timeline,
     room: &matrix_sdk::Room,
     count: u64,
-    latest_ts: u64,
 ) -> serde_json::Value {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let value = row(main, "$hroot").await;
-        if value["thread_reply_count"] == count && value["thread_latest_timestamp_ms"] == latest_ts {
+        if value["thread_reply_count"] == count {
             let mut rows = [value];
             annotate_room_gone_rows(room, &mut rows).await;
             let [annotated] = rows;
@@ -268,7 +263,6 @@ async fn the_thread_card_leaves_out_a_hidden_thread_event() {
         })
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     let in_thread = |mut event: serde_json::Value| {
         event["content"]["m.relates_to"] = json!({"rel_type":"m.thread", "event_id":"$hroot",
             "is_falling_back":true, "m.in_reply_to":{"event_id":"$hroot"}});
@@ -286,15 +280,16 @@ async fn the_thread_card_leaves_out_a_hidden_thread_event() {
     .await;
     let main = build(&client).await;
     let room = client.get_room(room_id!("!edits:localhost")).unwrap();
-    let shown = thread_card(&main, &room, 2, 3000).await;
+    let shown = thread_card(&main, &room, 2).await;
     assert_eq!(shown["thread_reply_count"], 2, "{shown}");
     assert_eq!(shown["thread_latest_preview"], "reply two", "{shown}");
+    assert_eq!(shown["thread_latest_timestamp_ms"], 3000, "{shown}");
 
     let mut hidden = in_thread(json!({"type":"org.lightning.test.hidden", "event_id":"$hhidden",
         "sender":SENDER, "origin_server_ts":4000, "content":{"body":"hidden"}}));
     hidden["content"]["m.relates_to"]["m.in_reply_to"] = json!({"event_id":"$hreply2"});
     sync(&client, vec![hidden], "2").await;
-    let after = thread_card(&main, &room, 3, 4000).await;
+    let after = thread_card(&main, &room, 3).await;
     assert_eq!(after["thread_reply_count"], 2, "hidden event counted: {after}");
     assert_eq!(after["thread_latest_preview"], "reply two", "{after}");
     assert_eq!(after["thread_latest_kind"], "text", "{after}");
@@ -304,7 +299,6 @@ async fn the_thread_card_leaves_out_a_hidden_thread_event() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hidden_latest_reply_with_no_shown_reply_cached_gives_no_preview() {
-    use matrix_sdk::test_utils::mocks::RoomRelationsResponseTemplate;
     let server = MatrixMockServer::new().await;
     let client = server
         .client_builder()
@@ -315,7 +309,6 @@ async fn a_hidden_latest_reply_with_no_shown_reply_cached_gives_no_preview() {
         })
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     let in_thread = |mut event: serde_json::Value| {
         event["content"]["m.relates_to"] = json!({"rel_type":"m.thread", "event_id":"$rroot",
             "is_falling_back":true, "m.in_reply_to":{"event_id":"$rroot"}});
@@ -333,13 +326,17 @@ async fn a_hidden_latest_reply_with_no_shown_reply_cached_gives_no_preview() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let raw = loop {
         let value = row(&main, "$rroot").await;
-        if value["thread_latest_timestamp_ms"] == 4000 {
+        if value["thread_reply_count"].as_u64().unwrap_or(0) > 0 {
             break value;
         }
-        assert!(Instant::now() < deadline, "summary never named the hidden reply: {value}");
+        assert!(Instant::now() < deadline, "summary never counted the hidden reply: {value}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
     let raw_count = raw["thread_reply_count"].as_u64().unwrap();
+    let root_id = matrix_sdk::ruma::event_id!("$rroot");
+    let hidden_id = client.event_cache().unwrap().thread_info(room.room_id(), root_id)
+        .await.unwrap().unwrap().latest_event;
+    assert_eq!(hidden_id.as_deref(), Some(matrix_sdk::ruma::event_id!("$rhidden")));
     async fn annotated(room: &matrix_sdk::Room, raw: &serde_json::Value) -> serde_json::Value {
         let mut rows = [raw.clone()];
         annotate_room_gone_rows(room, &mut rows).await;
@@ -365,21 +362,10 @@ async fn a_hidden_latest_reply_with_no_shown_reply_cached_gives_no_preview() {
     }
     assert_eq!(reads(), before, "an unchanged room re-read the store");
 
-    let mut shown = in_thread(message("$rshown", "reply three", 3000));
-    shown["room_id"] = json!(ROOM);
-    server
-        .mock_room_relations()
-        .match_target_event(matrix_sdk::ruma::EventId::parse("$rroot").unwrap())
-        .ok(RoomRelationsResponseTemplate::default()
-            .events(vec![Raw::from_json_string(shown.to_string()).unwrap()]))
-        .mount()
-        .await;
-    room.relations(
-        matrix_sdk::ruma::OwnedEventId::try_from("$rroot").unwrap(),
-        matrix_sdk::room::RelationsOptions::default(),
-    )
-    .await
-    .unwrap();
+    let shown = in_thread(message("$rshown", "reply three", 3000));
+    // 0.19+ no longer saves `Room::relations` results in the event cache; a
+    // sync is the supported way to deliver a newly shown reply.
+    sync(&client, vec![shown], "2").await;
     let deadline = Instant::now() + Duration::from_secs(15);
     let healed = loop {
         let card = annotated(&room, &raw).await;
@@ -407,7 +393,6 @@ async fn a_shown_reply_in_the_open_thread_refreshes_the_root_preview_immediately
         })
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     let in_thread = |mut event: serde_json::Value| {
         event["content"]["m.relates_to"] = json!({"rel_type":"m.thread", "event_id":"$sroot",
             "is_falling_back":true, "m.in_reply_to":{"event_id":"$sroot"}});
@@ -540,7 +525,6 @@ async fn a_resolved_root_preview_is_not_reread_for_every_thread_diff() {
         })
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     let in_thread = |mut event: serde_json::Value| {
         event["content"]["m.relates_to"] = json!({"rel_type":"m.thread", "event_id":"$nroot",
             "is_falling_back":true, "m.in_reply_to":{"event_id":"$nroot"}});
@@ -740,7 +724,6 @@ async fn localhs_remote_edit_over_http() {
         )
         .await
         .unwrap();
-    client.event_cache().subscribe().unwrap();
     client
         .sync_once(matrix_sdk::config::SyncSettings::default())
         .await
@@ -805,7 +788,6 @@ async fn a_late_megolm_key_reapplies_an_edit_in_place() {
         .encryption()
         .wait_for_e2ee_initialization_tasks()
         .await;
-    client.event_cache().subscribe().unwrap();
     let receiver = client.olm_machine_for_testing().await;
     let receiver = receiver.as_ref().unwrap();
     async fn encrypted(machine: &OlmMachine, value: serde_json::Value) -> serde_json::Value {
@@ -879,7 +861,6 @@ async fn a_delayed_room_key_reveals_the_corpus_original_under_the_same_id() {
         .encryption()
         .wait_for_e2ee_initialization_tasks()
         .await;
-    client.event_cache().subscribe().unwrap();
     let receiver = client.olm_machine_for_testing().await;
     let receiver = receiver.as_ref().unwrap();
     let sender =
@@ -923,7 +904,6 @@ async fn a_delayed_room_key_reveals_the_corpus_original_under_the_same_id() {
 async fn a_quote_loaded_after_an_edit_uses_the_current_target() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let mut reply = message("$reply", "a reply", 3000);
     reply["content"]["m.relates_to"] = json!({"m.in_reply_to":{"event_id":"$original"}});
     sync(
@@ -963,7 +943,6 @@ async fn sdk_edit_redaction_skips_a_forged_edit_when_restoring_the_previous_vers
 async fn sdk_edit_redaction(with_forgery: bool) {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let mut events = vec![message("$original", "original", 1000)];
     if with_forgery {
         events.push(edit("$first", "$original", "first edit", 2000));
@@ -1011,7 +990,6 @@ async fn an_open_thread_refills_after_its_room_cache_is_cleared() {
         })
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     let root = message("$root", "root", 1000);
     let mut reply = message("$reply", "in the thread", 2000);
     reply["content"]["m.relates_to"] = json!({"rel_type":"m.thread", "event_id":"$root",
@@ -1061,8 +1039,12 @@ async fn an_open_thread_refills_after_its_room_cache_is_cleared() {
     reached.store(true, Ordering::SeqCst);
 
     let room = client.get_room(room_id!("!edits:localhost")).unwrap();
-    let (cache, _handles) = room.event_cache().await.unwrap();
-    cache.clear().await.unwrap();
+    client
+        .event_cache()
+        .expect("event cache")
+        .clear_room(room.room_id())
+        .await
+        .unwrap();
 
     next_event(&events, |v| v["type"] == "thread_diff" && v["op"] == "clear").await;
     next_event(&events, |v| v["type"] == "thread_pagination" && v["state"] == "loading").await;
@@ -1123,7 +1105,6 @@ async fn next_event(
 async fn a_stable_poll_is_a_poll_row_with_votes_from_both_namespaces() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let poll = json!({"type":"m.poll.start", "event_id":"$poll", "sender":SENDER,
         "origin_server_ts":1000, "content":{"m.text":[{"body":"Lunch?"}],
         "m.poll":{"kind":"m.disclosed", "max_selections":1,
@@ -1179,7 +1160,6 @@ async fn a_threaded_stable_poll_stays_out_of_the_main_timeline() {
         })
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     let poll = json!({"type":"m.poll.start", "event_id":"$tpoll", "sender":SENDER,
         "origin_server_ts":2000, "content":{"m.text":[{"body":"In a thread?"}],
         "m.relates_to":{"rel_type":"m.thread", "event_id":"$root"},
@@ -1206,7 +1186,6 @@ async fn a_stable_poll_thread_root_in_the_panel_gets_its_tally_live() {
         })
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     let poll = json!({"type":"m.poll.start", "event_id":"$root", "sender":SENDER,
         "origin_server_ts":1000, "content":{"m.text":[{"body":"Root?"}],
         "m.poll":{"kind":"m.disclosed", "max_selections":1,
@@ -1281,7 +1260,6 @@ async fn open_thread_over(
         })
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     let root = held.iter().find(|v| v["event_id"] == "$root").unwrap().clone();
     sync(&client, held, "1").await;
     let mut fetched = root;
@@ -1395,7 +1373,6 @@ async fn edit_after_build(rounds: u32, original_cached_first: bool) -> Result<()
     for round in 0..rounds {
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
-        client.event_cache().subscribe().unwrap();
         sync_without_cache_wait(&client, vec![message("$old", "old", 1000)], "1").await;
         if original_cached_first {
             cached(&client, &["$old".to_owned()]).await;
@@ -1444,7 +1421,6 @@ async fn quote_row_of_unloaded_image_after(
     use matrix_sdk::deserialized_responses::TimelineEvent;
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let mut reply = message("$reply", "a reply", 6000);
     reply["content"]["m.relates_to"] = json!({"m.in_reply_to":{"event_id":id}});
     sync(&client, vec![reply], "1").await;
@@ -1506,7 +1482,6 @@ async fn a_failed_first_spoiler_lookup_does_not_expose_the_thumbnail() {
 async fn a_valid_edit_that_adds_the_spoiler_marker_hides_the_quote() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let image = |id: &str, sender: &str| {
         json!({"type":"m.room.message", "event_id":id, "sender":sender,
             "origin_server_ts":1000, "content":{"msgtype":"m.image",
@@ -1541,7 +1516,6 @@ async fn a_valid_edit_that_adds_the_spoiler_marker_hides_the_quote() {
 async fn a_file_swap_edit_gives_the_row_a_media_key_naming_the_new_file() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let image = json!({"type":"m.room.message", "event_id":"$pic", "sender":SENDER,
         "origin_server_ts":1000, "content":{"msgtype":"m.image",
         "body":"old.png", "url":"mxc://localhost/old"}});
@@ -1586,7 +1560,6 @@ async fn a_file_swap_edit_gives_the_row_a_media_key_naming_the_new_file() {
 async fn successive_edits_report_their_effective_replacement_id() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     let original = json!({"type":"m.room.message", "event_id":"$same", "sender":SENDER,
         "origin_server_ts":1000, "content":{"msgtype":"m.image",
         "body":"same.png", "url":"mxc://localhost/same"}});
@@ -1621,7 +1594,6 @@ async fn successive_edits_report_their_effective_replacement_id() {
 async fn an_edit_uses_the_timeline_that_holds_the_event() {
     let server = MatrixMockServer::new().await;
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     sync(&client, vec![message("$old", "old", 1000)], "1").await;
     let holder = Arc::new(build(&client).await);
     wait_body(&holder, "$old", "old").await;
@@ -1724,7 +1696,6 @@ async fn threaded_client(server: &MatrixMockServer) -> Client {
         })
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     client
 }
 async fn listed_preview(events: &EventQueue, expected: &str) {
@@ -1970,7 +1941,6 @@ async fn the_thread_list_shows_the_latest_edit_of_its_root() {
         })
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     sync(&client, vec![message("$before", "before", 500)], "1").await;
 
     let mut root = message("$root", "original", 1000);
@@ -2035,7 +2005,6 @@ async fn encrypted_original_and_plaintext_edit(server: &MatrixMockServer) -> Cli
     use matrix_sdk_base::crypto::{olm::EncryptionSettings, OlmMachine};
     let client = server.client_builder().build().await;
     client.encryption().wait_for_e2ee_initialization_tasks().await;
-    client.event_cache().subscribe().unwrap();
     let room_id = room_id!("!edits:localhost");
     let sender = OlmMachine::new(user_id!("@alice:localhost"), device_id!("FIRST")).await;
     sender
@@ -2070,7 +2039,7 @@ async fn a_plaintext_edit_of_an_encrypted_message_is_not_the_room_preview() {
     let server = MatrixMockServer::new().await;
     let client = encrypted_original_and_plaintext_edit(&server).await;
     let room_id = room_id!("!edits:localhost");
-    client.latest_events().await.listen_to_room(room_id).await.unwrap();
+    client.latest_events().await.expect("event cache").listen_to_room(room_id).await.unwrap();
     let room = client.get_room(room_id).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while room.latest_event().event_id().as_deref().map(|id| id.as_str()) != Some("$forged") {
@@ -2126,7 +2095,7 @@ async fn cached_in_room(client: &Client, room: &str, ids: &[String]) {
     let room = client
         .get_room(&matrix_sdk::ruma::RoomId::parse(room).unwrap())
         .unwrap();
-    let (cache, _handles) = room.event_cache().await.unwrap();
+    let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     for id in ids {
         let id = matrix_sdk::ruma::EventId::parse(id).unwrap();
@@ -2184,7 +2153,6 @@ async fn timeline_matches_derived_fixtures() {
     let timeline_cases: Vec<_> = scenarios().iter().filter(|case| case.timeline).collect();
     for (index, case) in timeline_cases.iter().enumerate() {
         let client = server.client_builder().build().await;
-        client.event_cache().subscribe().unwrap();
         let original = case.original.as_ref().expect("timeline case has an original");
         sync_room(&client, FIXTURE_ROOM, vec![original.clone()], "1").await;
         let timeline = build_in_room(&client, FIXTURE_ROOM).await;

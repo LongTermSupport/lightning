@@ -1745,7 +1745,7 @@ mod tests {
         use matrix_sdk_base::crypto::store::{CryptoStore, MemoryStore};
         use matrix_sdk_base::crypto::{
             Account, DecryptionSettings, DeviceData, EncryptionSyncChanges, LocalTrust, OlmMachine,
-            TrustRequirement,
+            OlmMachineBuilder, TrustRequirement,
         };
         use std::collections::BTreeMap;
 
@@ -1761,10 +1761,11 @@ mod tests {
                 let user_id = OwnedUserId::try_from(user).expect("user");
                 let device_id = matrix_sdk::ruma::OwnedDeviceId::from(device);
                 let store = Arc::new(MemoryStore::new());
-                let machine =
-                    OlmMachine::with_store(&user_id, &device_id, Arc::clone(&store), None)
-                        .await
-                        .expect("olm machine");
+                let machine = OlmMachineBuilder::new(&user_id, &device_id)
+                    .with_crypto_store(Arc::clone(&store))
+                    .build()
+                    .await
+                    .expect("olm machine");
                 Self {
                     machine,
                     store,

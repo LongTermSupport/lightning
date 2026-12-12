@@ -1765,7 +1765,7 @@ pub(crate) async fn open_account_stores_with(
     })
 }
 
-/// The crypto store's file name (matrix-sdk-sqlite 0.18 `crypto_store.rs`).
+/// The crypto store's file name (matrix-sdk-sqlite 0.20 `crypto_store.rs`).
 pub(crate) const CRYPTO_DATABASE_NAME: &str = "matrix-sdk-crypto.sqlite3";
 
 fn reserve_store(
@@ -2537,7 +2537,11 @@ mod tests {
         let store = Store::new("large");
         let plain = SqliteStoreConfig::new(&store.0);
         set_key(17, &store.0, Some(KeyBytes(KEY_A)), true);
-        let (media, _) = open_media(&store.0, &plain).await.unwrap();
+        let (media, active) = open_media(&store.0, &plain).await.unwrap();
+        assert!(
+            matches!(active, Active::Encrypted { .. }),
+            "the keyed media store opened unencrypted"
+        );
         let OpenedMedia::Sqlite(media) = media else { panic!("not opened on disk") };
         media.set_media_retention_policy(media_retention_policy()).await.unwrap();
         let size: usize = 40 * 1024 * 1024;
@@ -2563,7 +2567,9 @@ mod tests {
             "keyed media store: {size} plaintext bytes encode to {encoded} ({ratio:.4}x); \
              write {wrote:?}, read {read:?}"
         );
-        assert!((1.45..1.55).contains(&ratio), "encoded/plain ratio {ratio}");
+        // 0.20's store-encryption encodes values as raw MessagePack ciphertext,
+        // not the previous base64 form, so encryption adds only a few bytes.
+        assert!((1.0..1.01).contains(&ratio), "encoded/plain ratio {ratio}");
         let at_cap = (MEDIA_STORE_MAX_FILE_BYTES as f64 * ratio) as u64;
         assert!(
             at_cap + 512 * 1024 <= MEDIA_STORE_ENCODED_MAX_BYTES,
@@ -2690,7 +2696,9 @@ mod tests {
             .unwrap();
         let user: matrix_sdk::ruma::OwnedUserId = user.try_into().unwrap();
         let device: matrix_sdk::ruma::OwnedDeviceId = device.into();
-        let machine = matrix_sdk_base::crypto::OlmMachine::with_store(&user, &device, crypto, None)
+        let machine = matrix_sdk_base::crypto::OlmMachineBuilder::new(&user, &device)
+            .with_crypto_store(crypto)
+            .build()
             .await
             .unwrap();
         drop(machine);
@@ -2840,8 +2848,6 @@ mod tests {
     mod rel_s01 {
         use super::*;
 
-        /// The same three SDK calls as `rooms::clear_kept_media`; a `Client` is
-        /// not needed to observe what they do to pinned rows.
         #[tokio::test]
         async fn queued_attachment_pin_survives_sdk_clean() {
             let store = Store::new("rel-s01-pin-clean");
@@ -2852,7 +2858,9 @@ mod tests {
             let (media, _) = open_media(&store.0, &plain).await.unwrap();
             let OpenedMedia::Sqlite(media) = media else { panic!("not opened on disk") };
             media
-                .set_media_retention_policy(crate::rooms::media_retention_policy())
+                .set_media_retention_policy(
+                    crate::rooms::media_retention_policy().with_cleanup_frequency(None),
+                )
                 .await
                 .unwrap();
             media
@@ -2871,7 +2879,7 @@ mod tests {
                 )
                 .await
                 .unwrap();
-            let empty = matrix_sdk::media::MediaRetentionPolicy::new()
+            let empty = matrix_sdk::media::MediaRetentionPolicy::empty()
                 .with_max_cache_size(Some(0))
                 .with_max_file_size(Some(0));
             assert!(media.set_media_retention_policy(empty).await.is_ok());
@@ -3265,7 +3273,9 @@ mod tests {
             .expect("open keyed crypto store");
         let user: matrix_sdk::ruma::OwnedUserId = "@u:hs".try_into().unwrap();
         let device: matrix_sdk::ruma::OwnedDeviceId = "DEV".into();
-        let machine = matrix_sdk_base::crypto::OlmMachine::with_store(&user, &device, crypto, None)
+        let machine = matrix_sdk_base::crypto::OlmMachineBuilder::new(&user, &device)
+            .with_crypto_store(crypto)
+            .build()
             .await
             .expect("plant account");
         drop(machine);

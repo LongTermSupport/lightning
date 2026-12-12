@@ -38,7 +38,7 @@ impl OrderedRow for Arc<TimelineItem> {
 ///
 /// The send queue files each sent event into the event cache at once, and a
 /// later sync carrying only our own events moves the echo it repeats to the
-/// back (matrix-sdk 0.18 `filter_duplicate_events` never treats own-only
+/// back (matrix-sdk 0.20 `filter_duplicate_events` never treats own-only
 /// batches as duplicates), past anything we sent after it. An own event the
 /// SDK removes and re-adds in one batch therefore keeps its row when only our
 /// own or virtual rows lie between the two places.
@@ -352,7 +352,7 @@ mod sdk_tests {
     use futures_util::{Stream, StreamExt};
     use matrix_sdk::{
         ruma::{
-            api::client::sync::sync_events::v5, event_id,
+            api::client::sync::sync_events::msc4186 as v5, event_id,
             events::room::message::RoomMessageEventContent, room_id, serde::Raw,
         },
         test_utils::mocks::MatrixMockServer,
@@ -455,7 +455,6 @@ mod sdk_tests {
             })
             .build()
             .await;
-        client.event_cache().subscribe().unwrap();
         let room = server.sync_joined_room(&client, room_id!("!order:localhost")).await;
         server.mock_room_state_encryption().plain().mount().await;
         sync(&client, vec![message("$seed", "@alice:localhost", "seed")], "1").await;

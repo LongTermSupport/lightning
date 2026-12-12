@@ -137,7 +137,7 @@ pub(crate) async fn load_tally(
     sender: &UserId,
     start: &PollStartEventContent,
 ) -> Tally {
-    let Ok((cache, _drop_handles)) = room.event_cache().await else {
+    let Ok((cache, _drop_handles)) = crate::sdk_room_cache(&room).await else {
         return Tally::default();
     };
     let related: Vec<TimelineEvent> = cache
@@ -169,7 +169,7 @@ pub(crate) async fn load_tally(
 #[derive(Default)]
 pub(crate) struct Watch {
     polls: HashMap<String, (OwnedUserId, PollStartEventContent)>,
-    updates: Option<matrix_sdk::event_cache::RoomEventCacheSubscriber>,
+    updates: Option<matrix_sdk::event_cache::Subscriber<matrix_sdk::event_cache::RoomEventCacheUpdate>>,
 }
 
 impl Watch {
@@ -200,7 +200,7 @@ impl Watch {
         if self.updates.is_some() || self.polls.is_empty() {
             return;
         }
-        if let Ok((cache, _drop_handles)) = room.event_cache().await {
+        if let Ok((cache, _drop_handles)) = crate::sdk_room_cache(&room).await {
             self.updates = cache.subscribe().await.ok().map(|(_events, sub)| sub);
         }
     }

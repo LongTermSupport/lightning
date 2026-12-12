@@ -44,7 +44,7 @@ use matrix_sdk::{
             },
             AnyMessageLikeEventContent, Mentions,
         },
-        EventId, OwnedEventId, OwnedTransactionId, OwnedUserId, RoomId,
+        EventId, OwnedDeviceId, OwnedEventId, OwnedRoomId, OwnedTransactionId, OwnedUserId, RoomId,
         TransactionId, UserId,
     },
     Client,
@@ -464,6 +464,7 @@ pub(crate) fn attachment_config(
         caption: caption_content(caption.as_deref().unwrap_or("")),
         mentions: Some(mentions),
         in_reply_to,
+        extra_content: None,
     }
 }
 
@@ -859,6 +860,10 @@ pub struct TimelineRegistry {
     /// (conservative, §8). Never a MAIN-thread receipt: that one covers the main
     /// timeline only. Identifiers and a timestamp only.
     unthreaded_read_cover: Mutex<HashMap<String, Option<u64>>>,
+    /// Our own thread read receipts keyed by room and thread root: the receipt
+    /// target event IDs, public and private. Rebuilt from the state store and
+    /// cleared with the timeline lifecycle; never persisted here.
+    thread_read_targets: Mutex<HashMap<(String, String), Vec<String>>>,
     thread_auto_subscriptions: Mutex<Vec<tokio::task::AbortHandle>>,
     threads_in_live: AtomicBool,
     unthreaded_receipts: AtomicBool,
@@ -931,6 +936,7 @@ impl TimelineRegistry {
             }),
             start_checks: Mutex::new(std::collections::HashSet::new()),
             unthreaded_read_cover: Mutex::new(HashMap::new()),
+            thread_read_targets: Mutex::new(HashMap::new()),
             thread_auto_subscriptions: Mutex::new(Vec::new()),
             threads_in_live: AtomicBool::new(false),
             unthreaded_receipts: AtomicBool::new(false),
@@ -1022,6 +1028,29 @@ impl TimelineRegistry {
             .lock()
             .map(|book| book.marks.contains_key(key))
             .unwrap_or(false)
+    }
+
+    fn thread_read_covers(&self, room_id: &str, root: &str, event_id: &str) -> bool {
+        let Ok(guard) = self.thread_read_targets.lock() else { return false };
+        guard
+            .get(&(room_id.to_owned(), root.to_owned()))
+            .is_some_and(|targets| targets.iter().any(|id| id == event_id))
+    }
+
+    fn set_thread_read_targets(&self, room_id: &str, root: &str, targets: Vec<String>) -> bool {
+        let Ok(mut guard) = self.thread_read_targets.lock() else { return false };
+        let key = (room_id.to_owned(), root.to_owned());
+        if guard.get(&key) == Some(&targets) {
+            return false;
+        }
+        guard.insert(key, targets);
+        true
+    }
+
+    fn clear_thread_read_targets(&self) {
+        if let Ok(mut guard) = self.thread_read_targets.lock() {
+            guard.clear();
+        }
     }
 
     fn mark_backup_attempt(&self, key: &str) -> bool {
@@ -2415,7 +2444,7 @@ impl TimelineRegistry {
         }
         let Ok(room_ref) = RoomId::parse(room_id) else { return 0 };
         let Some(room) = client.get_room(&room_ref) else { return 0 };
-        let Ok((cache, _drop_handles)) = room.event_cache().await else { return 0 };
+        let Ok((cache, _drop_handles)) = crate::sdk_room_cache(&room).await else { return 0 };
         let mut missing = 0;
         for id in resolved {
             let Ok(event_id) = matrix_sdk::ruma::EventId::parse(id) else { continue };
@@ -3051,6 +3080,7 @@ impl TimelineRegistry {
         self.room_gen.fetch_add(1, Ordering::SeqCst);
         self.thread_gen.fetch_add(1, Ordering::SeqCst);
         self.clear_stable_poll_tallies();
+        self.clear_thread_read_targets();
         if let Ok(mut views) = self.views.lock() {
             for view in views.values_mut() {
                 view.hidden_reply_refresh.clear();
@@ -3095,6 +3125,7 @@ impl TimelineRegistry {
         if let Ok(mut guard) = self.reaction_inflight.lock() {
             guard.clear();
         }
+        self.clear_thread_read_targets();
         self.clear_stable_poll_tallies();
         // Each holds a Client of the departing session. After the lifecycle
         // bump above, so register_thread_auto_subscription() can tell.
@@ -4386,7 +4417,7 @@ async fn await_event_cache_shrink(
     room: &matrix_sdk::Room,
     previous_task: Option<tokio::task::JoinHandle<()>>,
 ) -> Option<(usize, bool)> {
-    let (cache, _drop_handles) = room.event_cache().await.ok()?;
+    let (cache, _drop_handles) = crate::sdk_room_cache(&room).await.ok()?;
     let before = cache.events().await.ok()?.len();
     if before == 0 {
         return None;
@@ -4582,6 +4613,19 @@ send queue owes nothing for them: {in_flight:?}"
         lifecycle,
     );
 
+    if let Some(own) = client.user_id() {
+        load_thread_read_targets(
+            &room,
+            thread_roots_in(items.iter().map(|item| item.as_ref())),
+            own,
+            &registry,
+            || registry.view_current(&room_id, room_gen, lifecycle),
+        )
+        .await;
+        if !registry.view_current(&room_id, room_gen, lifecycle) {
+            return;
+        }
+    }
     let mut snapshot: Vec<serde_json::Value> =
         items.iter().map(|item| item_to_json(item, &room_id, &own_user, &registry)).collect();
     annotate_snapshot_verdicts(&room, &fallback_verdicts, &items, &mut snapshot).await;
@@ -4636,33 +4680,6 @@ send queue owes nothing for them: {in_flight:?}"
             _ = &mut fetch_members, if !members_fetched => {
                 members_fetched = true;
             }
-            changed = own_receipts.next(), if own_receipts_open => {
-                if changed.is_none() {
-                    own_receipts_open = false;
-                    continue;
-                }
-                if !registry.view_current(&room_id, room_gen, lifecycle) {
-                    break;
-                }
-                let Some(own) = client.user_id() else { continue };
-                let cover = load_unthreaded_read_cover(&room, own).await;
-                let Some(previous) = registry.set_unthreaded_read_cover_current(
-                    &room_id, room_gen, lifecycle, cover,
-                ) else {
-                    continue;
-                };
-                if previous == cover {
-                    continue;
-                }
-                for (index, item) in tail.thread_roots_flipped_by(previous, cover) {
-                    let repaint = VectorDiff::Set { index, value: item };
-                    let mut value = diff_to_json(
-                        &room_id, room_gen, lifecycle, &repaint, &own_user, &registry,
-                    );
-                    annotate_room_gone(&room, &mut value).await;
-                    enqueue(&events, value);
-                }
-            }
             _ = hidden_reply_notify.notified() => {
                 if !registry.view_current(&room_id, room_gen, lifecycle) {
                     break;
@@ -4677,12 +4694,6 @@ send queue owes nothing for them: {in_flight:?}"
                     enqueue(&events, value);
                 }
             }
-            polls = stable_polls.next_update(), if stable_polls.watching() => {
-                if !registry.view_current(&room_id, room_gen, lifecycle) {
-                    break;
-                }
-                poll_view.refresh(&mut stable_polls, &polls, &tail).await;
-            }
             maybe_diffs = stream.next() => {
                 let Some(diffs) = maybe_diffs else { break };
                 if !registry.view_current(&room_id, room_gen, lifecycle) {
@@ -4693,6 +4704,19 @@ send queue owes nothing for them: {in_flight:?}"
                 let mut polls_seen = Vec::new();
                 for diff in send_order.translate(diffs) {
                     let changed = diff_items(&diff);
+                    let changed_roots = thread_roots_in(changed.iter().map(|item| item.as_ref()));
+                    if !changed_roots.is_empty() {
+                        if let Some(own) = client.user_id() {
+                            load_thread_read_targets(
+                                &room,
+                                changed_roots,
+                                own,
+                                &registry,
+                                || registry.view_current(&room_id, room_gen, lifecycle),
+                            )
+                            .await;
+                        }
+                    }
                     polls_seen.extend(stable_polls.observe(changed.iter()));
                     fetch_missing_reply_details(
                         &timeline, changed.iter(), &reply_details_fetched,
@@ -4729,6 +4753,69 @@ send queue owes nothing for them: {in_flight:?}"
                 if !polls_seen.is_empty() {
                     poll_view.refresh(&mut stable_polls, &polls_seen, &tail).await;
                 }
+            }
+            changed = own_receipts.next(), if own_receipts_open => {
+                if changed.is_none() {
+                    own_receipts_open = false;
+                    continue;
+                }
+                if !registry.view_current(&room_id, room_gen, lifecycle) {
+                    break;
+                }
+                let Some(own) = client.user_id() else { continue };
+                let cover = load_unthreaded_read_cover(&room, own).await;
+                let Some(previous) = registry.set_unthreaded_read_cover_current(
+                    &room_id, room_gen, lifecycle, cover,
+                ) else {
+                    continue;
+                };
+                // The mirror is the order Qt has received; the SDK timeline may
+                // already include diffs still waiting on `stream`.
+                let delivered_roots: Vec<OwnedEventId> = tail
+                    .thread_roots()
+                    .into_iter()
+                    .filter_map(|(_, item)| item.as_event()?.event_id().map(ToOwned::to_owned))
+                    .collect();
+                let targets_changed = load_thread_read_targets(
+                    &room,
+                    delivered_roots,
+                    own,
+                    &registry,
+                    || registry.view_current(&room_id, room_gen, lifecycle),
+                )
+                .await;
+                if !registry.view_current(&room_id, room_gen, lifecycle) {
+                    break;
+                }
+                let mut repaints = if previous != cover {
+                    tail.thread_roots_flipped_by(previous, cover)
+                } else {
+                    Vec::new()
+                };
+                if targets_changed {
+                    for (index, item) in tail.thread_roots() {
+                        if !repaints.iter().any(|(seen, _)| *seen == index) {
+                            repaints.push((index, item));
+                        }
+                    }
+                }
+                for (index, item) in repaints {
+                    let repaint = VectorDiff::Set { index, value: item };
+                    let mut value = diff_to_json(
+                        &room_id, room_gen, lifecycle, &repaint, &own_user, &registry,
+                    );
+                    annotate_room_gone(&room, &mut value).await;
+                    if !registry.view_current(&room_id, room_gen, lifecycle) {
+                        break;
+                    }
+                    enqueue(&events, value);
+                }
+            }
+            polls = stable_polls.next_update(), if stable_polls.watching() => {
+                if !registry.view_current(&room_id, room_gen, lifecycle) {
+                    break;
+                }
+                poll_view.refresh(&mut stable_polls, &polls, &tail).await;
             }
         }
     }
@@ -4870,7 +4957,7 @@ async fn open_thread_task(
 
     let timeline = match TimelineBuilder::new(&room)
         .event_filter(lightning_event_filter)
-        .with_focus(TimelineFocus::Thread { root_event_id: root_ref })
+        .with_focus(TimelineFocus::Thread { thread_id: root_ref })
         .build()
         .await
     {
@@ -4907,6 +4994,21 @@ async fn open_thread_task(
         lifecycle,
     );
 
+    if let Some(own) = client.user_id() {
+        load_thread_read_targets(
+            &room,
+            thread_roots_in(items.iter().map(|item| item.as_ref())),
+            own,
+            &registry,
+            || registry.thread_view_current(
+                &room_id, &root_event_id, thread_gen, lifecycle,
+            ),
+        )
+        .await;
+        if !registry.thread_view_current(&room_id, &root_event_id, thread_gen, lifecycle) {
+            return;
+        }
+    }
     let mut snapshot: Vec<serde_json::Value> =
         items.iter().map(|item| item_to_json(item, &room_id, &own_user, &registry)).collect();
     annotate_snapshot_verdicts(&room, &fallback_verdicts, &items, &mut snapshot).await;
@@ -4942,7 +5044,7 @@ async fn open_thread_task(
         }),
     );
     if shows_thread_reply(items.iter(), &root_event_id)
-        && forget_hidden_thread_replies(&root_event_id)
+        && forget_hidden_thread_replies(&room, &root_event_id)
     {
         registry.request_hidden_reply_refresh(&room_id, &root_event_id);
     }
@@ -4995,6 +5097,21 @@ async fn open_thread_task(
                         | VectorDiff::Truncate { .. } | VectorDiff::PopFront
                         | VectorDiff::PopBack);
                     let changed = diff_items(&diff);
+                    let changed_roots = thread_roots_in(changed.iter().map(|item| item.as_ref()));
+                    if !changed_roots.is_empty() {
+                        if let Some(own) = client.user_id() {
+                            load_thread_read_targets(
+                                &room,
+                                changed_roots,
+                                own,
+                                &registry,
+                                || registry.thread_view_current(
+                                    &room_id, &root_event_id, thread_gen, lifecycle,
+                                ),
+                            )
+                            .await;
+                        }
+                    }
                     shows_reply |= shows_thread_reply(changed.iter(), &root_event_id);
                     polls_seen.extend(stable_polls.observe(changed.iter()));
                     fetch_missing_reply_details(
@@ -5041,7 +5158,7 @@ async fn open_thread_task(
                 if !polls_seen.is_empty() {
                     poll_view.refresh(&mut stable_polls, &polls_seen, &tail).await;
                 }
-                if shows_reply && forget_hidden_thread_replies(&root_event_id) {
+                if shows_reply && forget_hidden_thread_replies(&room, &root_event_id) {
                     registry.request_hidden_reply_refresh(&room_id, &root_event_id);
                 }
                 // The room's event cache was cleared under us (the own-join
@@ -5062,7 +5179,7 @@ async fn open_thread_task(
 }
 
 async fn newest_held_timestamp(room: &matrix_sdk::Room) -> Option<u64> {
-    let (cache, _drop_handles) = room.event_cache().await.ok()?;
+    let (cache, _drop_handles) = crate::sdk_room_cache(&room).await.ok()?;
     let events = cache.events().await.ok()?;
     events.iter().filter_map(|event| event.timestamp()).map(|ts| u64::from(ts.get())).max()
 }
@@ -5262,12 +5379,24 @@ async fn open_context_task(
         Arc::new(Mutex::new(HashSet::new()));
     fetch_missing_reply_details(&timeline, items.iter(), &reply_details_fetched);
 
+    if let Some(own) = client.user_id() {
+        load_thread_read_targets(
+            &room,
+            thread_roots_in(items.iter().map(|item| item.as_ref())),
+            own,
+            &registry,
+            || registry.context_current(context_gen, lifecycle),
+        )
+        .await;
+        if !registry.context_current(context_gen, lifecycle) {
+            return;
+        }
+    }
     recover_keys_for_utds(
         &registry, &client, &room_id, &timeline,
         utd_sessions_in(items.iter()), RecoveryScope::Context(context_gen),
         lifecycle,
     );
-
     let mut snapshot: Vec<serde_json::Value> =
         items.iter().map(|item| item_to_json(item, &room_id, &own_user, &registry)).collect();
     annotate_room_gone_rows(&room, &mut snapshot).await;
@@ -5289,6 +5418,19 @@ async fn open_context_task(
         }
         for diff in diffs {
             let changed = diff_items(&diff);
+            let changed_roots = thread_roots_in(changed.iter().map(|item| item.as_ref()));
+            if !changed_roots.is_empty() {
+                if let Some(own) = client.user_id() {
+                    load_thread_read_targets(
+                        &room,
+                        changed_roots,
+                        own,
+                        &registry,
+                        || registry.context_current(context_gen, lifecycle),
+                    )
+                    .await;
+                }
+            }
             fetch_missing_reply_details(&timeline, changed.iter(), &reply_details_fetched);
             recover_keys_for_utds(
                 &registry, &client, &room_id, &timeline,
@@ -5344,7 +5486,7 @@ async fn open_thread_list_task(
         return;
     };
 
-    let mut live_edits = match room.event_cache().await {
+    let mut live_edits = match crate::sdk_room_cache(&room).await {
         Ok((cache, handles)) => cache.subscribe().await.ok().map(|(_, sub)| (sub, handles)),
         Err(_) => None,
     };
@@ -5474,7 +5616,7 @@ fn valid_root_edit(
         edit_encryption,
     )
     .ok()?;
-    Some((edit.raw().get_field::<u64>("origin_server_ts").ok()??, edit.event_id()?))
+    Some((edit.raw().get_field::<u64>("origin_server_ts").ok()??, edit.event_id()?.into()))
 }
 
 /// A listed root and its latest valid edit: the cached replacements and the
@@ -5486,7 +5628,7 @@ async fn look_up_root(
 ) -> Option<(RootRecord, Option<RootEdit>)> {
     use matrix_sdk::deserialized_responses::{TimelineEvent, UnsignedEventLocation};
     use matrix_sdk::ruma::{events::relation::RelationType, serde::Raw};
-    let (cache, _handles) = room.event_cache().await.ok()?;
+    let (cache, _handles) = crate::sdk_room_cache(&room).await.ok()?;
     let (root_event, cached) = match cache
         .find_event_with_relations(root, Some(vec![RelationType::Replacement]))
         .await
@@ -5595,7 +5737,7 @@ async fn look_up_root_edits(
 /// The next room event cache update, or `None` when updates were missed.
 async fn next_cache_update(
     live: &mut Option<(
-        matrix_sdk::event_cache::RoomEventCacheSubscriber,
+        matrix_sdk::event_cache::Subscriber<matrix_sdk::event_cache::RoomEventCacheUpdate>,
         Arc<matrix_sdk::event_cache::EventCacheDropHandles>,
     )>,
 ) -> Option<matrix_sdk::event_cache::RoomEventCacheUpdate> {
@@ -5639,7 +5781,7 @@ async fn apply_live_root_edits(
             _ => Vec::new(),
         };
         for event in added {
-            let Some(id) = event.event_id() else { continue };
+            let Some(id) = event.event_id().map(ToOwned::to_owned) else { continue };
             if matrix_sdk::serde_helpers::extract_thread_root(event.raw()).is_some() {
                 replies.push(event.clone());
             }
@@ -5708,7 +5850,7 @@ async fn list_event(
         _ => TimelineDetails::Unavailable,
     };
     Some(ThreadListItemEvent {
-        event_id: event.event_id()?,
+        event_id: event.event_id().map(Into::into)?,
         timestamp,
         is_own: sender == room.own_user_id(),
         sender,
@@ -5739,7 +5881,7 @@ async fn adopt_new_threads(
             continue;
         };
         let (Some(reply_id), Some(ts)) = (
-            reply.event_id(),
+            reply.event_id().map(ToOwned::to_owned),
             reply.raw().get_field::<u64>("origin_server_ts").ok().flatten(),
         ) else {
             continue;
@@ -5767,7 +5909,7 @@ async fn adopt_new_threads(
             let bundled = fetched.as_ref().and_then(|event| bundled_thread_count(event.raw()));
             let root_event = match fetched {
                 Some(event) => Some(event),
-                None => match room.event_cache().await {
+                None => match crate::sdk_room_cache(&room).await {
                     Ok((cache, _handles)) => cache.find_event(&root).await.ok().flatten(),
                     Err(_) => None,
                 },
@@ -6002,7 +6144,7 @@ async fn build_transient_thread_timeline(
     let root_ref = EventId::parse(root_event_id).ok()?;
     TimelineBuilder::new(&room)
         .event_filter(lightning_event_filter)
-        .with_focus(TimelineFocus::Thread { root_event_id: root_ref })
+        .with_focus(TimelineFocus::Thread { thread_id: root_ref })
         .build()
         .await
         .ok()
@@ -6136,6 +6278,17 @@ impl<T: Clone + RemoteEventItem> LiveTail<T> {
         (!self.lost).then_some(&self.items)
     }
 
+    /// Rows in the order already delivered to the mirror, with their indices.
+    fn rows_where(&self, mut predicate: impl FnMut(&T) -> bool) -> Vec<(usize, T)> {
+        let Some(items) = self.items() else { return Vec::new() };
+        items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| predicate(item))
+            .map(|(index, item)| (index, item.clone()))
+            .collect()
+    }
+
     fn apply(&mut self, diff: &VectorDiff<T>) {
         if self.lost {
             return;
@@ -6157,6 +6310,10 @@ impl<T: Clone + RemoteEventItem> LiveTail<T> {
 }
 
 impl LiveTail<Arc<TimelineItem>> {
+    fn thread_roots(&self) -> Vec<(usize, Arc<TimelineItem>)> {
+        self.rows_where(item_is_thread_root)
+    }
+
     fn find_event(&self, event_id: &str) -> Option<(usize, Arc<TimelineItem>)> {
         self.items()?.iter().enumerate().find_map(|(index, item)| {
             (item.as_event()?.event_id()?.as_str() == event_id)
@@ -6180,6 +6337,13 @@ impl LiveTail<Arc<TimelineItem>> {
             .map(|(index, item)| (index, Arc::clone(item)))
             .collect()
     }
+}
+
+fn item_is_thread_root(item: &Arc<TimelineItem>) -> bool {
+    item.as_event().is_some_and(|event| {
+        matches!(event.content(), TimelineItemContent::MsgLike(msg_like)
+            if msg_like.thread_summary.is_some())
+    })
 }
 
 fn thread_latest_reply_ts(item: &TimelineItem) -> Option<u64> {
@@ -6359,18 +6523,39 @@ const HIDDEN_THREAD_REPLIES_KEPT: usize = 256;
 /// A shown reply can reach the store without changing the summary (the thread
 /// panel's pagination), so an answer that found none is re-read after this.
 const UNRESOLVED_THREAD_REPLY_TTL: std::time::Duration = std::time::Duration::from_secs(5);
-type KeptHiddenReplies = (String, ThreadSummaryKey, Arc<HiddenReplies>, Option<std::time::Instant>);
+#[derive(PartialEq, Eq)]
+struct HiddenReplySource {
+    user: OwnedUserId,
+    device: OwnedDeviceId,
+    room: OwnedRoomId,
+    root: String,
+}
+
+impl HiddenReplySource {
+    fn new(room: &matrix_sdk::Room, root: &str) -> Option<Self> {
+        let client = room.client();
+        Some(Self {
+            user: client.user_id()?.to_owned(),
+            device: client.device_id()?.to_owned(),
+            room: room.room_id().to_owned(),
+            root: root.to_owned(),
+        })
+    }
+}
+
+type KeptHiddenReplies = (HiddenReplySource, ThreadSummaryKey, Arc<HiddenReplies>, Option<std::time::Instant>);
 static HIDDEN_THREAD_REPLIES: Mutex<VecDeque<KeptHiddenReplies>> = Mutex::new(VecDeque::new());
 #[cfg(test)]
 pub(crate) static HIDDEN_THREAD_REPLY_READS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Removes only count-only answers; returns whether any were removed.
-fn forget_hidden_thread_replies(root: &str) -> bool {
+fn forget_hidden_thread_replies(room: &matrix_sdk::Room, root: &str) -> bool {
+    let Some(source) = HiddenReplySource::new(room, root) else { return false };
     let Ok(mut kept) = HIDDEN_THREAD_REPLIES.lock() else {
         return false;
     };
     let before = kept.len();
-    kept.retain(|(id, _, _, until)| id != root || until.is_none());
+    kept.retain(|(known, _, _, until)| *known != source || until.is_none());
     kept.len() != before
 }
 
@@ -6425,9 +6610,10 @@ async fn hidden_thread_replies(
     latest_ts: Option<u64>,
 ) -> Option<Arc<HiddenReplies>> {
     use matrix_sdk::ruma::events::relation::RelationType;
+    let source = HiddenReplySource::new(room, root.as_str())?;
     let now = std::time::Instant::now();
-    if let Some(known) = HIDDEN_THREAD_REPLIES.lock().ok()?.iter().find_map(|(id, k, v, until)| {
-        (id == root.as_str() && *k == key && until.map_or(true, |until| now < until))
+    if let Some(known) = HIDDEN_THREAD_REPLIES.lock().ok()?.iter().find_map(|(known, k, v, until)| {
+        (*known == source && *k == key && until.map_or(true, |until| now < until))
             .then(|| Arc::clone(v))
     }) {
         return Some(known);
@@ -6438,11 +6624,21 @@ async fn hidden_thread_replies(
             reads.push(root.to_string());
         }
     }
-    let (cache, _handles) = room.event_cache().await.ok()?;
-    let (_, replies) = cache
+    let client = room.client();
+    let event_cache = client.event_cache().expect("event cache");
+    let (thread_cache, _handles) = event_cache.thread(room.room_id(), root).await.ok()?;
+    let (_, replies) = thread_cache
         .find_event_with_relations(root, Some(vec![RelationType::Thread]))
         .await
         .ok()??;
+    // The UI drops a hidden latest reply from its summary, so ask the thread
+    // cache which event is latest instead of relying on `latest_ts` alone.
+    let cached_latest = event_cache
+        .thread_info(room.room_id(), root)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|info| info.latest_event);
     let rules = room.clone_info().room_version_rules_or_default();
     let mut hidden = 0u64;
     let mut latest_hidden = false;
@@ -6450,6 +6646,10 @@ async fn hidden_thread_replies(
     for reply in &replies {
         let Ok(event) = reply.raw().deserialize() else { continue };
         let ts = u64::from(event.origin_server_ts().get());
+        let is_latest = latest_ts == Some(ts)
+            || cached_latest
+                .as_ref()
+                .is_some_and(|id| id.as_str() == event.event_id().as_str());
         if shown_by_filter(&event, &rules, false) {
             if newest_shown
                 .as_ref()
@@ -6459,10 +6659,10 @@ async fn hidden_thread_replies(
             }
         } else {
             hidden += 1;
-            latest_hidden |= latest_ts == Some(ts);
+            latest_hidden |= is_latest;
         }
     }
-    let latest = if latest_hidden {
+    let latest = if latest_hidden || latest_ts.is_none() {
         let mut fields = serde_json::Map::new();
         if let Some(event) = newest_shown {
             let (kind, preview) = raw_reply_kind_and_preview(&event);
@@ -6489,17 +6689,15 @@ async fn hidden_thread_replies(
     } else {
         None
     };
-    let until = latest
-        .as_ref()
-        .is_some_and(|fields| fields.is_empty())
+    let until = latest.as_ref().is_some_and(|fields| fields.is_empty())
         .then(|| now + UNRESOLVED_THREAD_REPLY_TTL);
     let answer = Arc::new(HiddenReplies { hidden, latest });
     if let Ok(mut kept) = HIDDEN_THREAD_REPLIES.lock() {
-        kept.retain(|(id, _, _, _)| id != root.as_str());
+        kept.retain(|(known, _, _, _)| *known != source);
         if kept.len() >= HIDDEN_THREAD_REPLIES_KEPT {
             kept.pop_front();
         }
-        kept.push_back((root.to_string(), key, Arc::clone(&answer), until));
+        kept.push_back((source, key, Arc::clone(&answer), until));
     }
     Some(answer)
 }
@@ -6745,6 +6943,20 @@ pub(crate) fn thread_latest_reply_read(
         || unthreaded_cover_ms.is_some_and(|cover| cover >= latest_reply_ts_ms)
 }
 
+fn thread_latest_reply_unread(
+    sent_by_us: bool,
+    threaded_receipt_on_latest: bool,
+    latest_reply_ts_ms: u64,
+    unthreaded_cover_ms: Option<u64>,
+) -> bool {
+    !thread_latest_reply_read(
+        sent_by_us,
+        threaded_receipt_on_latest,
+        latest_reply_ts_ms,
+        unthreaded_cover_ms,
+    )
+}
+
 async fn load_unthreaded_read_cover(room: &matrix_sdk::Room, own_user: &UserId) -> Option<u64> {
     use matrix_sdk::ruma::events::receipt::{ReceiptThread, ReceiptType as StoredReceipt};
     let mut cover: Option<u64> = None;
@@ -6752,13 +6964,13 @@ async fn load_unthreaded_read_cover(room: &matrix_sdk::Room, own_user: &UserId) 
     let mut _drop_handles = None;
     for receipt_type in [StoredReceipt::Read, StoredReceipt::ReadPrivate] {
         let Ok(Some((event_id, _receipt))) = room
-            .load_user_receipt(receipt_type, ReceiptThread::Unthreaded, own_user)
+            .load_user_receipt(receipt_type, &ReceiptThread::Unthreaded, own_user)
             .await
         else {
             continue;
         };
         if cache.is_none() {
-            let Ok((room_cache, handles)) = room.event_cache().await else { return cover };
+            let Ok((room_cache, handles)) = crate::sdk_room_cache(&room).await else { return cover };
             cache = Some(room_cache);
             _drop_handles = Some(handles);
         }
@@ -6770,6 +6982,82 @@ async fn load_unthreaded_read_cover(room: &matrix_sdk::Room, own_user: &UserId) 
         }
     }
     cover
+}
+
+/// The thread roots in a batch, which are the only items whose read state
+/// comes from thread receipts.
+fn thread_roots_in<'a>(items: impl IntoIterator<Item = &'a TimelineItem>) -> Vec<OwnedEventId> {
+    items
+        .into_iter()
+        .filter_map(|item| {
+            let event = item.as_event()?;
+            let TimelineItemContent::MsgLike(msg_like) = event.content() else { return None };
+            msg_like.thread_summary.as_ref()?;
+            event.event_id().map(ToOwned::to_owned)
+        })
+        .collect()
+}
+
+/// Our own public and private thread receipts, keyed by thread root, for the
+/// rows `event_item_to_json` builds outside a thread timeline.
+async fn load_thread_read_targets_for_root(
+    room: &matrix_sdk::Room,
+    root: OwnedEventId,
+    own_user: &UserId,
+) -> Vec<String> {
+    use matrix_sdk::ruma::events::receipt::{ReceiptThread, ReceiptType as StoredReceipt};
+    let mut targets = Vec::new();
+    for receipt_type in [StoredReceipt::Read, StoredReceipt::ReadPrivate] {
+        if let Ok(Some((event_id, _receipt))) = room
+            .load_user_receipt(receipt_type, &ReceiptThread::Thread(root.clone()), own_user)
+            .await
+        {
+            targets.push(event_id.to_string());
+        }
+    }
+    targets
+}
+
+/// Publish each loaded receipt only while the view that asked for it is still
+/// current; a read that finishes after a view/lifecycle switch is dropped.
+async fn publish_thread_read_targets<F, Fut>(
+    room_id: &str,
+    roots: impl IntoIterator<Item = OwnedEventId>,
+    registry: &TimelineRegistry,
+    is_current: impl Fn() -> bool,
+    mut load: F,
+) -> bool
+where
+    F: FnMut(OwnedEventId) -> Fut,
+    Fut: std::future::Future<Output = Vec<String>>,
+{
+    let mut changed = false;
+    for root in roots {
+        let targets = load(root.clone()).await;
+        if !is_current() {
+            return false;
+        }
+        changed |= registry.set_thread_read_targets(room_id, root.as_str(), targets);
+    }
+    changed
+}
+
+async fn load_thread_read_targets(
+    room: &matrix_sdk::Room,
+    roots: impl IntoIterator<Item = OwnedEventId>,
+    own_user: &UserId,
+    registry: &TimelineRegistry,
+    is_current: impl Fn() -> bool,
+) -> bool {
+    let room_id = room.room_id().as_str().to_owned();
+    publish_thread_read_targets(
+        &room_id,
+        roots,
+        registry,
+        is_current,
+        |root| async move { load_thread_read_targets_for_root(room, root, own_user).await },
+    )
+    .await
 }
 
 fn item_to_json(
@@ -7084,9 +7372,9 @@ fn event_item_to_json(
 
     match event.content() {
         TimelineItemContent::MsgLike(msg_like) => {
-            if !msg_like.reactions.is_empty() {
-                let reactions: Vec<serde_json::Value> = msg_like
-                    .reactions
+            if !event.reactions().is_empty() {
+                let reactions: Vec<serde_json::Value> = event
+                    .reactions()
                     .iter()
                     .map(|(key, senders)| {
                         let by_me = UserId::parse(own_user)
@@ -7191,17 +7479,23 @@ fn event_item_to_json(
                         }
                     }
                     if let TimelineEventItemId::EventId(latest_id) = &latest.identifier {
-                        let read = thread_latest_reply_read(
+                        let threaded_receipt = event
+                            .event_id()
+                            .is_some_and(|root| {
+                                registry.thread_read_covers(
+                                    room_id,
+                                    root.as_str(),
+                                    latest_id.as_str(),
+                                )
+                            });
+                        let unread = thread_latest_reply_unread(
                             latest.sender.as_str() == own_user,
-                            summary.public_read_receipt_event_id.as_deref()
-                                == Some(&**latest_id)
-                                || summary.private_read_receipt_event_id.as_deref()
-                                    == Some(&**latest_id),
+                            threaded_receipt,
                             u64::from(latest.timestamp.get()),
                             registry.unthreaded_read_cover_ms(room_id),
                         );
                         out["thread_unread"] =
-                            (!read && summary.num_replies > 0).into();
+                            (unread && summary.num_replies > 0).into();
                     }
                 }
             }
@@ -7518,7 +7812,7 @@ fn event_item_to_json(
             out["call_video"] = false.into();
             out["body"] = "".into();
         }
-        TimelineItemContent::RtcNotification { call_intent, declined_by } => {
+        TimelineItemContent::RtcNotification { call_intent, declined_by, .. } => {
             out["msgtype"] = "call".into();
             out["call_kind"] = "notification".into();
             out["call_video"] = matches!(call_intent, Some(CallIntent::Video)).into();
@@ -8721,7 +9015,13 @@ impl PollView {
                 .into_iter()
                 .map(|answer| (answer.id, answer.text))
                 .collect(),
-            votes: results.votes,
+            votes: results
+                .votes
+                .into_iter()
+                .map(|(answer, users)| {
+                    (answer, users.into_iter().map(|user| user.to_string()).collect())
+                })
+                .collect(),
             ended: results.end_time.is_some(),
             edited: results.has_been_edited,
         }
@@ -8964,6 +9264,8 @@ fn content_preview_capped(content: &TimelineItemContent, max: usize) -> String {
 fn utd_sessions_in<'a>(
     items: impl Iterator<Item = &'a Arc<TimelineItem>>,
 ) -> Vec<String> {
+    use matrix_sdk_base::crypto::types::events::UtdCause;
+
     let mut out: Vec<String> = Vec::new();
     for item in items {
         let TimelineItemKind::Event(event) = item.kind() else { continue };
@@ -8973,8 +9275,8 @@ fn utd_sessions_in<'a>(
         let MsgLikeKind::UnableToDecrypt(encrypted) = &msg_like.kind else {
             continue;
         };
-        if let EncryptedMessage::MegolmV1AesSha2 { session_id, .. } = encrypted {
-            if !out.contains(session_id) {
+        if let EncryptedMessage::MegolmV1AesSha2 { session_id, cause, .. } = encrypted {
+            if *cause != UtdCause::Malformed && !out.contains(session_id) {
                 out.push(session_id.clone());
             }
         }
@@ -9205,22 +9507,7 @@ fn still_undecryptable(wanted: Vec<String>, undecryptable_now: &[String]) -> Vec
 }
 
 async fn utd_session_ids(timeline: &Timeline) -> Vec<String> {
-    let mut session_ids = Vec::new();
-    for item in timeline.items().await.iter() {
-        let TimelineItemKind::Event(event) = item.kind() else { continue };
-        let TimelineItemContent::MsgLike(msg_like) = event.content() else {
-            continue;
-        };
-        let MsgLikeKind::UnableToDecrypt(encrypted) = &msg_like.kind else {
-            continue;
-        };
-        if let EncryptedMessage::MegolmV1AesSha2 { session_id, .. } = encrypted {
-            if !session_ids.contains(session_id) {
-                session_ids.push(session_id.clone());
-            }
-        }
-    }
-    session_ids
+    utd_sessions_in(timeline.items().await.iter())
 }
 
 #[cfg(test)]
@@ -9288,6 +9575,7 @@ fn utd_category(encrypted: &EncryptedMessage) -> &'static str {
     use matrix_sdk_base::crypto::types::events::UtdCause;
     match encrypted {
         EncryptedMessage::MegolmV1AesSha2 { cause, .. } => match cause {
+            UtdCause::Malformed => "malformed",
             UtdCause::SentBeforeWeJoined => "membership",
             UtdCause::VerificationViolation => "sender_identity_changed",
             UtdCause::UnsignedDevice | UtdCause::UnknownDevice => "sender_unverified_device",
@@ -12214,14 +12502,16 @@ mod gallery_tests {
 
     #[test]
     fn event_media_unprojected_live_owner_keeps_sdk_bytes() {
-        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, event_id, room_id, serde::Raw};
+        use matrix_sdk::ruma::{
+            api::client::sync::sync_events::msc4186 as v5, event_id, room_id, serde::Raw,
+        };
         use matrix_sdk_base::RequestedRequiredStates;
 
         with_event_media_store("unprojected", |bridge, client| {
             let uri = "mxc://sable.example/shared";
             seed_media(bridge, client, uri, false);
             bridge.runtime.block_on(async {
-                client.event_cache().subscribe().unwrap();
+                client.event_cache().expect("event cache");
                 let room = room_id!("!media:sable.example");
                 let mut response = v5::Response::new("pos-1".to_owned());
                 let mut entry = v5::response::Room::default();
@@ -12234,7 +12524,7 @@ mod gallery_tests {
                 client.process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
                     .await.unwrap();
                 let room = client.get_room(room).unwrap();
-                let (cache, _handles) = room.event_cache().await.unwrap();
+                let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
                 assert!(cache.find_event(event_id!("$outside")).await.unwrap().is_some());
             });
             bridge.timelines.remember_media("!media:sable.example", "$a".to_owned(), media_at(uri));
@@ -12389,7 +12679,7 @@ mod thread_utd_tests {
         cleartext_thread_root, event_item_to_json, is_thread_reply_fallback, lightning_event_filter,
         TimelineRegistry,
     };
-    use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+    use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
     use matrix_sdk::ruma::events::AnySyncTimelineEvent;
     use matrix_sdk::ruma::room_id;
     use matrix_sdk::ruma::serde::Raw;
@@ -12492,7 +12782,6 @@ mod thread_utd_tests {
             .build()
             .await;
         client.encryption().wait_for_e2ee_initialization_tasks().await;
-        client.event_cache().subscribe().expect("event cache");
 
         let room = room_id!("!DovneieKSTkdHKpIXy:morpheus.localhost");
         let mut response = v5::Response::new("pos-1".to_owned());
@@ -12518,9 +12807,12 @@ mod thread_utd_tests {
             .expect("sync processed");
 
         let room = client.get_room(room).expect("room known");
+        // The live timeline below (threaded events shown) surfaces it through the cleartext fallback.
         let timeline = TimelineBuilder::new(&room)
             .event_filter(lightning_event_filter)
-            .with_focus(TimelineFocus::Live { hide_threaded_events: true })
+            .with_focus(TimelineFocus::Thread {
+                thread_id: matrix_sdk::ruma::EventId::parse(ROOT).unwrap(),
+            })
             .build()
             .await
             .expect("timeline");
@@ -12538,7 +12830,7 @@ mod thread_utd_tests {
             assert!(
                 Instant::now() < deadline,
                 "SDK premise changed: the undecryptable thread reply is not in \
-                 the live timeline; the tag may no longer be needed"
+                 the thread timeline; the tag may no longer be needed"
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         };
@@ -12551,23 +12843,61 @@ mod thread_utd_tests {
         assert_eq!(row["event_id"], REPLY);
         assert_eq!(
             row["thread_root_id"], ROOT,
-            "the room timeline row must name the thread it belongs to"
+            "the thread timeline row must name the thread it belongs to"
+        );
+
+        let live = TimelineBuilder::new(&room)
+            .event_filter(lightning_event_filter)
+            .with_focus(TimelineFocus::Live { hide_threaded_events: false })
+            .build()
+            .await
+            .expect("live timeline");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let utd = loop {
+            let found = live.items().await.iter().find_map(|item| {
+                item.as_event()
+                    .filter(|event| event.content().is_unable_to_decrypt())
+                    .map(|event| (item.unique_id().0.clone(), event.clone()))
+            });
+            if let Some(found) = found {
+                break found;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "SDK premise changed: the undecryptable thread reply is not in \
+                 the live timeline with threaded events shown"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+
+        let row = event_item_to_json(
+            &utd.0, &utd.1, "!room:morpheus.localhost", "@me:morpheus.localhost", &registry,
+        );
+        assert_eq!(row["undecryptable"], true);
+        assert_eq!(row["event_id"], REPLY);
+        assert_eq!(
+            row["thread_root_id"], ROOT,
+            "the live timeline row must name the thread it belongs to"
         );
     }
 }
 
 #[cfg(test)]
 mod live_tail_tests {
-    use super::{LiveTail, RemoteEventItem};
+    use super::{thread_latest_reply_unread, LiveTail, RemoteEventItem, TimelineRegistry};
     use crate::push_verdict::{live_append_slots, BacklogMarker, ItemFacts};
     use matrix_sdk_ui::eyeball_im::{Vector, VectorDiff};
     use serde_json::json;
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
 
     #[derive(Clone, Debug, PartialEq)]
     struct Row {
         id: &'static str,
         remote: bool,
         live: bool,
+        thread: Option<(&'static str, &'static str, u64, bool)>,
     }
     impl RemoteEventItem for Row {
         fn is_remote_event(&self) -> bool {
@@ -12575,10 +12905,18 @@ mod live_tail_tests {
         }
     }
     fn remote(id: &'static str) -> Row {
-        Row { id, remote: true, live: true }
+        Row { id, remote: true, live: true, thread: None }
     }
     fn local(id: &'static str) -> Row {
-        Row { id, remote: false, live: true }
+        Row { id, remote: false, live: true, thread: None }
+    }
+    fn thread_root(root: &'static str, latest: &'static str, ts: u64) -> Row {
+        Row {
+            id: root,
+            remote: true,
+            live: true,
+            thread: Some((root, latest, ts, false)),
+        }
     }
     fn tail(rows: &[Row]) -> LiveTail<Row> {
         LiveTail::new(rows.iter().cloned().collect::<Vector<_>>())
@@ -12595,7 +12933,7 @@ mod live_tail_tests {
     fn only_a_set_that_decrypts_the_same_event_is_a_late_decryption() {
         let utd = |row: &Row| !row.live;
         let id = |row: &Row| row.remote.then(|| row.id.to_owned());
-        let cipher = Row { id: "$e", remote: true, live: false };
+        let cipher = Row { id: "$e", remote: true, live: false, thread: None };
         let mirror = tail(&[remote("$a"), cipher.clone()]);
         let decrypt = VectorDiff::Set { index: 1, value: remote("$e") };
         assert!(mirror.decrypts_in_place(&decrypt, utd, id));
@@ -12643,7 +12981,9 @@ mod live_tail_tests {
     #[test]
     fn a_virtual_item_below_the_slot_does_not_hide_an_arrival() {
         let mut mirror =
-            tail(&[remote("$a"), Row { id: "read-marker", remote: false, live: false }]);
+            tail(&[remote("$a"), Row {
+                id: "read-marker", remote: false, live: false, thread: None,
+            }]);
         let insert = VectorDiff::Insert { index: 1, value: remote("$new") };
         assert!(mirror.classify_and_apply(&insert, |row| row.live).is_some());
     }
@@ -12662,7 +13002,7 @@ mod live_tail_tests {
     #[test]
     fn with_no_remote_event_above_it_only_an_event_from_after_the_open_counts() {
         let mut mirror = tail(&[local("echo")]);
-        let old = Row { id: "$old", remote: true, live: false };
+        let old = Row { id: "$old", remote: true, live: false, thread: None };
         assert!(mirror
             .classify_and_apply(&VectorDiff::Insert { index: 0, value: old }, |row| row.live)
             .is_none());
@@ -12682,14 +13022,67 @@ mod live_tail_tests {
         let reset = VectorDiff::Reset { values: Vector::new() };
         assert!(mirror.classify_and_apply(&reset, |row| row.live).is_none());
     }
+
+    #[test]
+    fn a_receipt_repaint_uses_delivered_order_across_a_pending_prepend() {
+        let room = "!room:example.org";
+        let mut mirror = tail(&[thread_root("$root", "$reply", 2_000), remote("$old")]);
+        let registry =
+            TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
+
+        let (_, latest, ts, sent) = mirror.items().unwrap()[0].thread.unwrap();
+        assert!(
+            thread_latest_reply_unread(
+                sent,
+                registry.thread_read_covers(room, "$root", latest),
+                ts,
+                None,
+            ),
+            "the thread starts unread"
+        );
+
+        registry.set_thread_read_targets(room, "$root", vec!["$reply".to_owned()]);
+        let repaints = mirror.rows_where(|row| row.thread.is_some());
+        assert_eq!(repaints.len(), 1);
+        // The SDK timeline already prepended a row that Qt has not received, so
+        // its index would be 1; the delivered mirror still has the root at 0.
+        assert_eq!(repaints[0].0, 0, "the repaint must target the delivered row");
+        assert_eq!(repaints[0].1.id, "$root");
+
+        let (_, latest, ts, sent) = repaints[0].1.thread.unwrap();
+        assert!(
+            !thread_latest_reply_unread(
+                sent,
+                registry.thread_read_covers(room, "$root", latest),
+                ts,
+                None,
+            ),
+            "the new thread receipt must clear the unread state"
+        );
+
+        // Both updates were ready together; the receipt repaint is delivered
+        // before the prepend, and the prepend shifts every row behind it.
+        let repaint = VectorDiff::Set { index: 0, value: repaints[0].1.clone() };
+        assert!(mirror.classify_and_apply(&repaint, |row| row.live).is_none());
+        let prepend = VectorDiff::Insert { index: 0, value: remote("$new") };
+        assert!(mirror.classify_and_apply(&prepend, |row| row.live).is_none());
+        let ids: Vec<&str> = mirror.items().unwrap().iter().map(|row| row.id).collect();
+        assert_eq!(ids, ["$new", "$root", "$old"]);
+    }
 }
 
 #[cfg(test)]
 mod thread_read_tests {
-    use super::{cover_flips, thread_latest_reply_read, thread_receipt_type, TimelineRegistry};
+    use super::{
+        cover_flips, thread_latest_reply_read, thread_receipt_type, ActiveThread,
+        ActiveTimeline, TimelineRegistry,
+    };
     use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
     use std::collections::VecDeque;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex,
+    };
 
     #[test]
     fn an_unthreaded_receipt_at_or_after_the_latest_reply_reads_the_thread() {
@@ -12721,6 +13114,180 @@ mod thread_read_tests {
         assert_eq!(registry.set_unthreaded_read_cover("!b:x", None), None);
         assert_eq!(registry.unthreaded_read_cover_ms("!a:x"), Some(9));
         assert_eq!(registry.unthreaded_read_cover_ms("!b:x"), None);
+    }
+
+    #[tokio::test]
+    async fn a_delayed_receipt_cannot_publish_into_a_replaced_view() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::sync::oneshot;
+
+        let registry = Arc::new(TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new()))));
+        let current = Arc::new(AtomicBool::new(true));
+        let room = "!a:x";
+        let root = matrix_sdk::ruma::EventId::parse("$root:x").unwrap();
+        registry.set_thread_read_targets(room, root.as_str(), vec!["$old:x".to_owned()]);
+
+        let (loaded_tx, loaded_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let task = {
+            let registry = Arc::clone(&registry);
+            let current = Arc::clone(&current);
+            let task_root = root.clone();
+            tokio::spawn(async move {
+                let mut loaded_tx = Some(loaded_tx);
+                let mut release_rx = Some(release_rx);
+                super::publish_thread_read_targets(
+                    room,
+                    vec![task_root],
+                    &registry,
+                    move || current.load(Ordering::SeqCst),
+                    move |_| {
+                        let loaded_tx = loaded_tx.take();
+                        let release_rx = release_rx.take();
+                        async move {
+                            let _ = loaded_tx.unwrap().send(());
+                            let _ = release_rx.unwrap().await;
+                            vec!["$new:x".to_owned()]
+                        }
+                    },
+                )
+                .await
+            })
+        };
+
+        loaded_rx.await.unwrap();
+        registry.advance_lifecycle();
+        current.store(false, Ordering::SeqCst);
+        release_tx.send(()).unwrap();
+
+        assert!(!task.await.unwrap(), "a stale receipt was published");
+        assert!(
+            !registry.thread_read_covers(room, root.as_str(), "$old:x"),
+            "the lifecycle cleanup must forget the old view's receipts"
+        );
+        assert!(!registry.thread_read_covers(room, root.as_str(), "$new:x"));
+    }
+
+    #[tokio::test]
+    async fn a_receipt_completed_after_close_and_reopen_stays_out_of_the_new_views() {
+        use tokio::sync::oneshot;
+
+        let registry = Arc::new(TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new()))));
+        let lifecycle = registry.lifecycle();
+        let room = "!multi:x";
+        let root = matrix_sdk::ruma::EventId::parse("$root:x").unwrap();
+
+        registry.views.lock().unwrap().insert(
+            room.to_owned(),
+            ActiveTimeline {
+                hidden_reply_refresh: Vec::new(),
+                hidden_reply_notify: Arc::new(tokio::sync::Notify::new()),
+                room_id: room.to_owned(),
+                room_gen: 1,
+                timeline: None,
+                task: None,
+                pagination_busy: Arc::new(AtomicBool::new(false)),
+                reached_start: Arc::new(AtomicBool::new(false)),
+            },
+        );
+        registry.thread_views.lock().unwrap().insert(
+            (room.to_owned(), root.to_string()),
+            ActiveThread {
+                room_id: room.to_owned(),
+                root_event_id: root.to_string(),
+                thread_gen: 1,
+                timeline: None,
+                task: None,
+                pagination_busy: Arc::new(AtomicBool::new(false)),
+                reached_start: Arc::new(AtomicBool::new(false)),
+                clear_epoch: Arc::new(AtomicU64::new(0)),
+            },
+        );
+        assert_eq!(
+            registry.set_unthreaded_read_cover_current(room, 1, lifecycle, Some(5)),
+            Some(None)
+        );
+        assert!(registry.view_current(room, 1, lifecycle));
+        assert!(registry.thread_view_current(room, root.as_str(), 1, lifecycle));
+
+        let (loaded_tx, loaded_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let task = {
+            let registry = Arc::clone(&registry);
+            let task_root = root.clone();
+            tokio::spawn(async move {
+                let mut loaded_tx = Some(loaded_tx);
+                let mut release_rx = Some(release_rx);
+                super::publish_thread_read_targets(
+                    room,
+                    vec![task_root],
+                    &registry,
+                    || registry.view_current(room, 1, lifecycle),
+                    move |_| {
+                        let loaded_tx = loaded_tx.take();
+                        let release_rx = release_rx.take();
+                        async move {
+                            let _ = loaded_tx.unwrap().send(());
+                            let _ = release_rx.unwrap().await;
+                            vec!["$new:x".to_owned()]
+                        }
+                    },
+                )
+                .await
+            })
+        };
+
+        loaded_rx.await.unwrap();
+        registry.close_room_view(None, room);
+        assert!(!registry.view_current(room, 1, lifecycle));
+        assert!(!registry.thread_view_current(room, root.as_str(), 1, lifecycle));
+        assert_eq!(registry.unthreaded_read_cover_ms(room), None);
+        registry.views.lock().unwrap().insert(
+            room.to_owned(),
+            ActiveTimeline {
+                hidden_reply_refresh: Vec::new(),
+                hidden_reply_notify: Arc::new(tokio::sync::Notify::new()),
+                room_id: room.to_owned(),
+                room_gen: 2,
+                timeline: None,
+                task: None,
+                pagination_busy: Arc::new(AtomicBool::new(false)),
+                reached_start: Arc::new(AtomicBool::new(false)),
+            },
+        );
+        release_tx.send(()).unwrap();
+
+        assert!(!task.await.unwrap(), "a stale receipt reached the reopened room");
+        assert!(
+            !registry.thread_read_covers(room, root.as_str(), "$new:x"),
+            "the stale load must not publish into the new view"
+        );
+        assert_eq!(registry.unthreaded_read_cover_ms(room), None);
+        assert_eq!(
+            registry.set_unthreaded_read_cover_current(room, 1, lifecycle, Some(9)),
+            None
+        );
+        assert_eq!(registry.unthreaded_read_cover_ms(room), None);
+        assert_eq!(
+            registry.set_unthreaded_read_cover_current(room, 2, lifecycle, Some(9)),
+            Some(None)
+        );
+        assert_eq!(registry.unthreaded_read_cover_ms(room), Some(9));
+    }
+
+    #[test]
+    fn a_thread_receipt_covers_only_the_event_it_names() {
+        let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
+        registry.set_thread_read_targets("!a:x", "$root:x", vec!["$reply:x".to_owned()]);
+        assert!(registry.thread_read_covers("!a:x", "$root:x", "$reply:x"));
+        assert!(!registry.thread_read_covers("!a:x", "$root:x", "$older:x"));
+        assert!(!registry.thread_read_covers("!b:x", "$root:x", "$reply:x"));
+        assert!(!registry.thread_read_covers("!a:x", "$other:x", "$reply:x"));
+        registry.advance_lifecycle();
+        assert!(
+            !registry.thread_read_covers("!a:x", "$root:x", "$reply:x"),
+            "a new lifecycle must forget thread receipt state"
+        );
     }
 
     #[test]
@@ -12917,6 +13484,156 @@ mod thread_list_tally_tests {
 }
 
 #[cfg(test)]
+mod send_release_tests {
+    use super::{event_item_to_json, ActiveTimeline, EventSendState, TimelineRegistry};
+    use matrix_sdk::{
+        ruma::{event_id, events::room::message::RoomMessageEventContent, room_id},
+        send_queue::RoomSendQueueUpdate,
+        test_utils::mocks::MatrixMockServer,
+    };
+    use matrix_sdk_ui::timeline::TimelineBuilder;
+    use serde_json::json;
+    use std::collections::VecDeque;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    };
+    use std::time::Duration;
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Release {
+        Retry,
+        Cancel,
+    }
+
+    fn released_by_action(action: Release) {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+        runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            let room_id = room_id!("!release:localhost");
+            let room = server.sync_joined_room(&client, room_id).await;
+            server.mock_room_state_encryption().plain().mount().await;
+            room.latest_encryption_state().await.unwrap();
+            server.mock_room_send()
+                .body_matches_partial_json(json!({ "body": "a" }))
+                .error_too_large().up_to_n_times(1).expect(1).mount().await;
+            server.mock_room_send()
+                .body_matches_partial_json(json!({ "body": "a" }))
+                .ok(event_id!("$a"))
+                .expect(if action == Release::Retry { 1 } else { 0 })
+                .mount().await;
+            server.mock_room_send()
+                .body_matches_partial_json(json!({ "body": "b" }))
+                .ok(event_id!("$b")).expect(1).mount().await;
+            server.mock_room_redact().ok(event_id!("$redaction")).expect(0).mount().await;
+            let timeline = Arc::new(TimelineBuilder::new(&room).build().await.unwrap());
+            let room_gen = registry.room_gen.load(Ordering::SeqCst);
+            registry.views.lock().unwrap().insert(
+                room_id.to_string(),
+                ActiveTimeline {
+                    hidden_reply_refresh: Vec::new(),
+                    hidden_reply_notify: Arc::new(tokio::sync::Notify::new()),
+                    room_id: room_id.to_string(),
+                    room_gen,
+                    timeline: Some(Arc::clone(&timeline)),
+                    task: None,
+                    pagination_busy: Arc::new(AtomicBool::new(false)),
+                    reached_start: Arc::new(AtomicBool::new(false)),
+                },
+            );
+
+            let queue = room.send_queue();
+            queue.set_enabled(false);
+            let (_, mut updates) = queue.subscribe().await.unwrap();
+            let first = queue.send(RoomMessageEventContent::text_plain("a").into()).await.unwrap();
+            let second = queue.send(RoomMessageEventContent::text_plain("b").into()).await.unwrap();
+            queue.set_enabled(true);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                match tokio::time::timeout_at(deadline, updates.recv()).await {
+                    Ok(Ok(RoomSendQueueUpdate::SendError {
+                        transaction_id, is_recoverable: false, ..
+                    })) if &*transaction_id == first.transaction_id() => break,
+                    Ok(Ok(RoomSendQueueUpdate::SentEvent { .. })) => {
+                        panic!("a send was delivered before Retry/Cancel")
+                    }
+                    Ok(Ok(_)) => {}
+                    _ => panic!("the first item never wedged"),
+                }
+            }
+            let row = loop {
+                let items = timeline.items().await;
+                if let Some(event) = items.iter().filter_map(|item| item.as_event()).find(|event| {
+                    event.transaction_id() == Some(first.transaction_id())
+                        && matches!(event.send_state(), Some(EventSendState::SendingFailed { .. }))
+                }) {
+                    assert!(event.local_echo_send_handle().is_some());
+                    break event_item_to_json(
+                        "failed", event, room_id.as_str(), client.user_id().unwrap().as_str(), &registry,
+                    );
+                }
+                assert!(tokio::time::Instant::now() < deadline, "no failed local echo");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            };
+            assert_eq!(row["send_state"], "failed");
+            assert_eq!(row["send_error"], "rejected");
+            assert_eq!(row["transaction_id"], first.transaction_id().as_str());
+            assert_eq!(row["is_local_echo"], true);
+            assert_eq!(queue.subscribe().await.unwrap().0.len(), 2);
+
+            match action {
+                Release::Retry => registry.retry_send(
+                    &runtime, room_id.to_string(), first.transaction_id().to_string(),
+                ).unwrap(),
+                Release::Cancel => registry.cancel_send(
+                    &runtime, room_id.to_string(), first.transaction_id().to_string(),
+                ).unwrap(),
+            }
+            let expected = match action {
+                Release::Retry => vec![
+                    (first.transaction_id().to_string(), "$a".to_owned()),
+                    (second.transaction_id().to_string(), "$b".to_owned()),
+                ],
+                Release::Cancel => vec![(second.transaction_id().to_string(), "$b".to_owned())],
+            };
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            let mut delivered = Vec::new();
+            while delivered.len() < expected.len() {
+                match tokio::time::timeout_at(deadline, updates.recv()).await {
+                    Ok(Ok(RoomSendQueueUpdate::SentEvent { transaction_id, event_id })) => {
+                        delivered.push((transaction_id.to_string(), event_id.to_string()));
+                    }
+                    Ok(Ok(RoomSendQueueUpdate::SendError { .. })) => panic!("release failed"),
+                    Ok(Ok(_)) => {}
+                    _ => panic!("the production action did not release the held send"),
+                }
+            }
+            assert_eq!(delivered, expected);
+            assert!(queue.subscribe().await.unwrap().0.is_empty());
+            server.server().verify().await;
+        });
+        registry.shutdown(&runtime);
+    }
+
+    #[test]
+    fn retry_releases_the_valid_send_held_behind_a_wedged_one() {
+        released_by_action(Release::Retry);
+    }
+
+    #[test]
+    fn cancel_releases_the_valid_send_held_behind_a_wedged_one() {
+        released_by_action(Release::Cancel);
+    }
+}
+
+#[cfg(test)]
 mod poll_queue_tests {
     use super::{ActiveTimeline, TimelineRegistry};
     use matrix_sdk::ruma::{event_id, room_id};
@@ -12950,7 +13667,6 @@ mod poll_queue_tests {
         let (_server, client, timeline) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().unwrap();
             let room = server.sync_joined_room(&client, room_id!("!poll:localhost")).await;
             server.mock_room_state_encryption().plain().mount().await;
             room.latest_encryption_state().await.unwrap();
@@ -13006,7 +13722,6 @@ mod poll_queue_tests {
         let (_server, client, timeline) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().unwrap();
             let room = server.sync_joined_room(&client, room_id!("!poll:localhost")).await;
             server.mock_room_state_encryption().plain().mount().await;
             room.latest_encryption_state().await.unwrap();
@@ -13056,13 +13771,12 @@ mod poll_queue_tests {
         let (_server, client, room, timeline) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().unwrap();
             let room = server.sync_joined_room(&client, room_id!("!poll:localhost")).await;
             server.mock_room_state_encryption().plain().mount().await;
             room.latest_encryption_state().await.unwrap();
             server
                 .mock_room_send()
-                .ok_with_delay(event_id!("$late"), Duration::from_secs(3))
+                .with_delay(Duration::from_secs(3)).ok(event_id!("$late"))
                 .mount()
                 .await;
             let timeline = TimelineBuilder::new(&room).build().await.expect("timeline");
@@ -13145,7 +13859,6 @@ mod attachment_handoff_tests {
         let (_server, client, room, timeline) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().unwrap();
             server.mock_room_state_encryption().plain().mount().await;
             server
                 .mock_authenticated_media_config()
@@ -13261,7 +13974,7 @@ mod attachment_offline_handoff_tests {
         let (_server, client, room, timeline) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().unwrap();
+            client.event_cache().expect("event cache");
             let room = server
                 .sync_joined_room(&client, room_id!("!attach:localhost"))
                 .await;
@@ -13391,10 +14104,11 @@ pub unsafe extern "C" fn mx_rust_send_text_acked(
 
 #[cfg(test)]
 mod hidden_event_tests {
-    use super::{event_item_to_json, shown_by_filter, TimelineRegistry};
-    use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+    use super::{event_item_to_json, hidden_thread_replies, shown_by_filter,
+        HiddenReplies, HiddenReplySource, TimelineRegistry, HIDDEN_THREAD_REPLIES};
+    use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
     use matrix_sdk::ruma::events::AnySyncTimelineEvent;
-    use matrix_sdk::ruma::room_id;
+    use matrix_sdk::ruma::{device_id, event_id, room_id, user_id};
     use matrix_sdk::ruma::room_version_rules::RoomVersionRules;
     use matrix_sdk::ruma::serde::Raw;
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
@@ -13404,6 +14118,47 @@ mod hidden_event_tests {
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn a_cached_thread_preview_cannot_cross_accounts() {
+        let server = MatrixMockServer::new().await;
+        let first = server.client_builder().build().await;
+        let second = server.client_builder()
+            .logged_in_with_token(
+                "synthetic-preview-session".to_owned(),
+                user_id!("@other:localhost").to_owned(),
+                device_id!("SECOND").to_owned(),
+            )
+            .build().await;
+        let room_id = room_id!("!preview-scope:localhost");
+        let first_room = server.sync_joined_room(&first, room_id).await;
+        let second_room = server.sync_joined_room(&second, room_id).await;
+        let root = event_id!("$preview-scope");
+        let key = (1, 0, String::new());
+        let answer = Arc::new(HiddenReplies {
+            hidden: 0,
+            latest: Some(serde_json::Map::from_iter([(
+                "thread_latest_preview".to_owned(), "private result".into(),
+            )])),
+        });
+        HIDDEN_THREAD_REPLIES.lock().unwrap().push_back((
+            HiddenReplySource::new(&first_room, root.as_str()).unwrap(),
+            key.clone(),
+            answer,
+            None,
+        ));
+
+        let first = hidden_thread_replies(&first_room, root, key.clone(), None).await;
+        let second = hidden_thread_replies(&second_room, root, key, None).await;
+        HIDDEN_THREAD_REPLIES.lock().unwrap().retain(|(source, _, _, _)| {
+            source.root != root.as_str()
+        });
+        assert_eq!(
+            first.unwrap().latest.as_ref().unwrap()["thread_latest_preview"],
+            "private result"
+        );
+        assert!(second.is_none());
+    }
 
     const ROOT: &str = "$root:hidden.example";
 
@@ -13476,7 +14231,6 @@ mod hidden_event_tests {
     async fn live_timeline_of(events: Vec<Value>, show_hidden: bool) -> (Timeline, Vec<(String, Value)>) {
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
-        client.event_cache().subscribe().expect("event cache");
         let room = room_id!("!hidden:hidden.example");
         let mut response = v5::Response::new("pos-1".to_owned());
         let mut entry = v5::response::Room::default();
@@ -13634,6 +14388,7 @@ mod hidden_event_tests {
         }
 
         for (cause, expected) in [
+            (UtdCause::Malformed, "malformed"),
             (UtdCause::Unknown, "no_key"),
             (UtdCause::SentBeforeWeJoined, "membership"),
             (UtdCause::VerificationViolation, "sender_identity_changed"),
@@ -13661,7 +14416,7 @@ mod context_utd_tests {
     use super::TimelineRegistry;
     use crate::EventQueueRef;
     use matrix_sdk::deserialized_responses::TimelineEvent;
-    use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+    use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
     use matrix_sdk::ruma::events::AnySyncTimelineEvent;
     use matrix_sdk::ruma::serde::Raw;
     use matrix_sdk::ruma::RoomId;
@@ -13712,7 +14467,6 @@ mod context_utd_tests {
             .build()
             .await;
         client.encryption().wait_for_e2ee_initialization_tasks().await;
-        client.event_cache().subscribe().expect("event cache");
         client
     }
 

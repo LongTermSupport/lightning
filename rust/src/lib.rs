@@ -72,6 +72,22 @@ use matrix_sdk_ui::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+/// The room view of the client's event cache. matrix-sdk 0.20 initialises the
+/// cache in `ClientBuilder` and feeds it from the sync flow, so it is present
+/// for the Client's life and needs no per-room or per-client subscription.
+pub(crate) async fn sdk_room_cache(
+    room: &Room,
+) -> matrix_sdk::event_cache::Result<(
+    matrix_sdk::event_cache::RoomEventCache,
+    Arc<matrix_sdk::event_cache::EventCacheDropHandles>,
+)> {
+    room.client()
+        .event_cache()
+        .expect("event cache")
+        .room(room.room_id())
+        .await
+}
+
 mod backdrop;
 mod accountprefs;
 mod bgsync;
@@ -276,8 +292,7 @@ struct RustClient {
     // fetches), or every sign-out would wait out the join budget.
     notification_watch_abort: Arc<Mutex<Option<tokio::task::AbortHandle>>>,
     active_request: Arc<Mutex<Option<VerificationRequest>>>,
-    // (flow_id, sas): SasVerification has no flow_id() accessor in matrix-sdk
-    // 0.18.
+    // (flow_id, sas): SasVerification has no flow_id() accessor in matrix-sdk.
     active_sas: Arc<Mutex<Option<(String, SasVerification)>>>,
     // CSRF `state` of the in-flight OAuth request, kept only so a cancelled
     // sign-in can call `OAuth::abort_login(state)`. Scoped to this handle.
@@ -1684,7 +1699,7 @@ pub extern "C" fn mx_rust_backend_name() -> *mut c_char {
 #[no_mangle]
 pub extern "C" fn mx_rust_status_string() -> *mut c_char {
     ffi_string(|| {
-        Ok("Matrix Rust SDK backend linked. Lightning uses matrix-sdk 0.18 and matrix-sdk-ui 0.18 with SDK-owned E2EE sync, timeline pagination, user lookup, encrypted media and protected client-side link previews. No manual crypto in C++.".to_owned())
+        Ok("Matrix Rust SDK backend linked. Lightning uses matrix-sdk 0.20 and matrix-sdk-ui 0.20 with SDK-owned E2EE sync, timeline pagination, user lookup, encrypted media and protected client-side link previews. No manual crypto in C++.".to_owned())
     })
 }
 
@@ -2961,7 +2976,7 @@ async fn run_crypto_bootstrap_observer(
     let mut backup_states = backups.state_stream();
     let mut room_keys = encryption.room_keys_received_stream().await;
     let mut redecryption = Some(Box::pin(
-        client.event_cache().subscribe_to_decryption_reports(),
+        client.event_cache().expect("event cache").subscribe_to_decryption_reports(),
     ));
 
     let (nudge_tx, mut nudge_rx) =
@@ -4000,9 +4015,9 @@ pub(crate) fn receipt_target_past_relations(
 }
 
 async fn newest_cached_event_id(room: &Room) -> Option<OwnedEventId> {
-    match room.event_cache().await {
+    match sdk_room_cache(room).await {
         Ok((cache, _drop_handles)) => cache.events().await.ok().and_then(|events| {
-            events.iter().rev().find_map(|event| event.event_id())
+            events.iter().rev().find_map(|event| event.event_id()).map(ToOwned::to_owned)
         }),
         Err(_) => None,
     }
@@ -4048,7 +4063,7 @@ async fn room_payload_after_receipt(
 }
 
 async fn in_room_receipt_target(room: &Room, chosen: OwnedEventId) -> OwnedEventId {
-    let Ok((cache, _drop_handles)) = room.event_cache().await else {
+    let Ok((cache, _drop_handles)) = crate::sdk_room_cache(&room).await else {
         return chosen;
     };
     let Ok(events) = cache.events().await else {
@@ -4057,7 +4072,7 @@ async fn in_room_receipt_target(room: &Room, chosen: OwnedEventId) -> OwnedEvent
     let tail: Vec<TailEvent> = events
         .iter()
         .filter_map(|event| {
-            let id = event.event_id()?;
+            let id: OwnedEventId = event.event_id()?.into();
             let raw = event.raw();
             let kind = raw.get_field::<String>("type").ok().flatten();
             let content = raw.get_field::<serde_json::Value>("content").ok().flatten();
@@ -4088,20 +4103,20 @@ async fn in_room_receipt_target(room: &Room, chosen: OwnedEventId) -> OwnedEvent
 }
 
 async fn resolve_mark_read_target(room: &Room) -> Option<OwnedEventId> {
-    let cache_newest = match room.event_cache().await {
+    let cache_newest = match crate::sdk_room_cache(&room).await {
         Ok((cache, _drop_handles)) => cache.events().await.ok().and_then(|events| {
-            events.iter().rev().find_map(|event| event.event_id())
+            events.iter().rev().find_map(|event| event.event_id().map(Into::into))
         }),
         Err(_) => None,
     };
-    let latest = room.latest_event().event_id();
+    let latest = room.latest_event().event_id().map(Into::into);
     if cache_newest.is_some() || latest.is_some() {
         return pick_receipt_target(cache_newest, latest, None);
     }
     let mut opts = MessagesOptions::backward();
     opts.limit = uint!(1);
     let fetched = room.messages(opts).await.ok()
-        .and_then(|page| page.chunk.iter().find_map(|event| event.event_id()));
+        .and_then(|page| page.chunk.iter().find_map(|event| event.event_id().map(Into::into)));
     pick_receipt_target(None, None, fetched)
 }
 
@@ -7764,7 +7779,7 @@ fn apply_room_subscription(bridge: &RustClient) {
     bridge.spawn_room_action(async move {
         let refs: Vec<&matrix_sdk::ruma::RoomId> =
             desired.iter().map(|r| r.as_ref()).collect();
-        service.subscribe_to_rooms(&refs).await;
+        service.set_room_subscriptions(&refs).await;
     });
 }
 
@@ -10780,11 +10795,58 @@ fn sent_before(
     }
 }
 
+async fn cache_missing_sdk_events(
+    room: &Room,
+    events: &[matrix_sdk::deserialized_responses::TimelineEvent],
+    current: &(dyn Fn() -> bool + Send + Sync),
+) -> bool {
+    use matrix_sdk_base::event_cache::store::EventCacheStore;
+
+    let client = room.client();
+    match client.event_cache_store().lock().await {
+        Err(_) => {
+            eprintln!(
+                "lightning: event cache store lock failed; skipped caching {} missing events",
+                events.len()
+            );
+        }
+        Ok(guard) => match guard.as_clean() {
+            Some(store) => {
+                let mut failed = 0u64;
+                for event in events {
+                    if !current() {
+                        break;
+                    }
+                    let Some(id) = event.event_id() else { continue };
+                    if matches!(store.find_event(room.room_id(), id).await, Ok(None)) && current() {
+                        if store.save_event(room.room_id(), event.clone()).await.is_err() {
+                            failed += 1;
+                        }
+                    }
+                }
+                if failed > 0 {
+                    eprintln!(
+                        "lightning: event cache save failed for {failed} missing events"
+                    );
+                }
+            }
+            None => {
+                eprintln!(
+                    "lightning: event cache store not clean; skipped caching {} missing events",
+                    events.len()
+                );
+            }
+        },
+    }
+    current()
+}
+
 /// The room's unread tail, oldest first: back to our read receipt or our own
 /// message, and no older than `since_ms` (0: no such bound).
 async fn unread_gap_events(
     room: &Room,
     since_ms: u64,
+    current: &(dyn Fn() -> bool + Send + Sync),
 ) -> Vec<matrix_sdk::deserialized_responses::TimelineEvent> {
     use matrix_sdk::room::MessagesOptions;
     let receipt = room.read_receipts().latest_active.map(|r| r.event_id);
@@ -10801,6 +10863,10 @@ async fn unread_gap_events(
         else {
             break;
         };
+        // SDK 0.20 omits gap-fetched pages from its cache; redecryption needs the missing entries.
+        if !cache_missing_sdk_events(room, &messages.chunk, current).await {
+            return Vec::new();
+        }
         let reached = messages.chunk.last().is_none_or(|oldest| sent_before(oldest, since_ms, now_ms))
             || messages.chunk.iter().any(|event| is_unread_stop(event, receipt.as_deref(), room.own_user_id()));
         newest_first.extend(messages.chunk);
@@ -10834,7 +10900,7 @@ async fn enqueue_unread_gap_events(
         }));
     }
     let verdicts = push_verdict::SyncVerdicts::default();
-    for held in unread_gap_events(room, since_ms).await {
+    for held in unread_gap_events(room, since_ms, current).await {
         let Some(mut event) = held_event_json(room, &held, true, &verdicts).await else {
             continue;
         };
@@ -15459,7 +15525,7 @@ async fn build_client_full(
     // and receipt computation thread-aware.
     //
     // `with_subscriptions: false` does MORE than leave out the MSC4308 sliding
-    // sync extension. In matrix-sdk 0.18 `Client::enabled_thread_subscriptions()`
+    // sync extension. In matrix-sdk 0.20 `Client::enabled_thread_subscriptions()`
     // answers false for it before asking the server, and that one switch also
     // gates (a) the push context's thread-subscription lookup, so the MSC4306
     // `subscribed_thread` / `unsubscribed_thread` rules never match and a
@@ -15477,7 +15543,7 @@ async fn build_client_full(
     // (see oauth.rs), which must not create a store before `whoami` says which
     // account it belongs to.
     //
-    // `handle_refresh_tokens` defaults to false in matrix-sdk 0.18; without it
+    // `handle_refresh_tokens` defaults to false in matrix-sdk 0.20; without it
     // a 401 is not renewed. Rotated tokens must also be persisted
     // (oauth::spawn_token_persistence), or a reused refresh token looks like
     // compromise to an OAuth 2.1 server.
@@ -15493,10 +15559,12 @@ async fn build_client_full(
         HomeserverInput::Url(value) => base.homeserver_url(value),
     };
     let store_lock_config = storelocking::config();
+    // Pinned: the `.expect("event cache")` call sites need the cache on.
     let mut builder = base
         .cross_process_store_config(store_lock_config.clone())
         .user_agent(USER_AGENT)
         .handle_refresh_tokens()
+        .with_event_cache(true)
         .with_encryption_settings(encryption_settings)
         .with_threading_support(ThreadingSupport::Enabled { with_subscriptions: false });
 
@@ -15817,7 +15885,7 @@ fn redaction_applies(
 }
 
 async fn cached_event_ts(room: &Room, event_id: &EventId) -> Option<u64> {
-    let (cache, _drop_handles) = room.event_cache().await.ok()?;
+    let (cache, _drop_handles) = crate::sdk_room_cache(&room).await.ok()?;
     let event = cache.find_event(event_id).await.ok()??;
     event.raw().get_field::<u64>("origin_server_ts").ok().flatten()
 }
@@ -15833,7 +15901,7 @@ fn fully_read_would_move_back(current_ts: Option<u64>, new_ts: Option<u64>) -> b
 }
 
 async fn cached_event_sender(room: &Room, event_id: &EventId) -> Option<OwnedUserId> {
-    let (cache, _drop_handles) = room.event_cache().await.ok()?;
+    let (cache, _drop_handles) = crate::sdk_room_cache(&room).await.ok()?;
     let event = cache.find_event(event_id).await.ok()??;
     event.raw().get_field::<OwnedUserId>("sender").ok().flatten()
 }
@@ -16099,7 +16167,7 @@ async fn decrypted_event_json(
     backlog: bool,
     verdicts: &push_verdict::SyncVerdicts,
 ) -> Option<serde_json::Value> {
-    let (cache, _drop_handles) = room.event_cache().await.ok()?;
+    let (cache, _drop_handles) = crate::sdk_room_cache(&room).await.ok()?;
     let cached = cache.find_event(event_id).await.ok()??;
     cached.encryption_info()?;
     held_event_json(room, &cached, backlog, verdicts).await
@@ -16349,24 +16417,6 @@ fn install_event_handlers(
     sync_notify: Arc<syncnotify::SyncNotify>,
 ) {
     let background = bgsession::for_queue(&events).is_some();
-    // Warm account adoption (live 2026-10-26): `EventCache::subscribe()`
-    // spawns the one task that stores sync responses in the event cache, ONCE
-    // per Client, on whatever runtime calls it first. For a Background handle
-    // that was the sync thread's own runtime (RoomListService::new), so when a
-    // promotion stopped that loop the listener died with it and could never
-    // be spawned again: the adopted session's room list moved while an open
-    // timeline never saw a new event. Subscribing here, on the handle's
-    // shared multi-thread runtime (every caller runs inside run_async_on with
-    // it), keeps the listener alive for the Client's life. Foreground handles
-    // keep today's order.
-    if background {
-        if let Err(err) = client.event_cache().subscribe() {
-            enqueue(&events, json!({
-                "type": "error",
-                "message": format!("event cache subscribe failed: {err}"),
-            }));
-        }
-    }
     let utd_events = Arc::clone(&events);
     let utd_counts: Arc<Mutex<HashMap<OwnedUserId, u64>>> =
         Arc::new(Mutex::new(HashMap::new()));
@@ -17212,7 +17262,7 @@ async fn run_modern_sync(
             previewbackfill::set_ignored(own, &ignored_before);
         }
         let mut forced_looks: Vec<OwnedRoomId> = Vec::new();
-        let latest_events = client.latest_events().await;
+        let latest_events = client.latest_events().await.expect("event cache");
         let mut watched_latest: BTreeSet<OwnedRoomId> = BTreeSet::new();
         let mut room_updates_sub = client.subscribe_to_all_room_updates();
         let mut room_updates_live = background.is_none();
@@ -17231,7 +17281,7 @@ async fn run_modern_sync(
                 if !desired.is_empty() {
                     let refs: Vec<&matrix_sdk::ruma::RoomId> =
                         desired.iter().map(|r| r.as_ref()).collect();
-                    service.subscribe_to_rooms(&refs).await;
+                    service.set_room_subscriptions(&refs).await;
                 }
             }
         };
@@ -17356,6 +17406,7 @@ async fn run_modern_sync(
                 }
                 changed = ignore_list_sub.next() => {
                     if let Some(users) = changed {
+                        let users: Vec<String> = users.iter().map(ToString::to_string).collect();
                         let delta = previewbackfill::ignore_list_delta(&ignored_before, &users);
                         ignored_before = users.clone();
                         if let Some(own) = client.user_id() {
@@ -17610,39 +17661,9 @@ fn classic_sync_request_timeout(first: bool, verifying: bool) -> std::time::Dura
 }
 
 fn classic_sync_settings(timeout: std::time::Duration) -> SyncSettings {
-    SyncSettings::default().timeout(timeout)
-}
-
-/// GitHub #30/#48: the event cache must be listening BEFORE the first classic
-/// /sync request, or that response never reaches it.
-///
-/// `EventCache::subscribe()` spawns the only task that stores sync responses
-/// in the event cache (matrix-sdk 0.18 event_cache/mod.rs). Sliding sync gets
-/// it from `RoomListService::new`; classic sync has no such service, so the
-/// first subscriber used to be the first `TimelineBuilder::build`, i.e. the
-/// first room the user OPENED. Every response before that (the catch-up after
-/// a restart, above all) was processed, its token stored, and its events never
-/// cached. A hole like that is permanent: a later response that is not
-/// `limited` lands after the room's cached events with its `prev_batch`
-/// dropped (event_cache/caches/room/state.rs `handle_sync`), so nothing ever
-/// paginates into the gap. Messages that arrived while the client was closed
-/// stayed missing from the room for good, while Element showed them.
-///
-/// Idempotent: the SDK initialises the listener once per client.
-fn subscribe_event_cache_before_classic_sync(
-    client: &Client,
-    events: &Arc<Mutex<VecDeque<String>>>,
-) {
-    if let Err(err) = client.event_cache().subscribe() {
-        let kind = match err {
-            matrix_sdk::event_cache::EventCacheError::ClientDropped => "client_dropped",
-            _ => "other",
-        };
-        enqueue(events, json!({
-            "type": "rust_trace",
-            "line": format!("classic sync: event cache subscribe failed ({kind})"),
-        }));
-    }
+    // 0.20 added this default true to keep the old pacing; pin it so a later
+    // default change cannot silently drop the loop's one-response-per-second floor.
+    SyncSettings::default().timeout(timeout).throttle_sync_loop(true)
 }
 
 const CLASSIC_CACHE_REPAIR_KEY: &[u8] = b"lightning.event_cache.classic_gap_repair.v1";
@@ -17736,7 +17757,6 @@ async fn repair_classic_event_cache_once(
         return ClassicCacheRepair::Deferred;
     }
 
-    let _ = client.event_cache().subscribe();
     let mut cleared = 0usize;
     let mut waiting = 0usize;
     let mut failed = false;
@@ -17758,10 +17778,12 @@ async fn repair_classic_event_cache_once(
             waiting += 1;
             continue;
         }
-        let ok = match room.event_cache().await {
-            Ok((cache, _handles)) => cache.clear().await.is_ok(),
-            Err(_) => false,
-        };
+        let ok = client
+            .event_cache()
+            .expect("event cache")
+            .clear_room(room.room_id())
+            .await
+            .is_ok();
         if !ok {
             failed = true;
             break;
@@ -17828,7 +17850,6 @@ async fn run_classic_sync_with(
     silence: ClassicSilenceBudget,
 ) {
     enqueue(&events, json!({ "type": "room_list_sync_state", "state": "starting" }));
-    subscribe_event_cache_before_classic_sync(&client, &events);
     sync_notify.catchup.begin(syncnotify::mono_ms());
     let background = bgsession::for_queue(&events);
     let watch_cap = background
@@ -17946,7 +17967,7 @@ async fn run_classic_sync_with(
                         }
                     }
                 }
-                let latest_events = client.latest_events().await;
+                let latest_events = client.latest_events().await.expect("event cache");
                 {
                     let started = std::time::Instant::now();
                     let mut watched = watched.lock().await;
@@ -18760,7 +18781,7 @@ async fn cached_event(
     room: &Room,
     event_id: &EventId,
 ) -> Option<matrix_sdk::deserialized_responses::TimelineEvent> {
-    let (cache, _drop_handles) = room.event_cache().await.ok()?;
+    let (cache, _drop_handles) = crate::sdk_room_cache(&room).await.ok()?;
     cache.find_event(event_id).await.ok()?
 }
 
@@ -18888,13 +18909,13 @@ fn newest_conversation<'a>(
     newest.map(|(ts, event)| {
         let encrypted = event.raw().get_field::<String>("type").ok().flatten().as_deref()
             == Some("m.room.encrypted");
-        (ts, encrypted, event.event_id())
+        (ts, encrypted, event.event_id().map(Into::into))
     })
 }
 
 async fn undecryptable_now(room: &Room, event_id: &EventId) -> previewbackfill::UndecryptableNow {
     use previewbackfill::UndecryptableNow;
-    let Ok((cache, _drop_handles)) = room.event_cache().await else {
+    let Ok((cache, _drop_handles)) = crate::sdk_room_cache(&room).await else {
         return UndecryptableNow::Unknown;
     };
     match cache.find_event(event_id).await {
@@ -18990,7 +19011,7 @@ async fn held_unread_thread_messages(room: &Room) -> u64 {
     let Some(receipt) = room.read_receipts().latest_active.map(|r| r.event_id) else {
         return 0;
     };
-    let Ok((cache, _drop_handles)) = room.event_cache().await else {
+    let Ok((cache, _drop_handles)) = crate::sdk_room_cache(&room).await else {
         return 0;
     };
     let own = room.own_user_id().to_owned();
@@ -19033,7 +19054,7 @@ async fn held_unread_thread_messages(room: &Room) -> u64 {
             let mut cover = 0u64;
             for kind in [ReceiptType::Read, ReceiptType::ReadPrivate] {
                 if let Ok(Some((_, r))) =
-                    room.load_user_receipt(kind, ReceiptThread::Thread(root.clone()), &own).await
+                    room.load_user_receipt(kind, &ReceiptThread::Thread(root.clone()), &own).await
                 {
                     cover = cover.max(r.ts.map_or(0, |t| u64::from(t.get())));
                 }
@@ -19354,7 +19375,7 @@ pub(crate) async fn replacement_admitted(
 ) -> bool {
     let Some(target) = replaced_event_id(edit) else { return true };
     let Some(room) = room else { return edit_encryption.is_some() };
-    let original = match room.event_cache().await {
+    let original = match crate::sdk_room_cache(&room).await {
         Ok((cache, _handles)) => cache.find_event(&target).await.ok().flatten(),
         Err(_) => None,
     };
@@ -26019,7 +26040,7 @@ mod event_lookup_outcome_tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+    use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
     use matrix_sdk::ruma::events::StateEventType;
     use matrix_sdk::ruma::{event_id, mxc_uri, room_id, RoomId};
     use matrix_sdk::test_utils::mocks::{MatrixMockServer, RoomMessagesResponseTemplate};
@@ -30755,6 +30776,8 @@ mod classic_sync_settings_tests {
         assert!(printed.contains("full_state: false"),
                 "classic sync still asks the server to serialise the complete                  state of every joined room on every incremental sync: {printed}");
         assert!(printed.contains("timeout: 30s"), "{printed}");
+        assert!(printed.contains("throttle_sync_loop: true"),
+                "classic sync lost the loop's response pacing: {printed}");
     }
 
     #[test]
@@ -31178,10 +31201,9 @@ mod classic_sync_wedge_tests {
                 watcher
             );
 
-            client.event_cache().subscribe().expect("subscribe");
             let room_id = matrix_sdk::ruma::RoomId::parse(ROOM).expect("room id");
             let room = client.get_room(&room_id).expect("the sync created the room");
-            let (cache, _handles) = room.event_cache().await.expect("room event cache");
+            let (cache, _handles) = crate::sdk_room_cache(&room).await.expect("room event cache");
             let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
             loop {
                 let ids: Vec<String> = cache
@@ -31235,10 +31257,9 @@ mod classic_sync_wedge_tests {
     }
 
     async fn cached_ids(client: &matrix_sdk::Client, room: &str, wanted: Option<&str>) -> Vec<String> {
-        client.event_cache().subscribe().expect("subscribe");
         let room_id = matrix_sdk::ruma::RoomId::parse(room).expect("room id");
         let room = client.get_room(&room_id).expect("room known to the state store");
-        let (cache, _handles) = room.event_cache().await.expect("room event cache");
+        let (cache, _handles) = crate::sdk_room_cache(&room).await.expect("room event cache");
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
             let ids: Vec<String> = cache
@@ -31381,7 +31402,6 @@ mod classic_sync_wedge_tests {
 
             let identity = {
                 let client = restored_client_at(&addr, &store).await;
-                client.event_cache().subscribe().expect("subscribe");
                 let _ = client.sync_once(quick()).await;
                 assert_eq!(cached_ids(&client, MENTIONED, Some(IN_MENTIONED)).await,
                            vec![IN_MENTIONED.to_owned()]);
@@ -31451,7 +31471,6 @@ mod classic_sync_wedge_tests {
 
             {
                 let client = restored_client_at(&addr, &store).await;
-                client.event_cache().subscribe().expect("subscribe");
                 let _ = client.sync_once(quick()).await;
                 assert!(cached_ids(&client, QUIET, Some(LATER)).await.iter().any(|id| id == LATER));
                 assert_eq!(repair_classic_event_cache_once(&client, &events, || true, || 1, t0 + 3).await,
@@ -31509,7 +31528,6 @@ mod classic_sync_wedge_tests {
         runtime.block_on(async {
             use matrix_sdk::config::SyncSettings;
             let client = restored_client_at(&addr, &store).await;
-            client.event_cache().subscribe().expect("subscribe");
             let _ = client.sync_once(SyncSettings::default().timeout(Duration::ZERO)).await;
             let t0 = 1_760_000_000_000u64;
             for start in 1..CLASSIC_CACHE_REPAIR_MAX_STARTS {
@@ -32153,6 +32171,9 @@ mod final_session_tokens_tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod store_close_tests;
+
+#[cfg(test)]
+mod sdk_store_migration_tests;
 
 #[cfg(test)]
 mod labs_tests {
@@ -34112,7 +34133,7 @@ mod utd_recovery_tests {
     use matrix_sdk::deserialized_responses::{ProcessedToDeviceEvent, UnableToDecryptReason};
     use matrix_sdk::encryption::BackupDownloadStrategy;
     use matrix_sdk::ruma::api::client::keys::get_keys;
-    use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+    use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
     use matrix_sdk::ruma::api::client::sync::sync_events::DeviceLists;
     use matrix_sdk::ruma::api::client::to_device::send_event_to_device::v3::Response as ToDeviceResponse;
     use matrix_sdk::ruma::events::{AnyMessageLikeEventContent, AnyToDeviceEvent, ToDeviceEventType};
@@ -34133,8 +34154,8 @@ mod utd_recovery_tests {
     use matrix_sdk_base::crypto::types::requests::AnyOutgoingRequest;
     use matrix_sdk_base::crypto::{
         Account, CollectStrategy, DecryptionSettings, DeviceData, EncryptionSettings,
-        EncryptionSyncChanges, LocalTrust, OlmMachine, RoomEventDecryptionResult,
-        TrustRequirement,
+        EncryptionSyncChanges, LocalTrust, OlmMachine, OlmMachineBuilder,
+        RoomEventDecryptionResult, TrustRequirement,
     };
     use matrix_sdk_base::RequestedRequiredStates;
     use serde_json::json;
@@ -34398,7 +34419,6 @@ mod utd_recovery_tests {
         sessions: &[&str],
     ) -> Arc<Timeline> {
         let room = room_id!("!DovneieKSTkdHKpIXy:morpheus.localhost");
-        client.event_cache().subscribe().expect("event cache");
         let mut response = v5::Response::new("pos-utd".to_owned());
         let mut entry = v5::response::Room::default();
         entry.required_state = vec![Raw::from_json_string(
@@ -34710,7 +34730,6 @@ mod utd_recovery_tests {
     async fn a_gap_fetched_encrypted_event_keeps_one_utd_row_for_activity() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -34758,10 +34777,35 @@ mod utd_recovery_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unread_gap_page_does_not_replace_a_cached_event() {
+        let server = MatrixMockServer::new().await;
+        let client = client_as_built(&server).await;
+        sync_encrypted_room(&client).await;
+        let mut response = v5::Response::new("gap-synced".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.timeline = vec![Raw::from_json_string(
+            gap_message("$gap-existing", "cached body", 1_700_000_000_000).to_string(),
+        ).unwrap()];
+        response.rooms.insert(gap_room().to_owned(), entry);
+        client.process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await.unwrap();
+        server.mock_room_messages()
+            .ok(RoomMessagesResponseTemplate::default().events(vec![timeline_raw(
+                gap_message("$gap-existing", "stale body", 1_700_000_000_000),
+            )]))
+            .mount().await;
+
+        let room = client.get_room(gap_room()).unwrap();
+        assert_eq!(super::unread_gap_events(&room, 0, &|| true).await.len(), 1);
+        let cached = super::cached_event(&room, event_id!("$gap-existing")).await.unwrap();
+        let content: serde_json::Value = cached.raw().get_field("content").unwrap().unwrap();
+        assert_eq!(content["body"], "cached body");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_gap_fetched_utd_row_is_replaced_once_after_the_key_import() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -34856,7 +34900,6 @@ mod utd_recovery_tests {
     async fn a_stale_key_import_cannot_replace_a_gap_row() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -34924,7 +34967,6 @@ mod utd_recovery_tests {
     async fn a_stale_gap_response_adds_no_utd_row() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -34939,9 +34981,9 @@ mod utd_recovery_tests {
             sealed(&alice, gap_message("$stale-utd", "a stale line", 1_700_000_000_000)).await;
         server
             .mock_room_messages()
+            .with_delay(Duration::from_millis(200))
             .ok(RoomMessagesResponseTemplate::default()
-                .events(vec![timeline_raw(encrypted)])
-                .with_delay(Duration::from_millis(200)))
+                .events(vec![timeline_raw(encrypted)]))
             .mount()
             .await;
 
@@ -35098,7 +35140,6 @@ mod utd_recovery_tests {
     async fn a_key_import_during_the_gap_fetch_keeps_one_decrypted_delivery() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -35124,9 +35165,9 @@ mod utd_recovery_tests {
             .mock_room_messages()
             .match_from("page-2")
             .match_limit(85)
+            .with_delay(Duration::from_millis(2000))
             .ok(RoomMessagesResponseTemplate::default()
-                .events(Vec::<Raw<matrix_sdk::ruma::events::AnyTimelineEvent>>::new())
-                .with_delay(Duration::from_millis(2000)))
+                .events(Vec::<Raw<matrix_sdk::ruma::events::AnyTimelineEvent>>::new()))
             .mount()
             .await;
 
@@ -35148,7 +35189,7 @@ mod utd_recovery_tests {
         let cache_id = event_id!("$race-utd");
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let (cache, _handles) = room.event_cache().await.expect("cache");
+            let (cache, _handles) = crate::sdk_room_cache(&room).await.expect("cache");
             match cache.find_event(cache_id).await.expect("lookup") {
                 Some(event) if event.encryption_info().is_none() => break,
                 _ if Instant::now() < deadline => {
@@ -35214,7 +35255,6 @@ mod utd_recovery_tests {
     async fn a_key_report_before_publication_keeps_the_placeholder_then_one_replacement() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -35322,7 +35362,6 @@ mod utd_recovery_tests {
     async fn a_stale_same_room_fetch_publishes_nothing_before_the_next_fetch() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -35395,7 +35434,6 @@ mod utd_recovery_tests {
     async fn a_queued_gap_result_is_dropped_once_its_lifecycle_is_stale() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let bridge = gap_bridge(&client);
         let room = client.get_room(gap_room()).expect("room");
@@ -35653,7 +35691,9 @@ mod utd_recovery_tests {
             let user_id = OwnedUserId::try_from(user_id).expect("user id");
             let device_id = OwnedDeviceId::from(device_id);
             let store = Arc::new(MemoryStore::new());
-            let machine = OlmMachine::with_store(&user_id, &device_id, Arc::clone(&store), None)
+            let machine = OlmMachineBuilder::new(&user_id, &device_id)
+                .with_crypto_store(Arc::clone(&store))
+                .build()
                 .await
                 .expect("olm machine");
             Self { machine, store, user_id, device_id }
@@ -35971,6 +36011,103 @@ mod utd_recovery_tests {
             .await
             .expect("to-device content encrypted");
         encrypted_to_device_event(&sender.user_id, &encrypted)
+    }
+
+    use matrix_sdk_base::crypto::{
+        CallKeyReceipt, CallKeyReceiptHook, CallKeyReceive,
+    };
+
+    struct RecordingHook {
+        finished: Arc<Mutex<Vec<(CallKeyReceive, CallKeyReceipt)>>>,
+    }
+
+    impl CallKeyReceiptHook for RecordingHook {
+        fn begin(&self) -> Option<CallKeyReceive> {
+            Some(CallKeyReceive {
+                room_id: "!call:example.org".to_owned(),
+                call_generation: 7,
+                lifecycle: 3,
+            })
+        }
+
+        fn finish(&self, receive: CallKeyReceive, receipt: CallKeyReceipt) {
+            self.finished.lock().expect("hook record").push((receive, receipt));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_trust_refused_call_key_fires_the_receipt_hook() {
+        use matrix_sdk_base::crypto::{
+            register_call_key_receipt_hook, CallKeyOutcome,
+        };
+        let me = ForwardingMachine::new("@me:example.org", "MYDEVICE").await;
+        let alice = ForwardingMachine::new("@alice:example.org", "ALICEDEV").await;
+        me.learn(&alice, false).await;
+        alice.learn(&me, false).await;
+        link_olm(&alice, &me).await;
+        let finished = Arc::new(Mutex::new(Vec::new()));
+        let _registration = register_call_key_receipt_hook(
+            &me.user_id,
+            &me.device_id,
+            Arc::new(RecordingHook { finished: Arc::clone(&finished) }),
+        );
+        async fn deliver_strict(
+            machine: &ForwardingMachine,
+            events: Vec<Raw<AnyToDeviceEvent>>,
+        ) -> Vec<ProcessedToDeviceEvent> {
+            let changed = DeviceLists::default();
+            let counts: BTreeMap<matrix_sdk::ruma::OneTimeKeyAlgorithm, matrix_sdk::ruma::UInt> =
+                BTreeMap::new();
+            machine
+                .machine
+                .receive_sync_changes(
+                    EncryptionSyncChanges {
+                        to_device_events: events,
+                        changed_devices: &changed,
+                        one_time_keys_counts: &counts,
+                        unused_fallback_keys: None,
+                        next_batch_token: None,
+                    },
+                    &DecryptionSettings {
+                        sender_device_trust_requirement: TrustRequirement::CrossSigned,
+                    },
+                )
+                .await
+                .expect("sync changes")
+                .0
+        }
+        let content = json!({
+            "room_id": "!call:example.org",
+            "member": { "claimed_device_id": "ALICEDEV" },
+            "keys": { "0": { "key": "DISTINCTIVEKEYMATERIAL0" } },
+        });
+        let refused = forward_raw(&alice, &me, "io.element.call.encryption_keys", &content).await;
+        let processed = deliver_strict(&me, vec![refused]).await;
+        assert!(
+            matches!(processed.as_slice(), [ProcessedToDeviceEvent::UnableToDecrypt { .. }]),
+            "a refused key must not be delivered: {processed:?}",
+        );
+        let finished = finished.lock().expect("hook record");
+        assert_eq!(finished.len(), 1, "the receipt hook fires exactly once");
+        let (receive, receipt) = &finished[0];
+        assert_eq!(receive.room_id, "!call:example.org");
+        assert_eq!(receive.call_generation, 7);
+        assert_eq!(receipt.outcome, CallKeyOutcome::TrustRefused);
+        assert_eq!(receipt.room_id, "!call:example.org");
+        assert_eq!(receipt.sender.as_str(), "@alice:example.org");
+        assert_eq!(receipt.device_id.as_str(), "ALICEDEV");
+        assert!(
+            !format!("{receipt:?}").contains("DISTINCTIVEKEYMATERIAL0"),
+            "a receipt never carries key material",
+        );
+        drop(finished);
+        me.learn(&alice, true).await;
+        let accepted = forward_raw(&alice, &me, "io.element.call.encryption_keys", &content).await;
+        let processed = deliver_strict(&me, vec![accepted]).await;
+        assert!(
+            matches!(processed.as_slice(), [ProcessedToDeviceEvent::Decrypted { .. }]),
+            "a trusted sender's key is delivered: {processed:?}",
+        );
     }
 
     const FORWARD_ROOM: &str = "!forwarding:example.org";
@@ -37001,7 +37138,6 @@ mod utd_preview_relook_tests {
     }
 
     async fn cache_events(client: &matrix_sdk::Client, room: &OwnedRoomId, items: Vec<TimelineEvent>) {
-        client.event_cache().subscribe().unwrap();
         client
             .event_cache_store()
             .lock()
@@ -37047,6 +37183,7 @@ mod utd_preview_relook_tests {
         let mut events = client
             .latest_events()
             .await
+            .expect("latest events")
             .listen_and_subscribe_to_room(&id)
             .await
             .unwrap()
@@ -37063,7 +37200,7 @@ mod utd_preview_relook_tests {
         );
         assert!(matches!(room.latest_event(), LatestEventValue::None));
 
-        let (cache, _drop_handles) = room.event_cache().await.unwrap();
+        let (cache, _drop_handles) = crate::sdk_room_cache(&room).await.unwrap();
         let stored = cache
             .find_event(event_id!("$utd-alone:localhost"))
             .await
@@ -37092,6 +37229,7 @@ mod utd_preview_relook_tests {
         let mut events = client
             .latest_events()
             .await
+            .expect("latest events")
             .listen_and_subscribe_to_room(&id)
             .await
             .unwrap()
@@ -37105,12 +37243,12 @@ mod utd_preview_relook_tests {
         let latest = events.next_now().await;
         assert!(
             matches!(&latest, LatestEventValue::Remote(event)
-                if event.event_id() == Some(event_id!("$older:localhost").to_owned())),
+                if event.event_id() == Some(event_id!("$older:localhost"))),
             "the SDK skips the encrypted newest event: {latest:?}"
         );
         assert!(
             matches!(room.latest_event(), LatestEventValue::Remote(event)
-                if event.event_id() == Some(event_id!("$older:localhost").to_owned())),
+                if event.event_id() == Some(event_id!("$older:localhost"))),
             "the room payload sees the older event as its latest: {:?}",
             room.latest_event()
         );

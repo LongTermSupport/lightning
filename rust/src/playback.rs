@@ -2738,18 +2738,15 @@ mod live_delivery_tests {
             let server = MatrixMockServer::new().await;
             server.mock_room_state_encryption().plain().mount().await;
             let client = server.client_builder().build().await;
-            let mut response = matrix_sdk::ruma::api::client::sync::sync_events::v5::Response::new(
-                "pos-1".to_owned(),
-            );
-            let mut plain =
-                matrix_sdk::ruma::api::client::sync::sync_events::v5::response::Room::default();
+            let mut response =
+                matrix_sdk::ruma::api::client::sync::sync_events::msc4186::Response::new("pos-1".to_owned());
+            let mut plain = matrix_sdk::ruma::api::client::sync::sync_events::msc4186::response::Room::default();
             plain.required_state = vec![create(), member(ME)];
             response.rooms.insert(
                 matrix_sdk::ruma::room_id!("!plain:localhost").to_owned(),
                 plain,
             );
-            let mut locked =
-                matrix_sdk::ruma::api::client::sync::sync_events::v5::response::Room::default();
+            let mut locked = matrix_sdk::ruma::api::client::sync::sync_events::msc4186::response::Room::default();
             locked.required_state = vec![create(), encryption(), member(ME)];
             response.rooms.insert(
                 matrix_sdk::ruma::room_id!("!locked:localhost").to_owned(),
@@ -2763,10 +2760,12 @@ mod live_delivery_tests {
         });
 
         let events: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let timelines = Arc::new(crate::timeline::TimelineRegistry::new(
+            Arc::clone(&events)));
         crate::install_event_handlers(
             &client,
             Arc::clone(&events),
-            Arc::new(crate::timeline::TimelineRegistry::new(Arc::clone(&events))),
+            timelines,
             Default::default(),
             Default::default(),
             Default::default(),
@@ -2775,11 +2774,9 @@ mod live_delivery_tests {
         );
 
         rt.block_on(async {
-            let mut response = matrix_sdk::ruma::api::client::sync::sync_events::v5::Response::new(
-                "pos-2".to_owned(),
-            );
-            let mut plain =
-                matrix_sdk::ruma::api::client::sync::sync_events::v5::response::Room::default();
+            let mut response =
+                matrix_sdk::ruma::api::client::sync::sync_events::msc4186::Response::new("pos-2".to_owned());
+            let mut plain = matrix_sdk::ruma::api::client::sync::sync_events::msc4186::response::Room::default();
             plain.timeline = vec![
                 raw(control("$live-control:localhost")),
                 raw(message("$plain-barrier:localhost")),
@@ -2788,8 +2785,7 @@ mod live_delivery_tests {
                 matrix_sdk::ruma::room_id!("!plain:localhost").to_owned(),
                 plain,
             );
-            let mut locked =
-                matrix_sdk::ruma::api::client::sync::sync_events::v5::response::Room::default();
+            let mut locked = matrix_sdk::ruma::api::client::sync::sync_events::msc4186::response::Room::default();
             locked.timeline = vec![
                 raw(control("$injected:localhost")),
                 raw(message("$locked-barrier:localhost")),

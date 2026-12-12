@@ -4027,8 +4027,8 @@ where
 
 async fn restart_membership_delay(client: &Client, id: String) -> Result<(), String> {
     use matrix_sdk::ruma::api::client::delayed_events::update_delayed_event;
-    let request = update_delayed_event::unstable::Request::new(
-        id, update_delayed_event::unstable::UpdateAction::Restart);
+    let request = update_delayed_event::msc4140_v2::Request::new(
+        id, update_delayed_event::UpdateAction::Restart);
     match tokio::time::timeout(DISCOVERY_TIMEOUT, client.send(request)).await {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(err)) => Err(classify_room_error(&err.to_string()).to_owned()),
@@ -4039,8 +4039,8 @@ async fn restart_membership_delay(client: &Client, id: String) -> Result<(), Str
 async fn cancel_membership_delay(client: &Client, id: &str) -> bool {
     use matrix_sdk::ruma::api::client::delayed_events::update_delayed_event;
     if id.is_empty() { return true; }
-    let request = update_delayed_event::unstable::Request::new(
-        id.to_owned(), update_delayed_event::unstable::UpdateAction::Cancel);
+    let request = update_delayed_event::msc4140_v2::Request::new(
+        id.to_owned(), update_delayed_event::UpdateAction::Cancel);
     match tokio::time::timeout(DISCOVERY_TIMEOUT, client.send(request)).await {
         Ok(Ok(_)) => true,
         Ok(Err(err)) => classify_room_error(&err.to_string()) == "not_found",
@@ -4062,7 +4062,7 @@ async fn schedule_delayed_leave(
     };
     let room_id = matrix_sdk::ruma::RoomId::parse(room_id)
         .map_err(|_| "invalid".to_owned())?;
-    let request = delayed_state_event::unstable::Request::new_raw(
+    let request = delayed_state_event::msc4140::Request::new_raw(
         room_id,
         state_key.to_owned(),
         StateEventType::from(EV_MEMBER_LEGACY),
@@ -4251,7 +4251,7 @@ fn update_delayed(
     op_id: u64,
 ) -> Result<(), String> {
     use matrix_sdk::ruma::api::client::delayed_events::update_delayed_event;
-    use update_delayed_event::unstable::UpdateAction;
+    use update_delayed_event::UpdateAction;
     let client = require_client(bridge)?;
     if sane(&delay_id, MAX_WIRE_LEN).is_none() {
         return Err("invalid delay id".to_owned());
@@ -4267,7 +4267,7 @@ fn update_delayed(
     if !bridge.spawn_correlated_action_emitting(
         crate::opoutcome::Family::Calls, op_id, async move {
         let request =
-            update_delayed_event::unstable::Request::new(delay_id, action);
+            update_delayed_event::msc4140_v2::Request::new(delay_id, action);
         let result =
             tokio::time::timeout(DISCOVERY_TIMEOUT, client.send(request)).await;
         if !timelines.lifecycle_current(lifecycle) {
