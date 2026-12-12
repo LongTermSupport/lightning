@@ -161,6 +161,12 @@ QString SharedPlaybackController::pendingNonce() const
     return m_outstanding ? m_outstanding->nonce : QString();
 }
 
+QString SharedPlaybackController::controllerUserId() const
+{
+    const Control *winner = winningControl();
+    return winner ? winner->stamp.sender : QString();
+}
+
 qint64 SharedPlaybackController::now() const
 {
     return m_clock ? m_clock() : steadyNowMs();

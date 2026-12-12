@@ -34792,6 +34792,7 @@ mod sync_probe_selection_tests {
                     client,
                     Arc::clone(&events),
                     Arc::new(Mutex::new(None)),
+                    Arc::new(Mutex::new(Default::default())),
                     Arc::new(indexall::Control::new(Path::new(""))),
                     Arc::new(AtomicBool::new(false)),
                     Arc::clone(&sync_mode),
