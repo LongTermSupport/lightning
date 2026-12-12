@@ -2981,6 +2981,8 @@ void SettingsManager::setLabsMessageExpiry(bool on)
         return;
     m_store->setValue(QLatin1String(kLabsMessageExpiry), on);
     Q_EMIT labsMessageExpiryChanged();
+}
+
 bool SettingsManager::labsProtectFreshStores() const
 {
     return storedTrue(m_store->value(QLatin1String(kLabsProtectFreshStores)));
