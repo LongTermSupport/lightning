@@ -6,6 +6,7 @@
 
 #include "app/AccountAvatarStore.h"
 #include "app/AppController.h"
+#include "app/RecoveryCenter.h"
 #include "app/SettingsManager.h"
 #include "matrix/CallSignal.h"
 #include "matrix/MatrixClient.h"
@@ -1112,6 +1113,52 @@ private Q_SLOTS:
         QVERIFY(app.railLayout()->folderOf(bobSpace).isEmpty());
     }
 
+    void recoveryHistoryDoesNotFollowTheAccount()
+    {
+        AppController app(AppController::MockBackend);
+        FakeSecretStore secrets;
+        app.settings()->setSecretStore(&secrets);
+        app.settings()->saveSession(kHsOne, kAlice,
+                                    QStringLiteral("ALICEDEV"),
+                                    QStringLiteral("alice-token-fixture"));
+        app.settings()->saveSession(kHsTwo, kBob, QStringLiteral("BOBDEV"),
+                                    QStringLiteral("bob-token-fixture"));
+        app.switchToAccount(kAlice);
+        QTRY_VERIFY(!app.accountSwitching());
+        QTRY_COMPARE(app.auth()->currentUserId(), kAlice);
+
+        RecoveryCenter::Inputs inputs;
+        inputs.sync = RecoveryCenter::SyncError;
+        inputs.notificationPath = RecoveryCenter::NotificationDesktop;
+        app.recovery()->setInputsProvider([&inputs] { return inputs; });
+        app.recovery()->refresh();
+        inputs.sync = RecoveryCenter::SyncHealthy;
+        app.recovery()->refresh();
+        QVERIFY(app.recovery()->hasResolved());
+
+        inputs.sync = RecoveryCenter::SyncError;
+        app.switchToAccount(kBob);
+        QTRY_VERIFY(!app.accountSwitching());
+        QTRY_COMPARE(app.auth()->currentUserId(), kBob);
+
+        QVERIFY2(!app.recovery()->hasResolved(),
+                 "the previous account's recovery history followed the switch");
+        app.recovery()->refresh();
+        QVariantMap sync;
+        for (const QVariant &value : app.recovery()->items()) {
+            const QVariantMap row = value.toMap();
+            if (row.value(QStringLiteral("id")).toString()
+                == QLatin1String("sync")) {
+                sync = row;
+            }
+        }
+        QVERIFY(!sync.isEmpty());
+        QVERIFY2(!sync.value(QStringLiteral("resolved")).toBool(),
+                 "the next account showed a resolved state it never observed");
+        QVERIFY2(!sync.value(QStringLiteral("hasLastSuccess")).toBool(),
+                 "the next account inherited the previous last-success time");
+    }
+
     void removingTheActiveAccountStillDeletesItsLocalState()
     {
         AppController app(AppController::MockBackend);
@@ -1419,6 +1466,11 @@ private Q_SLOTS:
         QVERIFY(mock);
         auto *calls = app.calls();
         QVERIFY(calls);
+        const QString room = QStringLiteral("!dm-bob:mock.local");
+        MemberInfo self;
+        self.userId = QStringLiteral("@alice:mock.local");
+        calls->setOwnUserId(self.userId);
+        mock->setRoomMemberForTest(room, self);
         mock->indexAllHold = 0;
         mock->indexAllHoldCalls = 0;
 
@@ -1426,9 +1478,9 @@ private Q_SLOTS:
             const int before = mock->indexAllHoldCalls;
             CallSignal invite;
             invite.kind = CallSignal::Kind::Invite;
-            invite.roomId = QStringLiteral("!call:mock.local");
+            invite.roomId = room;
             invite.eventId = QStringLiteral("$invite-") + id;
-            invite.sender = QStringLiteral("@peer:mock.local");
+            invite.sender = QStringLiteral("@bob:mock.local");
             invite.callId = id;
             invite.partyId = QStringLiteral("peer-party");
             invite.lifetimeMs = 60000;

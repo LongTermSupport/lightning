@@ -14,6 +14,127 @@ record exists. scripted: an automated or headless run; maintainer: run by hand
 | MatrixRTC calls from a Windows package | 0.9.8 portable | Windows 11 guest | published Linux AppImage | PASS | any build after 0.9.8 | 2026-09-17 |
 | Windows package against other clients | 0.9.7 portable | Windows 11 guest | Sable 1.21.0, Element Call, 0.9.7 AppImage | PASS | any build after 0.9.7 | 2026-09-16 |
 | Anything on macOS | none | macOS | none | NOT TESTED | everything | none |
+| Live SFU audio source switching | 0.10.7+git20261201.1af80d1 Flatpak (fork pipeline 3139181946) | Linux Wayland (headless), Flatpak and direct lanes | Two Lightning peers | PASS (scripted) | physical devices, busy device, legacy lane, Windows, macOS | 2026-12-01 |
+| Live camera source switching | same Flatpak | Linux Wayland (headless), Flatpak and direct lanes | Two Lightning peers and mock camera portal | NOT TESTED | physical cameras, camera-to-camera switch, far-end video render, legacy lane, Windows, macOS | 2026-12-01 |
+| Encrypted VP9 screen-share receive from a real sender | none | none | none | NOT TESTED | single-layer and SVC/multi-layer receive, packet-loss keyframe recovery, join/leave beside an AV1-only track, audio continuity | 2026-12-09 |
+| Durable outbox and attachment transfers | `0.10.7+git20261201.95c85ef` Flatpak (fork pipeline 3139409926) | Linux Wayland (headless), Flatpak | Continuwuity and matrix-nio second client | NOT TESTED | every scenario: the run's raw outputs are no longer available | 2026-12-01 |
+
+## 2026-12-09 — MEDIA-CODEC-04: encrypted VP9 interoperability is not tested live
+
+No packaged build of this revision was run and no real VP9 or AV1 sender was
+connected, so every row is NOT TESTED. The package lane was not run in this
+review environment, which leaves no binary from this revision to install.
+
+| Scenario | Result | Required evidence / why not tested |
+| --- | --- | --- |
+| Encrypted VP9 single-layer screen share: received, decrypted, decoded, rendered | NOT TESTED | needs a packaged Lightning receiver and an Element Call/Sable sender whose negotiated codec is encrypted VP9 |
+| Encrypted VP9 SVC/multi-layer receive | NOT TESTED | same, with a sender that offers more than one spatial layer (a VP9 camera, not an `L1T3` share) |
+| Packet loss and keyframe recovery (an interrupted share resumes) | NOT TESTED | needs a live encrypted VP9 stream; the unit loss probe carries plain VP8 only |
+| Join/leave beside an AV1-only unsupported track | NOT TESTED | needs a live AV1-only publisher; AV1 receive stays BLOCKED by the MEDIA-CODEC-05 record |
+| Audio continuity through every row above | NOT TESTED | no live call |
+
+A future run records sender/receiver versions, encryption state, negotiated
+codec, received/decoded/rendered evidence (`LIGHTNING_CALL_TRACE`,
+`--call-media-status`) and audio continuity, with a deterministic non-private
+test pattern. Receive-only evidence is not VP9 send support.
+
+## 2026-12-01 — REL-O06/REL-T06: durable outbox and attachment transfers
+
+Binary: the Flatpak built by fork package pipeline 3139409926 (build-flatpak
+job 18541312749, validate-flatpak job 18541312750) as
+`lightning_0.10.7+git20261201.95c85ef_amd64.flatpak`, source
+`95c85ef3ec2382360b1b5f4c78c4e471281dd0e1`; runtime `org.kde.Platform` 6.11,
+Qt 6.11.3, GStreamer 1.26.11, Flatpak 1.18.4. The docs-only commits after that
+SHA do not change the binary.
+
+Environment: private Continuwuity 26.9.1, test-only nginx 1.30.8 for fault
+injection, private headless sway 1.12 (pixman), private HOME/XDG/keyring and a
+private PulseAudio null sink. A matrix-nio second client used a fixed device
+and decrypted room and thread media. Synthetic fixtures only; no bodies,
+tokens, keys or raw room or event ids are recorded here.
+
+**Status: NOT TESTED.** The run's sender query, receiver JSONL, nginx
+responses and app log were kept outside this repository and are no longer
+available, so no scenario from that run has a committed record. The item
+therefore remains NOT TESTED for acceptance and does not certify c13-1
+complete.
+
+Scenarios that must be re-run with committed sanitized outputs before any
+PASS claim: text sent offline then reconnect; restart while still offline;
+a deliberately rejected attachment plus Retry; leave a room with a pending
+send; a thread send while switching rooms; a background-account send; the
+room/thread x encrypted/unencrypted upload matrix with complete reviewed and
+received SHA-256 values; one accepted event per SDK transaction. An
+attachment queued across a restart/retry was not exercised in the run.
+
+Limitation-only cases, not exercised: revoked permissions, a disk-full
+enqueue, a pre-enqueue shutdown, each direct route left by rel-17, Windows,
+macOS and a real public server.
+
+## 2026-12-01 — MEDIA-SW-06: source switching and the device/platform matrix
+
+An agent's run, not Rokas's confirmation. Build `1af80d1b` (0.10.7) from the
+fork package pipeline 3139181946 (build-flatpak job 18539491605), installed as
+a private Flatpak; runtime `org.kde.Platform` 6.11, Qt 6.11.2 (built with
+6.11.3), GStreamer 1.26.11, FFmpeg 7.1.3. The session was a private
+Continuwuity + LiveKit netns, headless sway 1.12 (pixman) and a private
+PulseAudio with two sine sources as microphones (`micA` 440 Hz, `micB` 880 Hz)
+and null sinks as the speakers (`outrx`, `outtx`). No physical camera or
+microphone exists on this machine; every audio result below is far-end
+audio measured by a 4-second Goertzel capture of the receiving peer's output
+sink, not a local preview. Evidence and screenshots are under
+`/mnt/storage/scratch/oc-live/med-12/`.
+
+**SFU lane (encrypted MatrixRTC room over LiveKit), Flatpak portal peer plus
+one peer running the same deployment unsandboxed (direct lane):**
+
+| Scenario | Result | Evidence |
+| --- | --- | --- |
+| Microphone A to B while camera off | PASS | far-end `outrx` changed 440 Hz (level 182) to 880 Hz (level 237); log `microphone switched mid-call ... track, encoder and encryption unchanged` |
+| Rapid A to B to A | PASS | last selection won; far-end ended at 440 Hz (level 258), 1.8 at 880 Hz |
+| System default source A to B | PASS | with the peer on "System default", `pactl set-default-source micB` moved the far end from 440 Hz to 880 Hz (level 213) |
+| Unplugged selected microphone (module removed) | PASS | both peers fell back to the remaining default source (`chosen= false`), the call stayed connected, and far-end audio returned at 440 Hz within a few seconds |
+| Call ends during a switch | PASS | `teardown state= 6` immediately; `a capture started off the GUI thread ... detached and finished off the GUI thread`; no crash and the peer saw a normal participant leave |
+| Suspended/reconnected call (LiveKit restarted) | PASS | `sfu state= "resuming" category= "signal_lost"`, then `reconnect attempt 3 joined inCall= 1 elapsedMs= 7100`, transport `connected` again; microphone republished |
+| Portal denial | PASS | mock `org.freedesktop.portal.Camera` returned Request response 1 on a private bus: `camera portal declined`; call stayed connected, camera stayed off, the bar offered "Camera request cancelled. Click to try again." |
+| Portal grant and PipeWire connection | PASS | `camera portal granted; pipewire remote open`, `camera source= xdg camera portal (pipewiresrc)` |
+| Synthetic portal camera delivers frames | FAIL | Camera track published, then `camera delivered no frames` and `publish failed category= "camera_no_frames"` after 15 s. The call and audio continued. Real camera media remains NOT TESTED |
+| Camera-to-camera switch | NOT TESTED | `QMediaDevices` has no video device here (no `/dev/video*`, no kernel V4L2/PipeWire camera); `LIGHTNING_CALL_TEST_CAMERA` is only wired into the legacy lane, so the SFU lane has no synthetic camera. The camera unit and loopback suites remain the only switching evidence |
+| Far-end video render | NOT TESTED | headless pixman has no OpenGL context: `no usable OpenGL context ... CALL AND SCREEN-SHARE VIDEO WILL NOT BE DISPLAYED`; Qt refuses to show video even when a track decodes |
+| Busy device | NOT TESTED | the private PulseAudio has no exclusive-open model to make a source busy |
+
+**Direct V4L2/PipeWire lane (the same Flatpak deployment run unsandboxed
+under the same Wayland session, so it opens devices itself):**
+
+| Scenario | Result | Evidence |
+| --- | --- | --- |
+| Microphone switching, rapid picks, default change, unplug | PASS | same code path and the same measured far-end tones as the SFU table |
+| Camera on without any device | PASS (honest refusal) | `camera route= direct sandboxed= false device_node= false`; `Cannot identify device '/dev/video0'`; call and audio unaffected |
+| Camera switching | NOT TESTED | no `/dev/video0` and no synthetic direct source |
+
+**Platform rows:**
+
+| Row | Result | Why |
+| --- | --- | --- |
+| Wayland + xdg-desktop-portal, audio and portal handshake | PASS | audio switched; the camera portal denial and grant handshake reached their expected states |
+| Wayland + xdg-desktop-portal, real camera switching | NOT TESTED | no physical camera |
+| Direct V4L2/PipeWire, audio switching | PASS | far-end tone changes measured |
+| Direct V4L2/PipeWire, camera switching | NOT TESTED | no camera device |
+| Windows package | NOT TESTED | no Windows guest available |
+| macOS package | NOT TESTED | no macOS hardware available |
+
+**Legacy 1:1 lane:** NOT TESTED for switching. The API-created DM was
+recognised as a one-to-one chat and the app dispatched a `legacy` call
+(`call start requested lane= "legacy"`), but the invited peer never rang in
+this rig and no media session was established. The legacy camera test pattern
+is the only synthetic camera source and was therefore not exercised live.
+
+**Warnings seen in every run, none specific to switching:** the software
+renderer notice above; `libsecret ... unavailable ... falling back to insecure
+QSettings` (the private session bus has no keyring); libnice
+`Can't resolve STUN server ... global.stun.twilio.com` inside the isolated
+network namespace. None changed call state; the rig's own LiveKit service was
+used for signalling.
 
 ## 2026-11-01 — the 0.10.3 live rounds: real-server calls and a GUI sweep
 

@@ -7,11 +7,13 @@
 #include "matrix/MatrixClient.h"
 #include "media/MediaBridge.h"
 
+#include <QBuffer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QImage>
 #include <QJsonObject>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -34,6 +36,7 @@ public:
     struct Fetch { quint64 opId; QString key; };
     QList<Fetch> fetches;
     QList<quint64> cancels;
+    bool acknowledgeCancels = true;
 
     bool supportsMediaBridge() const override { return true; }
     quint64 fetchMedia(const QString &mediaKey, int, int) override
@@ -46,12 +49,19 @@ public:
     {
         return nextOp++;
     }
-    void cancelMediaFetch(quint64 opId) override { cancels.append(opId); }
-    void succeed(quint64 opId, const QByteArray &bytes)
+    void cancelMediaFetch(quint64 opId) override
     {
-        Q_EMIT mediaReady(opId, QString(), 0, bytes,
-                          QStringLiteral("application/octet-stream"),
-                          QString());
+        cancels.append(opId);
+        if (acknowledgeCancels)
+            Q_EMIT operationCancelled(opId);
+    }
+    void finishCancel(quint64 opId) { Q_EMIT operationCancelled(opId); }
+    void succeed(quint64 opId, const QByteArray &bytes,
+                 const QString &mime =
+                     QStringLiteral("application/octet-stream"),
+                 const QString &filename = QString())
+    {
+        Q_EMIT mediaReady(opId, QString(), 0, bytes, mime, filename);
     }
     void fail(quint64 opId, const QString &category)
     {
@@ -186,6 +196,18 @@ QByteArray readFile(const QString &path)
 {
     QFile f(path);
     return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+QByteArray pngBytes()
+{
+    QImage image(2, 2, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    if (!buffer.open(QIODevice::WriteOnly))
+        return {};
+    image.save(&buffer, "PNG");
+    return bytes;
 }
 
 }
@@ -836,6 +858,42 @@ private Q_SLOTS:
         QTRY_VERIFY(QFileInfo::exists(dir.path() + QStringLiteral("/photo.jpg")));
     }
 
+    void anUnnamedDownloadIsNamedFromTheMessageTypeAndItsBytes()
+    {
+        QTemporaryDir dir;
+        Fixture f(dir.path());
+        f.downloads->download(QStringLiteral("$photo"), QString(), QString(),
+                              QStringLiteral("m.image"));
+        QCOMPARE(f.client.fetches.size(), 1);
+        f.client.succeed(f.client.fetches.at(0).opId, pngBytes());
+        QTRY_COMPARE(f.downloads->items().value(0).toMap()
+                         .value(QStringLiteral("state")).toString(),
+                     QStringLiteral("done"));
+        QVERIFY(QFileInfo::exists(dir.path() + QStringLiteral("/image.png")));
+        QCOMPARE(f.downloads->items().value(0).toMap()
+                     .value(QStringLiteral("fileName")).toString(),
+                 QStringLiteral("image.png"));
+    }
+
+    void aDownloadUsesTheNameTheMediaArrivesWith()
+    {
+        QTemporaryDir dir;
+        Fixture f(dir.path());
+        f.downloads->download(QStringLiteral("$photo"), QString(), QString(),
+                              QStringLiteral("m.image"));
+        QCOMPARE(f.client.fetches.size(), 1);
+        f.client.succeed(f.client.fetches.at(0).opId, pngBytes(),
+                         QStringLiteral("image/png"),
+                         QStringLiteral("cat.png"));
+        QTRY_COMPARE(f.downloads->items().value(0).toMap()
+                         .value(QStringLiteral("state")).toString(),
+                     QStringLiteral("done"));
+        QVERIFY(QFileInfo::exists(dir.path() + QStringLiteral("/cat.png")));
+        QCOMPARE(f.downloads->items().value(0).toMap()
+                     .value(QStringLiteral("fileName")).toString(),
+                 QStringLiteral("cat.png"));
+    }
+
     void aFileThatCanRunCodeIsNeverOpened()
     {
         QTemporaryDir dir;
@@ -870,6 +928,125 @@ private Q_SLOTS:
         QVERIFY(f.downloads->items().isEmpty());
         QCOMPARE(f.client.cancels.size(), 1);
         QVERIFY(QDir(dir.path()).entryList(QDir::Files).isEmpty());
+    }
+
+    void twoDownloadsStartedBackToBackBothComplete()
+    {
+        QTemporaryDir dir;
+        Fixture f(dir.path());
+        f.downloads->download(QStringLiteral("$a"), QStringLiteral("a.zip"),
+                              QStringLiteral("application/zip"));
+        f.downloads->download(QStringLiteral("$b"), QStringLiteral("b.zip"),
+                              QStringLiteral("application/zip"));
+        QCOMPARE(f.client.fetches.size(), 2);
+        QCOMPARE(f.downloads->items().size(), 2);
+        for (const QVariant &value : f.downloads->items()) {
+            QCOMPARE(value.toMap().value(QStringLiteral("state")).toString(),
+                     QStringLiteral("saving"));
+        }
+
+        f.client.succeed(f.client.fetches.at(0).opId, QByteArray("aaa"));
+        QTRY_COMPARE(f.downloads->items().value(0).toMap()
+                         .value(QStringLiteral("state")).toString(),
+                     QStringLiteral("done"));
+        QCOMPARE(f.downloads->items().value(1).toMap()
+                     .value(QStringLiteral("state")).toString(),
+                 QStringLiteral("saving"));
+
+        f.client.succeed(f.client.fetches.at(1).opId, QByteArray("bbb"));
+        QTRY_COMPARE(f.downloads->items().value(1).toMap()
+                         .value(QStringLiteral("state")).toString(),
+                     QStringLiteral("done"));
+        QCOMPARE(readFile(dir.path() + QStringLiteral("/a.zip")),
+                 QByteArray("aaa"));
+        QCOMPARE(readFile(dir.path() + QStringLiteral("/b.zip")),
+                 QByteArray("bbb"));
+    }
+
+    void aCachedDownloadKeepsItsProgressWhenAnotherStarts()
+    {
+        QTemporaryDir dir;
+        Fixture f(dir.path());
+        // An audio row's prefetch leaves the bytes here; saving then writes
+        // them without a fetch of its own.
+        f.bridge->mediaSource(QStringLiteral("$a"), QStringLiteral("full"));
+        QCOMPARE(f.client.fetches.size(), 1);
+        f.client.succeed(f.client.fetches.at(0).opId, QByteArray("aaa"));
+        QTRY_VERIFY(!f.bridge->cachedBytes(
+                            QStringLiteral("full:$a")).isEmpty());
+
+        f.downloads->download(QStringLiteral("$a"), QStringLiteral("a.wav"),
+                              QStringLiteral("audio/wav"));
+        QCOMPARE(f.client.fetches.size(), 1);
+        // A cached save must be listed before it starts writing, or the row
+        // loses its progress and cannot be cancelled.
+        QVERIFY(f.bridge->savingKeys().contains(QStringLiteral("$a")));
+
+        f.downloads->download(QStringLiteral("$b"), QStringLiteral("b.wav"),
+                              QStringLiteral("audio/wav"));
+        QCOMPARE(f.client.fetches.size(), 2);
+        QCOMPARE(f.downloads->items().size(), 2);
+        for (const QVariant &value : f.downloads->items()) {
+            QCOMPARE(value.toMap().value(QStringLiteral("state")).toString(),
+                     QStringLiteral("saving"));
+        }
+        QVERIFY(f.bridge->savingKeys().contains(QStringLiteral("$a")));
+        QVERIFY(f.bridge->savingKeys().contains(QStringLiteral("$b")));
+
+        f.client.succeed(f.client.fetches.at(1).opId, QByteArray("bbb"));
+        const auto allDone = [&] {
+            const QVariantList items = f.downloads->items();
+            if (items.size() != 2)
+                return false;
+            for (const QVariant &value : items) {
+                if (value.toMap().value(QStringLiteral("state")).toString()
+                    != QLatin1String("done"))
+                    return false;
+            }
+            return true;
+        };
+        QTRY_VERIFY(allDone());
+        QVERIFY(QFileInfo::exists(dir.path() + QStringLiteral("/a.wav")));
+        QVERIFY(QFileInfo::exists(dir.path() + QStringLiteral("/b.wav")));
+    }
+
+    void cancellingACachedDownloadLeavesAnotherDownloadRunning()
+    {
+        QTemporaryDir dir;
+        Fixture f(dir.path());
+        f.bridge->mediaSource(QStringLiteral("$a"), QStringLiteral("full"));
+        QCOMPARE(f.client.fetches.size(), 1);
+        f.client.succeed(f.client.fetches.at(0).opId, QByteArray("aaa"));
+        QTRY_VERIFY(!f.bridge->cachedBytes(
+                            QStringLiteral("full:$a")).isEmpty());
+
+        f.downloads->download(QStringLiteral("$a"), QStringLiteral("a.wav"),
+                              QStringLiteral("audio/wav"));
+        QVERIFY(f.bridge->savingKeys().contains(QStringLiteral("$a")));
+        f.downloads->download(QStringLiteral("$b"), QStringLiteral("b.wav"),
+                              QStringLiteral("audio/wav"));
+        QCOMPARE(f.client.fetches.size(), 2);
+
+        const int aId = f.downloads->items().value(0).toMap()
+                            .value(QStringLiteral("id")).toInt();
+        QSignalSpy cancelled(f.bridge.get(), &MediaBridge::saveCancelled);
+        f.downloads->cancel(aId);
+        QCOMPARE(cancelled.count(), 1);
+        QCOMPARE(f.downloads->items().size(), 1);
+        QCOMPARE(f.downloads->items().value(0).toMap()
+                     .value(QStringLiteral("mediaKey")).toString(),
+                 QStringLiteral("$b"));
+        QCOMPARE(f.downloads->items().value(0).toMap()
+                     .value(QStringLiteral("state")).toString(),
+                 QStringLiteral("saving"));
+        QVERIFY(!f.bridge->savingKeys().contains(QStringLiteral("$a")));
+        QVERIFY(f.bridge->savingKeys().contains(QStringLiteral("$b")));
+
+        f.client.succeed(f.client.fetches.at(1).opId, QByteArray("bbb"));
+        QTRY_COMPARE(f.downloads->items().value(0).toMap()
+                         .value(QStringLiteral("state")).toString(),
+                     QStringLiteral("done"));
+        QVERIFY(QFileInfo::exists(dir.path() + QStringLiteral("/b.wav")));
     }
 
     void aFailedDownloadLeavesNoFile()
@@ -1205,10 +1382,107 @@ private Q_SLOTS:
                     .isEmpty());
     }
 
+    void mixedSameKeySavesSettleTheirOwnRows_data()
+    {
+        QTest::addColumn<bool>("ackFirst");
+        QTest::newRow("ack-first") << true;
+        QTest::newRow("completion-first") << false;
+    }
+
+    void mixedSameKeySavesSettleTheirOwnRows()
+    {
+        QFETCH(bool, ackFirst);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Fixture f(dir.path());
+        f.client.acknowledgeCancels = false;
+        const QString key = QStringLiteral("$same");
+        const QString mime = QStringLiteral("application/octet-stream");
+        QSignalSpy terminals(f.bridge.get(), &MediaBridge::saveRequestFinished);
+        QSignalSpy cancelled(f.bridge.get(), &MediaBridge::saveCancelled);
+        f.downloads->download(key, QStringLiteral("a.bin"), mime);
+        f.downloads->download(key, QStringLiteral("b.bin"), mime);
+        QCOMPARE(f.client.fetches.size(), 2);
+        QCOMPARE(f.downloads->items().size(), 2);
+        const int idB = f.downloads->items().at(1).toMap()
+                            .value(QStringLiteral("id")).toInt();
+        const quint64 opA = f.client.fetches.at(0).opId;
+        const quint64 opB = f.client.fetches.at(1).opId;
+        f.bridge->cancelSave(key);
+        f.bridge->cancelSave(key);
+        QCOMPARE(f.client.cancels.size(), 2);
+        QCOMPARE(terminals.count(), 0);
+        if (ackFirst) {
+            f.client.finishCancel(opA);
+            QCOMPARE(f.downloads->items().size(), 1);
+            QCOMPARE(f.downloads->items().first().toMap()
+                         .value(QStringLiteral("id")).toInt(), idB);
+            QCOMPARE(f.downloads->items().first().toMap()
+                         .value(QStringLiteral("state")).toString(), QStringLiteral("saving"));
+        }
+        f.client.succeed(opB, "payload");
+        QTRY_COMPARE(terminals.count(), ackFirst ? 2 : 1);
+        if (!ackFirst) {
+            QCOMPARE(f.downloads->items().size(), 2);
+            QCOMPARE(f.downloads->items().at(0).toMap()
+                         .value(QStringLiteral("state")).toString(), QStringLiteral("saving"));
+            QCOMPARE(f.downloads->items().at(1).toMap()
+                         .value(QStringLiteral("state")).toString(), QStringLiteral("done"));
+            f.client.finishCancel(opA);
+        }
+        QCOMPARE(terminals.count(), 2);
+        QCOMPARE(cancelled.count(), 1);
+        QCOMPARE(f.downloads->items().size(), 1);
+        QCOMPARE(f.downloads->items().first().toMap()
+                     .value(QStringLiteral("id")).toInt(), idB);
+        QCOMPARE(f.downloads->items().first().toMap()
+                     .value(QStringLiteral("state")).toString(), QStringLiteral("done"));
+        QCOMPARE(f.downloads->pathForTest(idB), dir.filePath(QStringLiteral("b.bin")));
+        QCOMPARE(readFile(dir.filePath(QStringLiteral("b.bin"))), QByteArray("payload"));
+        QVERIFY(!QFile::exists(dir.filePath(QStringLiteral("a.bin"))));
+        QVERIFY(f.bridge->savingKeys().isEmpty());
+        f.client.succeed(opA, "late");
+        f.client.finishCancel(opB);
+        QCOMPARE(terminals.count(), 2);
+    }
+
+    void cancellingARowDoesNotCancelAnotherSaveOfTheSameKey()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Fixture f(dir.path());
+        f.client.acknowledgeCancels = false;
+        const QString key = QStringLiteral("$same");
+        const QString mime = QStringLiteral("application/octet-stream");
+        f.downloads->download(key, QStringLiteral("a.bin"), mime);
+        f.downloads->download(key, QStringLiteral("b.bin"), mime);
+        QCOMPARE(f.client.fetches.size(), 2);
+        const int idA = f.downloads->items().at(0).toMap().value(QStringLiteral("id")).toInt();
+        const int idB = f.downloads->items().at(1).toMap().value(QStringLiteral("id")).toInt();
+        const quint64 opA = f.client.fetches.at(0).opId;
+        const quint64 opB = f.client.fetches.at(1).opId;
+        f.downloads->cancel(idA);
+        QCOMPARE(f.client.cancels, QList<quint64>{opA});
+        f.downloads->download(key, QStringLiteral("c.bin"), mime);
+        QCOMPARE(f.client.fetches.size(), 3);
+        const int idC = f.downloads->items().at(2).toMap().value(QStringLiteral("id")).toInt();
+        f.client.succeed(f.client.fetches.at(2).opId, "third");
+        f.client.succeed(opB, "second");
+        QTRY_COMPARE(f.downloads->pathForTest(idB), dir.filePath(QStringLiteral("b.bin")));
+        QTRY_COMPARE(f.downloads->pathForTest(idC), dir.filePath(QStringLiteral("c.bin")));
+        f.client.finishCancel(opA);
+        QCOMPARE(f.downloads->items().size(), 2);
+        QCOMPARE(readFile(f.downloads->pathForTest(idB)), QByteArray("second"));
+        QCOMPARE(readFile(f.downloads->pathForTest(idC)), QByteArray("third"));
+        QVERIFY(f.bridge->savingKeys().isEmpty());
+    }
+
     void aFailedRetryPersistsUntilTheDestinationReturns()
     {
         QTemporaryDir dir;
-        Fixture f(dir.path());
+        const QString folder = dir.filePath(QStringLiteral("downloads"));
+        QVERIFY(QDir().mkpath(folder));
+        Fixture f(folder);
         f.settings->setAccountScopedValueFor(
             QString(), kPendingDownloads,
             pendingDownloadJson(QStringLiteral("$doc"),
@@ -1219,15 +1493,14 @@ private Q_SLOTS:
                                     f.launcher.get(),
                                     DownloadsController::Sandbox{});
         resumed.setSettings(f.settings.get());
-        resumed.setDefaultFolderProvider([&dir] { return dir.path(); });
+        resumed.setDefaultFolderProvider([folder] { return folder; });
         const int id = resumed.items().value(0).toMap()
                            .value(QStringLiteral("id"))
                            .toInt();
         resumed.retry(id);
         QTRY_COMPARE(f.client.fetches.size(), 1);
-        Q_EMIT f.bridge->saveFinished(
-            false, QStringLiteral("The destination folder is not available."),
-            QStringLiteral("$doc"));
+        QVERIFY(QDir().rmdir(folder));
+        f.client.succeed(f.client.fetches.first().opId, "text");
         QTRY_COMPARE(resumed.items().value(0).toMap()
                          .value(QStringLiteral("state")).toString(),
                      QStringLiteral("failed"));
@@ -1241,6 +1514,7 @@ private Q_SLOTS:
                     .toString()
                     .contains(QStringLiteral("failed")));
 
+        QVERIFY(QDir().mkpath(folder));
         resumed.retry(resumed.items().value(0).toMap()
                           .value(QStringLiteral("id"))
                           .toInt());

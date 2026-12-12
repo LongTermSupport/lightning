@@ -84,6 +84,11 @@ QtObject {
         function roomNotificationMode(roomId) { return 1 }
     }
     property QtObject discovery: QtObject { function cancelKnock(id) {} }
+    property QtObject moderation: QtObject {
+        property bool roomReportSupported: true
+        property string reportedRoom: ""
+        function beginRoomReport(roomId) { reportedRoom = roomId }
+    }
     signal roomNotificationModeSyncStateChanged(string roomId)
     function roomNotificationModeSyncFailed(roomId) { return false }
     function requestRoomNotificationMode(roomId) {}
@@ -321,6 +326,59 @@ private slots:
         QCOMPARE(ctl->property("confirms").toInt(), 1);
     }
 
+    void aJoinedRoomRowOffersReportOnlyWhenSupported()
+    {
+        QQmlEngine engine;
+        std::unique_ptr<QObject> app;
+        QVERIFY(makeApp(engine, kMenuApp, app));
+        QQmlComponent c(&engine);
+        c.setData(QByteArray(kRowScene), QUrl(QStringLiteral("qrc:/rowreport.qml")));
+        std::unique_ptr<QObject> owner(c.create());
+        QVERIFY2(owner, qPrintable(c.errorString()));
+        auto *rootItem = qobject_cast<QQuickItem *>(owner.get());
+        QQuickWindow window;
+        window.resize(400, 300);
+        rootItem->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *list = rootItem->findChild<QQuickItem *>(QStringLiteral("list"));
+        QVERIFY(list);
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY([&] {
+            const auto kids =
+                list->property("contentItem").value<QQuickItem *>()->childItems();
+            for (QQuickItem *k : kids)
+                if (k->property("showGroupDivider").isValid()) {
+                    row = k;
+                    return true;
+                }
+            return false;
+        }());
+        QVERIFY(row);
+        auto *moderation = app->property("moderation").value<QObject *>();
+        QVERIFY(moderation);
+        QVERIFY(moderation->setProperty("roomReportSupported", true));
+
+        QVERIFY(QMetaObject::invokeMethod(row, "openRowMenu"));
+        QObject *menu = nullptr;
+        QTRY_VERIFY((menu = row->findChild<QObject *>(
+                         QStringLiteral("roomContextMenu"))) != nullptr);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        auto *report = menu->findChild<QObject *>(QStringLiteral("roomReportItem"));
+        QVERIFY2(report, "the joined-room menu has no room report action");
+        QVERIFY(report->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(report, "triggered"));
+        QCOMPARE(moderation->property("reportedRoom").toString(),
+                 QStringLiteral("!r:x"));
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("opened").toBool());
+
+        QVERIFY(moderation->setProperty("roomReportSupported", false));
+        QVERIFY(QMetaObject::invokeMethod(row, "openRowMenu"));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTRY_VERIFY(!report->property("visible").toBool());
+    }
+
     void aRoomRowHoldingKeyboardFocusDrawsARing()
     {
         QQmlEngine engine;
@@ -511,10 +569,12 @@ Item {
         id: l
         objectName: "list"
         anchors.fill: parent
+        anchors.bottomMargin: attention.bottomBand
         model: 30
         delegate: Item { width: 300; height: 40 }
     }
     RoomListAttentionLocator {
+        id: attention
         anchors.fill: parent
         list: l
         attentionModel: QtObject {
@@ -582,6 +642,76 @@ Item {
         QTest::mouseMove(&window, QPoint(150, 10));
         QTRY_VERIFY(!label->isVisible());
         QCOMPARE(unread->width(), idleWidth);
+    }
+
+    void theAttentionPillsSitOutsideTheRowViewport()
+    {
+        QQmlEngine engine;
+        QQmlComponent c(&engine);
+        c.setData(QStringLiteral(R"QML(
+import QtQuick
+import MatrixClient
+Item {
+    width: 300; height: 400
+    ListView {
+        id: l
+        objectName: "list"
+        anchors.fill: parent
+        anchors.topMargin: attention.topBand
+        anchors.bottomMargin: attention.bottomBand
+        model: 30
+        delegate: Item { width: 300; height: 40 }
+    }
+    RoomListAttentionLocator {
+        id: attention
+        anchors.fill: parent
+        list: l
+        attentionModel: QtObject {
+            function attentionRowFrom(from, step, mentionsOnly) { return 20 }
+        }
+    }
+}
+)QML").toUtf8(), QUrl(QStringLiteral("file:///attn-band.qml")));
+        QQuickWindow window;
+        window.resize(300, 400);
+        window.show();
+        std::unique_ptr<QObject> root(c.create());
+        if (!root)
+            qWarning("%s", qPrintable(c.errorString()));
+        auto *scene = qobject_cast<QQuickItem *>(root.get());
+        QVERIFY(scene);
+        scene->setParentItem(window.contentItem());
+        QQuickItem *list = scene->findChild<QQuickItem *>(QStringLiteral("list"));
+        QQuickItem *above = scene->findChild<QQuickItem *>(QStringLiteral("roomListAttentionAbove"));
+        QQuickItem *below = scene->findChild<QQuickItem *>(QStringLiteral("roomListAttentionBelow"));
+        QVERIFY(list && above && below);
+
+        const auto sceneRect = [](QQuickItem *item) {
+            return QRectF(item->mapToScene(QPointF(0, 0)),
+                          QSizeF(item->width(), item->height()));
+        };
+        const auto disjointFromViewport = [&](QQuickItem *pill) {
+            return !sceneRect(pill).intersects(sceneRect(list));
+        };
+
+        QTRY_VERIFY(below->isVisible());
+        QVERIFY2(!above->isVisible(), "nothing is above the first row at the top");
+        QCOMPARE(list->height(), 400.0 - 22.0);
+        QVERIFY2(disjointFromViewport(below), "the below pill draws over the last row");
+
+        list->setProperty("contentY", 200.0);
+        QTRY_VERIFY(above->isVisible());
+        QCOMPARE(list->y(), 22.0);
+        QVERIFY2(disjointFromViewport(above), "the above pill draws over the first row");
+        QVERIFY2(disjointFromViewport(below), "the below pill draws over the last row");
+
+        QTest::mouseMove(&window, sceneRect(above).center().toPoint());
+        QTRY_VERIFY(above->property("expanded").toBool());
+        QVERIFY2(disjointFromViewport(above), "the expanded above pill draws over the first row");
+
+        QTest::mouseMove(&window, sceneRect(below).center().toPoint());
+        QTRY_VERIFY(below->property("expanded").toBool());
+        QVERIFY2(disjointFromViewport(below), "the expanded below pill draws over the last row");
     }
 
     void aRowsTimeBecomesYesterdayWhenTheDateChanges()

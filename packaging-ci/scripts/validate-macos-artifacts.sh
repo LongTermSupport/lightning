@@ -4,6 +4,8 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./scripts/lib.sh
 source "$SCRIPT_DIR/lib.sh"
+# shellcheck source=./macos-floor.sh
+source "$SCRIPT_DIR/macos-floor.sh"
 
 # Structural validation of the assembled Lightning.app: well-formed,
 # self-contained, arm64 and runnable here. It does not prove distributability;
@@ -53,6 +55,16 @@ check "Info.plist declares NSMicrophoneUsageDescription" \
 BUNDLE_VERSION="$(plist_get CFBundleShortVersionString || true)"
 BUNDLE_ID="$(plist_get CFBundleIdentifier || true)"
 printf '  bundle: %s %s\n' "$BUNDLE_ID" "$BUNDLE_VERSION"
+
+# --- deployment floor --------------------------------------------------------
+# LSMinimumSystemVersion is derived from the linked Qt frameworks' minos, so a
+# bundled binary built for a NEWER macOS than the bundle claims can only appear
+# if bundling leaked one in; that binary would not load on the claimed floor.
+FLOOR="$(plist_get LSMinimumSystemVersion || true)"
+[[ -n "$FLOOR" ]] || die "no LSMinimumSystemVersion to audit against"
+if ! macos_floor_audit_bundle "$APP_DIR" "$FLOOR"; then
+    failures=$((failures + 1))
+fi
 
 # --- architecture ------------------------------------------------------------
 ARCHS="$(lipo -archs "$CONTENTS/MacOS/$APP_NAME" 2>/dev/null || echo unknown)"
@@ -152,7 +164,9 @@ fi
 for plugin in app applemedia audioconvert audiomixer audioresample audiotestsrc \
               autodetect compositor coreelements dtls level nice opus osxaudio \
               rtp rtpmanager sctp srtp videoconvertscale videorate videotestsrc \
-              volume vpx webrtc webrtcdsp; do
+              volume vpx webrtc webrtcdsp \
+              aiff audioparsers faad flac id3demux isomp4 mpg123 ogg playback \
+              typefindfunctions vorbis wavenc wavparse; do
     check "GStreamer plugin bundled: $plugin" \
         test -f "$GST_PLUGIN_DIR/libgst${plugin}.dylib"
 done
@@ -345,7 +359,9 @@ else
             vp8enc vp8dec rtpvp8pay rtpvp8depay videoconvert videoscale \
             videotestsrc videorate identity tee funnel level appsink appsrc \
             autovideosrc avfvideosrc osxaudiosrc osxaudiosink \
-            sctpenc sctpdec
+            sctpenc sctpdec \
+            decodebin filesrc wavparse wavenc mpg123audiodec flacdec \
+            oggdemux vorbisdec opusdec qtdemux faad aiffparse
         do
             if ! run_bounded 60 "${gst_probe_env[@]}" "$probe" "$element" >/dev/null 2>&1; then
                 printf '  missing element in the bundled plugins: %s\n' "$element" >&2
@@ -462,6 +478,16 @@ else
     failures=$((failures + 1))
 fi
 
+if run_bounded 120 "$CONTENTS/MacOS/$APP_NAME" --sound-formats-status >"$REPORT_DIR/sound-formats-status.txt" 2>&1; then
+    check "the bundled app can decode every advertised sound format" \
+        grep -qxF 'RESULT: every advertised sound format is decodable' \
+        "$REPORT_DIR/sound-formats-status.txt"
+else
+    printf '  FAIL: the bundled app cannot decode every advertised sound format\n' >&2
+    sed 's/^/        /' "$REPORT_DIR/sound-formats-status.txt" >&2 || true
+    failures=$((failures + 1))
+fi
+
 # Voice-delay self-test; see assert_queue_selftest in lib.sh. A verdict is
 # required; a failing one fails a release and only warns in a build-only
 # pipeline. Bounded so a hung probe cannot hold the Mac until the job
@@ -504,6 +530,14 @@ run_bounded 60 "$CONTENTS/MacOS/$APP_NAME" --spell-selftest \
     >"$REPORT_DIR/spell-selftest.txt" 2>&1 || spell_selftest_status=$?
 if ! ( assert_spell_selftest macOS "$REPORT_DIR/spell-selftest.txt" \
         "$spell_selftest_status" warn ); then
+    failures=$((failures + 1))
+fi
+# Local AI runtimes arrive with PKG-AI-10/11; warn-only until that lane lands.
+ai_status_status=0
+run_bounded 180 "$CONTENTS/MacOS/$APP_NAME" --ai-status \
+    >"$REPORT_DIR/ai-status.txt" 2>&1 || ai_status_status=$?
+if ! ( ai_status_check macOS "$REPORT_DIR/ai-status.txt" \
+        "$ai_status_status" warn "whisper,tesseract,llama" ); then
     failures=$((failures + 1))
 fi
 if run_bounded 120 "$CONTENTS/MacOS/$APP_NAME" --build-info >"$REPORT_DIR/bundle-build-info.txt" 2>&1; then

@@ -93,6 +93,7 @@ public:
     void retireForRemoval(const QString &uid, std::function<void(RemovalResult)> done);
 
     bool holdsStore(const QString &uid) const;
+    bool admissionPressure() const { return m_admissionPressure; }
     // holdsStore(), or a keyring write of uid's sign-in not yet returned (a
     // parked pair being written, a live write stuck after its host retired):
     // the foreground must not read that sign-in yet, so a switch to it goes
@@ -101,6 +102,18 @@ public:
     AccountActivityModel::LiveState liveState(const QString &uid) const;
     int liveHostCount() const;
     quint64 epochFor(const QString &uid) const;
+
+    // Vault lock: retire every live background host and answer Locked only
+    // after each store owner has confirmed closure. OwnersRemain means the
+    // keys must not be released; the caller keeps the account visible and
+    // retries later. This pool retires only its background hosts: the caller
+    // must have closed the foreground store (its registry record) first,
+    // otherwise the request can only answer OwnersRemain.
+    enum class VaultLockResult : quint8 { Locked, OwnersRemain, Cancelled };
+    quint64 requestVaultLock(std::function<void(VaultLockResult)> done);
+    void cancelVaultLock(quint64 ticket);
+    void resumeAfterVaultLock();
+    void setVaultLockBudgetForTest(int ms) { m_vaultLockBudgetMs = ms; }
 
     void beginQuit();
     bool waitForQuit(int budgetMs);
@@ -112,6 +125,7 @@ public:
     static constexpr int kStoreCloseBudgetMs = 15000;
     static constexpr int kServerSignOutBudgetMs = 15000;
     static constexpr int kAdmitIntervalMs = 1000;
+    static constexpr int kVaultLockPollMs = 50;
     SessionScheduler *schedulerForTest() const { return m_scheduler; }
     KeyringWorker *keyringForTest() const { return m_keyring; }
     bool idleTimersRunningForTest() const { return m_timersRunning; }
@@ -120,10 +134,12 @@ public:
     HostRetirementPool *retirementForTest() const { return m_retirement; }
     BackgroundSessionHost *hostForTest(const QString &uid) const { return m_hosts.value(uid); }
     void admitNowForTest() { admit(); }
+    void sampleMemoryForTest() { sampleMemory(); }
     void setTokenWriteRetryMsForTest(int ms) { m_writeRetryBaseMs = ms; }
 
 Q_SIGNALS:
     void liveHostCountChanged(int hosts);
+    void admissionPressureChanged(bool pressure);
     void hostSignInExpired(const QString &uid);
     void hostNeedsAttention(const QString &uid, int liveState);
 
@@ -163,9 +179,15 @@ private:
         bool answered = false;
         QDeadlineTimer deadline;
     };
+    struct VaultLock {
+        std::function<void(VaultLockResult)> done;
+        QDeadlineTimer deadline;
+    };
 
     const char *adoptionRefusal(const QString &uid) const;
     void schedule();
+    void sampleMemory();
+    void noteAdmissionPressure(bool pressure);
     void admit();
     Eligibility eligibility(const QString &uid) const;
     void beginStart(const QString &uid);
@@ -206,6 +228,10 @@ private:
     void onResume();
     void writeLastLiveAt();
     void checkShutdownDrained();
+    void checkVaultLocks();
+    void answerVaultLock(VaultLockResult result);
+    void answerExpiredVaultLocks();
+    bool vaultLockHeld() const { return m_vaultLockHold || !m_vaultLocks.isEmpty(); }
     void updateIdleTimers();
     bool writeParked(const QString &uid);
     void writeParkedForQuit();
@@ -230,6 +256,7 @@ private:
     bool m_shutdownStartingLogged = false;
     bool m_timersRunning = false;
     bool m_probeStoppedForIdle = false;
+    bool m_admissionPressure = false;
     bool signInWriteBusy(const QString &uid) const;
     void settleRelease(quint64 ticket, bool free, qint64 deadlineMs);
     static constexpr int kReleaseWritePollMs = 50;
@@ -255,6 +282,10 @@ private:
     QHash<QString, qint64> m_claimWaitSince;
     QHash<quint64, Release> m_releases;
     QHash<QString, Removal> m_removals;
+    QHash<quint64, VaultLock> m_vaultLocks;
+    QTimer m_vaultLockTimer;
+    bool m_vaultLockHold = false;
+    int m_vaultLockBudgetMs = kStoreCloseBudgetMs;
     quint64 m_nextTicket = 1;
     int m_writeRetryBaseMs = 30000;
 };

@@ -46,11 +46,35 @@ Rectangle {
     readonly property var participantModel: app.groupCall.participantModel
     readonly property var shareModel: app.groupCall.shareModel
     readonly property var stageState: app.groupCall.stageState
+    readonly property var captions: (typeof app !== "undefined" && app
+                                     && typeof app.callCaptions !== "undefined")
+                                    ? app.callCaptions : null
 
     readonly property int peopleCount:
         root.participantModel ? root.participantModel.count : 0
     readonly property int shareCount:
         root.shareModel ? root.shareModel.count : 0
+
+    readonly property bool hasUnidentifiedMediaBlock:
+        app.groupCall.unidentifiedMediaBlockCount > 0
+    readonly property string unidentifiedMediaBlockNotice: {
+        var reason = app.groupCall.unidentifiedMediaBlockReason
+        if (reason === "missing_key") {
+            return qsTr("Media from an unidentified participant is being "
+                        + "dropped because their call key hasn't reached "
+                        + "this device.")
+        }
+        if (reason === "authentication_failure") {
+            return qsTr("Media from an unidentified participant can't be "
+                        + "decrypted with the key this device has.")
+        }
+        if (reason === "device_trust_refused") {
+            return qsTr("Media from an unidentified participant is blocked "
+                        + "because their device isn't trusted for this call.")
+        }
+        return qsTr("Media from an unidentified participant can't be "
+                    + "decrypted and is being dropped.")
+    }
 
     // Number of live cameras. A JS scan isn't a binding, so the model's change
     // signals drive an explicit recount. dataChanged also fires for speaker
@@ -77,6 +101,11 @@ Rectangle {
         // The host's Loader rebuilds the stage on every room change while the
         // call outlives it, so full screen may already be on at creation.
         root.syncFullScreenWindow();
+    }
+
+    Connections {
+        target: app.appLock
+        function onLockedChanged() { root.syncFullScreenWindow() }
     }
 
     readonly property bool voiceOnly:
@@ -185,7 +214,9 @@ Rectangle {
     function syncFullScreenWindow() {
         if (!fullScreenWindow)
             return;
-        if (root.fullScreenActive) {
+        const locked = typeof app !== "undefined" && app.appLock
+            && app.appLock.locked;
+        if (root.fullScreenActive && !locked) {
             root.placeOnThisApplicationsScreen();
             fullScreenWindow.showFullScreen();
             fullScreenSurface.forceActiveFocus();
@@ -301,6 +332,7 @@ Rectangle {
                     required property bool handRaised
                     required property string reactionEmoji
                     required property string connectionQuality
+                    required property string mediaBlockReason
 
                     anchors.fill: parent
                     active: root.stageState
@@ -327,6 +359,7 @@ Rectangle {
                         handRaised: spotPerson.handRaised
                         reactionEmoji: spotPerson.reactionEmoji
                         connectionQuality: spotPerson.connectionQuality
+                        mediaBlockReason: spotPerson.mediaBlockReason
                         focused: true
                         onActivated: root.focusedSurfaceActivated()
                     }
@@ -400,22 +433,31 @@ Rectangle {
                 }
             }
             Loader {
-                active: app.groupCall.mediaEncrypted
+                objectName: "callStageUnidentifiedMediaBlock"
+                active: root.hasUnidentifiedMediaBlock
                 visible: active
                 sourceComponent: Icon {
-                    name: app.groupCall.remoteMediaBlocked
-                          ? "warning" : "lock"
+                    name: "warning"
                     size: 14
-                    color: app.groupCall.remoteMediaBlocked
-                           ? AppTheme.warning : AppTheme.success
+                    color: AppTheme.warning
+                    ToolTip.visible: warningHover.hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: root.unidentifiedMediaBlockNotice
+                    HoverHandler { id: warningHover }
+                }
+            }
+            Loader {
+                objectName: "callStageEncryptionBadge"
+                active: app.groupCall.mediaEncrypted
+                        && !root.hasUnidentifiedMediaBlock
+                visible: active
+                sourceComponent: Icon {
+                    name: "lock"
+                    size: 14
+                    color: AppTheme.success
                     ToolTip.visible: lockHover.hovered
                     ToolTip.delay: 400
-                    ToolTip.text: app.groupCall.remoteMediaBlocked
-                        ? qsTr("This call is encrypted, but media from "
-                               + "someone here cannot be decrypted and is "
-                               + "being dropped. You will not hear or see "
-                               + "them.")
-                        : qsTr("This call is end-to-end encrypted.")
+                    ToolTip.text: qsTr("This call is end-to-end encrypted.")
                     HoverHandler { id: lockHover }
                 }
             }
@@ -694,6 +736,7 @@ Rectangle {
 
                             CallControlButton {
                                 objectName: "callStreamInfoButton"
+                                toggle: true
                                 iconName: "speed"
                                 diameter: 30
                                 glyphSize: 16
@@ -801,6 +844,7 @@ Rectangle {
                                     required property bool handRaised
                                     required property string reactionEmoji
                                     required property string connectionQuality
+                                    required property string mediaBlockReason
 
                                     height: spotlightColumn.stripTileHeight
                                     width: active
@@ -831,6 +875,7 @@ Rectangle {
                                         handRaised: stripPerson.handRaised
                                         reactionEmoji: stripPerson.reactionEmoji
                                         connectionQuality: stripPerson.connectionQuality
+                                        mediaBlockReason: stripPerson.mediaBlockReason
                                         onActivated: {
                                             if (root.stageState)
                                                 root.stageState.pin(
@@ -893,6 +938,18 @@ Rectangle {
                     }
                 }
             }
+        }
+
+        Loader {
+            objectName: "callCaptionsHost"
+            Layout.fillWidth: true
+            Layout.preferredHeight: active && item ? item.implicitHeight : 0
+            active: !root.collapsed && !!root.captions
+                    && (root.captions.active
+                        || root.captions.state === "failed"
+                        || root.captions.state === "unsupported_language")
+            visible: active
+            sourceComponent: CallCaptions {}
         }
     }
 
@@ -1008,6 +1065,7 @@ Rectangle {
 
                 CallControlButton {
                     objectName: "callFullScreenStreamInfoButton"
+                    toggle: true
                     iconName: "speed"
                     diameter: 36
                     glyphSize: 18

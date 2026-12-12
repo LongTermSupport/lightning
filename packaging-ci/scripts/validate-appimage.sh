@@ -67,6 +67,15 @@ set -e
 assert_call_media_engine AppImage dist/appimage-call-media-status.txt \
     "$call_media_status"
 
+# Custom sound files advertise MP3, FLAC, OGG, Opus, M4A/AAC and AIFF too.
+set +e
+( cd /tmp && timeout 60s env QT_QPA_PLATFORM=offscreen "$ROOT/$app" --sound-formats-status ) \
+    > dist/appimage-sound-formats-status.txt 2>&1
+sound_formats_status=$?
+set -e
+assert_sound_formats AppImage dist/appimage-sound-formats-status.txt \
+    "$sound_formats_status"
+
 # Voice-delay self-test; see assert_queue_selftest in lib.sh.
 set +e
 ( cd /tmp && timeout 180s env QT_QPA_PLATFORM=offscreen "$ROOT/$app" --call-queue-selftest ) \
@@ -107,6 +116,14 @@ set +e
 spell_selftest_status=$?
 set -e
 assert_spell_selftest AppImage dist/appimage-spell-selftest.txt "$spell_selftest_status" bundled
+
+# Local AI runtimes arrive with PKG-AI-06; warn-only until that lane lands.
+set +e
+( cd /tmp && timeout 180s env QT_QPA_PLATFORM=offscreen "$ROOT/$app" --ai-status ) \
+    > dist/appimage-ai-status.txt 2>&1
+ai_status_status=$?
+set -e
+ai_status_check AppImage dist/appimage-ai-status.txt "$ai_status_status" warn "whisper,tesseract,llama"
 
 # Payload audit on the extracted squashfs.
 audit=$(mktemp -d)
@@ -189,7 +206,11 @@ find "$tree/usr/qml" -maxdepth 1 -name 'QtQuick' | grep -q . || die "QML modules
 #   libgstlevel     — capture level meter
 #   libgstjpeg      — camera MJPG chain (else raw)
 for gst_plugin in libgstwebrtc libgstsctp libgstnice libgstvpx libgstopus \
-                  libgstximagesrc libgstopengl libgstlevel libgstjpeg; do
+                  libgstximagesrc libgstopengl libgstlevel libgstjpeg \
+                  libgstplayback libgsttypefindfunctions libgstaudioparsers \
+                  libgstwavparse libgstwavenc libgstflac libgstogg \
+                  libgstvorbis libgstisomp4 libgstmpg123 libgstfaad \
+                  libgstaiff libgstid3demux; do
     test -f "$tree/usr/lib/gstreamer-1.0/$gst_plugin.so" \
         || die "$gst_plugin.so missing from the AppImage payload"
 done

@@ -9,8 +9,10 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
@@ -54,7 +56,11 @@ class MessageSelectionQmlTest : public QObject
 
     QQuickItem *item(const char *name) const
     {
-        return m_window->findChild<QQuickItem *>(QString::fromLatin1(name));
+        const QString objectName = QString::fromLatin1(name);
+        const auto matches = itemsNamed(objectName);
+        if (!matches.isEmpty())
+            return matches.first();
+        return m_window->findChild<QQuickItem *>(objectName);
     }
 
     static void collectItems(QQuickItem *root, const QString &name,
@@ -117,6 +123,23 @@ private:
         QTRY_VERIFY(item("composerInput")->hasActiveFocus());
         QTRY_VERIFY(m_controller->timeline()->realEventCount() > 2);
         QTest::qWait(300);
+    }
+
+    void switchToRoom(const QString &roomId)
+    {
+        openSwitcher();
+        int row = -1;
+        for (int i = 0; i < m_controller->quickSwitcher()->rowCount(); ++i) {
+            if (m_controller->quickSwitcher()->resultAt(i)
+                    .value(QStringLiteral("roomId")).toString() == roomId) {
+                row = i;
+                break;
+            }
+        }
+        QVERIFY(row >= 0);
+        QVERIFY(item("quickSwitcherList")->setProperty("currentIndex", row));
+        QTest::keyClick(m_window, Qt::Key_Return);
+        QTRY_COMPARE(m_controller->currentRoomId(), roomId);
     }
 
     static QStringList rangeIds(QObject *view)
@@ -489,8 +512,8 @@ ApplicationWindow {
         const QString thread = source(QStringLiteral("ThreadPanel.qml"));
         const QString row = source(QStringLiteral("MessageDelegate.qml"));
         const QString bar = source(QStringLiteral("BulkRedactionBar.qml"));
-        QVERIFY(room.contains(QStringLiteral("timelineModel: app.timeline")));
-        QVERIFY(thread.contains(QStringLiteral("timelineModel: app.thread.model")));
+        QVERIFY(room.contains(QStringLiteral("timelineModel: pane.timeline")));
+        QVERIFY(thread.contains(QStringLiteral("timelineModel: pane.thread.model")));
         QVERIFY(thread.contains(QStringLiteral("case \"timeline.deleteMessage\"")));
         QVERIFY(row.contains(QStringLiteral("root.timelineModel.canRedactEvent(")));
         QVERIFY(row.contains(QStringLiteral("toggleFromPointer(")));
@@ -569,7 +592,7 @@ ApplicationWindow {
         }
         QVERIFY(row.contains(QStringLiteral("replyInThread(root.menuEventId)")));
         QVERIFY(row.contains(QStringLiteral("openReactionPickerFor(root.menuEventId")));
-        QVERIFY(row.contains(QStringLiteral("app.pinned.canTogglePin(root.menuEventId")));
+        QVERIFY(row.contains(QStringLiteral("pane.pinned.canTogglePin(root.menuEventId")));
         QVERIFY(row.contains(QStringLiteral("root.timelineModel.canEditEvent(root.menuEventId)")));
         QVERIFY(row.contains(QStringLiteral("openEventSource(root.menuEventId)")));
     }
@@ -760,7 +783,7 @@ ApplicationWindow {
         QCOMPARE(bulk.selectedCount(), 1);
     }
 
-    void rowFocusCannotReplyToHiddenSelection()
+    void rowFocusCannotReplyToKeyboardSelection()
     {
         openJoinedRoom();
         QTest::keyClick(m_window, Qt::Key_Space,
@@ -830,11 +853,71 @@ ApplicationWindow {
         QVERIFY(QMetaObject::invokeMethod(view, "wheelMinY", Q_RETURN_ARG(QVariant, minimum)));
         QVERIFY(view->setProperty("contentY", minimum));
         QCOMPARE(proxy->windowSkip(), 5);
-        const auto selected = item("timelinePane")->property("keyboardSelectedEventId");
+        auto *pane = item("timelinePane");
+        const QString room = m_controller->currentRoomId();
+        const QString selected = pane->property("keyboardSelectedEventId").toString();
+        QVERIFY(!selected.isEmpty());
+        QCOMPARE(m_controller->pagination()->savedSelection(room), selected);
         for (int i = 0; i < 8; ++i)
             QTest::keyClick(m_window, Qt::Key_D);
         QCOMPARE(proxy->windowSkip(), 0);
-        QCOMPARE(item("timelinePane")->property("keyboardSelectedEventId"), selected);
+        QCOMPARE(pane->property("keyboardSelectedEventId").toString(), QString());
+        QCOMPARE(pane->property("resumeSelectedEventId").toString(), QString());
+        QCOMPARE(m_controller->pagination()->savedSelection(room), QString());
+    }
+
+    void halfPageDownFromSyntheticEdgeClearsSelectionEvenWithoutNetYChange()
+    {
+        openJoinedRoom();
+        const QString room = m_controller->currentRoomId();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        QList<TimelineEvent> events;
+        const auto base = QDateTime::currentDateTimeUtc().addSecs(-3600);
+        for (int i = 0; i < 60; ++i) {
+            TimelineEvent event;
+            event.eventId = QStringLiteral("$window-selection-%1").arg(i);
+            event.sender = QStringLiteral("@peer:example.org");
+            event.body = QStringLiteral("Message %1").arg(i);
+            event.timestamp = base.addSecs(i);
+            events.append(event);
+        }
+        mock->resetTimelineForTest(room, events, 0);
+        auto *proxy = qobject_cast<ReverseListProxyModel *>(m_controller->timelineView());
+        QVERIFY(proxy);
+        auto *view = item("timelineListView");
+        auto *pane = item("timelinePane");
+        QTRY_VERIFY(view->property("presentationReady").toBool());
+        QTRY_VERIFY(proxy->revealIdle());
+        QTest::keyClick(m_window, Qt::Key_Space,
+                       Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(view->hasActiveFocus());
+        QTRY_VERIFY(!view->property("enteringMessageNavigation").toBool());
+        proxy->setWindow(1, 40);
+        QTest::qWait(30);
+        QVariant minimum;
+        QVERIFY(QMetaObject::invokeMethod(view, "wheelMinY", Q_RETURN_ARG(QVariant, minimum)));
+        QVERIFY(view->setProperty("contentY", minimum));
+        QCOMPARE(proxy->windowSkip(), 1);
+        QVariant picked;
+        QVERIFY(QMetaObject::invokeMethod(view, "selectVisibleMessage",
+            Q_RETURN_ARG(QVariant, picked), Q_ARG(QVariant, QVariant(1))));
+        QVERIFY(picked.toBool());
+        const QString selected = pane->property("keyboardSelectedEventId").toString();
+        QVERIFY(!selected.isEmpty());
+        QVERIFY(rowIntersectsViewport(view, selected));
+        QCOMPARE(m_controller->pagination()->savedSelection(room), selected);
+        const qreal before = view->property("contentY").toReal();
+        QTest::keyClick(m_window, Qt::Key_D);
+        QCOMPARE(proxy->windowSkip(), 0);
+        QVERIFY(view->property("stickToBottom").toBool());
+        QVERIFY(rowIntersectsViewport(view, events.last().eventId));
+        QVERIFY(qAbs(view->property("contentY").toReal() - before) <= 0.5);
+        QVERIFY(rowIntersectsViewport(view, selected));
+        QCOMPARE(pane->property("keyboardSelectedEventId").toString(), QString());
+        QCOMPARE(pane->property("resumeSelectedEventId").toString(), QString());
+        QCOMPARE(m_controller->pagination()->savedSelection(room), QString());
+        QTRY_COMPARE(itemsNamed(QStringLiteral("keyboardMessageSelection")).size(), 0);
     }
 
     void newerMessageCrossesWindowBoundary()
@@ -877,6 +960,8 @@ ApplicationWindow {
         QVERIFY(mock);
         Q_EMIT mock->eventRemovedAt(m_controller->currentRoomId(), row);
         QTRY_COMPARE(pane->property("keyboardSelectedEventId").toString(), QString());
+        QCOMPARE(m_controller->pagination()->savedSelection(m_controller->currentRoomId()),
+                 QString());
         QTest::keyClick(m_window, Qt::Key_R);
         QVERIFY(!m_controller->composer()->isReplying());
     }
@@ -1043,14 +1128,14 @@ ApplicationWindow {
         QCOMPARE(view->property("contentY").toReal(), before);
     }
 
-    void halfPageKeepsSelectionUntilAMessageKeyIsUsed_data()
+    void halfPageClearsOffscreenSelectionAndNextKeyUsesVisibleEdge_data()
     {
         QTest::addColumn<bool>("older");
         QTest::newRow("older-from-newest-visible") << true;
         QTest::newRow("newer-from-oldest-visible") << false;
     }
 
-    void halfPageKeepsSelectionUntilAMessageKeyIsUsed()
+    void halfPageClearsOffscreenSelectionAndNextKeyUsesVisibleEdge()
     {
         QFETCH(bool, older);
         openJoinedRoom();
@@ -1061,11 +1146,18 @@ ApplicationWindow {
         auto *pane = item("timelinePane");
         auto *view = item("timelineListView");
         const QString before = pane->property("keyboardSelectedEventId").toString();
-        QTest::keyClick(m_window, Qt::Key_U);
-        QCOMPARE(pane->property("keyboardSelectedEventId").toString(), before);
-        const qreal pageY = view->property("contentY").toReal();
+        QVERIFY(!before.isEmpty());
+        for (int i = 0; i < 6 && rowIntersectsViewport(view, before); ++i) {
+            QTest::keyClick(m_window, Qt::Key_U);
+            QTest::qWait(60);
+        }
+        QTRY_VERIFY(!rowIntersectsViewport(view, before));
         QTest::qWait(300);
-        QCOMPARE(pane->property("keyboardSelectedEventId").toString(), before);
+        QCOMPARE(pane->property("keyboardSelectedEventId").toString(), QString());
+        QCOMPARE(m_controller->pagination()->savedSelection(m_controller->currentRoomId()),
+                 QString());
+        QCOMPARE(itemsNamed(QStringLiteral("keyboardMessageSelection")).size(), 0);
+        const qreal pageY = view->property("contentY").toReal();
         QString edge;
         for (int index = 0; index < view->property("count").toInt(); ++index) {
             QVariant value;
@@ -1155,8 +1247,12 @@ ApplicationWindow {
             QTest::keyClick(m_window, Qt::Key_U);
             QTest::qWait(30);
         }
-        QCOMPARE(pane->property("keyboardSelectedEventId").toString(), selected);
+        QVERIFY(!rowIntersectsViewport(view, selected));
+        QCOMPARE(pane->property("keyboardSelectedEventId").toString(), QString());
+        QCOMPARE(m_controller->pagination()->savedSelection(m_controller->currentRoomId()),
+                 QString());
         QTest::keyClick(m_window, Qt::Key_K);
+        QVERIFY(!pane->property("keyboardSelectedEventId").toString().isEmpty());
         QVERIFY(pane->property("keyboardSelectedEventId").toString() != selected);
     }
 
@@ -1285,6 +1381,28 @@ ApplicationWindow {
         QVERIFY(!m_controller->thread()->active());
     }
 
+    void escapeWithTheInfoPanelOpenClosesItInsteadOfFocusingTheComposer()
+    {
+        openJoinedRoom();
+        auto *pane = item("timelinePane");
+        auto *list = item("timelineListView");
+        auto *editor = item("composerInput");
+        QVERIFY(pane && list && editor);
+        QTest::keyClick(m_window, Qt::Key_Space, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(list->hasActiveFocus());
+        QTRY_VERIFY(!pane->property("keyboardSelectedEventId").toString().isEmpty());
+        const QString selected = pane->property("keyboardSelectedEventId").toString();
+
+        QVERIFY(pane->setProperty("infoOpen", true));
+        QTRY_VERIFY(pane->property("infoOpen").toBool());
+        list->forceActiveFocus();
+        QTRY_VERIFY(list->hasActiveFocus());
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTRY_VERIFY(!pane->property("infoOpen").toBool());
+        QCOMPARE(pane->property("keyboardSelectedEventId").toString(), selected);
+        QVERIFY(!editor->hasActiveFocus());
+    }
+
     void aClickOrEscapeLeavesAKeyboardSelection()
     {
         openJoinedRoom();
@@ -1300,6 +1418,8 @@ ApplicationWindow {
         QTRY_VERIFY(editor->hasActiveFocus());
         QVERIFY(pane->property("keyboardSelectedEventId").toString().isEmpty());
         QCOMPARE(pane->property("resumeSelectedEventId").toString(), selected);
+        QCOMPARE(m_controller->pagination()->savedSelection(m_controller->currentRoomId()),
+                 QString());
 
         QTest::keyClick(m_window, Qt::Key_Space, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(!pane->property("keyboardSelectedEventId").toString().isEmpty());
@@ -1557,6 +1677,149 @@ ApplicationWindow {
         QTRY_VERIFY(rangeIds(list).isEmpty());
     }
 
+    void bodyCopyUsesTheWholeRangeInEitherDirection_data()
+    {
+        QTest::addColumn<bool>("older");
+        QTest::newRow("newer to older") << true;
+        QTest::newRow("older to newer") << false;
+    }
+
+    void bodyCopyUsesTheWholeRangeInEitherDirection()
+    {
+        QFETCH(bool, older);
+        openJoinedRoom();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString room = m_controller->currentRoomId();
+        TimelineEvent a;
+        a.eventId = QStringLiteral("$copy-a:lightning.example");
+        a.sender = QStringLiteral("@peer:example.org");
+        a.timestamp = QDateTime::currentDateTimeUtc().addSecs(-1);
+        a.body = QStringLiteral("A\nsecond line");
+        TimelineEvent b = a;
+        b.eventId = QStringLiteral("$copy-b:lightning.example");
+        b.timestamp = a.timestamp.addSecs(1);
+        b.body = QStringLiteral("B");
+        mock->resetTimelineForTest(room, {a, b}, 0);
+        auto *model = m_controller->timeline();
+        auto *pane = item("timelinePane");
+        auto *view = item("timelineListView");
+        QVERIFY(pane && view);
+        QTRY_VERIFY(view->property("presentationReady").toBool());
+        auto *clipboard = QGuiApplication::clipboard();
+        const auto selected = [&] {
+            return pane->property("keyboardSelectedEventId").toString();
+        };
+        const auto copy = [&](Qt::Key key, Qt::KeyboardModifiers modifiers) {
+            clipboard->setText(QStringLiteral("untouched"));
+            QTest::keyClick(m_window, key, modifiers);
+        };
+        const QString timeFormat = m_controller->settings()->clockTimeFormat();
+        const QString singleWithContext = expectedBlocks(model, {b.eventId}, timeFormat);
+        QVERIFY(singleWithContext.endsWith(QStringLiteral("\nB")));
+        QTest::keyClick(m_window, Qt::Key_Space,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(selected(), b.eventId);
+        copy(Qt::Key_C, Qt::ControlModifier);
+        QTRY_COMPARE(clipboard->text(), QStringLiteral("B"));
+        copy(Qt::Key_C, Qt::ShiftModifier);
+        QTRY_COMPARE(clipboard->text(), singleWithContext);
+        if (!older) {
+            QTest::keyClick(m_window, Qt::Key_K);
+            QTRY_COMPARE(selected(), a.eventId);
+        }
+
+        QTest::keyClick(m_window, older ? Qt::Key_K : Qt::Key_J, Qt::ShiftModifier);
+        QTRY_COMPARE(rangeIds(view), (QStringList{a.eventId, b.eventId}));
+        copy(Qt::Key_C, Qt::ControlModifier);
+        QTRY_COMPARE(clipboard->text(), QStringLiteral("A\nsecond line\n\nB"));
+        const QString withContext = expectedBlocks(model, {a.eventId, b.eventId}, timeFormat);
+        QVERIFY(!withContext.isEmpty());
+        copy(Qt::Key_C, Qt::ShiftModifier);
+        QTRY_COMPARE(clipboard->text(), withContext);
+
+        auto *registry = m_controller->shortcuts();
+        QCOMPARE(registry->setBinding(QStringLiteral("timeline.copyMessageText"),
+                                      QStringLiteral("Y")), QString());
+        copy(Qt::Key_Y, Qt::NoModifier);
+        QTRY_COMPARE(clipboard->text(), QStringLiteral("A\nsecond line\n\nB"));
+        QTest::keyClick(m_window, older ? Qt::Key_J : Qt::Key_K, Qt::ShiftModifier);
+        const TimelineEvent &anchor = older ? b : a;
+        QTRY_COMPARE(selected(), anchor.eventId);
+        QTRY_COMPARE(rangeIds(view), QStringList{anchor.eventId});
+        copy(Qt::Key_Y, Qt::NoModifier);
+        QTRY_COMPARE(clipboard->text(), anchor.body);
+
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTRY_VERIFY(selected().isEmpty());
+        auto *editor = item("composerInput");
+        QTRY_VERIFY(editor && editor->hasActiveFocus());
+        clipboard->setText(QStringLiteral("untouched"));
+        QTest::keyClick(m_window, Qt::Key_Y);
+        QTRY_COMPARE(m_controller->composer()->text(), QStringLiteral("y"));
+        QCOMPARE(clipboard->text(), QStringLiteral("untouched"));
+        QVERIFY(QMetaObject::invokeMethod(editor, "selectAll"));
+        copy(Qt::Key_C, Qt::ControlModifier);
+        QTRY_COMPARE(clipboard->text(), QStringLiteral("y"));
+    }
+
+    void aRangeEndingOnAnUncaptionedFileStillCopiesTheOtherMessages()
+    {
+        openJoinedRoom();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString room = m_controller->currentRoomId();
+        TimelineEvent a;
+        a.eventId = QStringLiteral("$edge-a:lightning.example");
+        a.sender = QStringLiteral("@peer:example.org");
+        a.timestamp = QDateTime::currentDateTimeUtc().addSecs(-2);
+        a.body = QStringLiteral("A");
+        TimelineEvent b = a;
+        b.eventId = QStringLiteral("$edge-b:lightning.example");
+        b.timestamp = a.timestamp.addSecs(1);
+        b.body = QStringLiteral("B");
+        TimelineEvent file = a;
+        file.eventId = QStringLiteral("$edge-file:lightning.example");
+        file.timestamp = b.timestamp.addSecs(1);
+        file.type = TimelineEvent::File;
+        file.body = QStringLiteral("notes.pdf");
+        file.mediaFilename = QStringLiteral("notes.pdf");
+        mock->resetTimelineForTest(room, {a, b, file}, 0);
+        auto *model = m_controller->timeline();
+        auto *pane = item("timelinePane");
+        auto *view = item("timelineListView");
+        QVERIFY(pane && view);
+        QTRY_VERIFY(view->property("presentationReady").toBool());
+        QCOMPARE(model->copyTextForEvent(file.eventId), QString());
+        const auto selected = [&] {
+            return pane->property("keyboardSelectedEventId").toString();
+        };
+        auto *clipboard = QGuiApplication::clipboard();
+        const auto copy = [&](Qt::KeyboardModifiers modifiers) {
+            clipboard->setText(QStringLiteral("untouched"));
+            QTest::keyClick(m_window, Qt::Key_C, modifiers);
+        };
+
+        QTest::keyClick(m_window, Qt::Key_Space,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(selected(), file.eventId);
+        QTest::keyClick(m_window, Qt::Key_K);
+        QTest::keyClick(m_window, Qt::Key_K);
+        QTRY_COMPARE(selected(), a.eventId);
+        QTest::keyClick(m_window, Qt::Key_J, Qt::ShiftModifier);
+        QTest::keyClick(m_window, Qt::Key_J, Qt::ShiftModifier);
+        QTRY_COMPARE(selected(), file.eventId);
+        QTRY_COMPARE(rangeIds(view), (QStringList{a.eventId, b.eventId}));
+
+        copy(Qt::ControlModifier);
+        QTRY_COMPARE(clipboard->text(), QStringLiteral("A\n\nB"));
+        const QString withContext = expectedBlocks(
+            model, {a.eventId, b.eventId}, m_controller->settings()->clockTimeFormat());
+        QVERIFY(!withContext.isEmpty());
+        copy(Qt::ShiftModifier);
+        QTRY_COMPARE(clipboard->text(), withContext);
+    }
+
     void aForwardSelectionCarriesEachRowsTimeAndGoesOutInTimelineOrder()
     {
         openJoinedRoom();
@@ -1610,6 +1873,43 @@ ApplicationWindow {
         QVERIFY(QMetaObject::invokeMethod(older.delegate,
                                           "toggleSelectionForThisRow"));
         QCOMPARE(forward->selectedCount(), 2);
+
+        auto *shortcuts = m_controller->shortcuts();
+        const auto restore = qScopeGuard([&] { shortcuts->resetToDefault(QStringLiteral("dialog.submit")); });
+        QCOMPARE(shortcuts->setBinding(QStringLiteral("dialog.submit"),
+                                      QStringLiteral("Ctrl+Return")), QString());
+        auto *pane = item("timelinePane");
+        auto *view = item("timelineListView");
+        QVERIFY(pane && view);
+        auto *picker = pane->findChild<QObject *>(QStringLiteral("forwardSelectionDialog"));
+        QVERIFY(picker);
+        auto *editor = item("composerInput");
+        QVERIFY(editor);
+        editor->forceActiveFocus();
+        QVERIFY(editor->hasActiveFocus());
+        QTest::keyClick(m_window, Qt::Key_Return, Qt::ControlModifier);
+        QVERIFY(!picker->property("visible").toBool());
+        QCOMPARE(shortcuts->setBinding(QStringLiteral("dialog.submit"),
+                                      QStringLiteral("Ctrl+Shift+Y")), QString());
+        openSwitcher();
+        QTest::keyClick(m_window, Qt::Key_Y, Qt::ControlModifier | Qt::ShiftModifier);
+        QVERIFY(!picker->property("visible").toBool());
+        QVERIFY(switcher()->property("opened").toBool());
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTRY_VERIFY(!switcher()->property("visible").toBool());
+        QCOMPARE(shortcuts->sequenceFor(QStringLiteral("app.openSettings")), QStringLiteral("Ctrl+,"));
+        QCOMPARE(shortcuts->setBinding(QStringLiteral("dialog.submit"),
+                                      QStringLiteral("Ctrl+,")), QString());
+        view->forceActiveFocus();
+        QVERIFY(view->hasActiveFocus());
+        QTest::keyClick(m_window, Qt::Key_Comma, Qt::ControlModifier);
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QCOMPARE(m_controller->currentScreen(), AppController::MainScreen);
+        QCOMPARE(forward->selectedCount(), 2);
+        QVERIFY(!forward->busy());
+        QCOMPARE(forward->progressTotal(), 0);
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTRY_VERIFY(!picker->property("visible").toBool());
 
         QStringList sent;
         auto *mock = m_controller->findChild<MockMatrixClient *>();
@@ -1690,6 +1990,311 @@ ApplicationWindow {
         QTRY_VERIFY(!selection->property("active").toBool());
         QVERIFY(last->property("selectedText").toString().isEmpty());
         QVERIFY(first->property("selectedText").toString().isEmpty());
+    }
+
+    void aDragThatEndsInsideACodeBlockCopiesTheCode()
+    {
+        openJoinedRoom();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString room = m_controller->currentRoomId();
+        TimelineEvent prose;
+        prose.eventId = QStringLiteral("$drag-code-prose:lightning.example");
+        prose.sender = QStringLiteral("@peer:example.org");
+        prose.timestamp = QDateTime::currentDateTimeUtc().addSecs(-2);
+        prose.body = QStringLiteral("Selection starts here");
+        TimelineEvent code = prose;
+        code.eventId = QStringLiteral("$drag-code:lightning.example");
+        code.timestamp = prose.timestamp.addSecs(1);
+        code.body = QStringLiteral(
+            "```rust\nfn main() {\n    println!(\"hi\");\n}\n```");
+        code.formattedBody = QStringLiteral(
+            "<pre><code class=\"language-rust\">fn main() {\n"
+            "    println!(&quot;hi&quot;);\n}</code></pre>");
+        mock->resetTimelineForTest(room, {prose, code}, 0);
+        auto *view = item("timelineListView");
+        QVERIFY(view);
+        QTRY_VERIFY(view->property("presentationReady").toBool());
+
+        QQuickItem *body = nullptr;
+        QQuickItem *codeText = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            codeText = item("codeBlockText");
+            if (!codeText || !codeText->isVisible() || codeText->height() <= 4)
+                return false;
+            const qreal codeY = codeText->mapToScene(QPointF(0, 0)).y();
+            body = nullptr;
+            for (QQuickItem *candidate : itemsNamed(QStringLiteral("messageBody"))) {
+                if (!candidate->isVisible() || candidate->height() <= 4
+                        || candidate->property("length").toInt() <= 0)
+                    continue;
+                if (candidate->mapToScene(QPointF(0, 0)).y() < codeY) {
+                    body = candidate;
+                    break;
+                }
+            }
+            return body != nullptr;
+        })(), 5000);
+
+        const QPoint press = scenePoint(body, 20, body->height() / 2);
+        const QPoint end = codeText->mapToScene(
+            QPointF(40, codeText->height() / 2)).toPoint();
+        QTest::mousePress(m_window, Qt::LeftButton, {}, press);
+        for (int step = 1; step <= 8; ++step)
+            QTest::mouseMove(m_window, press + (end - press) * step / 8);
+        QTest::mouseRelease(m_window, Qt::LeftButton, {}, end);
+
+        auto *selection = item("timelineDragSelection");
+        QVERIFY(selection);
+        QStringList ids;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            QVariant value = selection->property("ids");
+            if (value.userType() == qMetaTypeId<QJSValue>())
+                value = value.value<QJSValue>().toVariant();
+            ids = value.toStringList();
+            return ids.size() == 2;
+        })(), 3000);
+        QCOMPARE(ids.size(), 2);
+        QVERIFY(ids.contains(prose.eventId));
+        QVERIFY(ids.contains(code.eventId));
+        QVERIFY2(!codeText->property("selectedText").toString().isEmpty(),
+                 "the code block was not highlighted as part of the selection");
+
+        QGuiApplication::clipboard()->clear();
+        QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
+        QTRY_VERIFY(!QGuiApplication::clipboard()->text().isEmpty());
+        const QString copied = QGuiApplication::clipboard()->text();
+        const int proseAt = copied.indexOf(QStringLiteral("here"));
+        const int codeAt = copied.indexOf(QStringLiteral("fn main()"));
+        QVERIFY2(proseAt >= 0, qPrintable(copied));
+        QVERIFY2(codeAt >= 0, qPrintable(copied));
+        QVERIFY2(proseAt < codeAt, qPrintable(copied));
+        QTest::keyClick(m_window, Qt::Key_Escape);
+    }
+
+    void aDragAcrossACodeBlockInsideOneMessageCopiesTheCode()
+    {
+        openJoinedRoom();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString room = m_controller->currentRoomId();
+        TimelineEvent message;
+        message.eventId = QStringLiteral("$drag-one-code:lightning.example");
+        message.sender = QStringLiteral("@peer:example.org");
+        message.timestamp = QDateTime::currentDateTimeUtc().addSecs(-1);
+        message.body = QStringLiteral("Before the code\n    return x;\nAfter");
+        message.formattedBody = QStringLiteral(
+            "<p>Before the code</p>"
+            "<pre><code class=\"language-cpp\">int x = 1;\n"
+            "    return x;</code></pre><p>After</p>");
+        mock->resetTimelineForTest(room, {message}, 0);
+        auto *view = item("timelineListView");
+        QVERIFY(view);
+        QTRY_VERIFY(view->property("presentationReady").toBool());
+
+        QQuickItem *codeText = nullptr;
+        QList<QQuickItem *> prose;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            codeText = item("codeBlockText");
+            prose = itemsNamed(QStringLiteral("messageSegmentText"));
+            if (!codeText || !codeText->isVisible() || codeText->height() <= 4
+                    || prose.size() != 2)
+                return false;
+            std::sort(prose.begin(), prose.end(),
+                      [](QQuickItem *a, QQuickItem *b) {
+                          return a->mapToScene(QPointF(0, 0)).y()
+                                 < b->mapToScene(QPointF(0, 0)).y();
+                      });
+            return prose.first()->height() > 4 && prose.last()->height() > 4;
+        })(), 5000);
+
+        QQuickItem *before = prose.first();
+        const QPoint press = scenePoint(before, 10, before->height() / 2);
+        const QPoint end = codeText->mapToScene(
+            QPointF(30, std::min<qreal>(30, codeText->height() / 2))).toPoint();
+        QTest::mousePress(m_window, Qt::LeftButton, {}, press);
+        for (int step = 1; step <= 8; ++step)
+            QTest::mouseMove(m_window, press + (end - press) * step / 8);
+        QTest::mouseRelease(m_window, Qt::LeftButton, {}, end);
+
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !codeText->property("selectedText").toString().isEmpty(), 3000);
+        auto *selection = item("timelineDragSelection");
+        QVERIFY(selection);
+        QTRY_VERIFY(selection->property("active").toBool());
+
+        QGuiApplication::clipboard()->clear();
+        QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
+        QTRY_VERIFY(!QGuiApplication::clipboard()->text().isEmpty());
+        const QString copied = QGuiApplication::clipboard()->text();
+        const int proseAt = copied.indexOf(QStringLiteral("the code"));
+        const int codeAt = copied.indexOf(QStringLiteral("int x = 1"));
+        QVERIFY2(proseAt >= 0, qPrintable(copied));
+        QVERIFY2(codeAt >= 0, qPrintable(copied));
+        QVERIFY2(proseAt < codeAt, qPrintable(copied));
+        QTest::keyClick(m_window, Qt::Key_Escape);
+    }
+
+    void aDragPastTheEndOfACodeBlockCopiesTheCode_data()
+    {
+        QTest::addColumn<QString>("endAt");
+        QTest::newRow("header") << QStringLiteral("header");
+        QTest::newRow("belowLastLine") << QStringLiteral("belowLastLine");
+    }
+
+    void aDragPastTheEndOfACodeBlockCopiesTheCode()
+    {
+        QFETCH(QString, endAt);
+        openJoinedRoom();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString room = m_controller->currentRoomId();
+        TimelineEvent message;
+        message.eventId = QStringLiteral("$drag-one-code-end:lightning.example");
+        message.sender = QStringLiteral("@peer:example.org");
+        message.timestamp = QDateTime::currentDateTimeUtc().addSecs(-1);
+        message.body = QStringLiteral("Before the code\nint x = 1;");
+        message.formattedBody = QStringLiteral(
+            "<p>Before the code</p>"
+            "<pre><code class=\"language-cpp\">int x = 1;</code></pre>");
+        mock->resetTimelineForTest(room, {message}, 0);
+        auto *view = item("timelineListView");
+        QVERIFY(view);
+        QTRY_VERIFY(view->property("presentationReady").toBool());
+
+        QQuickItem *codeText = nullptr;
+        QQuickItem *block = nullptr;
+        QQuickItem *before = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            codeText = item("codeBlockText");
+            const QList<QQuickItem *> prose = itemsNamed(
+                QStringLiteral("messageSegmentText"));
+            if (!codeText || !codeText->isVisible() || codeText->height() <= 4
+                    || prose.size() != 1 || prose.first()->height() <= 4)
+                return false;
+            before = prose.first();
+            block = codeText->parentItem();
+            while (block && !block->property("horizontalOverflow").isValid())
+                block = block->parentItem();
+            return block != nullptr;
+        })(), 5000);
+
+        const QPoint press = scenePoint(before, 10, before->height() / 2);
+        QPoint end;
+        if (endAt == QStringLiteral("header")) {
+            const qreal padding = block->property("framePadding").toReal();
+            end = block->mapToScene(
+                QPointF(block->width() / 2, padding + 12)).toPoint();
+        } else {
+            end = codeText->mapToScene(
+                QPointF(20, codeText->height() + 2)).toPoint();
+        }
+        QTest::mousePress(m_window, Qt::LeftButton, {}, press);
+        for (int step = 1; step <= 8; ++step)
+            QTest::mouseMove(m_window, press + (end - press) * step / 8);
+        QTest::mouseRelease(m_window, Qt::LeftButton, {}, end);
+
+        auto *selection = item("timelineDragSelection");
+        QVERIFY(selection);
+        QTRY_VERIFY_WITH_TIMEOUT(selection->property("active").toBool(), 3000);
+        QVERIFY2(!codeText->property("selectedText").toString().isEmpty(),
+                 "the code block was not highlighted as part of the selection");
+
+        QGuiApplication::clipboard()->clear();
+        QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
+        QTRY_VERIFY(!QGuiApplication::clipboard()->text().isEmpty());
+        const QString copied = QGuiApplication::clipboard()->text();
+        const int proseAt = copied.indexOf(QStringLiteral("the code"));
+        const int codeAt = copied.indexOf(QStringLiteral("int x = 1;"));
+        QVERIFY2(proseAt >= 0, qPrintable(copied));
+        QVERIFY2(codeAt >= 0, qPrintable(copied));
+        QVERIFY2(proseAt < codeAt, qPrintable(copied));
+        QVERIFY2(copied.contains(QStringLiteral("```cpp\nint x = 1;\n```")),
+                 qPrintable(copied));
+        QTest::keyClick(m_window, Qt::Key_Escape);
+    }
+
+    void aSelectedCodeBlockCopiesVerbatimAndFenced()
+    {
+        openJoinedRoom();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString room = m_controller->currentRoomId();
+        const QString longLine = QStringLiteral("let v = ")
+                                 + QString(200, QLatin1Char('x'))
+                                 + QStringLiteral(";");
+        const QString code = QStringLiteral("int x = 1;\n    return x;\n")
+                             + longLine;
+        TimelineEvent message;
+        message.eventId = QStringLiteral("$one-code-selection:lightning.example");
+        message.sender = QStringLiteral("@peer:example.org");
+        message.timestamp = QDateTime::currentDateTimeUtc().addSecs(-1);
+        message.body = QStringLiteral("Before the code\n") + code
+                       + QStringLiteral("\nAfter");
+        message.formattedBody = QStringLiteral(
+            "<p>Before the code</p><pre><code class=\"language-cpp\">")
+            + code.toHtmlEscaped() + QStringLiteral("</code></pre><p>After</p>");
+        mock->resetTimelineForTest(room, {message}, 0);
+        auto *view = item("timelineListView");
+        QVERIFY(view);
+        QTRY_VERIFY(view->property("presentationReady").toBool());
+
+        QQuickItem *codeText = nullptr;
+        QQuickItem *scroll = nullptr;
+        QList<QQuickItem *> prose;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            codeText = item("codeBlockText");
+            scroll = item("codeBlockScroll");
+            prose = itemsNamed(QStringLiteral("messageSegmentText"));
+            if (!codeText || !scroll || !codeText->isVisible()
+                    || codeText->height() <= 4 || prose.size() != 2)
+                return false;
+            std::sort(prose.begin(), prose.end(),
+                      [](QQuickItem *a, QQuickItem *b) {
+                          return a->mapToScene(QPointF(0, 0)).y()
+                                 < b->mapToScene(QPointF(0, 0)).y();
+                      });
+            return prose.first()->height() > 4 && prose.last()->height() > 4;
+        })(), 5000);
+
+        QQuickItem *row = codeText->parentItem();
+        while (row && row->objectName() != QLatin1String("messageDelegateRoot"))
+            row = row->parentItem();
+        QVERIFY(row);
+        QQuickItem *block = codeText->parentItem();
+        while (block && !block->property("horizontalOverflow").isValid())
+            block = block->parentItem();
+        QVERIFY(block);
+        QTRY_VERIFY(block->property("horizontalOverflow").toBool());
+
+        for (QQuickItem *text : prose)
+            QVERIFY(QMetaObject::invokeMethod(text, "selectAll"));
+        QVERIFY(QMetaObject::invokeMethod(codeText, "selectAll"));
+        scroll->setProperty("contentX",
+                            scroll->property("contentWidth").toReal());
+        QVERIFY(scroll->property("contentX").toReal() > 0);
+
+        QVariant selectedValue;
+        QVERIFY(QMetaObject::invokeMethod(row, "dragSelectedText",
+                                          Q_RETURN_ARG(QVariant, selectedValue)));
+        QString selected = selectedValue.toString();
+        const QString fenced = QStringLiteral("```cpp\n") + code
+                               + QStringLiteral("\n```");
+        QVERIFY2(selected.contains(fenced), qPrintable(selected));
+        const int before = selected.indexOf(QStringLiteral("Before the code"));
+        const int fence = selected.indexOf(fenced);
+        const int after = selected.indexOf(QStringLiteral("After"));
+        QVERIFY(before >= 0 && before < fence && fence < after);
+
+        for (QQuickItem *text : prose)
+            QVERIFY(QMetaObject::invokeMethod(text, "deselect"));
+        QVERIFY(QMetaObject::invokeMethod(codeText, "select", Q_ARG(int, 4),
+                                          Q_ARG(int, int(code.size()))));
+        QVERIFY(QMetaObject::invokeMethod(row, "dragSelectedText",
+                                          Q_RETURN_ARG(QVariant, selectedValue)));
+        QCOMPARE(selectedValue.toString(),
+                 QStringLiteral("```cpp\n") + code.mid(4)
+                 + QStringLiteral("\n```"));
     }
 
     void aModelResetAfterTheTouchedRowsAreDestroyedClearsTheSelection()
@@ -1818,6 +2423,82 @@ Item {
         QTest::keyClick(m_window, Qt::Key_Escape);
     }
 
+    void escapeClearsAFocusedTextSelectionAndReturnsToTheComposer()
+    {
+        openJoinedRoom();
+        const QList<QQuickItem *> bodies = bodiesOnScreen();
+        QVERIFY(!bodies.isEmpty());
+        QQuickItem *body = bodies.first();
+        QVERIFY(body->property("length").toInt() >= 5);
+        body->forceActiveFocus();
+        QTRY_VERIFY(body->hasActiveFocus());
+        QVERIFY(QMetaObject::invokeMethod(body, "select", Q_ARG(int, 0),
+                                          Q_ARG(int, 5)));
+        QTRY_VERIFY(!body->property("selectedText").toString().isEmpty());
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTRY_VERIFY(item("composerInput")->hasActiveFocus());
+        QTRY_VERIFY(body->property("selectedText").toString().isEmpty());
+    }
+
+    void shiftClickOnSelectedTextExtendsTheSelection()
+    {
+        openJoinedRoom();
+        const QList<QQuickItem *> bodies = bodiesOnScreen();
+        QQuickItem *body = nullptr;
+        for (QQuickItem *candidate : bodies) {
+            if (candidate->property("length").toInt() > 17) {
+                body = candidate;
+                break;
+            }
+        }
+        QVERIFY2(body, "no on-screen message has enough text for the click");
+        body->forceActiveFocus();
+        QTRY_VERIFY(body->hasActiveFocus());
+        QVERIFY(QMetaObject::invokeMethod(body, "select", Q_ARG(int, 0),
+                                          Q_ARG(int, 5)));
+        QCOMPARE(body->property("selectedText").toString().size(), 5);
+
+        QRectF targetRect;
+        QVERIFY(QMetaObject::invokeMethod(body, "positionToRectangle",
+                                          Q_RETURN_ARG(QRectF, targetRect),
+                                          Q_ARG(int, 16)));
+        const QPointF scenePoint = body->mapToScene(targetRect.center());
+        const QPointF local = body->mapFromScene(scenePoint);
+        int expected = 0;
+        QVERIFY(QMetaObject::invokeMethod(body, "positionAt",
+                                          Q_RETURN_ARG(int, expected),
+                                          Q_ARG(qreal, local.x()),
+                                          Q_ARG(qreal, local.y())));
+        QVERIFY(expected > 5);
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::ShiftModifier,
+                          scenePoint.toPoint());
+        QTRY_COMPARE(body->property("selectionStart").toInt(), 0);
+        QTRY_COMPARE(body->property("selectionEnd").toInt(), expected);
+    }
+
+    void pageDownStillPagesWithAFocusedTextSelection()
+    {
+        openJoinedRoom();
+        auto *view = item("timelineListView");
+        const QList<QQuickItem *> bodies = bodiesOnScreen();
+        QVERIFY(!bodies.isEmpty());
+        QQuickItem *body = bodies.first();
+        QVERIFY(body->property("length").toInt() >= 5);
+        body->forceActiveFocus();
+        QTRY_VERIFY(body->hasActiveFocus());
+        QVERIFY(QMetaObject::invokeMethod(body, "select", Q_ARG(int, 0),
+                                          Q_ARG(int, 5)));
+        QTRY_VERIFY(!body->property("selectedText").toString().isEmpty());
+
+        const qreal atLatest = view->property("contentY").toReal();
+        QTest::keyClick(m_window, Qt::Key_PageUp);
+        QTRY_VERIFY(view->property("contentY").toReal() > atLatest + 1);
+        const qreal older = view->property("contentY").toReal();
+        QTest::keyClick(m_window, Qt::Key_PageDown);
+        QTRY_VERIFY(view->property("contentY").toReal() < older - 1);
+        QVERIFY(!body->property("selectedText").toString().isEmpty());
+    }
+
     void aRangeOfThreadRepliesCopiesTheSameWay()
     {
         const QString room = QStringLiteral("!dev:lightning.example");
@@ -1859,6 +2540,12 @@ Item {
         QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
         QTRY_COMPARE(QGuiApplication::clipboard()->text(),
                      model->visibleTextForEvent(newest));
+        const QString singleWithContext = expectedBlocks(
+            model, {newest}, m_controller->settings()->clockTimeFormat());
+        QVERIFY(!singleWithContext.isEmpty());
+        QGuiApplication::clipboard()->clear();
+        QTest::keyClick(m_window, Qt::Key_C, Qt::ShiftModifier);
+        QTRY_COMPARE(QGuiApplication::clipboard()->text(), singleWithContext);
         QTest::keyClick(m_window, Qt::Key_K, Qt::ShiftModifier);
         QTest::keyClick(m_window, Qt::Key_K, Qt::ShiftModifier);
         const QStringList ids = rangeIds(list);
@@ -1871,6 +2558,23 @@ Item {
         QGuiApplication::clipboard()->clear();
         QTest::keyClick(m_window, Qt::Key_C, Qt::ShiftModifier);
         QTRY_COMPARE(QGuiApplication::clipboard()->text(), expected);
+        QStringList bodies;
+        for (const auto &id : ids) {
+            const QString body = model->visibleTextForEvent(id);
+            QVERIFY(!body.isEmpty());
+            bodies.append(body);
+        }
+        QGuiApplication::clipboard()->clear();
+        QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
+        QTRY_COMPARE(QGuiApplication::clipboard()->text(),
+                     bodies.join(QStringLiteral("\n\n")));
+        QTest::keyClick(m_window, Qt::Key_J);
+        QTRY_VERIFY(rangeIds(list).isEmpty());
+        const QString selected = list->property("selectedEventId").toString();
+        QVERIFY(ids.contains(selected));
+        QGuiApplication::clipboard()->clear();
+        QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
+        QTRY_COMPARE(QGuiApplication::clipboard()->text(), model->visibleTextForEvent(selected));
         m_controller->thread()->close();
     }
 
@@ -2269,61 +2973,227 @@ Item {
         QCOMPARE(pane->property("resumeSelectedEventId").toString(), QString());
     }
 
+    void returningToARoomRestoresItsSelectionWithoutTakingFocus_data()
+    {
+        QTest::addColumn<bool>("outline");
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("outline-hidden") << false << QStringLiteral("markdown");
+        QTest::newRow("outline-shown") << true << QStringLiteral("markdown");
+        QTest::newRow("rich-outline-hidden") << false << QStringLiteral("rich");
+        QTest::newRow("rich-outline-shown") << true << QStringLiteral("rich");
+    }
+
     void returningToARoomRestoresItsSelectionWithoutTakingFocus()
     {
+        QFETCH(bool, outline);
+        QFETCH(QString, mode);
+        m_controller->settings()->setConversationReturnMode(2);
+        m_controller->settings()->setThreadStyle(SettingsManager::kThreadStyleInline);
+        m_controller->settings()->setShowSelectionOnReturn(outline);
         openJoinedRoom();
+        m_controller->settings()->setComposerMode(mode);
+        auto *editor = item(mode == QStringLiteral("rich") ? "composerRichInput" : "composerInput");
+        QVERIFY(editor);
+        QTRY_VERIFY(editor->hasActiveFocus());
         const QString roomA = m_controller->currentRoomId();
+        const QString roomB = otherJoinedRoom(roomA);
+        QVERIFY(!roomB.isEmpty());
+        auto *pane = item("timelinePane");
+        auto *view = item("timelineListView");
+        auto *pagination = m_controller->pagination();
         QTest::keyClick(m_window, Qt::Key_Space,
                        Qt::ControlModifier | Qt::ShiftModifier);
-        auto *pane = item("timelinePane");
-        QTRY_VERIFY(item("timelineListView")->hasActiveFocus());
-        QTRY_VERIFY(!pane->property("keyboardSelectedEventId").toString().isEmpty());
-        const QString previous = pane->property("keyboardSelectedEventId").toString();
-        QTest::keyClick(m_window, Qt::Key_L, Qt::ControlModifier);
-        QTRY_VERIFY(item("composerInput")->hasActiveFocus());
-        QCOMPARE(pane->property("resumeSelectedEventId").toString(), previous);
-        QString otherRoom;
-        auto *rooms = m_controller->roomList();
-        for (int row = 0; row < rooms->rowCount(); ++row) {
-            const QString roomId = rooms->data(rooms->index(row),
-                                               RoomListModel::RoomIdRole).toString();
-            const auto result = rooms->findRoom(roomId);
-            if (result.value(QStringLiteral("membership")).toString()
-                    == QStringLiteral("joined")
-                && !result.value(QStringLiteral("isSpace")).toBool()
-                && roomId != roomA) {
-                otherRoom = roomId;
-                break;
-            }
-        }
-        QVERIFY(!otherRoom.isEmpty());
+        QTRY_VERIFY(view->hasActiveFocus());
+        QTRY_VERIFY(!view->property("enteringMessageNavigation").toBool());
+        QTest::keyClick(m_window, Qt::Key_K);
+        const QString selected = pane->property("keyboardSelectedEventId").toString();
+        QVERIFY(!selected.isEmpty());
+        QTRY_VERIFY(rowIntersectsViewport(view, selected));
+        QCOMPARE(pagination->savedSelection(roomA), selected);
 
-        m_controller->openRoom(otherRoom);
-        QTRY_COMPARE(m_controller->currentRoomId(), otherRoom);
-        QCOMPARE(pane->property("resumeSelectedEventId").toString(), QString());
-        m_controller->openRoom(roomA);
-        QTRY_COMPARE(m_controller->currentRoomId(), roomA);
-        QTRY_COMPARE(pane->property("resumeSelectedEventId").toString(), previous);
+        switchToRoom(roomB);
+        QTRY_VERIFY(editor->hasActiveFocus());
         QCOMPARE(pane->property("keyboardSelectedEventId").toString(), QString());
-        QVERIFY(!item("timelineListView")->hasActiveFocus());
-        QTRY_VERIFY(item("composerInput")->hasActiveFocus());
-        QTest::keyClick(m_window, Qt::Key_W,
-                        Qt::ControlModifier | Qt::ShiftModifier);
-        QTRY_VERIFY(item("timelineListView")->hasActiveFocus());
-        QTRY_COMPARE(pane->property("keyboardSelectedEventId").toString(), previous);
-        QTest::keyClick(m_window, Qt::Key_L, Qt::ControlModifier);
-        QTRY_VERIFY(item("composerInput")->hasActiveFocus());
+        QCOMPARE(pane->property("resumeSelectedEventId").toString(), QString());
+        QTest::qWait(350);
+        QSignalSpy located(pagination, &PaginationController::targetLocated);
+        QSignalSpy latest(pagination, &PaginationController::restoreLatestRequested);
+        switchToRoom(roomA);
+        QTRY_VERIFY(!located.isEmpty());
+        QCOMPARE(latest.count(), 0);
+        QCOMPARE(located.last().at(0).toInt(),
+                 m_controller->timeline()->rowForStableId(selected));
+        QTRY_VERIFY(rowIntersectsViewport(view, selected));
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QTest::qWait(350);
+        QCOMPARE(pagination->savedSelection(roomA), selected);
+        QCOMPARE(pane->property("keyboardSelectedEventId").toString(),
+                 outline ? selected : QString());
+        QTRY_COMPARE(itemsNamed(QStringLiteral("keyboardMessageSelection")).size(),
+                     outline ? 1 : 0);
+        QCOMPARE(pane->property("activeSelectionId").toString(), selected);
+        QCOMPARE(pane->property("selectionRoomId").toString(), roomA);
+        QVERIFY(editor->hasActiveFocus());
+        QVERIFY(editor->isVisible() && editor->isEnabled());
+        auto *flick = item(mode == QStringLiteral("rich")
+                          ? "composerRichInputFlick" : "composerInputFlick");
+        QVERIFY(flick);
+        // The text area's boundingRect is its text, which is empty for an empty composer.
+        const QRectF hitRect = editor->mapRectToScene(
+                    QRectF(0, 0, editor->width(), editor->height()))
+                .intersected(flick->mapRectToScene(
+                    QRectF(0, 0, flick->width(), flick->height())));
+        QVERIFY(!hitRect.isEmpty());
+        QSignalSpy engaged(item("messageComposer"), SIGNAL(editorEngaged()));
+        QVERIFY(engaged.isValid());
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, hitRect.center().toPoint());
+        QTRY_VERIFY(!engaged.isEmpty());
+        QTRY_COMPARE(pagination->savedSelection(roomA), QString());
+        QVERIFY(editor->hasActiveFocus());
+        QCOMPARE(pane->property("activeSelectionId").toString(), QString());
+        QCOMPARE(pane->property("resumeSelectedEventId").toString(), selected);
+        QTRY_COMPARE(itemsNamed(QStringLiteral("keyboardMessageSelection")).size(), 0);
+        QTest::keyClick(m_window, Qt::Key_W, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(view->hasActiveFocus());
+        QTRY_COMPARE(pane->property("keyboardSelectedEventId").toString(), selected);
+        QCOMPARE(pagination->savedSelection(roomA), selected);
+    }
 
+    void endingSelectionReturnsToFollowingLatest_data()
+    {
+        QTest::addColumn<QString>("action");
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("composer-shortcut") << QStringLiteral("shortcut") << QStringLiteral("markdown");
+        QTest::newRow("composer-shortcut-rich") << QStringLiteral("shortcut") << QStringLiteral("rich");
+        QTest::newRow("composer-click") << QStringLiteral("click") << QStringLiteral("markdown");
+        QTest::newRow("composer-click-rich") << QStringLiteral("click") << QStringLiteral("rich");
+        QTest::newRow("end") << QStringLiteral("end") << QStringLiteral("markdown");
+        QTest::newRow("jump-button") << QStringLiteral("jump") << QStringLiteral("markdown");
+        QTest::newRow("scroll-back-to-live") << QStringLiteral("follow") << QStringLiteral("markdown");
+        QTest::newRow("send-without-jump") << QStringLiteral("send") << QStringLiteral("markdown");
+        QTest::newRow("escape") << QStringLiteral("escape") << QStringLiteral("markdown");
+    }
+
+    void endingSelectionReturnsToFollowingLatest()
+    {
+        QFETCH(QString, action);
+        QFETCH(QString, mode);
+        m_controller->settings()->setConversationReturnMode(2);
         m_controller->settings()->setShowSelectionOnReturn(true);
-        m_controller->openRoom(otherRoom);
-        QTRY_COMPARE(m_controller->currentRoomId(), otherRoom);
-        m_controller->openRoom(roomA);
-        QTRY_COMPARE(m_controller->currentRoomId(), roomA);
-        QTRY_COMPARE(pane->property("keyboardSelectedEventId").toString(), previous);
-        QVERIFY(!item("timelineListView")->hasActiveFocus());
-        QCOMPARE(item("timelineListView")->property("keyboardSelectedEventId")
-                     .toString(), previous);
+        m_controller->settings()->setThreadStyle(SettingsManager::kThreadStyleInline);
+        m_controller->settings()->setJumpToNewestOnSend(false);
+        openJoinedRoom();
+        m_controller->settings()->setComposerMode(mode);
+        const QString roomA = m_controller->currentRoomId();
+        const QString roomB = otherJoinedRoom(roomA);
+        QVERIFY(!roomB.isEmpty());
+        auto *pane = item("timelinePane");
+        auto *view = item("timelineListView");
+        auto *editor = item(mode == QStringLiteral("rich") ? "composerRichInput" : "composerInput");
+        auto *pagination = m_controller->pagination();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        QList<TimelineEvent> events;
+        const QDateTime base = QDateTime::currentDateTimeUtc().addSecs(-3600);
+        for (int i = 0; i < 60; ++i) {
+            TimelineEvent event;
+            event.eventId = QStringLiteral("$selection-return-%1").arg(i);
+            event.sender = QStringLiteral("@peer:example.org");
+            event.body = QStringLiteral("Message %1").arg(i);
+            event.timestamp = base.addSecs(i);
+            events.append(event);
+        }
+        mock->resetTimelineForTest(roomA, events, 0);
+        QTRY_VERIFY(view->property("presentationReady").toBool());
+        auto *proxy = qobject_cast<ReverseListProxyModel *>(m_controller->timelineView());
+        QVERIFY(proxy);
+        QTRY_VERIFY(proxy->revealIdle());
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QTest::keyClick(m_window, Qt::Key_Space,
+                       Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(view->hasActiveFocus());
+        QTRY_VERIFY(!view->property("enteringMessageNavigation").toBool());
+        const QString newest = pane->property("keyboardSelectedEventId").toString();
+        QVERIFY(!newest.isEmpty());
+        QTest::keyClick(m_window, Qt::Key_K);
+        QString selected = pane->property("keyboardSelectedEventId").toString();
+        QVERIFY(!selected.isEmpty());
+        QVERIFY(selected != newest);
+        QTRY_VERIFY(rowIntersectsViewport(view, selected));
+        QTRY_VERIFY(view->property("stickToBottom").toBool());
+        if (action == QStringLiteral("jump")) {
+            for (int i = 0; i < 50 && view->property("stickToBottom").toBool(); ++i)
+                QTest::keyClick(m_window, Qt::Key_K);
+            QTRY_VERIFY(!view->property("stickToBottom").toBool());
+            selected = pane->property("keyboardSelectedEventId").toString();
+            QTRY_VERIFY(rowIntersectsViewport(view, selected));
+        }
+        QCOMPARE(pagination->savedSelection(roomA), selected);
         QTRY_COMPARE(itemsNamed(QStringLiteral("keyboardMessageSelection")).size(), 1);
+        if (action == QStringLiteral("shortcut")) {
+            QTest::keyClick(m_window, Qt::Key_L, Qt::ControlModifier);
+            QTRY_VERIFY(editor->hasActiveFocus());
+        } else if (action == QStringLiteral("click")) {
+            QTest::mouseClick(m_window, Qt::LeftButton, {},
+                              scenePoint(editor, editor->width() / 2, editor->height() / 2));
+            QTRY_VERIFY(editor->hasActiveFocus());
+        } else if (action == QStringLiteral("end")) {
+            QTest::keyClick(m_window, Qt::Key_End);
+        } else if (action == QStringLiteral("jump")) {
+            auto *button = item("jumpToLatestButton");
+            QTRY_VERIFY(button->isVisible());
+            QTest::mouseClick(m_window, Qt::LeftButton, {},
+                              scenePoint(button, button->width() / 2, button->height() / 2));
+        } else if (action == QStringLiteral("follow")) {
+            const QPointF pos = view->mapToScene(QPointF(view->width() / 2,
+                                                        view->height() / 2));
+            const auto wheel = [&](int pixels) {
+                QWheelEvent ev(pos, m_window->mapToGlobal(pos), QPoint(0, pixels),
+                               QPoint(0, pixels), Qt::NoButton, Qt::NoModifier,
+                               Qt::ScrollUpdate, false);
+                QCoreApplication::sendEvent(m_window, &ev);
+            };
+            wheel(16);
+            QTRY_VERIFY(!view->property("stickToBottom").toBool());
+            QVERIFY(rowIntersectsViewport(view, selected));
+            QCOMPARE(pagination->savedSelection(roomA), selected);
+            wheel(-32);
+        } else if (action == QStringLiteral("send")) {
+            auto *composer = m_controller->composer();
+            composer->setText(QStringLiteral("Message sent without a jump"));
+            QTRY_VERIFY(composer->canSend());
+            QSignalSpy sent(composer, &MessageComposer::ownMessageSent);
+            composer->send();
+            QTRY_VERIFY(!sent.isEmpty());
+        } else {
+            QCOMPARE(action, QStringLiteral("escape"));
+            QTest::keyClick(m_window, Qt::Key_Escape);
+            QTRY_VERIFY(editor->hasActiveFocus());
+        }
+        QTRY_COMPARE(pane->property("keyboardSelectedEventId").toString(), QString());
+        QCOMPARE(pagination->savedSelection(roomA), QString());
+        QTRY_COMPARE(itemsNamed(QStringLiteral("keyboardMessageSelection")).size(), 0);
+        QTRY_VERIFY(view->property("stickToBottom").toBool());
+        QTest::qWait(350);
+        switchToRoom(roomB);
+        QTest::qWait(350);
+        TimelineEvent incoming;
+        incoming.eventId = QStringLiteral("$arrived-after-deselection");
+        incoming.sender = QStringLiteral("@peer:example.org");
+        incoming.body = QStringLiteral("New message while viewing another room");
+        incoming.timestamp = QDateTime::currentDateTimeUtc();
+        mock->appendEventForTest(roomA, incoming);
+        QSignalSpy latest(pagination, &PaginationController::restoreLatestRequested);
+        QSignalSpy historical(pagination, &PaginationController::targetLocated);
+        switchToRoom(roomA);
+        QTRY_VERIFY(!latest.isEmpty());
+        QCOMPARE(historical.count(), 0);
+        QTRY_VERIFY(view->property("stickToBottom").toBool());
+        QTRY_VERIFY(rowIntersectsViewport(view, incoming.eventId));
+        QCOMPARE(pagination->savedSelection(roomA), QString());
+        QCOMPARE(pane->property("keyboardSelectedEventId").toString(), QString());
+        QCOMPARE(pane->property("resumeSelectedEventId").toString(), QString());
+        QTRY_COMPARE(itemsNamed(QStringLiteral("keyboardMessageSelection")).size(), 0);
     }
 
     void aSelectionScrolledAwayFromRestoresThePreviousViewport()
@@ -2343,9 +3213,7 @@ Item {
                 pane->property("keyboardSelectedEventId").toString();
         QTRY_VERIFY(!selected.isEmpty());
         const qreal liveY = view->property("contentY").toReal();
-        // Page up: the selection stays on its message, the viewport moves
-        // away from it. Three half pages put the resting place well apart
-        // from anywhere that centres the selection.
+        // Three half pages put the resting place well apart from the selection.
         for (int i = 0; i < 3; ++i) {
             QTest::keyClick(m_window, Qt::Key_U);
             QTest::qWait(60);
@@ -2362,6 +3230,8 @@ Item {
         QVERIFY2(anchor != selected,
                  "fixture: the page move did not leave the selection behind");
         QVERIFY(!rowIntersectsViewport(view, selected));
+        QCOMPARE(pane->property("keyboardSelectedEventId").toString(), QString());
+        QCOMPARE(m_controller->pagination()->savedSelection(roomA), QString());
         QVERIFY2(m_controller->pagination()->hasHistoricalScrollAnchor(roomA),
                  "fixture: the settle never saved a viewport anchor");
 
@@ -2392,15 +3262,15 @@ Item {
                                 .arg(view->property("stickToBottom")
                                          .toBool())
                                 .arg(located.count()).arg(latest.count())));
-        // The selection is still the resume point; it just no longer owns
-        // the landing place.
-        QTRY_COMPARE(pane->property("resumeSelectedEventId").toString(),
-                     selected);
+        QCOMPARE(latest.count(), 0);
+        QTRY_COMPARE(pane->property("resumeSelectedEventId").toString(), QString());
+        QCOMPARE(m_controller->pagination()->savedSelection(roomA), QString());
     }
 
     void aSelectionStillOnScreenIsRestoredOnReturn()
     {
         m_controller->settings()->setConversationReturnMode(2);
+        m_controller->settings()->setThreadStyle(SettingsManager::kThreadStyleInline);
         m_controller->settings()->setShowSelectionOnReturn(true);
         openJoinedRoom();
         const QString roomA = m_controller->currentRoomId();
@@ -2411,6 +3281,7 @@ Item {
         QTest::keyClick(m_window, Qt::Key_Space,
                         Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(view->hasActiveFocus());
+        QTRY_VERIFY(!view->property("enteringMessageNavigation").toBool());
         QTRY_VERIFY(!pane->property("keyboardSelectedEventId").toString().isEmpty());
         QTest::keyClick(m_window, Qt::Key_K);
         const QString selected =

@@ -65,6 +65,14 @@ timeout 60s flatpak run --user --command=sh "$APP_ID" -c \
 call_media_status=$?
 set -e
 assert_call_media_engine Flatpak dist/flatpak-call-media-status.txt "$call_media_status"
+
+set +e
+timeout 60s flatpak run --user --command=sh "$APP_ID" -c \
+    "cd /tmp && QT_QPA_PLATFORM=offscreen exec /app/bin/lightning-matrix --sound-formats-status" \
+    > dist/flatpak-sound-formats-status.txt 2>&1
+sound_formats_status=$?
+set -e
+assert_sound_formats Flatpak dist/flatpak-sound-formats-status.txt "$sound_formats_status"
 # The KDE runtime ships no ximagesrc; the manifest builds it (gst-ximagesrc).
 # Without it an X11 session with no ScreenCast portal cannot share at all.
 grep -qx 'X11 screen capture (ximagesrc): available' \
@@ -122,6 +130,15 @@ timeout 60s flatpak run --user --command=sh "$APP_ID" -c \
 spell_selftest_status=$?
 set -e
 assert_spell_selftest Flatpak dist/flatpak-spell-selftest.txt "$spell_selftest_status" bundled
+
+# Local AI runtimes arrive with PKG-AI-04/05; warn-only until that lane lands.
+set +e
+timeout 180s flatpak run --user --command=sh "$APP_ID" -c \
+    "cd /tmp && QT_QPA_PLATFORM=offscreen exec /app/bin/lightning-matrix --ai-status" \
+    > dist/flatpak-ai-status.txt 2>&1
+ai_status_status=$?
+set -e
+ai_status_check Flatpak dist/flatpak-ai-status.txt "$ai_status_status" warn "whisper,tesseract,bergamot,llama"
 
 # GIF provider state with every key variable unset (embedded keys only).
 gif_env_clear="env -u GIPHY_API_KEY -u KLIPY_API_KEY \

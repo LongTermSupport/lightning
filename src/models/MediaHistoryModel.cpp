@@ -4,6 +4,7 @@
 #include "models/UserLookup.h"
 
 #include <algorithm>
+#include <utility>
 
 #include <QDate>
 #include <QLocale>
@@ -19,6 +20,10 @@ bool newerFirst(qint64 a, qint64 b) { return a > b; }
 MediaHistoryModel::MediaHistoryModel(QObject *parent)
     : QAbstractListModel(parent)
 {
+    m_readDeadline.setSingleShot(true);
+    m_readDeadline.setTimerType(Qt::PreciseTimer);
+    connect(&m_readDeadline, &QTimer::timeout, this,
+            &MediaHistoryModel::checkPageDeadline);
 }
 
 void MediaHistoryModel::setClient(MatrixClient *client)
@@ -28,26 +33,50 @@ void MediaHistoryModel::setClient(MatrixClient *client)
     if (m_client)
         disconnect(m_client, nullptr, this, nullptr);
     m_client = client;
+    retireReads(true);
+    forgetRedacted();
     clearAll();
     if (m_client) {
-        connect(m_client, &MatrixClient::mediaHistoryPage,
-                this, &MediaHistoryModel::onPage);
-        connect(m_client, &MatrixClient::mediaHistoryFailed,
-                this, &MediaHistoryModel::onFailed);
-        connect(m_client, &MatrixClient::eventRedacted,
-                this, &MediaHistoryModel::onEventRedacted);
+        const quint64 bridge = m_reads.bridge();
+        connect(m_client, &MatrixClient::mediaHistoryPage, this,
+                [this, bridge](quint64 opId, const QString &roomId,
+                               const QVariantList &entries, qint64 scanned,
+                               qint64 scannedTotal, qint64 undecryptable,
+                               bool complete, bool encryptedRoom) {
+                    if (bridge == m_reads.bridge())
+                        onPage(opId, roomId, entries, scanned, scannedTotal,
+                               undecryptable, complete, encryptedRoom);
+                });
+        connect(m_client, &MatrixClient::mediaHistoryFailed, this,
+                [this, bridge](quint64 opId, const QString &roomId,
+                               const QString &message) {
+                    if (bridge == m_reads.bridge())
+                        onFailed(opId, roomId, message);
+                });
+        connect(m_client, &MatrixClient::eventRedacted, this,
+                [this, bridge](const QString &roomId, const QString &eventId) {
+                    if (bridge == m_reads.bridge())
+                        onRedacted(roomId, eventId);
+                });
         connect(m_client, &MatrixClient::loggedOut, this,
-                [this] {
+                [this, bridge] {
+                    if (bridge != m_reads.bridge())
+                        return;
                     m_roomId.clear();
+                    retireReads(false);
+                    forgetRedacted();
                     clearAll();
                     Q_EMIT roomIdChanged();
                     Q_EMIT availableChanged();
                 });
         connect(m_client, &MatrixClient::loginSucceeded, this,
-                [this] { Q_EMIT availableChanged(); });
+                [this, bridge] {
+                    if (bridge == m_reads.bridge())
+                        Q_EMIT availableChanged();
+                });
         connect(m_client, &MatrixClient::membersChanged, this,
-                [this](const QString &roomId) {
-                    if (roomId != m_roomId)
+                [this, bridge](const QString &roomId) {
+                    if (bridge != m_reads.bridge() || roomId != m_roomId)
                         return;
                     ++m_sendersRevision;
                     if (!m_shown.isEmpty())
@@ -151,6 +180,7 @@ void MediaHistoryModel::setRoomId(const QString &roomId)
     if (m_roomId == roomId)
         return;
     m_roomId = roomId;
+    retireReads(false);
     clearAll();
     Q_EMIT roomIdChanged();
 }
@@ -251,14 +281,87 @@ bool MediaHistoryModel::setDateRange(const QString &from, const QString &to)
 
 void MediaHistoryModel::loadMore()
 {
-    if (!available() || m_roomId.isEmpty() || m_pendingOp != 0 || m_complete)
+    if (!available() || m_roomId.isEmpty() || m_complete)
         return;
+    if (m_pendingOp != 0) {
+        const matrix::pending::State tracked = m_reads.stateOf(m_pendingOp);
+        if (tracked == matrix::pending::State::Tentative
+            || tracked == matrix::pending::State::Pending
+            || tracked == matrix::pending::State::CancelRequested)
+            return;
+        // The replacement takes over only once the backend accepts it: a
+        // refused retry keeps this ticket so another retry repeats the page.
+        const quint64 replay = m_pendingOp;
+        m_readDeadline.stop();
+        if (!startPage(m_restartNext, replay))
+            return;
+        m_reads.supersedeRead(replay);
+        return;
+    }
     m_lastError.clear();
-    const bool restart = m_restartNext;
-    m_pendingOp = m_client->requestMediaHistoryPage(m_roomId, kPageSize, restart);
-    if (m_pendingOp == 0)
-        return;
+    startPage(m_restartNext);
+}
+
+bool MediaHistoryModel::startPage(bool restart, quint64 replayOp)
+{
+    const quint64 op = m_client->requestMediaHistoryPage(
+        m_roomId, kPageSize, restart, replayOp);
+    if (op == 0)
+        return false;
+    const matrix::pending::Timing timing{ matrix::pending::Timing::Mode::Read,
+                                          m_readDeadlineMs };
+    const matrix::operations::Context context{
+        QStringLiteral("media_history"), m_roomId
+    };
+    const matrix::pending::Admission admission =
+        m_reads.begin(op, m_lifecycle, timing, context);
+    if (admission != matrix::pending::Admission::Accepted
+        || !m_reads.accept(op)) {
+        if (admission == matrix::pending::Admission::Accepted)
+            m_reads.refuse(op);
+        return false;
+    }
+    m_pendingOp = op;
     m_restartNext = false;
+    m_noAnswer = false;
+    m_lastError.clear();
+    m_readDeadline.start(m_readDeadlineMs + 1);
+    Q_EMIT stateChanged();
+    return true;
+}
+
+void MediaHistoryModel::checkPageDeadline()
+{
+    const QList<matrix::pending::Expired> expired = m_reads.expire();
+    for (const auto &entry : expired) {
+        if (entry.opId != m_pendingOp)
+            continue;
+        m_noAnswer = true;
+        m_walking = false;
+        Q_EMIT stateChanged();
+    }
+}
+
+void MediaHistoryModel::retireReads(bool newBridge)
+{
+    m_readDeadline.stop();
+    if (newBridge) {
+        m_reads.retireBridge();
+        m_lifecycle = 1;
+    } else {
+        m_reads.retireLifecycle(m_lifecycle);
+        ++m_lifecycle;
+    }
+    m_pendingOp = 0;
+    m_noAnswer = false;
+}
+
+void MediaHistoryModel::setReadDeadlineMs(int ms)
+{
+    const int next = ms > 0 ? ms : int(matrix::pending::kReadDefaultMs);
+    if (m_readDeadlineMs == next)
+        return;
+    m_readDeadlineMs = next;
     Q_EMIT stateChanged();
 }
 
@@ -269,7 +372,7 @@ void MediaHistoryModel::loadAll()
     m_walking = true;
     m_walkPages = 0;
     m_fillPages = 0;
-    if (m_pendingOp == 0) {
+    if (!loading()) {
         loadMore();
         if (m_pendingOp == 0)
             m_walking = false;
@@ -299,9 +402,7 @@ void MediaHistoryModel::reload()
     if (!available() || m_roomId.isEmpty())
         return;
     clearAll();
-    m_pendingOp = m_client->requestMediaHistoryPage(m_roomId, kPageSize, true);
-    m_restartNext = false;
-    Q_EMIT stateChanged();
+    startPage(true);
 }
 
 QVariantMap MediaHistoryModel::entryAt(int row) const
@@ -411,9 +512,21 @@ void MediaHistoryModel::onPage(quint64 opId, const QString &roomId,
                                bool complete, bool encryptedRoom)
 {
     Q_UNUSED(scanned);
-    if (opId != m_pendingOp || roomId != m_roomId)
+    if (roomId != m_roomId)
         return;
-    m_pendingOp = 0;
+    if (opId != 0 || m_pendingOp != 0) {
+        const auto settled = m_reads.settle(
+            m_reads.bridge(), opId, m_lifecycle, matrix::operations::Outcome::Succeeded);
+        if (settled.verdict != matrix::pending::Settlement::Won
+            && settled.verdict != matrix::pending::Settlement::Late)
+            return;
+        if (settled.context.roomId != m_roomId)
+            return;
+    }
+    m_readDeadline.stop();
+    if (opId == m_pendingOp)
+        m_pendingOp = 0;
+    m_noAnswer = false;
     m_scannedTotal = scannedTotal;
     m_undecryptable = undecryptable;
     m_complete = complete;
@@ -428,7 +541,8 @@ void MediaHistoryModel::onPage(quint64 opId, const QString &roomId,
         e.kind = row.value(QStringLiteral("kind")).toString();
         e.url = row.value(QStringLiteral("url")).toString();
         const QString identity = e.eventId + QChar(0x1F) + e.url;
-        if (e.eventId.isEmpty() || m_seen.contains(identity))
+        if (e.eventId.isEmpty() || m_redactedIds.contains(e.eventId)
+            || m_seen.contains(identity))
             continue;
         m_seen.insert(identity);
         e.sender = row.value(QStringLiteral("sender")).toString();
@@ -503,35 +617,94 @@ void MediaHistoryModel::onPage(quint64 opId, const QString &roomId,
     }
     Q_EMIT stateChanged();
     Q_EMIT countsChanged();
+    pruneRedacted();
+}
+
+void MediaHistoryModel::onRedacted(const QString &roomId,
+                                   const QString &eventId)
+{
+    if (eventId.isEmpty())
+        return;
+    rememberRedacted(eventId);
+    if (roomId != m_roomId)
+        return;
+
+    bool changed = false;
+    for (int row = int(m_shown.size()) - 1; row >= 0; --row) {
+        if (m_all.at(m_shown.at(row)).eventId != eventId)
+            continue;
+        beginRemoveRows(QModelIndex(), row, row);
+        m_shown.removeAt(row);
+        endRemoveRows();
+        changed = true;
+    }
+
+    QVector<int> remap(m_all.size(), -1);
+    QVector<Entry> kept;
+    kept.reserve(m_all.size());
+    for (int i = 0; i < m_all.size(); ++i) {
+        if (m_all.at(i).eventId == eventId) {
+            m_seen.remove(eventId + QChar(0x1F) + m_all.at(i).url);
+            continue;
+        }
+        remap[i] = int(kept.size());
+        kept.append(m_all.at(i));
+    }
+    if (kept.size() != m_all.size())
+        changed = true;
+    m_all = std::move(kept);
+    for (int i = 0; i < m_shown.size(); ++i)
+        m_shown[i] = remap.at(m_shown.at(i));
+    if (!changed)
+        return;
+    Q_EMIT countsChanged();
+    Q_EMIT sendersChanged();
+}
+
+void MediaHistoryModel::rememberRedacted(const QString &eventId)
+{
+    if (eventId.isEmpty() || m_redactedIds.contains(eventId))
+        return;
+    m_redactedIds.insert(eventId);
+    m_redactedOrder.append(eventId);
+    if (m_pendingOp == 0)
+        pruneRedacted();
+}
+
+void MediaHistoryModel::pruneRedacted()
+{
+    while (m_redactedOrder.size() > kMaxRedactedIds)
+        m_redactedIds.remove(m_redactedOrder.takeFirst());
+}
+
+void MediaHistoryModel::forgetRedacted()
+{
+    m_redactedIds.clear();
+    m_redactedOrder.clear();
 }
 
 void MediaHistoryModel::onFailed(quint64 opId, const QString &roomId,
                                  const QString &message)
 {
-    if (opId != m_pendingOp || roomId != m_roomId)
+    if (roomId != m_roomId)
         return;
-    m_pendingOp = 0;
+    if (opId != 0 || m_pendingOp != 0) {
+        const auto settled = m_reads.settle(
+            m_reads.bridge(), opId, m_lifecycle, matrix::operations::Outcome::Failed);
+        if (settled.verdict != matrix::pending::Settlement::Won
+            && settled.verdict != matrix::pending::Settlement::Late)
+            return;
+        if (settled.context.roomId != m_roomId)
+            return;
+    }
+    m_readDeadline.stop();
+    if (opId == m_pendingOp)
+        m_pendingOp = 0;
+    m_noAnswer = false;
     m_lastError = message;
     m_walking = false;
+    pruneRedacted();
     Q_EMIT stateChanged();
-}
-
-void MediaHistoryModel::onEventRedacted(const QString &roomId,
-                                        const QString &eventId)
-{
-    if (eventId.isEmpty() || roomId != m_roomId)
-        return;
-    bool removed = false;
-    for (int i = int(m_all.size()) - 1; i >= 0; --i) {
-        const Entry &e = m_all.at(i);
-        if (e.eventId != eventId)
-            continue;
-        m_seen.remove(e.eventId + QChar(0x1F) + e.url);
-        m_all.removeAt(i);
-        removed = true;
-    }
-    if (removed)
-        rebuild();
 }
 
 bool MediaHistoryModel::matches(const Entry &e) const
@@ -584,12 +757,18 @@ void MediaHistoryModel::rebuild()
 
 void MediaHistoryModel::clearAll()
 {
+    m_readDeadline.stop();
+    if (m_pendingOp != 0) {
+        m_reads.supersedeRead(m_pendingOp);
+        m_pendingOp = 0;
+    }
+    m_noAnswer = false;
     beginResetModel();
     m_all.clear();
     m_shown.clear();
     m_seen.clear();
     endResetModel();
-    m_pendingOp = 0;
+    pruneRedacted();
     m_restartNext = true;
     m_complete = false;
     m_walking = false;

@@ -128,6 +128,14 @@ call_media_status=$?
 set -e
 assert_call_media_engine snap dist/snap-call-media-status.txt "$call_media_status"
 
+set +e
+( cd /tmp && timeout 60s env SNAP="$audit/prime" QT_QPA_PLATFORM=offscreen \
+    "$audit/prime/bin/lightning-launch" --sound-formats-status ) \
+    > dist/snap-sound-formats-status.txt 2>&1
+sound_formats_status=$?
+set -e
+assert_sound_formats snap dist/snap-sound-formats-status.txt "$sound_formats_status"
+
 # Voice-delay self-test; see assert_queue_selftest in lib.sh.
 set +e
 ( cd /tmp && timeout 180s env SNAP="$audit/prime" QT_QPA_PLATFORM=offscreen \
@@ -165,6 +173,15 @@ set +e
 spell_selftest_status=$?
 set -e
 assert_spell_selftest snap dist/snap-spell-selftest.txt "$spell_selftest_status" bundled
+
+# Local AI runtimes arrive with PKG-AI-13/14; warn-only until that lane lands.
+set +e
+( cd /tmp && timeout 180s env SNAP="$audit/prime" QT_QPA_PLATFORM=offscreen \
+    "$audit/prime/bin/lightning-launch" --ai-status ) \
+    > dist/snap-ai-status.txt 2>&1
+ai_status_status=$?
+set -e
+ai_status_check snap dist/snap-ai-status.txt "$ai_status_status" warn "whisper,tesseract,llama"
 grep -q 'GST_PLUGIN_SYSTEM_PATH_1_0' "$audit/prime/bin/lightning-launch" \
     || die "the snap launcher does not point GStreamer at the bundled plugins"
 # The launcher must also point at the bundled gst-plugin-scanner; otherwise
@@ -226,7 +243,10 @@ grep -q 'exec "\$GPU_WRAPPER"' "$audit/prime/bin/lightning-launch" \
 # libgstximagesrc (X11 screen-share fallback) is not in the engine's required
 # list, and the launcher replaces the system plugin path, so check it here.
 for gst_plugin in libgstwebrtc libgstsctp libgstnice libgstvpx libgstopus \
-                  libgstximagesrc; do
+                  libgstximagesrc libgstplayback libgsttypefindfunctions \
+                  libgstaudioparsers libgstwavparse libgstwavenc libgstflac \
+                  libgstogg libgstvorbis libgstisomp4 libgstmpg123 \
+                  libgstfaad libgstaiff libgstid3demux; do
     test -f "$audit/prime/usr/lib/gstreamer-1.0/$gst_plugin.so" \
         || die "$gst_plugin.so missing from the snap payload"
 done

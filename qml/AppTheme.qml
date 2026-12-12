@@ -40,7 +40,20 @@ QtObject {
     readonly property int railRowPadding: compactDensity ? spacing2 : spacing4
     readonly property int railGroupGap: compactDensity ? spacing6 : spacing8
     readonly property int railGroupBreakGap: compactDensity ? spacing12 + spacing2 : spacing16 + spacing2
-    readonly property int headerBandHeight: compactDensity ? 48 : 60
+    // The compact strip carries the room name and one topic line, so its
+    // height is the two label line boxes plus their gap and a little air.
+    readonly property FontMetrics headerTitleMetrics: FontMetrics {
+        font: Qt.font({ family: root.uiFont, pixelSize: root.textTitle,
+                        weight: root.weightBold })
+    }
+    readonly property FontMetrics headerTopicMetrics: FontMetrics {
+        font: Qt.font({ family: root.uiFont, pixelSize: root.textMeta })
+    }
+    readonly property int headerBandHeight: compactDensity
+        ? Math.max(48, Math.ceil(headerTitleMetrics.lineSpacing
+                                 + headerTopicMetrics.lineSpacing)
+                       + spacing2 + spacing4)
+        : 60
     // Every pane header's trailing action: one box size and one gap to the
     // pane edge, so the rightmost buttons of side-by-side headers line up.
     readonly property int headerActionSize: 34
@@ -57,6 +70,7 @@ QtObject {
     property int surfaceDepth: 0
 
     property bool reducedMotion: false
+    property bool alwaysShowScrollbars: false
 
     readonly property int effectiveTheme: mode === 0
                                           ? (systemDark ? 9 : 8)
@@ -909,6 +923,42 @@ QtObject {
     ]
     readonly property color railNestSurface: railNestSurfaces[1]
 
+    // Warm and Moss hover sits under 1.10:1 from ground, so raise their alpha.
+    readonly property real spaceHeaderPlateAlpha: 0.07
+    readonly property var spaceHeaderPlateAlphas: ({
+        7: 0.09, 8: 0.09
+    })
+    readonly property color spaceHeaderPlate:
+        Qt.tint(roomList, Qt.rgba(text.r, text.g, text.b,
+            spaceHeaderPlateAlphas[effectiveTheme] !== undefined
+            ? spaceHeaderPlateAlphas[effectiveTheme] : spaceHeaderPlateAlpha))
+    // Stable keys keep a saved choice readable after a theme switch.
+    readonly property var spaceColourKeys: [
+        "accent", "success", "warning", "danger", "link", "neutral"
+    ]
+    readonly property var spaceColourAlphas: ({
+        accent: 0.35, success: 0.32, warning: 0.40,
+        danger: 0.32, link: 0.32, neutral: 0.32
+    })
+    function spaceColourInk(key) {
+        switch (key) {
+        case "accent": return accent
+        case "success": return success
+        case "warning": return warning
+        case "danger": return danger
+        case "link": return link
+        case "neutral": return textPrimary
+        }
+        return "transparent"
+    }
+    function spaceColourFor(key) {
+        var alpha = spaceColourAlphas[key]
+        if (alpha === undefined)
+            return "transparent"
+        var ink = spaceColourInk(key)
+        return Qt.tint(roomList, Qt.rgba(ink.r, ink.g, ink.b, alpha))
+    }
+
     readonly property color surface:             _p.surface
     readonly property color card:                surface
     readonly property color cardElevated:        _p.cardElevated
@@ -971,6 +1021,8 @@ QtObject {
     readonly property color inputBorder:         border
     readonly property color focusRing:           _p.focusRing !== undefined
                                                  ? _p.focusRing : _p.accent
+    // A low-vision user's keyboard cue: stronger under Increase contrast.
+    readonly property int focusRingWidth: highContrast ? 3 : 2
     readonly property color icon:                textMuted
     readonly property color shadow:              dark ? "#59000000"
                                                       : "#0A000000"

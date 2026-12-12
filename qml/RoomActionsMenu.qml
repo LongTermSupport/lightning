@@ -39,6 +39,19 @@ AppMenu {
         text: qsTr("Select room")
         onTriggered: root.selectRoomRequested()
     }
+    AppMenuItem {
+        objectName: "roomOpenInNewPaneItem"
+        visible: !root.isInvite
+        enabled: app.workspaces.canOpenPane
+        iconName: "open_in_full"
+        text: qsTr("Open in new pane")
+        Accessible.description: enabled ? "" : app.workspaces.paneLimitReason
+        ToolTip.visible: hovered && !enabled
+                       && app.workspaces.paneLimitReason.length > 0
+        ToolTip.text: enabled ? "" : app.workspaces.paneLimitReason
+        ToolTip.delay: 500
+        onTriggered: app.workspaces.openInNewPane(root.roomId, "")
+    }
 
     function syncFlyoutRow() {
         for (var i = 0; i < root.count; ++i) {
@@ -273,6 +286,17 @@ AppMenu {
         iconName: "link"
         text: qsTr("Copy room link")
         onTriggered: root.copyRoomLink()
+    }
+    AppMenuItem {
+        objectName: "roomReportItem"
+        visible: !root.isInvite && root.roomId.length > 0
+                 && !!app.moderation
+                 && app.moderation.roomReportSupported === true
+        enabled: visible
+        iconName: "flag"
+        text: qsTr("Report room…")
+        danger: true
+        onTriggered: app.moderation.beginRoomReport(root.roomId)
     }
     AppMenuItem {
         objectName: "roomLeaveItem"

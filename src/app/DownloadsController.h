@@ -67,9 +67,11 @@ public:
     QString downloadFolder() const;
 
     Q_INVOKABLE void download(const QString &mediaKey, const QString &rawName,
-                              const QString &mime);
+                              const QString &mime,
+                              const QString &msgtype = {});
     Q_INVOKABLE void saveAs(const QString &mediaKey, const QString &rawName,
-                            const QString &mime);
+                            const QString &mime,
+                            const QString &msgtype = {});
     Q_INVOKABLE bool open(int id);
     Q_INVOKABLE bool showInFolder(int id);
     Q_INVOKABLE void cancel(int id);
@@ -98,9 +100,11 @@ private:
     struct Item
     {
         int id = 0;
+        quint64 saveId = 0;
         QString mediaKey;
         QString rawName;
         QString mime;
+        QString msgtype;
         bool asked = false;
         QString fileName;
         QString accountKey;
@@ -112,22 +116,20 @@ private:
     };
 
     void startDirect(const QString &mediaKey, const QString &rawName,
-                     const QString &mime);
+                     const QString &mime, const QString &msgtype);
     void startAsking(const QString &mediaKey, const QString &rawName,
-                     const QString &mime);
+                     const QString &mime, const QString &msgtype);
     int addItem(const QString &mediaKey, const QString &rawName,
-                const QString &mime, bool asked, const QString &fileName);
+                const QString &mime, const QString &msgtype, bool asked,
+                const QString &fileName, quint64 saveId = 0);
     void refuseSandboxOnlySave(const QString &mediaKey, const QString &rawName,
-                               const QString &mime, bool asked,
-                               const QString &fileName);
+                               const QString &mime, const QString &msgtype,
+                               bool asked, const QString &fileName);
     static QString sandboxOnlyMessage();
     Item *itemById(int id);
     const Item *itemById(int id) const;
-    Item *oldestSaving(const QString &mediaKey);
-    void onSaveCompleted(const QString &mediaKey, const QString &path);
-    void onSaveFinished(bool ok, const QString &message,
-                        const QString &mediaKey);
-    void onSaveCancelled(const QString &mediaKey);
+    void onSaveRequestFinished(quint64 saveId, bool ok, bool cancelled,
+                               const QString &message, const QString &path);
     void trim();
     void persistPending();
     void restorePending();

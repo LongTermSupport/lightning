@@ -20,21 +20,61 @@ GridLayout {
     property string conflictsWith: ""
     property string shadowNote: ""
     property string overlapNote: ""
+    readonly property string usageHelp: {
+        switch (actionId) {
+        case "timeline.jumpToRepliedMessage":
+            return qsTr("Works only when the selected message is a reply. Jumps to the message it quotes.")
+        case "timeline.showReplies":
+            return qsTr("Opens the loaded replies to the selected message. In Settings → Chat → Replying, you can skip the popup for a single reply or select the destination after jumping.")
+        default:
+            return ""
+        }
+    }
 
     property bool capturing: false
     property string captureError: ""
+    property string captureChord: ""
+    property bool captureArmed: false
+    readonly property bool twoChordCapture: !!app.shortcuts
+        && app.shortcuts.allowsTwoChordSequence(row.actionId)
 
     objectName: "shortcutRow_" + actionId
 
     function beginCapture() {
         row.captureError = ""
+        row.captureChord = ""
+        row.captureArmed = false
         row.capturing = true
         captureSink.forceActiveFocus()
         row.revealInFlickable(chip)
     }
     function endCapture() {
+        captureChordTimer.stop()
         row.capturing = false
         row.captureError = ""
+        row.captureChord = ""
+        row.captureArmed = false
+    }
+    function commitCapture(sequence) {
+        var err = app.shortcuts.setBinding(row.actionId, sequence)
+        if (err !== "") {
+            row.captureError = err
+            return false
+        }
+        row.captureError = ""
+        row.finishCapture()
+        return true
+    }
+    Timer {
+        id: captureChordTimer
+        interval: 500
+        onTriggered: {
+            var pending = row.captureChord
+            row.captureArmed = false
+            row.captureChord = ""
+            if (pending !== "")
+                row.commitCapture(pending)
+        }
     }
 
     // A capture that ends by the user's own act (Escape, a stored chord,
@@ -108,6 +148,19 @@ GridLayout {
         }
         Loader {
             Layout.fillWidth: true
+            active: row.usageHelp !== ""
+            visible: active
+            sourceComponent: Label {
+                objectName: "shortcutUsageHelp_" + row.actionId
+                width: parent ? parent.width : implicitWidth
+                wrapMode: Text.WordWrap
+                text: row.usageHelp
+                color: AppTheme.stormTextMuted
+                font.pixelSize: AppTheme.textMeta
+            }
+        }
+        Loader {
+            Layout.fillWidth: true
             active: row.conflictsWith !== ""
             visible: active
             sourceComponent: Label {
@@ -139,6 +192,7 @@ GridLayout {
             sourceComponent: Label {
                 width: parent ? parent.width : implicitWidth
                 wrapMode: Text.WordWrap
+                objectName: "shortcutShadow_" + row.actionId
                 text: row.shadowNote
                 color: AppTheme.stormTextMuted
                 font.pixelSize: AppTheme.textMeta
@@ -196,10 +250,13 @@ GridLayout {
                 id: chipLabel
                 objectName: "shortcutChipLabel_" + row.actionId
                 anchors.centerIn: parent
-                text: row.capturing ? qsTr("Press a key or combination…")
-                                    : (row.currentSequence !== ""
-                                       ? app.shortcuts.displayText(row.currentSequence)
-                                       : qsTr("Not set"))
+                text: row.capturing
+                      ? (row.captureArmed
+                         ? app.shortcuts.displayText(row.captureChord) + "…"
+                         : qsTr("Press a key or combination…"))
+                      : (row.currentSequence !== ""
+                         ? app.shortcuts.displayText(row.currentSequence)
+                         : qsTr("Not set"))
                 color: row.capturing ? AppTheme.stormText : AppTheme.stormTextSecondary
                 font.pixelSize: AppTheme.textMeta
                 font.family: AppTheme.monoFont
@@ -234,13 +291,21 @@ GridLayout {
                                                              event.modifiers)
                 if (seq === "")
                     return
-                var err = app.shortcuts.setBinding(row.actionId, seq)
-                if (err !== "") {
-                    row.captureError = err
+                if (row.twoChordCapture) {
+                    if (row.captureArmed) {
+                        var full = row.captureChord + ", " + seq
+                        captureChordTimer.stop()
+                        row.captureArmed = false
+                        row.captureChord = ""
+                        row.commitCapture(full)
+                        return
+                    }
+                    row.captureChord = seq
+                    row.captureArmed = true
+                    captureChordTimer.restart()
                     return
                 }
-                row.captureError = ""
-                row.finishCapture()
+                row.commitCapture(seq)
             }
             onActiveFocusChanged: {
                 if (!activeFocus)

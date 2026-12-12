@@ -7,6 +7,7 @@
 #include <QString>
 #include <QStringList>
 #include <QPair>
+#include <QVariantList>
 #include <QVector>
 
 #include <functional>
@@ -72,6 +73,14 @@ public:
         /// fine and only another menu key conflicts; window shortcuts are
         /// blocked while a popup is open, app-wide ones are not.
         MessageMenuContext = 6,
+        RepliesPopupContext = 7,
+        /// Vim Insert mode in the message box. Bare keys are typing, so these
+        /// actions are dispatched from the editor's key handlers, never as
+        /// window shortcuts.
+        ComposerInsertContext = 8,
+        /// Vim Normal mode in the message box. Mutually exclusive with Insert,
+        /// so the same key may be bound in both.
+        ComposerNormalContext = 9,
     };
     Q_ENUM(ActionContext)
 
@@ -99,6 +108,7 @@ public:
     bool anyCustomised() const;
 
     Q_INVOKABLE QString sequenceFor(const QString &actionId) const;
+    QString actionForSequence(const QString &sequence) const;
     Q_INVOKABLE QString defaultSequenceFor(const QString &actionId) const;
     Q_INVOKABLE QString descriptionFor(const QString &actionId) const;
 
@@ -125,6 +135,8 @@ public:
     Q_INVOKABLE QString dialogActionForKey(int key, int modifiers,
                                           bool copyingSelectedText = false) const;
 
+    Q_INVOKABLE QString repliesPopupActionForKey(int key, int modifiers) const;
+
     QString settingsActionForKey(int key, int modifiers,
                                  bool copyingSelectedText = false) const;
 
@@ -132,6 +144,10 @@ public:
                                           bool hasSelection) const;
 
     Q_INVOKABLE static QString normalize(const QString &sequence);
+    /// PortableText of each chord; empty for an unparseable sequence.
+    Q_INVOKABLE QStringList sequenceChords(const QString &sequence) const;
+    /// True when this action accepts a two-key entry sequence.
+    Q_INVOKABLE bool allowsTwoChordSequence(const QString &actionId) const;
 
     Q_INVOKABLE static QString displayText(const QString &sequence);
 
@@ -141,6 +157,12 @@ public:
     Q_INVOKABLE void reload();
 
     Q_INVOKABLE QStringList categories() const;
+    Q_INVOKABLE QString categoryFor(const QString &actionId) const;
+    Q_INVOKABLE QVariantList categoryOutline() const;
+
+    /// One map per action for the Settings search index, in the same order as
+    /// the model rows. Unlike the roles this is readable from JavaScript.
+    Q_INVOKABLE QVariantList searchEntries() const;
 
     /// How the windowing system numbers physical keys: xkb keycodes (X11 and
     /// Wayland), Windows set-1 scan codes, or macOS virtual key codes.

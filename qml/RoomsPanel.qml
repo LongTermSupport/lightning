@@ -7,6 +7,14 @@ Rectangle {
     id: root
     color: AppTheme.roomList
     readonly property bool compact: width < app.settings.roomListExpandedMinWidth
+    // The filter the list actually applies; Reset/Show it may differ from the
+    // saved default until the next chip click or settings change.
+    property int roomFilterMode: app.settings.roomFilterMode
+    function applyRoomFilterMode(mode) {
+        if (app.roomList && app.roomList.filterMode !== mode)
+            app.roomList.filterMode = mode
+    }
+    Component.onCompleted: root.applyRoomFilterMode(root.roomFilterMode)
     readonly property string compactShortcutHint: {
         var _rev = app.shortcuts.bindingRevision
         var sequence = app.shortcuts.sequenceFor("shell.toggleRoomListCompact")
@@ -26,6 +34,21 @@ Rectangle {
         }
         function onCompactRoomListChanged() {
             if (app.roomBatch) app.roomBatch.exitSelection()
+        }
+        function onRoomFilterModeChanged() {
+            root.roomFilterMode = app.settings.roomFilterMode
+            root.applyRoomFilterMode(root.roomFilterMode)
+        }
+    }
+    Connections {
+        target: app.roomList
+        function onFilterModeChanged() {
+            if (app.roomList && root.roomFilterMode !== app.roomList.filterMode)
+                root.roomFilterMode = app.roomList.filterMode
+        }
+        function onSearchQueryChanged() {
+            if (roomSearch && roomSearch.text !== app.roomList.searchQuery)
+                roomSearch.text = app.roomList.searchQuery
         }
     }
     Shortcut {
@@ -61,6 +84,7 @@ Rectangle {
             roomLinkClipboard.text = link
             roomLinkClipboard.selectAll()
             roomLinkClipboard.copy()
+            if (typeof app !== "undefined" && typeof app.noteClipboardCopy === "function") app.noteClipboardCopy()
             roomLinkClipboard.text = ""
         }
     }
@@ -113,14 +137,14 @@ Rectangle {
 
     signal messageSearchRequested()
 
-    function openDiscoverForLink(link) {
+    function openDiscoverForLink(link, request) {
         var userId = app.userIdFromMatrixLink(link)
         if (userId.length > 0) {
             inviterProfilePopover.openFor({ userId: userId, roomScoped: false },
                                           null)
             return
         }
-        discoverJoinDialog.openForLink(link)
+        discoverJoinDialog.openForLink(link, request)
     }
 
     function findDemoDescendant(obj, name) {
@@ -272,6 +296,7 @@ Rectangle {
 
             RailHiddenActions {
                 id: railHiddenActions
+                chooserHost: !root.compact
                 anchors {
                     right: parent.right
                     verticalCenter: parent.verticalCenter
@@ -344,6 +369,21 @@ Rectangle {
                             Layout.fillHeight: true
                             placeholderText: qsTr("Search")
                             Accessible.name: qsTr("Search rooms")
+                            Keys.onPressed: (event) => {
+                                if (!event.matches(StandardKey.Copy)
+                                        && !event.matches(StandardKey.Cut))
+                                    return
+                                if (roomSearch.selectedText.length > 0) {
+                                    if (event.matches(StandardKey.Cut))
+                                        roomSearch.cut()
+                                    else
+                                        roomSearch.copy()
+                                    if (typeof app !== "undefined"
+                                            && typeof app.noteClipboardCopy === "function")
+                                        app.noteClipboardCopy()
+                                    event.accepted = true
+                                }
+                            }
                             Keys.onEscapePressed: (event) => {
                                 if (roomSearch.text.length > 0)
                                     roomSearch.clear()
@@ -400,11 +440,15 @@ Rectangle {
                         radius: AppTheme.radiusMd
                         iconName: "star"
                         iconSize: 18
-                        active: app.settings.roomFilterMode === 4
+                        active: root.roomFilterMode === 4
                         Accessible.name: qsTr("Favourites")
                         ToolTip.text: qsTr("Favourites")
                         ToolTip.visible: hovered
-                        onClicked: app.settings.roomFilterMode = active ? 0 : 4
+                        onClicked: {
+                            const mode = active ? 0 : 4
+                            app.settings.roomFilterMode = mode
+                            root.applyRoomFilterMode(mode)
+                        }
                     }
 
                     IconButton {
@@ -438,6 +482,12 @@ Rectangle {
                             parent: sortBtn
                             x: sortBtn.width - width
                             y: sortBtn.height + 4
+                            onShowArchivedRequested: {
+                                if (app.settings.roomNavigationLayout === 1)
+                                    app.spaceChannels.filterMode = 5
+                                else
+                                    root.applyRoomFilterMode(5)
+                            }
                             onClosed: if (sortBtn.openedByKeyboard) {
                                 // forceActiveFocus() is a no-op on an item the
                                 // popup already refocused, so the reason is set
@@ -695,9 +745,10 @@ Rectangle {
                            filterChips.archivedShown ? [ filterChips.archivedChip ] : [])
                 current: channelsLayout
                          ? filterChips.channelsFilterMode
-                         : app.settings.roomFilterMode
+                         : root.roomFilterMode
                 onActivated: (value) => {
                     app.settings.roomFilterMode = value
+                    root.applyRoomFilterMode(value)
                 }
             }
             }
@@ -754,11 +805,6 @@ Rectangle {
                     }
                 }
             }
-        }
-        Binding {
-            target: app.roomList
-            property: "filterMode"
-            value: app.settings.roomFilterMode
         }
         Binding {
             target: app.spaceChannels
@@ -1131,6 +1177,7 @@ Rectangle {
         }
         RailHiddenActions {
             objectName: "compactRailHiddenActions"
+            chooserHost: root.compact
             Layout.alignment: Qt.AlignHCenter
             vertical: true
         }
@@ -1151,24 +1198,31 @@ Rectangle {
             objectName: "compactRoomListFilter"
             Layout.alignment: Qt.AlignHCenter
             iconName: "format_list_bulleted"
-            Accessible.name: app.settings.roomFilterMode === 3
+            Accessible.name: root.roomFilterMode === 3
                              ? qsTr("Show all rooms") : qsTr("Show unread rooms")
             ToolTip.text: Accessible.name
             ToolTip.visible: hovered
-            onClicked: app.settings.roomFilterMode =
-                       app.settings.roomFilterMode === 3 ? 0 : 3
+            onClicked: {
+                const mode = root.roomFilterMode === 3 ? 0 : 3
+                app.settings.roomFilterMode = mode
+                root.applyRoomFilterMode(mode)
+            }
         }
         IconButton {
             objectName: "compactRoomListArchived"
             Layout.alignment: Qt.AlignHCenter
             visible: filterChips.archivedCount > 0 || filterChips.current === 5
-            active: app.settings.roomFilterMode === 5
+            active: root.roomFilterMode === 5
             iconName: "archive"
             Accessible.name: active ? qsTr("Show all rooms")
                                     : filterChips.archivedChip.label
             ToolTip.text: active ? Accessible.name : filterChips.archivedChip.tip
             ToolTip.visible: hovered
-            onClicked: app.settings.roomFilterMode = active ? 0 : 5
+            onClicked: {
+                const mode = active ? 0 : 5
+                app.settings.roomFilterMode = mode
+                root.applyRoomFilterMode(mode)
+            }
             Rectangle {
                 objectName: "compactRoomListArchivedDot"
                 visible: filterChips.archivedUnread > 0
