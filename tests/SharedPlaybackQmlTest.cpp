@@ -897,7 +897,7 @@ private Q_SLOTS:
         QVERIFY(stub->property("lastSeekable").toBool());
         const QVariantMap source = scene.card->property("source").toMap();
         QCOMPARE(source.value(QStringLiteral("eventId")).toString(),
-                 QStringLiteral(SOURCE));
+                 SOURCE);
         QVERIFY(source.value(QStringLiteral("reason")).toString()
                     != QStringLiteral("spoiler"));
     }
@@ -938,7 +938,7 @@ private Q_SLOTS:
                      .toMap()
                      .value(QStringLiteral("eventId"))
                      .toString(),
-                 QStringLiteral(SOURCE));
+                 SOURCE);
 
         stub->setProperty("sourceVerdict",
                           eligibleSource(QStringLiteral("audio")));
@@ -948,7 +948,7 @@ private Q_SLOTS:
                      .toMap()
                      .value(QStringLiteral("eventId"))
                      .toString(),
-                 QStringLiteral(SOURCE));
+                 SOURCE);
     }
 
     void barLeaveReturnsKeyboardFocusToTheCard()
