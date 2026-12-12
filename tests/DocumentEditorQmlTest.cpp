@@ -1887,7 +1887,10 @@ private Q_SLOTS:
         QVERIFY(f.editor()->property("visible").toBool());
         QCOMPARE(f.controller->property("closeCalls").toInt(), 0);
 
-        QVERIFY(sendInputMethod(area, QString(), QString()));
+        const QString committed = QStringLiteral("e") + QChar(0x0301);
+        QVERIFY(sendInputMethod(area, QString(), committed));
+        Fixture::settle();
+        QVERIFY(QMetaObject::invokeMethod(f.editor(), "finishComposition"));
         Fixture::settle();
         QCOMPARE(f.controller->property("localEditCalls").toInt(), 0);
         QCOMPARE(f.controller->property("text").toString(),
@@ -2013,10 +2016,20 @@ private Q_SLOTS:
         QCOMPARE(f.editor()->property("lastAnnouncement").toString(),
                  QStringLiteral("Shared"));
 
-        auto *versionsButton =
-            f.item(QStringLiteral("documentVersionsButton"));
-        auto *sheetHost = f.item(QStringLiteral("documentVersionsSheetHost"));
-        QVERIFY(versionsButton && sheetHost);
+        QQuickItem *versionsButton = nullptr;
+        QObject *sheetHost = nullptr;
+        for (QObject *child : f.window->findChildren<QObject *>()) {
+            if (child->objectName()
+                == QStringLiteral("documentVersionsButton"))
+                versionsButton = qobject_cast<QQuickItem *>(child);
+            else if (child->objectName()
+                     == QStringLiteral("documentVersionsSheetHost")
+                     || child->objectName()
+                            == QStringLiteral("documentVersionsSheet"))
+                sheetHost = child;
+        }
+        QVERIFY(versionsButton);
+        QVERIFY(sheetHost);
         QCOMPARE(versionsButton->property("enabled").toBool(), false);
         QCOMPARE(f.editor()->property("versions").value<QVariantList>(),
                  QVariantList());
