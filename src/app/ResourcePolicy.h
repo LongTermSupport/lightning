@@ -2,8 +2,8 @@
 
 #include "app/WorkPermits.h"
 #include "ai/AiTypes.h"
+#include "app/WorkPermits.h"
 
-#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QtGlobal>

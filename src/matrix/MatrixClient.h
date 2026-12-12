@@ -18,6 +18,16 @@
 
 #include <memory>
 
+// Outcome of releasing one event's media. `keys` counts the event's media
+// source entries dropped, including gallery items and edited-file keys;
+// `queued` counts payloads handed to the backend's store; `failures` is an
+// immediate refusal the caller must report.
+struct MediaEvictionReport {
+    int keys = 0;
+    int queued = 0;
+    int failures = 0;
+};
+
 // Backend interface for Matrix operations. UI and models depend only on this,
 // never on a concrete backend: MockMatrixClient (--mock), CppHttpMatrixClient
 // (experimental HTTP) and RustSdkMatrixClient (Matrix Rust SDK over FFI).
@@ -1708,6 +1718,14 @@ public:
         return 0;
     }
     virtual void cancelMediaFetch(quint64 opId) { Q_UNUSED(opId); }
+    // Releases event-owned media keys. Store eviction requires proven exclusive
+    // ownership and a pin-preserving storage operation.
+    virtual MediaEvictionReport evictEventMedia(const QString &roomId,
+                                                const QString &eventId)
+    {
+        Q_UNUSED(roomId); Q_UNUSED(eventId);
+        return {};
+    }
 
     virtual qint64 maxUploadSize() const { return 0; }
     // Identifies the backend handle an attachment send was dispatched under.
@@ -2204,12 +2222,16 @@ Q_SIGNALS:
     void rtcMediaKeySent(quint64 opId, bool ok, const QString &category,
                          int delivered, int keyIndex,
                          const QVariantList &undelivered = {});
-    /// A media key from another device, already Olm-decrypted. `sender` is
-    /// vouched for by the SDK; `claimedDeviceId` is only a claim. The key is
+    /// A media key from another device, already Olm-decrypted and admitted by
+    /// the Rust membership guard. `sender` and `senderDeviceId` are the
+    /// SDK-authenticated sender and device; `protocol` is "legacy3401" or
+    /// "stable4143" and `memberInstance` the protocol member id. The key is
     /// base64 raw bytes: C++ memory only, never QML or logs.
     void rtcMediaKeyReceived(const QString &roomId, const QString &sender,
-                             const QString &claimedDeviceId, int keyIndex,
-                             const QString &keyBase64);
+                             const QString &senderDeviceId, int keyIndex,
+                             const QString &keyBase64,
+                             const QString &protocol,
+                             const QString &memberInstance);
     /// The SDK refused a decrypted call media key because the authenticated
     /// sender device failed strict trust. `roomId` is the key's call room and
     /// `callGeneration` the live SFU producer registration that observed it;

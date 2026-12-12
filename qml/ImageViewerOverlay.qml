@@ -722,6 +722,43 @@ Popup {
     }
 
     Connections {
+        target: app.mediaBridge
+        enabled: viewer.opened
+        function onEventMediaInvalidated(roomId, eventId) {
+            if (eventId.length === 0)
+                return
+            var kept = []
+            var removedBefore = 0
+            var currentRemoved = false
+            for (var i = 0; i < viewer.entries.length; ++i) {
+                var entry = viewer.entries[i]
+                if ((entry.eventId || "") === eventId) {
+                    if (i < viewer.currentIndex)
+                        ++removedBefore
+                    if (i === viewer.currentIndex)
+                        currentRemoved = true
+                    continue
+                }
+                kept.push(entry)
+            }
+            if (kept.length === viewer.entries.length)
+                return
+            if (kept.length === 0) {
+                viewer.close()
+                return
+            }
+            var index = viewer.currentIndex - removedBefore
+            if (currentRemoved)
+                index = Math.min(index, kept.length - 1)
+            viewer.entries = kept
+            viewer.currentIndex = Math.max(0, index)
+            viewer.dropPendingCopy()
+            viewer.resetView()
+            viewer.loadCurrent()
+        }
+    }
+
+    Connections {
         target: app
         function onCopyImageFinished(ok, message, requestId) {
             if (!viewer.opened)

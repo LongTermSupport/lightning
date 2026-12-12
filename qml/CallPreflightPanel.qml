@@ -52,6 +52,8 @@ AppDialog {
             return qsTr("You can't start calls in this room.")
         case "media_encryption_unavailable":
             return qsTr("Encrypted calls aren't available in this build.")
+        case "unresolved_trust":
+            return qsTr("Joining is paused until the identities here are verified.")
         case "no_media_transport":
             return qsTr("This build can't carry call media.")
         case "network_route":

@@ -476,7 +476,7 @@ mod tests {
     async fn a_second_write_cannot_pass_while_the_first_verifies_an_inferred_absence() {
         use matrix_sdk::{
             authentication::matrix::MatrixSession,
-            ruma::{api::client::sync::sync_events::v5, OwnedDeviceId, OwnedUserId},
+            ruma::{api::client::sync::sync_events::msc4186 as v5, OwnedDeviceId, OwnedUserId},
             store::RoomLoadSettings,
             SessionMeta, SessionTokens,
         };

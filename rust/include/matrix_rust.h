@@ -2475,8 +2475,10 @@ char *mx_rust_rtc_retract_membership(void *client,
  * The key is generated on the C++ side (OpenSSL) and handed here ONLY to be
  * Olm-encrypted per device; it is never logged, never enqueued back, and
  * never reaches QML. Inbound keys arrive as rtc_key_received {room_id,
- * sender, claimed_device_id, key_index, key} — `sender` is what the SDK
- * vouches for after Olm decryption; the claimed device id is a CLAIM. */
+ * sender, claimed_device_id, key_index, key, protocol, member_id} —
+ * `sender` and the device id are what the SDK vouches for after Olm
+ * decryption and membership admission; `protocol` is legacy3401|stable4143
+ * and `member_id` the authenticated protocol member instance. */
 char *mx_rust_rtc_send_media_key(void *client,
                                  const char *room_id,
                                  const char *key_base64,
@@ -2927,6 +2929,15 @@ unsigned char *mx_rust_media_take(void *client,
                                   unsigned long long op_id,
                                   size_t *out_len);
 void mx_rust_media_free(unsigned char *data, size_t len);
+/*
+ * Release event-owned media lookup keys (including gallery and edit keys).
+ * SDK-cached bytes remain under SDK retention: neither exclusive event
+ * ownership nor pin-safe targeted deletion can be established. Returns
+ * immediately with JSON {"keys":n,"queued":0}.
+ */
+char *mx_rust_forget_event_media(void *client,
+                                 const char *room_id,
+                                 const char *event_id);
 
 /* Emits one upload_limit event with the server's m.upload.size. */
 char *mx_rust_fetch_upload_limit(void *client);

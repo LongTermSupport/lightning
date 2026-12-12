@@ -161,6 +161,10 @@ public:
     {
         return m_playableWriting.size();
     }
+    int failedScratchRemovalsForTest() const
+    {
+        return int(m_failedScratchRemovals.size());
+    }
     void setPlayablePendingBudgetForTest(qint64 bytes) { m_playablePendingBudget = bytes; }
     // Runs on the save-writing thread before each write.
     void setSaveWriteHookForTest(std::function<void()> hook) { m_saveWriteHook = std::move(hook); }
@@ -219,6 +223,10 @@ public:
     QString cachedFullContentHash(const QString &mediaKey) const;
 
     Q_INVOKABLE void clear();
+    // Drops only the media this event owns (its own key, gallery items and
+    // edited-file keys) plus the viewer/player it feeds.
+    Q_INVOKABLE void invalidateEvent(const QString &roomId, const QString &eventId);
+    Q_INVOKABLE void retryMediaEviction();
     void retryAvatar(const QString &mxcUri);
 
     QByteArray cachedBytes(const QString &cacheKey) const;
@@ -252,6 +260,7 @@ Q_SIGNALS:
                              const QString &message, const QString &path);
     void saveCancelled(const QString &mediaKey);
     void activeSavesChanged();
+    void eventMediaInvalidated(const QString &roomId, const QString &eventId);
     void mediaBytesForStar(const QString &mediaKey, bool ok,
                            const QByteArray &bytes, const QString &category);
     void videoDimensionsLearned(const QString &mediaKey, int width,
@@ -270,6 +279,16 @@ private Q_SLOTS:
 private:
     QByteArray cachedBytesForSource(const QString &source) const;
     void abortFetch(const QString &cacheKey);
+    struct CancelledClaims {
+        QSet<QString> media;
+        QSet<QString> stars;
+        QSet<QString> saves;
+    };
+    CancelledClaims abortFetches(const QSet<QString> &cacheKeys,
+                                 const QString &eventId);
+    void recordScratchFailures(const QStringList &failed);
+    static bool cacheKeyBelongsToEvent(const QString &cacheKey,
+                                       const QString &eventId);
     struct Pending {
         QString cacheKey;
         bool isMxc = false;
@@ -321,7 +340,7 @@ public:
 private:
     static QString sanitizedFileName(const QString &name);
     void writeSaveFile(const QUrl &destination, const QByteArray &bytes,
-                       quint64 saveId,
+                       quint64 saveId, const QString &mediaKey,
                        const SaveHints &hints = MediaSaveHints{},
                        const QString &hydratedName = {},
                        const QString &hydratedMime = {});
@@ -392,6 +411,8 @@ private:
         qint64 retryAfterMs = 0;
     };
     QHash<QString, FailureMark> m_failed;
+    // Scratch files QFile could not remove; retried by retryMediaEviction().
+    QStringList m_failedScratchRemovals;
     QElapsedTimer m_failureClock;
     qint64 m_failureRetryMs = 60 * 1000;
 
@@ -478,6 +499,7 @@ private:
     QList<ActiveSave> m_activeSaves;
     struct SaveWrite {
         quint64 saveId = 0;
+        QString mediaKey;
         std::shared_ptr<std::atomic<bool>> cancelled;
         std::shared_ptr<std::atomic<bool>> publishing;
     };

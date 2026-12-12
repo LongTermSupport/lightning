@@ -6,7 +6,7 @@ use std::time::Duration;
 use matrix_sdk::ruma::{events::relation::RelationType, EventId, OwnedEventId, RoomId};
 use matrix_sdk_base::cross_process_lock::CrossProcessLockGeneration;
 use matrix_sdk_base::event_cache::store::EventCacheStore;
-use matrix_sdk_base::event_cache::{Event, Gap};
+use matrix_sdk_base::event_cache::{thread::ThreadInfo, Event, Gap};
 use matrix_sdk_base::linked_chunk::{
     ChunkContent, ChunkIdentifier, ChunkIdentifierGenerator, ChunkMetadata, LinkedChunkId,
     Position, RawChunk, Update,
@@ -296,9 +296,40 @@ impl<T: EventCacheStore> EventCacheStore for Counted<T> {
         out
     }
 
-    async fn clear_all_linked_chunks(&self) -> Result<(), Self::Error> {
+    async fn clear_all_events(&self, room_id: Option<&RoomId>) -> Result<(), Self::Error> {
         self.stats.calls[Op::Other.index()].fetch_add(1, Ordering::Relaxed);
-        self.inner.clear_all_linked_chunks().await
+        self.inner.clear_all_events(room_id).await
+    }
+
+    async fn load_thread_info(
+        &self,
+        room_id: &RoomId,
+        thread_id: &EventId,
+        insert_default_if_missing: bool,
+    ) -> Result<Option<ThreadInfo>, Self::Error> {
+        self.stats.calls[Op::Other.index()].fetch_add(1, Ordering::Relaxed);
+        self.inner
+            .load_thread_info(room_id, thread_id, insert_default_if_missing)
+            .await
+    }
+
+    async fn update_thread_info(
+        &self,
+        room_id: &RoomId,
+        thread_id: &EventId,
+        thread_info: &ThreadInfo,
+    ) -> Result<(), Self::Error> {
+        self.stats.calls[Op::Other.index()].fetch_add(1, Ordering::Relaxed);
+        self.inner.update_thread_info(room_id, thread_id, thread_info).await
+    }
+
+    async fn find_events_before_timestamp(
+        &self,
+        room_id: &RoomId,
+        cutoff_ms: u64,
+    ) -> Result<Vec<Event>, Self::Error> {
+        self.stats.calls[Op::Other.index()].fetch_add(1, Ordering::Relaxed);
+        self.inner.find_events_before_timestamp(room_id, cutoff_ms).await
     }
 
     async fn filter_duplicated_events(
@@ -378,7 +409,7 @@ impl<T: EventCacheStore> EventCacheStore for Counted<T> {
 pub(crate) fn watch_client(client: &matrix_sdk::Client, stats: Arc<Stats>) {
     use tokio::sync::broadcast::error::RecvError;
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
-    let mut updates = client.event_cache().subscribe_to_room_generic_updates();
+    let mut updates = client.event_cache().expect("event cache").subscribe_to_room_generic_updates();
     runtime.spawn(async move {
         loop {
             match updates.recv().await {

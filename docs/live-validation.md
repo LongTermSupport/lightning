@@ -18,6 +18,37 @@ record exists. scripted: an automated or headless run; maintainer: run by hand
 | Live camera source switching | same Flatpak | Linux Wayland (headless), Flatpak and direct lanes | Two Lightning peers and mock camera portal | NOT TESTED | physical cameras, camera-to-camera switch, far-end video render, legacy lane, Windows, macOS | 2026-12-01 |
 | Encrypted VP9 screen-share receive from a real sender | none | none | none | NOT TESTED | single-layer and SVC/multi-layer receive, packet-loss keyframe recovery, join/leave beside an AV1-only track, audio continuity | 2026-12-09 |
 | Durable outbox and attachment transfers | `0.10.7+git20261201.95c85ef` Flatpak (fork pipeline 3139409926) | Linux Wayland (headless), Flatpak | Continuwuity and matrix-nio second client | NOT TESTED | every scenario: the run's raw outputs are no longer available | 2026-12-01 |
+| MatrixRTC legacy lane: encrypted + plain rooms, mixed driver peer, rotation, faults | `57b11fdc`, source build | Linux, headless sway, private Continuwuity 26.9.1 + LiveKit 1.13.11 netns | Two Lightning peers; churn driver (legacy, 16-byte keys; node + matrix-js-sdk 39.4.0) | PASS (scripted) | stable-lane publishing (gated off), Element Call, packages | 2026-12-11 |
+
+## 2026-12-11 — PJ-RTC-10: legacy-lane MatrixRTC qualification, stable lane gated
+
+An agent's run on a private copy of the rtcrig netns (Continuwuity 26.9.1,
+LiveKit 1.13.11, lk-jwt-service, churn driver on node + matrix-js-sdk 39.4.0;
+the shared rig was lock-held). Source build `32d38205` of the
+merged pj-rtc-15/16 + med-7 tree, sha256 `9676ac99…`; no packaged artifact
+exists for this tree: the flatpak lane fails at `matrix-sdk 0.20 requires
+rustc 1.96` against the pinned 1.93 toolchain. Build identity for the
+room-leave fix recheck: `57b11fdc`, sha256 `bf53d0c6…`. Server
+`unstable_features` carry `org.matrix.msc4143` but no delayed-events feature;
+every publish logged `delayed= false`, `no MSC4140 delayed retraction armed`.
+
+| Scenario | Result | Evidence |
+| --- | --- | --- |
+| Encrypted room, two Lightning peers, audio both ways | PASS | 440 Hz tone at the output sink each way (Goertzel 26229 / 26205, control 880 Hz ≤1.4) with the other side muted; `frames decrypted`/`encrypted` climbing both apps, dropped 0 |
+| Plain room, two Lightning peers | PASS | tone rx→tx at output (26222); plain membership fields incl. `expires= 300000` |
+| Mixed: Lightning ×2 + churn-driver legacy peer | PASS | 3 participants both apps; keys sent to 2 targets; driver leave emptied its membership server-side |
+| Key rotation, index past 15 | PASS | distributed index 1→…→15→0→1 live across driver join/leave cycles (`a joiner`, `a holder left`); decrypted counters kept climbing |
+| Join/leave/rejoin | PASS | membership retracted on leave (server content empty), rejoin restored 2 participants |
+| Crash sender (SIGKILL mid-call) | PASS | survivor's tile count dropped to 1 at once; it kept publishing encrypted frames (no plaintext fallback); crashed membership remains server-side until its 300 s expiry |
+| Token service denied (JWT stopped) | PASS | join failed `sfu state= failed category= server_error`, UI returned to 1-person state; membership retracted, no ghost; restart → rejoin works |
+| Room leave mid-call | FAIL then PASS | before `57b11fdc`: after leaving, the app kept publishing encrypted frames indefinitely and never retracted (AppController `closeCurrentRoomNoLongerIn` never ended the call). Fixed there; recheck: teardown on leave, frames stop, retraction cannot dispatch post-leave so membership expires ≤300 s (logged) |
+| Stable slot in a Lightning-created room | PASS | server state `org.matrix.msc4143.rtc.slot`, state_key `m.call#room` (lowercase) |
+| Stable-lane publishing / 32-byte sender | NOT TESTED | gated off in this build by design: `STABLE_LANE_SUPPORTED = false` (`rust/src/rtc.rs:41`), publication accepts legacy only; in the slot room both peers still published `org.matrix.msc3401.call.member`. No global key-size switch ships |
+| Element Call interop (either lane) | NOT TESTED | browser recipe is bound to the shared rig (lock-held); not re-pointed at the private copy |
+| Trust refusal of a stable key | NOT TESTED | no stable session exists to refuse (above); covered by the rtc-16 sender-binding fixtures |
+
+Warnings: headless pixman video-not-displayed notice; `no MSC4140 delayed
+retraction armed` on every publish (server above lacks delayed events).
 
 ## 2026-12-09 — MEDIA-CODEC-04: encrypted VP9 interoperability is not tested live
 

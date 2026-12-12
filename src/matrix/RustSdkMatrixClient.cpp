@@ -11835,6 +11835,29 @@ quint64 RustSdkMatrixClient::deepenSearchIndex(const QString &roomId)
     return error.isEmpty() ? opId : 0;
 }
 
+MediaEvictionReport RustSdkMatrixClient::evictEventMedia(
+    const QString &roomId, const QString &eventId)
+{
+    MediaEvictionReport report;
+    if (!m_rustHandle || eventId.isEmpty())
+        return report;
+    const QByteArray room = roomId.toUtf8();
+    const QByteArray id = eventId.toUtf8();
+    const QString result = takeRustString(mx_rust_forget_event_media(
+        m_rustHandle, room.constData(), id.constData()));
+    if (result.isEmpty())
+        return report;
+    if (!result.startsWith(QLatin1Char('{'))) {
+        qCWarning(lcRust) << "event media eviction rejected";
+        report.failures = 1;
+        return report;
+    }
+    const QJsonObject out = QJsonDocument::fromJson(result.toUtf8()).object();
+    report.keys = out.value(QStringLiteral("keys")).toInt();
+    report.queued = out.value(QStringLiteral("queued")).toInt();
+    return report;
+}
+
 void RustSdkMatrixClient::forgetIndexedEvent(const QString &eventId)
 {
     if (!m_rustHandle || eventId.isEmpty())
@@ -14179,6 +14202,8 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
             event.value(QStringLiteral("raw_count")).toInt();
         session.rawMembershipCapped =
             event.value(QStringLiteral("raw_capped")).toBool();
+        session.incompleteMembership =
+            event.value(QStringLiteral("incomplete")).toBool();
         const QJsonObject focus =
             event.value(QStringLiteral("focus")).toObject();
         session.focusServiceUrl =
@@ -14221,6 +14246,15 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
             participant.wireFormat = row.value(QStringLiteral("kind")).toString();
             participant.membershipEventId =
                 row.value(QStringLiteral("event_id")).toString();
+            participant.protocol =
+                row.value(QStringLiteral("protocol")).toString();
+            participant.memberInstance =
+                row.value(QStringLiteral("member_instance")).toString();
+            participant.authenticatedDevice =
+                row.value(QStringLiteral("authenticated_device")).toString();
+            participant.protocolMemberId = participant.memberInstance;
+            participant.authenticated =
+                !participant.authenticatedDevice.isEmpty();
             participant.ownUser =
                 !ownUser.isEmpty() && participant.userId == ownUser;
             participant.ownDevice = participant.ownUser
@@ -14294,7 +14328,9 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
             event.value(QStringLiteral("sender")).toString(),
             event.value(QStringLiteral("claimed_device_id")).toString(),
             event.value(QStringLiteral("key_index")).toInt(),
-            event.value(QStringLiteral("key")).toString());
+            event.value(QStringLiteral("key")).toString(),
+            event.value(QStringLiteral("protocol")).toString(),
+            event.value(QStringLiteral("member_id")).toString());
         return true;
     }
     if (type == QLatin1String("rtc_media_key_trust_refused")) {

@@ -752,16 +752,16 @@ impl<S: DocumentSink + Send + 'static> DocumentInput<S> {
 
     pub(crate) async fn watch_room(self, room: Room) {
         let client = room.client();
-        if client.event_cache().subscribe().is_err() {
+        let Some(event_cache) = client.event_cache() else {
             return;
-        }
-        let Ok((cache, _handles)) = room.event_cache().await else {
+        };
+        let Ok((cache, _handles)) = event_cache.room(room.room_id()).await else {
             return;
         };
         let Ok((_, mut updates)) = cache.subscribe().await else {
             return;
         };
-        let mut redecryption = Box::pin(client.event_cache().subscribe_to_decryption_reports());
+        let mut redecryption = Box::pin(event_cache.subscribe_to_decryption_reports());
         let _ = room.request_encryption_state().await;
         let root = self.identity.root_id.clone();
         if let Ok(event) = room.load_or_fetch_event(&root, None).await {
@@ -2199,7 +2199,7 @@ mod tests {
     #[tokio::test]
     async fn document_events_watcher_fetches_and_receives_sdk_sync_events() {
         use matrix_sdk::{
-            ruma::{api::client::sync::sync_events::v5, serde::Raw},
+            ruma::{api::client::sync::sync_events::msc4186 as v5, serde::Raw},
             test_utils::mocks::MatrixMockServer,
         };
         use matrix_sdk_base::RequestedRequiredStates;
@@ -2290,7 +2290,6 @@ mod tests {
         server.mock_room_state_encryption().encrypted().mount().await;
         let client = server.client_builder().build().await;
         client.encryption().wait_for_e2ee_initialization_tasks().await;
-        client.event_cache().subscribe().unwrap();
         let room_id = RoomId::parse(ROOM).unwrap();
         let room = server.sync_joined_room(&client, &room_id).await;
         let root_id = EventId::parse(ROOT_ID).unwrap();
@@ -2325,7 +2324,7 @@ mod tests {
         let stale_scopes = DocumentEvents::default();
         let input = scopes.activate(&room, root_id.clone(), 9, TestSink::default());
         input.attach(tokio::spawn(input.clone().watch_room(room.clone())).abort_handle());
-        let (cache, _handles) = room.event_cache().await.unwrap();
+        let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while cache.find_event(&root_id).await.unwrap().is_none() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -2410,7 +2409,7 @@ mod tests {
             },
         );
         stale.attach(tokio::spawn(stale.clone().watch_room(other_room.clone())).abort_handle());
-        let (other_cache, _other_handles) = other_room.event_cache().await.unwrap();
+        let (other_cache, _other_handles) = crate::sdk_room_cache(&other_room).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while other_cache.find_event(&other_root_id).await.unwrap().is_none() {
                 tokio::time::sleep(Duration::from_millis(10)).await;

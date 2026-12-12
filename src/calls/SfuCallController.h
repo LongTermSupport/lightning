@@ -550,6 +550,12 @@ public:
     }
     QString shareAudioCidForTest() const { return m_shareAudioCid; }
     int parkedKeyCountForTest() const { return m_parkedKeys.size(); }
+    int inboundKeyInstallsForTest() const;
+    int inboundRingCountForTest() const;
+    QStringList inboundRingNamesForTest() const;
+    QByteArray inboundKeyForTest(const QString &ringName, int index) const;
+    QString inboundRingSlotForTest(const QString &ringName) const;
+    void applyParkedKeysForTest();
     void setInboundRingGraceMsForTest(qint64 ms) { m_inboundRingGraceMs = ms; }
     void attachSubscriberEngineForTest(int connectionId, SfuMediaEngine *engine);
     bool hasParkedKeyForTest(const QString &sender) const
@@ -780,6 +786,11 @@ private Q_SLOTS:
     void onMediaKeyReceived(const QString &roomId, const QString &sender,
                             const QString &claimedDeviceId, int keyIndex,
                             const QString &keyBase64);
+    void onMediaKeyReceived(const QString &roomId, const QString &sender,
+                            const QString &senderDeviceId, int keyIndex,
+                            const QString &keyBase64,
+                            const QString &protocol,
+                            const QString &memberInstance);
     void onMediaKeyTrustRefused(const QString &roomId,
                                 quint64 callGeneration,
                                 const QString &sender,
@@ -887,6 +898,12 @@ private:
     static QString keyTargetSession(const KeyTarget &target);
     static QString mediaKeyRingName(const QString &userId,
                                     const QString &deviceId);
+    struct InboundRing;
+    static QString inboundRingName(const InboundRing &ring);
+    static QString mediaKeySlotForProtocol(const QString &protocol);
+    bool currentMemberConfirmsKey(const InboundRing &ring) const;
+    bool installInboundKey(const InboundRing &ring, int index,
+                           const QByteArray &raw);
     void noteParticipantIdentities();
     void applyRaisedHand(const QString &reactionEventId,
                          const QString &identity);
@@ -974,15 +991,23 @@ private:
     QStringList m_connectionFocusUrls;
     quint64 m_sfuGeneration = 0;
     quint64 m_callGeneration = 0;
+    // A teardown before the first call must not make early keys look stale.
+    bool m_callGenerationArmed = false;
     bool m_publishFallbackTried = false;
-    // Media keys by sending device, replayed into each new subscriber engine.
+    // Media keys by authenticated sending member, replayed into each new
+    // subscriber engine. A stable member's ring is scoped to its member
+    // instance so a replacement membership cannot inherit the old keys.
     struct InboundRing {
+        QString protocol;
+        QString slot;
+        QString memberInstance;
         QString userId;
         QString deviceId;
         QHash<int, QByteArray> keys;
         qint64 lastKeyMs = 0;
     };
     QHash<QString, InboundRing> m_inboundRingKeys;
+    int m_inboundKeyInstalls = 0;
     QElapsedTimer m_ringClock;
     qint64 m_inboundRingGraceMs = kParkedKeyTtlMs;
     void pruneDepartedInboundRings();
@@ -1246,18 +1271,21 @@ private:
         QString roomId;
         QString sender;
         QString deviceId;
+        QString protocol;
+        QString slot;
+        QString memberInstance;
         int index = 0;
         QString keyBase64;
         qint64 arrivedMs = 0;
+        quint64 callGeneration = 0;
+        bool callGenerationArmed = false;
     };
     static constexpr int kMaxParkedKeys = 8;
     static constexpr int kMaxParkedKeysPerDevice = 2;
     static constexpr qint64 kParkedKeyTtlMs = 120000;
     QList<ParkedKey> m_parkedKeys;
     QElapsedTimer m_parkClock;
-    void parkMediaKey(const QString &roomId, const QString &sender,
-                      const QString &deviceId, int index,
-                      const QString &keyBase64);
+    void parkMediaKey(const ParkedKey &key);
     void expireParkedKeys();
     void applyParkedKeys();
     QString m_audioCid;

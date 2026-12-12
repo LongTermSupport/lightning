@@ -3124,8 +3124,8 @@ true, ringSeconds, acceptOffered,
             m_resourcePolicy->prefetchAllowed());
         const auto permits = m_resourcePolicy->workPermits();
         m_mediaBridge->setWorkPermits(permits);
-        m_composer->attachments()->setWorkPermits(permits);
-        m_thread->attachments()->setWorkPermits(permits);
+        primaryPane()->composer()->attachments()->setWorkPermits(permits);
+        primaryPane()->thread()->attachments()->setWorkPermits(permits);
     };
     connect(m_resourcePolicy.get(), &lightning::ResourcePolicy::changed,
             this, applyResourcePolicy);
@@ -3171,6 +3171,10 @@ true, ringSeconds, acceptOffered,
     // was open, and a clip whose event was already redacted when its room is
     // reopened. A redaction in a room that is open in neither timeline is
     // caught when that room is next opened.
+    // Only this event's media keys are released; another event sharing the
+    // same MXC keeps its own.
+    connect(m_client.get(), &MatrixClient::eventRedacted,
+            m_mediaBridge.get(), &MediaBridge::invalidateEvent);
     connect(m_client.get(), &MatrixClient::eventRedacted, this,
             [this](const QString &roomId, const QString &eventId) {
         m_voicePlayback->handleRedaction(roomId, eventId);
@@ -3813,11 +3817,7 @@ true, ringSeconds, acceptOffered,
                 const bool wasOpen = !roomId.isEmpty() && roomId == m_currentRoomId;
                 if (m_panes)
                     m_panes->noteMembershipLoss(roomId, loss);
-                if (wasOpen)
-                    closeCurrentRoomNoLongerIn(roomId);
-                else if (m_voicePlayback->active()
-                         && m_voicePlayback->roomId() == roomId)
-                    m_voicePlayback->stop();
+                closeCurrentRoomNoLongerIn(roomId);
                 const QString notice =
                     lightning::rooms::membershipLostNotice(loss, roomName, wasOpen);
                 if (!notice.isEmpty())
@@ -7477,6 +7477,15 @@ void AppController::closeCurrentRoomNoLongerIn(const QString &roomId)
     if (m_voicePlayback && m_voicePlayback->active()
         && m_voicePlayback->roomId() == roomId)
         m_voicePlayback->stop();
+    if (m_groupCall && m_groupCall->active()
+        && m_groupCall->roomId() == roomId)
+        m_groupCall->leave();
+    if (m_calls && m_calls->activeRoomId() == roomId) {
+        if (m_calls->state() == CallController::State::Ringing)
+            m_calls->rejectIncoming();
+        else
+            m_calls->hangup();
+    }
     if (m_panes && m_panes->paneForRoom(roomId)) {
         m_panes->refreshAvailability();
     } else if (m_currentRoomId == roomId) {
