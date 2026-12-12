@@ -505,37 +505,37 @@ registry now admits a first authenticated, cross-signed Request by
 creating the source binding from the envelope, and re-beginning the
 same operation preserves its admission state.
 
-Final re-run binary: flatpak build job 18907615994 (package pipeline
-3188933076) at ae81645d, version 0.10.7+git20261212.ae81645; Qt 6.11.3
-(app log). Sanitized device facts captured before the GUI steps: on the
-server both devices carry device keys signed by the account
-self-signing key (keys/query); on the target the banner reported the
-source candidate trusted (Move button shown), which requires the SDK
-device row for the source to carry crypto identity and cross-signed
-state at that moment. The move itself was then rejected as Untrusted
-("That device is not verified for moving calls, so the call stayed
-where it is") with the source still publishing throughout — fail-closed
-behaviour is correct, but a successful move was not achieved: the
-source-side cross-sign check for the target device did not pass in the
-source's SDK view on this homeserver, whose keys/query responses omit
-`cross_signing_keys`. The peer's decrypted-frame counter kept rising
-from the source stream only; no target publishing began, and no
-in-flight overlap question arises because the fence never opened.
+Final re-run binary: flatpak build job 18909044322 (package pipeline
+3189197237) at 7779bae6, version 0.10.7+git20261212.7779bae; Qt 6.11.3
+(app log), GStreamer 1.26.11 (runtime). Sanitized device facts captured
+on the source before the GUI move steps: its Sessions list showed the
+current (source) device and the target device both as
+`Verification: Verified, Cross-signing: Cross-signed` (hasCryptoIdentity
+rows with owner signatures, matching the server keys/query signatures
+from the account self-signing key). The first move attempt in this run
+was rejected Untrusted before the source SDK had fetched the target
+device's keys (attempted ~20 s after sign-in); after a Sessions visit
+forced the fetch, the retry succeeded. The rejecting gate on that
+first attempt was not isolated to one line in the time available.
 
 | Check | Result | Evidence |
 |---|---|---|
 | Encrypted call joins (source + peer) | PASS | sfu joined inCall=2; frames decrypted both ways |
 | Move offered on target (trusted candidate) | PASS | Banner showed Move call here next to Join |
-| Successful move; source stop measured before target publish | FAIL | Rejected Untrusted before any quiescence; source kept publishing (peer counters from source stream only) |
-| Mic-muted / camera-off / share-active moves | NOT TESTED | Move rejected before fence opened |
-| Loss, partition, timeout | NOT TESTED | No move in flight to lose; an earlier binary timed out after 10 s on an unanswered request and was labelled failure, never success |
-| Revocation, camera-permission denial | NOT TESTED | Move rejected upstream of those paths |
-| Target crash, source disconnect-after-ready, sleep/wake | NOT TESTED | No ready was ever sent |
-| Reverse move with fresh handshake | NOT TESTED | No successful first move |
-| Explicit join-anyway | PASS (as labelled) | After the Untrusted rejection, Join here anyway joined the target muted with camera off as a separate participant, explicitly not a move |
-| Keyboard-only cancellation; captions opt-in; share not restarted | NOT TESTED | Move unreachable |
+| Successful move; source stop measured before target publish | PASS | Peer stream from source stopped (last decrypted 08:40:18.973Z, count=4000) before target stream began (08:40:26.923Z, count=1); no overlap, in-flight source packets ended at the stop |
+| Camera-off move | PASS | Chooser camera off; target joined with camera off |
+| Mic-muted move (reverse, source muted first) | PASS | Reverse move kept the target muted (previous intent mic=false); peer saw no new audio stream from the target |
+| Share-active move | NOT TESTED | Screen-share portal unavailable in the rig session (click produced no picker, no share started) |
+| Loss / timeout | PASS (labelled failure) | With sendToDevice returning 503, the move timed out after 10 s ("did not answer in time, so the move did not happen"); never recorded as success |
+| Partition | NOT TESTED | Only the sendToDevice loss above was exercised |
+| Revocation, camera-permission denial | NOT TESTED | No camera device in rig; revocation not exercised |
+| Target crash, source disconnect-after-ready, sleep/wake | NOT TESTED | Not exercised in this window |
+| Reverse move with fresh handshake | PASS | Fresh request/ready/complete in the opposite direction after a stale-binding fix (completed target binding replaced provisionally); earlier attempts on the pre-fix binary timed out and were labelled failure |
+| Explicit join-anyway | PASS (as labelled) | After the timeout, Join here anyway joined muted with camera off as a separate participant, explicitly not a move; also observed after an Untrusted rejection on the prior binary |
+| Keyboard-only cancellation | NOT TESTED | Blind Tab navigation from the Move button reached the account tile instead of the chooser buttons; inconclusive |
+| Captions opt-in; share not restarted | NOT TESTED | No caption or share track was active in these moves |
 
-validate-flatpak (pipeline 3188933076, job 18907615995) passes the ELF
+validate-flatpak (pipeline 3189197237, job 18909044323) passes the ELF
 GNU-stack check after the alignment patch (also verified directly:
 `check-elf-stacks.sh` accepts the patched helper, PT_GNU_STACK RW
 0x10) and then fails on an unrelated pre-existing packaging check:
