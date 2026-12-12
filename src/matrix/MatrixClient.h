@@ -90,6 +90,18 @@ struct CallHandoffOutcome
 Q_DECLARE_METATYPE(CallHandoffControl)
 Q_DECLARE_METATYPE(CallHandoffOutcome)
 
+// Outcome of releasing one event's media. `keys` counts the event's media
+// source entries dropped, including gallery items and edited-file keys;
+// `queued` counts payloads handed to the backend's store; `blobs` counts
+// payloads the backend's media store actually evicted; `failures` is an
+// immediate refusal the caller must report. Only scratch removals are retried.
+struct MediaEvictionReport {
+    int keys = 0;
+    int queued = 0;
+    int blobs = 0;
+    int failures = 0;
+};
+
 // Backend interface for Matrix operations. UI and models depend only on this,
 // never on a concrete backend: MockMatrixClient (--mock), CppHttpMatrixClient
 // (experimental HTTP) and RustSdkMatrixClient (Matrix Rust SDK over FFI).
@@ -336,6 +348,27 @@ public:
         closeThread();
     }
     virtual QStringList openRoomViews() const { return m_defaultOpenRoomViews; }
+    // Both re-fetch the identity and compare its public master-key fingerprint
+    // with the reviewed one before any SDK write; a mismatch is refused.
+    virtual bool pinIdentity(const QString &userId, const QString &fingerprint,
+                             quint64 lifecycle, quint64 opId)
+    {
+        Q_UNUSED(userId);
+        Q_UNUSED(fingerprint);
+        Q_UNUSED(lifecycle);
+        Q_UNUSED(opId);
+        return false;
+    }
+    virtual bool withdrawIdentityVerification(const QString &userId,
+                                              const QString &fingerprint,
+                                              quint64 lifecycle, quint64 opId)
+    {
+        Q_UNUSED(userId);
+        Q_UNUSED(fingerprint);
+        Q_UNUSED(lifecycle);
+        Q_UNUSED(opId);
+        return false;
+    }
     virtual void setThreadRepliesInLiveTimeline(bool inLive) { Q_UNUSED(inLive); }
     virtual void setUnthreadedReadReceipts(bool on) { Q_UNUSED(on); }
     // Admits event types the timeline otherwise hides; applies to timelines built afterwards.
@@ -1838,6 +1871,14 @@ public:
         return 0;
     }
     virtual void cancelMediaFetch(quint64 opId) { Q_UNUSED(opId); }
+    // Releases event-owned media keys. Store eviction requires proven exclusive
+    // ownership and a pin-preserving storage operation.
+    virtual MediaEvictionReport evictEventMedia(const QString &roomId,
+                                                const QString &eventId)
+    {
+        Q_UNUSED(roomId); Q_UNUSED(eventId);
+        return {};
+    }
 
     virtual qint64 maxUploadSize() const { return 0; }
     // Identifies the backend handle an attachment send was dispatched under.
@@ -1961,6 +2002,12 @@ Q_SIGNALS:
     // remove an entry and are never a trust value. "ready" with an empty
     // warnings list is the completed initial snapshot.
     void identityWarningsChanged(const QVariantMap &event);
+    // One correlated answer per accepted pin/withdraw. A refused start does not
+    // emit; the caller sees pinIdentity()/withdraw...() return false.
+    void identityActionFinished(quint64 opId, const QString &userId,
+                                const QString &action, bool ok,
+                                const QString &category, bool factsKnown,
+                                bool verified, bool verificationViolation);
 
     void roomNotificationModeChanged(const QString &roomId, int mode,
                                      bool userDefined);
@@ -2049,6 +2096,8 @@ Q_SIGNALS:
     void roomBackgroundReceived(quint64 opId, const QString &roomId,
                                 const QVariantMap &content, bool canSet,
                                 bool unsupportedVersion);
+    // A successful read confirmed the scope has no background event.
+    void roomBackgroundAbsent(quint64 opId, const QString &roomId, bool canSet);
     void roomBackgroundSet(quint64 opId, const QString &roomId, bool ok,
                            const QVariantMap &content,
                            const QString &category);
@@ -2174,6 +2223,9 @@ Q_SIGNALS:
                             const QString &outcome);
     void mediaKeepStateChanged();
     void searchIndexStatsReceived(quint64 opId, qint64 messages, qint64 rooms);
+    void searchIndexStatusReceived(quint64 opId, bool ok, qint64 messages,
+                                   qint64 rooms, const QString &rebuild,
+                                   const QString &category);
     void searchIndexSwept(quint64 opId, int rooms, int written,
                           qint64 messages, qint64 indexedRooms);
     void roomSearchCoverageReceived(quint64 opId, const QString &roomId, const QVariantMap &coverage);

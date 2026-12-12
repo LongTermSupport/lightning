@@ -963,6 +963,11 @@ Item {
           keywords: QT_TR_NOOP("summarize summary messages local ai"),
           section: "labs", breadcrumb: qsTr("Labs · Local AI"),
           anchor: "localAiMasterSwitch" },
+        { title: qsTr("Remove messages later"),
+          keywords: QT_TR_NOOP("delete remove later expiry disappear schedule "
+                         + "own messages removal"),
+          section: "labs", breadcrumb: qsTr("Labs"),
+          anchor: "labsMessageExpirySwitch" },
         { title: qsTr("Game activity"),
           keywords: QT_TR_NOOP("playing game status steam presence activity"),
           section: "labs", breadcrumb: qsTr("Labs"),
@@ -1070,13 +1075,20 @@ Item {
             var hay = app.foldForSearch(
                 e.title + " " + qsTr(e.keywords) + " " + e.keywords
                 + " " + e.breadcrumb)
+            var hayTokens = hay.split(/\s+/).filter(function(t) { return t.length > 0 })
             for (var i = 0; i < words.length; ++i) {
                 var word = words[i]
                 // A plural also finds its singular: "Threads" must reach
                 // "Move the current thread..." and "Reply in thread".
                 var plural = word.length > 2 && word.charAt(word.length - 1) === "s"
-                if (hay.indexOf(word) === -1
-                        && !(plural && hay.indexOf(word.slice(0, -1)) !== -1))
+                // A word matches only at a token's start, so "bar" cannot reach "sidebar".
+                var found = false
+                for (var t = 0; t < hayTokens.length && !found; ++t) {
+                    var token = hayTokens[t]
+                    found = token.indexOf(word) === 0
+                            || (plural && token.indexOf(word.slice(0, -1)) === 0)
+                }
+                if (!found)
                     return false
             }
             return true
@@ -6788,8 +6800,19 @@ Item {
                         }
                         SettingsCard {
                             ColumnLayout {
+                                id: strictTrustCard
                                 width: parent.width
                                 spacing: AppTheme.spacing8
+                                readonly property bool strictTrustVerificationOffer:
+                                    app.settings.strictDeviceTrust
+                                    && app.sessionTrustState !== "Verified"
+                                    && app.sessionTrustState !== "Cross-signing unavailable"
+                                readonly property bool verificationRunning:
+                                    (app.verificationActive
+                                     || app.verificationState === "starting")
+                                    && app.verificationState !== "done"
+                                    && app.verificationState !== "cancelled"
+                                    && !app.verificationState.startsWith("failed")
 
                                 SettingsCheckBox {
                                     objectName: "strictDeviceTrustCheck"
@@ -6851,9 +6874,103 @@ Item {
                                     lineHeightMode: Text.ProportionalHeight
                                     color: AppTheme.stormTextMuted
                                     font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("Devices in past conversations "
+                                               + "that are not verified may stop "
+                                               + "being readable. This setting "
+                                               + "does not guarantee that "
+                                               + "existing history stays "
+                                               + "readable.")
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: AppTheme.spacing12
+                                    Label {
+                                        objectName: "strictDeviceTrustConfiguredValue"
+                                        color: AppTheme.stormText
+                                        font.pixelSize: AppTheme.settingsHintSize
+                                        text: app.settings.strictDeviceTrust
+                                              ? qsTr("Configured: On")
+                                              : qsTr("Configured: Off")
+                                    }
+                                    Label {
+                                        objectName: "strictDeviceTrustEffectiveValue"
+                                        Layout.fillWidth: true
+                                        color: AppTheme.stormTextMuted
+                                        font.pixelSize: AppTheme.settingsHintSize
+                                        text: app.strictDeviceTrustEffective
+                                              ? qsTr("In effect in this session: On")
+                                              : qsTr("In effect in this session: Off")
+                                    }
+                                }
+                                Label {
+                                    objectName: "strictDeviceTrustPendingNotice"
+                                    Layout.fillWidth: true
+                                    visible: app.strictDeviceTrustPendingRestart
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
                                     font.weight: AppTheme.weightStrong
-                                    text: qsTr("Takes effect the next time "
-                                               + "Lightning starts.")
+                                    text: qsTr("Saved. Restart Lightning or "
+                                               + "reconnect this account to "
+                                               + "apply it. Until then, this "
+                                               + "session keeps the policy it "
+                                               + "started with.")
+                                }
+                                Label {
+                                    objectName: "strictDeviceTrustVerificationNotice"
+                                    Layout.fillWidth: true
+                                    visible: strictTrustCard.strictTrustVerificationOffer
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("Strict trust works best when "
+                                               + "this session is verified, so "
+                                               + "your other sessions can "
+                                               + "share keys with it. "
+                                               + "Verification is a separate "
+                                               + "step and never starts by "
+                                               + "itself.")
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: AppTheme.spacing8
+                                    visible: strictTrustCard.strictTrustVerificationOffer
+                                             || strictTrustCard.verificationRunning
+                                    AppButton {
+                                        objectName: "strictDeviceTrustVerifyButton"
+                                        storm: true
+                                        size: "sm"
+                                        visible: strictTrustCard.strictTrustVerificationOffer
+                                                 && !strictTrustCard.verificationRunning
+                                        text: qsTr("Verify this session")
+                                        onClicked: app.startOwnVerification()
+                                    }
+                                    Label {
+                                        objectName: "strictDeviceTrustVerificationInProgress"
+                                        Layout.fillWidth: true
+                                        visible: strictTrustCard.verificationRunning
+                                        wrapMode: Text.WordWrap
+                                        lineHeight: AppTheme.lineHeightBody
+                                        lineHeightMode: Text.ProportionalHeight
+                                        color: AppTheme.stormTextMuted
+                                        font.pixelSize: AppTheme.settingsHintSize
+                                        text: qsTr("Verification is in progress. "
+                                                   + "It does not change this setting.")
+                                    }
+                                    AppButton {
+                                        objectName: "strictDeviceTrustCancelVerificationButton"
+                                        storm: true
+                                        kind: "ghost"
+                                        size: "sm"
+                                        visible: strictTrustCard.verificationRunning
+                                                 && app.verificationActive
+                                        text: qsTr("Cancel verification")
+                                        onClicked: app.cancelVerification()
+                                    }
                                 }
                             }
                         }
@@ -7259,11 +7376,10 @@ Item {
                                         + "text on this device only, in this "
                                         + "account's own folder, and it is "
                                         + "deleted when the account is "
-                                        + "removed. It is not encrypted on "
-                                        + "disk — nor is the Matrix SDK's own "
-                                        + "message store beside it — so your "
-                                        + "device's disk encryption is what "
-                                        + "protects both.")
+                                        + "removed. Until the index is encrypted, "
+                                        + "its on-disk message text may remain "
+                                        + "readable. Device disk encryption is "
+                                        + "still recommended.")
                                     color: AppTheme.stormTextSecondary
                                     font.pixelSize: AppTheme.settingsHintSize
                                 }
@@ -7277,9 +7393,19 @@ Item {
                                         lineHeight: AppTheme.lineHeightBody
                                         lineHeightMode: Text.ProportionalHeight
                                         textFormat: Text.PlainText
-                                        text: qsTr("%n message(s) indexed",
-                                                   "",
-                                                   app.messageSearch.indexedMessages)
+                                        text: {
+                                            const state = app.messageSearch.indexRebuildState
+                                            if (state === "locked")
+                                                return qsTr("Search index is locked")
+                                            if (state === "pending_source")
+                                                return qsTr("Waiting for the message store to rebuild the search index")
+                                            if (state === "rebuilding")
+                                                return qsTr("Rebuilding the search index")
+                                            if (state === "failed")
+                                                return qsTr("Search index is unavailable")
+                                            return qsTr("%n message(s) indexed", "",
+                                                        app.messageSearch.indexedMessages)
+                                        }
                                         color: AppTheme.stormText
                                         font.pixelSize: AppTheme.settingsHintSize
                                     }
@@ -12302,201 +12428,9 @@ Item {
                                     buttonText: qsTr("Restore keys")
                                 }
 
-                                Label {
-                                    font.pixelSize: AppTheme.textBody
-                                    objectName: "importRoomKeysHeading"
-                                    text: qsTr("Import room keys")
-                                    font.weight: AppTheme.weightStrong
-                                    color: AppTheme.stormText
-                                }
-                                Label {
+                                RoomKeyImportPanel {
                                     Layout.fillWidth: true
-                                    wrapMode: Text.WordWrap
-                                    lineHeight: AppTheme.lineHeightBody
-                                    lineHeightMode: Text.ProportionalHeight
-                                    color: AppTheme.stormTextMuted
-                                    font.pixelSize: AppTheme.settingsHintSize
-                                    text: qsTr(
-                                        "Import an encrypted Matrix room-key export from another " +
-                                        "session. Imported keys may unlock older encrypted messages, " +
-                                        "but they do not verify this session.")
                                 }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: AppTheme.spacing8
-                                    AppButton {
-                                        storm: true
-                                        text: qsTr("Choose key export")
-                                        enabled: app.loggedIn && !importPanel.running
-                                        onClicked: importFileDialog.open()
-                                    }
-                                    Label {
-                                        font.pixelSize: AppTheme.textBody
-                                        Layout.fillWidth: true
-                                        wrapMode: Text.WordWrap
-                                        lineHeight: AppTheme.lineHeightBody
-                                        lineHeightMode: Text.ProportionalHeight
-                                        elide: Text.ElideMiddle
-                                        color: AppTheme.stormTextMuted
-                                        text: importPanel.selectedFileName === ""
-                                            ? qsTr("(no file selected)")
-                                            : importPanel.selectedFileName
-                                        textFormat: Text.PlainText
-                                    }
-                                }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: AppTheme.spacing8
-                                    visible: importPanel.selectedFileUrl.toString() !== ""
-                                    AppTextField {
-                                        storm: true
-                                        id: importPassphraseField
-                                        Layout.fillWidth: true
-                                        echoMode: TextInput.Password
-                                        placeholderText: qsTr("Export passphrase")
-                                        enabled: !importPanel.running
-                                        onAccepted: {
-                                            if (text.length > 0)
-                                                importStartButton.clicked()
-                                        }
-                                    }
-                                    AppButton {
-                                        storm: true
-                                        id: importStartButton
-                                        text: importPanel.running
-                                            ? qsTr("Importing…")
-                                            : qsTr("Import")
-                                        enabled: !importPanel.running
-                                            && importPassphraseField.text.length > 0
-                                        onClicked: {
-                                            app.importRoomKeys(
-                                                importPanel.selectedFileUrl,
-                                                importPassphraseField.text)
-                                            importPassphraseField.text = ""
-                                        }
-                                    }
-                                    AppButton {
-                                        storm: true
-                                        text: qsTr("Clear")
-                                        enabled: !importPanel.running
-                                        onClicked: {
-                                            importPanel.selectedFileUrl = ""
-                                            importPanel.selectedFileName = ""
-                                            importPassphraseField.text = ""
-                                        }
-                                    }
-                                }
-                                ProgressBar {
-                                    id: keyImportProgress
-                                    Layout.fillWidth: true
-                                    visible: importPanel.running
-                                    indeterminate: app.roomKeyImportTotalCount === 0
-                                    from: 0
-                                    to: Math.max(1, app.roomKeyImportTotalCount)
-                                    value: app.roomKeyImportImportedCount
-                                    implicitHeight: 4
-                                    background: Rectangle {
-                                        implicitHeight: 4
-                                        radius: AppTheme.radiusPill
-                                        color: AppTheme.stormInset
-                                    }
-                                    contentItem: Item {
-                                        implicitHeight: 4
-                                        clip: true
-                                        Rectangle {
-                                            height: parent.height
-                                            radius: AppTheme.radiusPill
-                                            color: AppTheme.bolt
-                                            width: keyImportProgress.indeterminate
-                                                   ? parent.width * 0.35
-                                                   : parent.width
-                                                     * keyImportProgress.position
-                                            SequentialAnimation on x {
-                                                running: keyImportProgress.indeterminate
-                                                         && keyImportProgress.visible
-                                                         && !MotionPolicy.suspended
-                                                         && !AppTheme.reducedMotion
-                                                loops: Animation.Infinite
-                                                NumberAnimation {
-                                                    from: -keyImportProgress.width * 0.35
-                                                    to: keyImportProgress.width
-                                                    duration: 1100
-                                                    easing.type: Easing.InOutQuad
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                Label {
-                                    font.pixelSize: AppTheme.textBody
-                                    Layout.fillWidth: true
-                                    wrapMode: Text.WordWrap
-                                    lineHeight: AppTheme.lineHeightBody
-                                    lineHeightMode: Text.ProportionalHeight
-                                    visible: importPanel.statusText !== ""
-                                    color: importPanel.statusColor
-                                    text: importPanel.statusText
-                                    textFormat: Text.PlainText
-                                }
-                                QtObject {
-                                    id: importPanel
-                                    property url selectedFileUrl: ""
-                                    property string selectedFileName: ""
-                                    property bool running: false
-                                    property string statusText: ""
-                                    property color statusColor: AppTheme.stormTextMuted
-                                }
-                                NativeFileDialog {
-                                    id: importFileDialog
-                                    purpose: "keys"
-                                    currentFolder: app.defaultFileDialogFolder()
-                                    title: qsTr("Select encrypted Matrix room-key export")
-                                    fileMode: "open"
-                                    onAccepted: {
-                                        importPanel.selectedFileUrl = selectedFile
-                                        importPanel.selectedFileName =
-                                            selectedFile.toString().split('/').pop()
-                                        importPanel.statusText = ""
-                                    }
-                                }
-                                Connections {
-                                    target: app
-                                    function onRoomKeyImportStateChanged() {
-                                        var state = app.roomKeyImportState
-                                        if (state === "importing") {
-                                            importPanel.running = true
-                                            importPanel.statusText =
-                                                qsTr("Importing room keys…")
-                                            if (app.roomKeyImportLastMessage !== "")
-                                                importPanel.statusText += "\n"
-                                                    + app.roomKeyImportLastMessage
-                                            importPanel.statusColor = AppTheme.stormTextMuted
-                                        } else if (state === "done") {
-                                            importPanel.running = false
-                                            var doneText = qsTr(
-                                                "Room-key import complete.\n" +
-                                                "Imported sessions: %1\n" +
-                                                "Affected rooms: %2\n" +
-                                                "Note: importing keys does not verify this session.")
-                                                .arg(app.roomKeyImportImportedCount)
-                                                .arg(app.roomKeyImportAffectedRoomCount)
-                                            if (app.roomKeyImportLastMessage !== "")
-                                                doneText += "\n" + app.roomKeyImportLastMessage
-                                            importPanel.statusText = doneText
-                                            importPanel.statusColor = AppTheme.stormSuccess
-                                            importPanel.selectedFileUrl = ""
-                                            importPanel.selectedFileName = ""
-                                            importPassphraseField.text = ""
-                                        } else if (state === "failed") {
-                                            importPanel.running = false
-                                            importPanel.statusText =
-                                                app.roomKeyImportLastMessage
-                                            importPanel.statusColor = AppTheme.stormDanger
-                                            importPassphraseField.text = ""
-                                        }
-                                    }
-                                }
-
                                 RoomKeyExportSection {
                                     Layout.fillWidth: true
                                     Layout.topMargin: AppTheme.spacing8
@@ -12965,6 +12899,7 @@ Item {
                             Accessible.role: Accessible.StaticText
                             Accessible.name: text
                         }
+                        LabsMessageExpiryCard {}
                         SettingsCard {
                             ColumnLayout {
                                 width: parent.width

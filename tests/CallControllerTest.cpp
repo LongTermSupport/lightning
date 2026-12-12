@@ -16426,6 +16426,7 @@ false);
 
         QSignalSpy cancel(&call,
                           &SfuCallController::handoffTargetCancelRequested);
+        QSignalSpy failed(&call, &SfuCallController::callFailed);
         bool stoppedAtSignal = false;
         connect(&call, &SfuCallController::handoffTargetCancelRequested,
                 &call, [&](quint64 signalled) {
@@ -16438,6 +16439,9 @@ false);
             &call, "onEnginePublishFailed", Qt::DirectConnection,
             Q_ARG(QString, cid), Q_ARG(QString, QStringLiteral("start_failed"))));
 
+        QCOMPARE(failed.count(), 1);
+        QCOMPARE(failed.at(0).at(0).toString(),
+                 QStringLiteral("The move to this device couldn't finish."));
         QCOMPARE(cancel.count(), 1);
         QVERIFY(stoppedAtSignal);
         QCOMPARE(call.state(), SfuCallController::State::Failed);
@@ -16583,6 +16587,147 @@ false);
         QCOMPARE(client.retractions.size(), 1);
         QCOMPARE(published, 1);
         QCOMPARE(call.state(), SfuCallController::State::Failed);
+    }
+
+    void aHandoffTargetFailWindowCannotPublishFromSignalHandlers()
+    {
+        RecordingCallClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setMembershipForTest(QStringLiteral("!target:x"), QString());
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        int published = 0;
+        call.setCameraPathForTest([&published](int) { ++published; }, [] {},
+                                  false, false);
+        call.setCameraRouteForTest(false, false, true);
+        call.setCameraChosenForTest(true);
+        const quint64 token = call.beginHandoffTargetJoin(true, true);
+        QVERIFY(token != 0);
+        emitSfuJoin(client, QStringLiteral("@me:x:DEV"), {});
+        QVERIFY(call.releaseHandoffTargetFence(token, true, true, true));
+        QCOMPARE(published, 1);
+        QVERIFY(call.cameraOn());
+        QVERIFY(!call.microphoneMuted());
+
+        bool inFail = false;
+        int attempts = 0;
+        bool fencedAtAttempts = true;
+        const auto poke = [&] {
+            if (!inFail || !call.active())
+                return;
+            ++attempts;
+            fencedAtAttempts = fencedAtAttempts
+                && call.handoffTargetFenceHeld();
+            call.setCameraOn(true);
+            call.toggleCamera();
+            call.setMicrophoneMuted(false);
+        };
+        connect(&call, &SfuCallController::mediaStateChanged, &call, poke,
+                Qt::DirectConnection);
+        connect(&call, &SfuCallController::handoffTargetCancelRequested,
+                &call, poke, Qt::DirectConnection);
+        QSignalSpy cancel(&call,
+                          &SfuCallController::handoffTargetCancelRequested);
+
+        inFail = true;
+        call.failHandoffTargetJoin(token);
+        inFail = false;
+
+        QCOMPARE(published, 1);
+        QVERIFY(call.microphoneMuted());
+        QVERIFY(!call.cameraOn());
+        QVERIFY(attempts >= 2);
+        QVERIFY(fencedAtAttempts);
+        QCOMPARE(cancel.count(), 1);
+        QCOMPARE(client.retractions.size(), 1);
+        QCOMPARE(call.state(), SfuCallController::State::Failed);
+        QVERIFY(!call.handoffTargetFenceHeld());
+    }
+
+    void aHandoffTargetPendingReleaseAppliesWhenReconnectFinishes()
+    {
+        RecordingCallClient client;
+        SfuCallController call;
+        call.setReconnectTimingForTest(20, 5000, 20000);
+        call.setClient(&client);
+        int published = 0;
+        call.setCameraPathForTest([&published](int) { ++published; }, [] {},
+                                  false, false);
+        call.setCameraRouteForTest(false, false, true);
+        call.setCameraChosenForTest(true);
+
+        const quint64 token = call.beginHandoffTargetJoin(true, true);
+        QVERIFY(token != 0);
+        const quint64 op = call.beginMembershipPublishForTest(
+            kReconnectRoom, kReconnectFocus);
+        QVERIFY(op != 0);
+        client.answerPublish(op, true, QStringLiteral("delay-1"));
+        client.emitSfuState(QStringLiteral("authorized"), QString());
+        client.emitSfuState(QStringLiteral("signalling"), QString());
+        emitSfuJoin(client, QStringLiteral("@me:x:DEV"), {});
+        QVERIFY(call.handoffTargetFenceHeld());
+        call.setCallStateForTest(SfuCallController::State::Connected);
+
+        client.emitSfuState(QStringLiteral("reconnecting"),
+                            QStringLiteral("server_leave"));
+        QCOMPARE(call.state(), SfuCallController::State::Reconnecting);
+        QTRY_COMPARE(client.sfuConnects.size(), 2);
+        client.emitSfuState(QStringLiteral("signalling"), QString());
+        emitSfuJoin(client, QStringLiteral("@me:x:DEV"), {});
+        QCOMPARE(call.state(), SfuCallController::State::Reconnecting);
+
+        QVERIFY(call.releaseHandoffTargetFence(token, true, true, true));
+        QVERIFY(call.handoffTargetFenceHeld());
+        QVERIFY(call.microphoneMuted());
+        QVERIFY(!call.cameraOn());
+        QCOMPARE(published, 0);
+
+        QVERIFY(emitTransport(call, 1, QStringLiteral("connected")));
+        QCOMPARE(call.state(), SfuCallController::State::Connected);
+        QVERIFY(!call.handoffTargetFenceHeld());
+        QVERIFY(!call.microphoneMuted());
+        QVERIFY(call.cameraOn());
+        QCOMPARE(published, 1);
+        QVERIFY(!call.releaseHandoffTargetFence(token, true, true, true));
+        QCOMPARE(published, 1);
+        call.leave();
+    }
+
+    void aStoppedHandoffTargetCannotBeReleasedLater()
+    {
+        RecordingCallClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        call.setMembershipForTest(QStringLiteral("!target:x"), QString());
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        int published = 0;
+        call.setCameraPathForTest([&published](int) { ++published; }, [] {},
+                                  false, false);
+        call.setCameraRouteForTest(false, false, true);
+        call.setCameraChosenForTest(true);
+        const quint64 token = call.beginHandoffTargetJoin(true, true);
+        QVERIFY(token != 0);
+        emitSfuJoin(client, QStringLiteral("@me:x:DEV"), {});
+
+        QVERIFY(call.stopHandoffTargetPublishing(token));
+        QVERIFY(!call.releaseHandoffTargetFence(token, true, true, true));
+        QCOMPARE(published, 0);
+        QVERIFY(call.microphoneMuted());
+        QVERIFY(!call.cameraOn());
+        QVERIFY(call.handoffTargetFenceHeld());
+
+        call.setCameraOn(true);
+        call.toggleCamera();
+        call.setMicrophoneMuted(false);
+        QCOMPARE(published, 0);
+        QVERIFY(call.microphoneMuted());
+
+        QSignalSpy cancel(&call,
+                          &SfuCallController::handoffTargetCancelRequested);
+        call.failHandoffTargetJoin(token);
+        QCOMPARE(cancel.count(), 1);
+        QCOMPARE(client.retractions.size(), 1);
+        QCOMPARE(published, 0);
     }
 
     void aHandoffTargetCameraBusyRetryDoesNotFailTheJoin()

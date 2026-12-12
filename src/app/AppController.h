@@ -44,6 +44,7 @@
 #include "auth/AuthManager.h"
 #include "crypto/CryptoBootstrapModel.h"
 #include "crypto/CryptoHealthModel.h"
+#include "crypto/IdentityChangeModel.h"
 #include "crypto/CryptoManager.h"
 #include "crypto/TrustOnboarding.h"
 #include "privacy/PrivacyOverview.h"
@@ -123,6 +124,7 @@
 #include "app/PinnedMessagesController.h"
 #include "app/SavedMessagesController.h"
 #include "app/RemindersController.h"
+#include "app/MessageExpiryController.h"
 #include "app/FollowUpController.h"
 #include "app/MeetingNotesController.h"
 #include "app/RoomKnowledgeController.h"
@@ -169,6 +171,7 @@
 namespace lightning {
 class MouseNavigationFilter;
 class ResourcePolicy;
+class WorkPermits;
 }
 
 class CallCaptionController;
@@ -275,6 +278,15 @@ class AppController : public QObject
     Q_PROPERTY(bool ownIdentityAvailable READ ownIdentityAvailable NOTIFY securityStateChanged)
     Q_PROPERTY(bool crossSigningAvailable READ crossSigningAvailable NOTIFY securityStateChanged)
 
+    // The strict-trust policy the running SDK handle was built with, which can
+    // differ from the saved setting until the account reconnects or Lightning
+    // restarts. Changing the setting never rebuilds the live client.
+    Q_PROPERTY(bool strictDeviceTrustEffective READ strictDeviceTrustEffective
+                   NOTIFY strictDeviceTrustPolicyChanged)
+    Q_PROPERTY(bool strictDeviceTrustPendingRestart
+                   READ strictDeviceTrustPendingRestart
+                   NOTIFY strictDeviceTrustPolicyChanged)
+
     // True only when the check answered that the curve25519 key published
     // on the server differs from the local Olm account's, so nothing sent to
     // this device can be decrypted. Never true when the check could not run
@@ -318,6 +330,8 @@ class AppController : public QObject
     Q_PROPERTY(QString verificationFlowId READ verificationFlowId NOTIFY verificationStateChanged)
     Q_PROPERTY(QString verificationOtherUser READ verificationOtherUser NOTIFY verificationStateChanged)
     Q_PROPERTY(QString verificationOtherDevice READ verificationOtherDevice NOTIFY verificationStateChanged)
+    Q_PROPERTY(QString verificationTargetUserId READ verificationTargetUserId NOTIFY verificationStateChanged)
+    Q_PROPERTY(QString verificationTargetDisplayName READ verificationTargetDisplayName NOTIFY verificationStateChanged)
     Q_PROPERTY(bool verificationIsSelfVerification READ verificationIsSelfVerification NOTIFY verificationStateChanged)
     Q_PROPERTY(QString verificationState READ verificationState NOTIFY verificationStateChanged)
     // Wording only, never trust: which side the flow verifies, read when it
@@ -326,6 +340,8 @@ class AppController : public QObject
     // ended ("mismatch", "user", "timeout", or "").
     Q_PROPERTY(QString verificationRole READ verificationRole NOTIFY verificationStateChanged)
     Q_PROPERTY(QString verificationCancelReason READ verificationCancelReason NOTIFY verificationStateChanged)
+    Q_PROPERTY(QString verificationFailureCategory READ verificationFailureCategory NOTIFY verificationStateChanged)
+    Q_PROPERTY(QString verificationTerminalText READ verificationTerminalText NOTIFY verificationStateChanged)
     Q_PROPERTY(QVariantList verificationEmojis READ verificationEmojis NOTIFY verificationStateChanged)
     Q_PROPERTY(QVariantList verificationDecimals READ verificationDecimals NOTIFY verificationStateChanged)
 
@@ -410,6 +426,7 @@ class AppController : public QObject
     Q_PROPERTY(ModerationQueueController* moderationQueue READ moderationQueue CONSTANT)
     Q_PROPERTY(AboutController* about READ about CONSTANT)
     Q_PROPERTY(CryptoHealthModel* cryptoHealth READ cryptoHealth CONSTANT)
+    Q_PROPERTY(IdentityChangeModel* identityChanges READ identityChanges CONSTANT)
     Q_PROPERTY(RecoveryCenter* recovery READ recovery CONSTANT)
     Q_PROPERTY(RecoveryCenterModel* recoveryCenter READ recoveryCenter CONSTANT)
     Q_PROPERTY(QObject* backup READ backup CONSTANT)
@@ -459,6 +476,7 @@ class AppController : public QObject
                    NOTIFY focusedPaneChanged)
     Q_PROPERTY(SavedMessagesController* savedMessages READ savedMessages CONSTANT)
     Q_PROPERTY(RemindersController* reminders READ reminders CONSTANT)
+    Q_PROPERTY(MessageExpiryController* messageExpiry READ messageExpiry CONSTANT)
     Q_PROPERTY(FollowUpController* followUps READ followUps CONSTANT)
     Q_PROPERTY(MeetingNotesController* meetingNotes READ meetingNotes CONSTANT)
     Q_PROPERTY(RoomKnowledgeController* roomKnowledge READ roomKnowledge CONSTANT)
@@ -729,6 +747,7 @@ public:
     ModerationQueueController *moderationQueue() const { return m_moderationQueue.get(); }
     AboutController *about() const { return m_about.get(); }
     CryptoHealthModel *cryptoHealth() const { return m_cryptoHealth.get(); }
+    IdentityChangeModel *identityChanges() const { return m_identityChanges.get(); }
     RecoveryCenter *recovery() const { return m_recovery.get(); }
     RecoveryCenterModel *recoveryCenter() const { return m_recoveryCenter.get(); }
     QObject *backup() const;
@@ -796,6 +815,7 @@ private:
     void reopenCurrentRoomTimeline();
     void applyReceiptThreading();
     void applyStrictDeviceTrust();
+    friend class PrivacySettingsQmlTest;
     void applyKeepMediaOnDevice();
     bool notificationActionIsForCurrentAccount(const QString &accountUserId);
     bool claimAccountBoundOpen(const QString &accountUserId,
@@ -813,6 +833,7 @@ public:
     void armRestoreForTest(const QString &roomId) { armRestoreRoom(roomId); }
     NotificationManager *notificationsForTest() const
     { return m_notifications.get(); }
+    std::shared_ptr<lightning::WorkPermits> workPermitsForTest() const;
     lightning::accounts::SessionPool *sessionPoolForTest() const
     { return m_sessionPool.get(); }
     const lightning::accounts::RevocationProofs &revocationProofsForTest() const
@@ -836,6 +857,8 @@ public:
     PinnedMessagesController *pinned() const { return focusedPane()->pinned(); }
     SavedMessagesController *savedMessages() const { return m_savedMessages.get(); }
     RemindersController *reminders() const { return m_reminders.get(); }
+    MessageExpiryController *messageExpiry() const
+    { return m_messageExpiry.get(); }
     FollowUpController *followUps() const { return m_followUps.get(); }
     MeetingNotesController *meetingNotes() const { return m_meetingNotes.get(); }
     RoomKnowledgeController *roomKnowledge() const
@@ -1043,6 +1066,15 @@ public Q_SLOTS:
     {
         return m_sharedPlaybackStartOpId;
     }
+    void clearSharedPlaybackPending();
+    void setSharedPlaybackPendingForTest(quint64 opId,
+                                         const QVariantMap &source,
+                                         const QString &roomId,
+                                         const QString &eventId);
+    bool hasSharedPlaybackPendingForTest() const
+    {
+        return m_sharedPlaybackStartOpId != 0;
+    }
 
     Q_INVOKABLE void setRoomNotificationMode(const QString &roomId, int mode);
     Q_INVOKABLE void setSpaceMuted(const QString &spaceId, bool mute);
@@ -1180,6 +1212,16 @@ public:
     Q_INVOKABLE void confirmQrVerification();
 
     Q_INVOKABLE void startOwnVerification();
+    // Selects another account and shows the DM/invite disclosure; no request
+    // is sent until startUserVerification().
+    Q_INVOKABLE void beginUserVerification(const QString &userId,
+                                           const QString &displayName);
+    Q_INVOKABLE void startUserVerification();
+
+    // Route a locally refused send to its recovery flow; never resends.
+    Q_INVOKABLE bool openSendPolicyRecovery(const QString &accountUserId,
+                                            const QString &category,
+                                            const QStringList &userIds);
 
     Q_INVOKABLE void requestEncryptionKeys();
 
@@ -1189,15 +1231,22 @@ public:
     // straight to Rust and is never stored or logged.
     Q_INVOKABLE void importRoomKeys(const QUrl &fileUrl, const QString &passphrase);
 
-    bool verificationActive() const { return !m_verificationFlowId.isEmpty(); }
+    bool verificationActive() const
+    {
+        return m_verificationStartAttempt != 0 || !m_verificationFlowId.isEmpty();
+    }
     QString verificationFlowId() const { return m_verificationFlowId; }
     QString verificationOtherUser() const { return m_verificationOtherUser; }
     QString verificationOtherDevice() const { return m_verificationOtherDevice; }
+    QString verificationTargetUserId() const { return m_verificationTargetUserId; }
+    QString verificationTargetDisplayName() const
+    { return m_verificationTargetDisplayName; }
     bool verificationIsSelfVerification() const { return m_verificationIsSelf; }
     QString verificationState() const { return m_verificationState; }
     QString verificationRole() const { return m_verificationRole; }
     QString verificationCancelReason() const { return m_verificationCancelReason; }
-    static QString verificationCancelReasonFor(const QString &message);
+    QString verificationFailureCategory() const { return m_verificationFailureCategory; }
+    QString verificationTerminalText() const;
     static QString sessionTrustStateFor(const QString &sdkVerificationState,
                                         bool ownIdentityAvailable,
                                         bool deviceCrossSigned);
@@ -1220,6 +1269,8 @@ public:
     QRect restorableWindowGeometry() const { return m_restorableWindowGeometry; }
     bool verificationQrScanned() const { return m_verificationQrScanned; }
     bool verificationQrConfirming() const { return m_verificationQrConfirming; }
+    quint64 verificationOperationIdForTest() const
+    { return m_verificationOpId; }
 
     // Owned here so it outlives the QML engine that holds the provider.
     QrCodeStore *qrCodeStore() { return &m_qrCodeStore; }
@@ -1231,6 +1282,10 @@ public:
     { return m_recoveryInterruptedSessionVerified; }
     bool recoveryInterruptedBackupUsable() const
     { return m_recoveryInterruptedBackupUsable; }
+    bool strictDeviceTrustEffective() const;
+    bool strictDeviceTrustPendingRestart() const
+    { return m_settings
+             && m_settings->strictDeviceTrust() != strictDeviceTrustEffective(); }
     bool sessionVerificationNeeded() const;
     bool sessionVerificationWarning() const;
     // Dismiss the verification badges for the active account (persisted).
@@ -1316,6 +1371,8 @@ Q_SIGNALS:
     void timelinesReloadedAfterIgnoreChange(bool room, bool thread);
 
     void verificationStateChanged();
+    // Carries no trust value: consumers must re-read the peer from the SDK.
+    void verificationPeerCompleted(const QString &userId);
     void sessionVerificationWarningChanged();
     void sessionDevicesChanged();
     void activeRoomAtLatestChanged();
@@ -1330,6 +1387,7 @@ Q_SIGNALS:
     void roomNotificationModeSyncStateChanged(const QString &roomId);
 
     void securityStateChanged();
+    void strictDeviceTrustPolicyChanged();
     void encryptionIdentityBrokenChanged();
     void roomKeyImportStateChanged();
     void callGateRevisionChanged();
@@ -1354,6 +1412,12 @@ private:
                               const QString &threadRootId,
                               bool *known) const;
     QString verificationRoleAtStart(bool isSelf) const;
+    bool verificationEventIsCurrent(const QString &flowId, quint64 attempt,
+                                    int weStarted) const;
+    bool verificationEventIsCurrent(const QString &flowId) const;
+#ifdef ENABLE_RUST_SDK_BACKEND
+    bool hasCurrentUserVerificationStart();
+#endif
     void armStatusErrorExpiry(quint64 seq);
     void clearStatusError(bool keepCallNotice);
     bool statusErrorIsRunningCallNotice() const;
@@ -1473,6 +1537,8 @@ private:
     void navigateMatrixLink(const QString &request, const QString &roomId, bool isSpace);
     QStringList matrixLinkAccounts() const;
     friend class CrossAccountOpenTest;
+    friend class PaneManagerTest;
+    friend class VerificationFlowTest;
     void dispatchAccountAction(const ParkedOpen &action);
     void tryFireParkedOpen();
     void cancelParkedOpenFor(const QString &accountUserId);
@@ -1772,6 +1838,7 @@ private:
     std::unique_ptr<MediaManager> m_media;
     std::unique_ptr<CryptoManager> m_crypto;
     std::unique_ptr<CryptoHealthModel> m_cryptoHealth;
+    std::unique_ptr<IdentityChangeModel> m_identityChanges;
     std::unique_ptr<class BackupController> m_backup;
     std::unique_ptr<RecoveryCenter> m_recovery;
     std::unique_ptr<RecoveryCenterModel> m_recoveryCenter;
@@ -1877,6 +1944,7 @@ private:
     void noteRtcSessionForRing(const QString &roomId);
     std::unique_ptr<SavedMessagesController> m_savedMessages;
     std::unique_ptr<RemindersController> m_reminders;
+    std::unique_ptr<MessageExpiryController> m_messageExpiry;
     std::unique_ptr<FollowUpController> m_followUps;
     std::unique_ptr<MeetingNotesController> m_meetingNotes;
     std::unique_ptr<RoomKnowledgeController> m_roomKnowledge;
@@ -2005,12 +2073,32 @@ private:
 
     QString m_verificationFlowId;
     QString m_verificationOtherUser;
+    QString m_verificationTargetUserId;
+    QString m_verificationTargetDisplayName;
+    quint64 m_verificationOpId = 0;
+#ifdef ENABLE_RUST_SDK_BACKEND
+    struct PendingUserVerificationStart {
+        QPointer<MatrixClient> client;
+        QString accountId;
+        QString targetUserId;
+        quint64 generation = 0;
+        quint64 lifecycle = 0;
+        quint64 opId = 0;
+        bool cancelled = false;
+    };
+    std::optional<PendingUserVerificationStart> m_pendingUserVerificationStart;
+#endif
     QString m_verificationNoticeKey;
     QString m_verificationNotifiedFlow;
     QString m_verificationOtherDevice;
     bool    m_verificationIsSelf = false;
     QString m_verificationRole;
+    QString m_verificationAccountId;
+    QString m_verificationDirection;
+    quint64 m_verificationStartSerial = 0;
+    quint64 m_verificationStartAttempt = 0;
     QString m_verificationCancelReason;
+    QString m_verificationFailureCategory;
     QString m_verificationState;
     QVariantList m_verificationEmojis;
     QVariantList m_verificationDecimals;
@@ -2019,6 +2107,7 @@ private:
     QTimer m_ownDeviceKeyTimer;
 
     QString m_sessionTrustState = QStringLiteral("Unknown");
+    bool    m_strictDeviceTrustEffective = false;
     QString m_ownVerificationState;
     QString m_sessionDeviceId;
     bool    m_ownIdentityAvailable = false;

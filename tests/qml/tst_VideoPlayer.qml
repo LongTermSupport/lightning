@@ -49,6 +49,7 @@ TestCase {
         signal playableMediaReady(string cacheKey)
         signal mediaFetchFailed(string cacheKey, string category)
         signal saveFinished(bool ok, string message, string mediaKey)
+        signal eventMediaInvalidated(string roomId, string eventId)
         property bool holdFetch: false
         property bool brokenSource: false
         function playableSource(key) {
@@ -431,6 +432,19 @@ TestCase {
                   + " instead of resuming at 4.2 s")
     }
 
+    function test_aRedactedEventResetsOnlyThatCardsPlayback() {
+        var card = loadedCard({ width: 480, height: 270, y: 300 })
+        var player = playerOf(card)
+        player.pause()
+        bridge.eventMediaInvalidated("!room", "$other")
+        verify(player.source.toString() !== "",
+               "another event's redaction stopped this card")
+        bridge.eventMediaInvalidated("!room", "$video")
+        tryVerify(function() { return player.source.toString() === "" },
+                  1000, "the redacted video kept its source")
+        compare(card.sourceKey, "")
+    }
+
     function test_aReusedCardRemembersUnderTheVideoItPlayed() {
         var card = loadedCard({ width: 480, height: 270, y: 300 })
         var player = playerOf(card)
@@ -785,6 +799,21 @@ TestCase {
         verify(!findChild(card, "videoRetryButton").visible,
                "a permanent failure offers a Retry that cannot help")
     }
+    function test_aBadRequestGoneVideoSaysSoAndOffersNoRetry() {
+        bridge.holdFetch = true
+        var card = createTemporaryObject(cardComponent, test,
+                                         { width: 480, height: 270, y: 300,
+                                           canSave: true })
+        bridge.mediaFetchFailed("full:$video", "bad_request")
+        compare(card.fetchState, "failed")
+        compare(card.failureReason, "unavailable")
+        verify(failureText(card).indexOf("no longer available") >= 0,
+               failureText(card))
+        verify(!findChild(card, "videoRetryButton").visible,
+               "a permanent failure offers a Retry that cannot help")
+        verify(!findChild(card, "videoFailedDownloadButton").visible,
+               "an unavailable video offered itself as a download")
+    }
     function test_bytesTheBridgeRefusesReadAsAPolicyRefusal() {
         bridge.holdFetch = true
         var card = createTemporaryObject(cardComponent, test,
@@ -797,6 +826,21 @@ TestCase {
                "a policy refusal offered a Retry that cannot help")
         verify(!findChild(card, "videoFailedDownloadButton").visible,
                "a policy refusal offered the refused bytes as a download")
+    }
+    function test_aBridgeFormatFailureReadsAsFormatAndOffersDownload() {
+        bridge.holdFetch = true
+        var card = createTemporaryObject(cardComponent, test,
+                                         { width: 480, height: 270, y: 300,
+                                           canSave: true })
+        bridge.mediaFetchFailed("full:$video", "format")
+        compare(card.fetchState, "failed")
+        compare(card.failureReason, "format")
+        verify(failureText(card).indexOf("format") >= 0, failureText(card))
+        verify(failureText(card).indexOf("decoded") >= 0, failureText(card))
+        verify(!findChild(card, "videoRetryButton").visible,
+               "an undecodable container offered a Retry that cannot help")
+        verify(findChild(card, "videoFailedDownloadButton").visible,
+               "an undecodable container offered no Download")
     }
     function test_aLocalResourceErrorSaysWhyAndKeepsRetry() {
         bridge.holdFetch = true
@@ -818,6 +862,7 @@ TestCase {
                                            canSave: true })
         playerOf(card).errorOccurred(MediaPlayer.FormatError, "bad container")
         compare(card.fetchState, "failed")
+        compare(card.failureReason, "format")
         verify(failureText(card).indexOf("decoded") >= 0, failureText(card))
         verify(failureText(card).indexOf("format") >= 0, failureText(card))
         verify(!findChild(card, "videoRetryButton").visible,

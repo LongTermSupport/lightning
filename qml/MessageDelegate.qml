@@ -434,6 +434,142 @@ Item {
     readonly property var timelineModel:
         root.timelineView && root.timelineView.timelineModel
         ? root.timelineView.timelineModel : pane.timeline
+    // Bound to the account the failed send was raised for, not the one
+    // showing when its recovery action is clicked.
+    property string rowAccountUserId: ""
+    property int sendPolicyContextGeneration: 0
+    property var sendPolicyTargetDialogItem: null
+    readonly property string activeSendPolicyAccount:
+        app.accounts ? app.accounts.activeUserId : ""
+    onActiveSendPolicyAccountChanged: invalidateSendPolicyRecovery()
+    function invalidateSendPolicyRecovery() {
+        sendPolicyContextGeneration += 1
+        if (sendPolicyTargetDialogItem)
+            sendPolicyTargetDialogItem.close()
+    }
+    function captureSendPolicyAccount() {
+        invalidateSendPolicyRecovery()
+        rowAccountUserId = model.isOwn === true
+                           ? String(model.sender || "") : ""
+    }
+    readonly property string sendPolicyCategory: model.sendErrorCategory || ""
+    readonly property var sendPolicyUsers: model.sendErrorUsers || []
+    readonly property bool sendPolicySessionAction:
+        sendPolicyCategory === "cross_signing_missing"
+        || sendPolicyCategory === "own_session_unverified"
+        || sendPolicyCategory === "cross_verification_required"
+    readonly property bool sendPolicyIdentityAction:
+        (sendPolicyCategory === "verified_identity_changed"
+         || sendPolicyCategory === "verified_user_unsigned_device")
+        && sendPolicyUsers.length > 0
+    function openSendPolicyRecovery(anchorItem) {
+        if (!root.rowActionsEnabled || model.isOwn !== true || model.status !== 2)
+            return
+        if (!app.openSendPolicyRecovery(root.rowAccountUserId,
+                                        root.sendPolicyCategory,
+                                        root.sendPolicyUsers))
+            return
+        if (!root.sendPolicyIdentityAction || !root.timelineView
+                || !root.timelineView.openSenderProfile)
+            return
+        var tl = anchorItem.mapToItem(Overlay.overlay, 0, 0)
+        var users = []
+        for (var i = 0; i < root.sendPolicyUsers.length; ++i)
+            users.push(String(root.sendPolicyUsers[i]))
+        var context = {
+            account: root.rowAccountUserId,
+            generation: root.sendPolicyContextGeneration,
+            itemKey: root.actionKey,
+            roomId: root.previewRoomId,
+            view: root.timelineView,
+            category: root.sendPolicyCategory,
+            users: users,
+            anchor: { x: tl.x, y: tl.y,
+                      width: anchorItem.width, height: anchorItem.height }
+        }
+        if (users.length === 1) {
+            openSendPolicyIdentity(context, users[0])
+            return
+        }
+        if (!sendPolicyTargetDialogItem)
+            sendPolicyTargetDialogItem = sendPolicyTargetDialogComponent.createObject(root)
+        sendPolicyTargetDialogItem.failureContext = context
+        sendPolicyTargetDialogItem.open()
+    }
+    function openSendPolicyIdentity(context, userId) {
+        if (!context || !root.rowActionsEnabled
+                || model.isOwn !== true || model.status !== 2
+                || context.generation !== root.sendPolicyContextGeneration
+                || context.account !== root.rowAccountUserId
+                || context.itemKey !== root.actionKey
+                || context.roomId !== root.previewRoomId
+                || context.view !== root.timelineView
+                || context.category !== root.sendPolicyCategory
+                || context.users.indexOf(userId) < 0
+                || root.sendPolicyUsers.indexOf(userId) < 0
+                || !root.timelineView || !root.timelineView.openSenderProfile)
+            return
+        if (!app.openSendPolicyRecovery(context.account, context.category, context.users))
+            return
+        root.timelineView.openSenderProfile({
+            userId: userId,
+            displayName: "",
+            avatarUrl: ""
+        }, context.anchor)
+    }
+    Component {
+        id: sendPolicyTargetDialogComponent
+        AppDialog {
+            id: targetDialog
+            objectName: "sendPolicyTargetDialog"
+            parent: Overlay.overlay
+            anchors.centerIn: parent
+            modal: true
+            storm: false
+            title: qsTr("Review identity")
+            standardButtons: Dialog.Cancel
+            width: Math.min(520, parent ? parent.width - 32 : 520)
+            property var failureContext: null
+            contentItem: ScrollView {
+                id: targetScroll
+                clip: true
+                contentWidth: availableWidth
+                contentHeight: targetRows.implicitHeight
+                implicitHeight: Math.min(contentHeight, Math.max(80,
+                    (targetDialog.parent ? targetDialog.parent.height : 480) - 160))
+                ColumnLayout {
+                    id: targetRows
+                    width: targetScroll.availableWidth
+                    Repeater {
+                        model: targetDialog.failureContext
+                               ? targetDialog.failureContext.users : []
+                        RowLayout {
+                            id: targetRow
+                            required property int index
+                            required property string modelData
+                            Layout.fillWidth: true
+                            Label {
+                                Layout.fillWidth: true
+                                text: targetRow.modelData
+                                textFormat: Text.PlainText
+                                wrapMode: Text.WrapAnywhere
+                            }
+                            AppButton {
+                                objectName: "sendPolicyTarget_" + targetRow.index
+                                text: qsTr("Review identity")
+                                onClicked: {
+                                    var context = targetDialog.failureContext
+                                    var userId = targetRow.modelData
+                                    targetDialog.close()
+                                    root.openSendPolicyIdentity(context, userId)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     function canCancelSendAt(viewRow) {
         return root.timelineModel !== null
             && typeof root.timelineModel.canCancelSend === "function"
@@ -640,22 +776,28 @@ Item {
             return
         var component = Qt.createComponent(
             Qt.resolvedUrl("LocalAiResultLoaders.qml"))
+        root.localAiBlockComponent = component
         if (component.status === Component.Loading) {
             component.statusChanged.connect(function() {
+                if (root.localAiBlockComponent !== component)
+                    return
                 if (component.status === Component.Ready) {
-                    root.localAiBlockComponent = component
-                    root.createLocalAiBlock()
+                    if (app.ai && app.ai.enabled)
+                        root.createLocalAiBlock()
+                    else
+                        root.syncLocalAiBlocks()
                 } else if (component.status === Component.Error) {
+                    root.localAiBlockComponent = null
                     component.destroy()
                 }
             })
             return
         }
         if (component.status !== Component.Ready) {
+            root.localAiBlockComponent = null
             component.destroy()
             return
         }
-        root.localAiBlockComponent = component
         root.createLocalAiBlock()
     }
     Connections {
@@ -1041,6 +1183,7 @@ Item {
 
     objectName: "messageDelegateRoot"
     function resetForReuse() {
+        captureSendPolicyAccount()
         menuEventId = ""
         linkEdit = null
         if (linkMenuItem && linkMenuItem.visible)
@@ -1177,6 +1320,35 @@ Item {
         if (!code || code.length === 0) return
         root.copyToClipboard(code)
         app.noticeReported(qsTr("Copied"))
+    }
+    property real pendingCopyRequestId: 0
+    property real completedCopyRequestId: 0
+    property bool completedCopyOk: true
+    property string completedCopyMessage: ""
+    function showCopyResult(requestId, ok, message) {
+        if (requestId === 0 || requestId !== root.pendingCopyRequestId)
+            return
+        root.pendingCopyRequestId = 0
+        app.noticeReported(ok ? qsTr("Copied") : message)
+    }
+    function startImageCopy() {
+        // A cached copy finishes synchronously, before its id is returned.
+        root.pendingCopyRequestId = 0
+        root.completedCopyRequestId = 0
+        var requestId = app.copyImageToClipboard(model.mediaKey || "")
+        root.pendingCopyRequestId = requestId
+        if (requestId !== 0 && root.completedCopyRequestId === requestId)
+            root.showCopyResult(requestId, root.completedCopyOk,
+                                root.completedCopyMessage)
+    }
+    Connections {
+        target: (typeof app !== "undefined" && app) ? app : null
+        function onCopyImageFinished(ok, message, requestId) {
+            root.completedCopyRequestId = requestId
+            root.completedCopyOk = ok
+            root.completedCopyMessage = message
+            root.showCopyResult(requestId, ok, message)
+        }
     }
     readonly property bool inThreadPanel:
         root.timelineView && root.timelineView.threadContext === true
@@ -1675,6 +1847,7 @@ Item {
                                                    roomEncrypted)
     }
     Component.onCompleted: {
+        captureSendPolicyAccount()
         refreshHeightSeed()
         refreshPreview()
         refreshMediaHidden()
@@ -1682,6 +1855,7 @@ Item {
         syncLocalAiBlocks()
     }
     onActionKeyChanged: {
+        invalidateSendPolicyRecovery()
         refreshHeightSeed()
         refreshPreview()
         embedExpanded = false
@@ -1874,6 +2048,7 @@ Item {
             objectName: "stateActivityGroup"
             groupId: model.stateGroupId || ""
             entries: root.stateActivityEntries
+            timelineModel: root.timelineModel
             expanded: root.timelineView
                       ? root.timelineView.stateGroupExpanded(groupId, entries)
                       : false
@@ -1881,6 +2056,7 @@ Item {
                 if (root.timelineView)
                     root.timelineView.toggleStateGroup(groupId, entries)
             }
+            onViewSourceRequested: (eventId) => root.openEventSource(eventId)
         }
     }
 
@@ -1993,12 +2169,22 @@ Item {
     }
     TapHandler {
         objectName: "rowContextTap"
-        enabled: layout.visible
+        enabled: root.isStateActivity ? root.stateActivityEntries.length > 0
+                                      : layout.visible
         acceptedButtons: Qt.RightButton
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        onTapped: (eventPoint, button) =>
+        onTapped: (eventPoint, button) => {
+            if (root.isStateActivity) {
+                if (stateActivity.item && stateActivity.item.openMenuAt) {
+                    var p = stateActivity.item.mapFromItem(
+                                root, eventPoint.position.x, eventPoint.position.y)
+                    stateActivity.item.openMenuAt(p.x, p.y)
+                }
+                return
+            }
             root.openContextMenuFrom(eventPoint.position.x, eventPoint.position.y,
                                      false, true)
+        }
     }
 
     ColumnLayout {
@@ -3172,6 +3358,21 @@ Item {
                                             if (why === "room_gone")
                                                 return qsTr("%1 • not sent: you're no longer in this room")
                                                     .arg(ts)
+                                            if (why === "cross_signing_missing")
+                                                return qsTr("%1 • not sent: this session has no cross-signing keys")
+                                                    .arg(ts)
+                                            if (why === "own_session_unverified")
+                                                return qsTr("%1 • not sent: this session is not verified")
+                                                    .arg(ts)
+                                            if (why === "cross_verification_required")
+                                                return qsTr("%1 • not sent: this session needs cross-signing verification")
+                                                    .arg(ts)
+                                            if (why === "verified_identity_changed")
+                                                return qsTr("%1 • not sent: a verified identity changed")
+                                                    .arg(ts)
+                                            if (why === "verified_user_unsigned_device")
+                                                return qsTr("%1 • not sent: a recipient's device is unsigned")
+                                                    .arg(ts)
                                             return qsTr("%1 • failed").arg(ts)
                                         }
                                         if (model.edited) return qsTr("(edited)")
@@ -3214,6 +3415,7 @@ Item {
                                 }
                             }
                             Label {
+                                objectName: "retrySendLink"
                                 visible: model.isOwn && model.status === 2
                                 text: qsTr("Retry")
                                 color: root.inlineLinkInk
@@ -3224,6 +3426,51 @@ Item {
                                     cursorShape: Qt.PointingHandCursor
                             onClicked: root.timelineModel.retrySend(
                                                    root.sourceModelRow(index))
+                                }
+                            }
+                            Label {
+                                id: sendPolicyActionLabel
+                                objectName: "sendPolicyActionLink"
+                                visible: model.isOwn === true
+                                         && model.status === 2
+                                         && (root.sendPolicySessionAction
+                                             || root.sendPolicyIdentityAction)
+                                text: root.sendPolicySessionAction
+                                      ? qsTr("Verify this session")
+                                      : qsTr("Review identity")
+                                color: root.inlineLinkInk
+                                font.pixelSize: AppTheme.textMicro
+                                font.underline: true
+                                activeFocusOnTab: root.rowActionsEnabled
+                                enabled: root.rowActionsEnabled
+                                Accessible.role: Accessible.Button
+                                Accessible.name: text
+                                Accessible.onPressAction: sendPolicyActionLabel.activate()
+                                function activate() {
+                                    if (enabled && visible)
+                                        root.openSendPolicyRecovery(sendPolicyActionLabel)
+                                }
+                                function activateFromKey(event) {
+                                    if (!event.isAutoRepeat)
+                                        activate()
+                                    event.accepted = true
+                                }
+                                Keys.onReturnPressed: (event) => sendPolicyActionLabel.activateFromKey(event)
+                                Keys.onEnterPressed: (event) => sendPolicyActionLabel.activateFromKey(event)
+                                Keys.onSpacePressed: (event) => sendPolicyActionLabel.activateFromKey(event)
+                                Rectangle {
+                                    anchors.fill: parent
+                                    visible: sendPolicyActionLabel.activeFocus
+                                    color: "transparent"
+                                    radius: AppTheme.radiusSm
+                                    border.width: 2
+                                    border.color: AppTheme.focusRing
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    enabled: root.rowActionsEnabled
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: sendPolicyActionLabel.activate()
                                 }
                             }
                             Label {
@@ -4438,6 +4685,7 @@ Item {
                             receiptRow.openProfileFor(chip, reader)
                     }
                 }
+
                 ToolTip.text: readReceiptStrip.summary
                 ToolTip.visible: receiptHover.hovered && readReceiptStrip.sentOnly
                                  && readReceiptStrip.summary.length > 0
@@ -4526,6 +4774,20 @@ Item {
                 mediaHeight: model.mediaHeight || 0,
                 mediaSpoiler: model.mediaSpoiler === true
             })
+    }
+    property var expiryDialogItem: null
+    function openExpiryDialog(ids, threadRootId) {
+        if (!ids || ids.length === 0)
+            return
+        if (!expiryDialogItem)
+            expiryDialogItem = expiryDialogComponent.createObject(root)
+        const account = app.accounts && app.accounts.activeUserId
+                        ? app.accounts.activeUserId
+                        : (app.messageExpiry ? app.messageExpiry.accountUserId
+                                             : "")
+        expiryDialogItem.openFor(
+            root.timelineModel.realRoomIdForEvent(ids[0]), ids,
+            threadRootId || "", account)
     }
     function deleteThisMessage() {
         var id = root.menuEventId
@@ -5309,6 +5571,31 @@ Item {
                                                           root.menuEventId)
             }
             AppMenuItem {
+                id: removeLaterMenuItem
+                objectName: "removeLaterMenuItem"
+                iconName: "schedule"
+                readonly property string targetRoom:
+                    root.timelineModel.realRoomIdForEvent(root.menuEventId)
+                readonly property string threadRootId:
+                    root.inThreadPanel
+                    ? (pane.thread.rootEventId || "")
+                    : (root.timelineModel.messageDetails(
+                           root.menuEventId).threadRootId || "")
+                readonly property bool eligible:
+                    !!app.messageExpiry && !!app.settings
+                    && app.settings.labsMessageExpiry === true
+                    && app.messageExpiry.revision >= 0
+                    && root.menuEventId.length > 0
+                    && app.messageExpiry.canSchedule(targetRoom,
+                                                     root.menuEventId,
+                                                     threadRootId)
+                text: qsTr("Remove later…")
+                visible: eligible
+                enabled: visible
+                onTriggered: root.openExpiryDialog([root.menuEventId],
+                                                  threadRootId)
+            }
+            AppMenuItem {
                 id: needsReplyMenuItem
                 objectName: "needsReplyMenuItem"
                 iconName: "flag"
@@ -5566,7 +5853,7 @@ Item {
                          && app.mediaBridge.supported
                          && !root.isGallery
                 enabled: visible && root.menuEventId !== ""
-                onTriggered: app.copyImageToClipboard(model.mediaKey || "")
+                onTriggered: root.startImageCopy()
             }
             AppMenuItem {
                 objectName: "useAsBackgroundMenuItem"
@@ -5792,6 +6079,10 @@ Item {
         id: handoffDialogComponent
         HandoffDialog {}
     }
+    Component {
+        id: expiryDialogComponent
+        MessageExpiryDialog {}
+    }
     property var detailsDialogItem: null
     Component {
         id: detailsDialogComponent
@@ -5828,6 +6119,7 @@ Item {
         function onTargetChanged() {
             if (root.moreMenuItem) root.moreMenuItem.close()
             if (root.detailsDialogItem) root.detailsDialogItem.close()
+            if (root.expiryDialogItem) root.expiryDialogItem.close()
             root.menuEventId = ""
         }
     }
