@@ -3268,7 +3268,7 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         <translation type="unfinished">Annuler</translation>
     </message>
     <message>
-        <location line="+71"/>
+        <location line="+70"/>
         <source>(redacted)</source>
         <translation type="unfinished"></translation>
     </message>
