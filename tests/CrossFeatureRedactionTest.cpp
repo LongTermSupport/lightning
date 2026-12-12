@@ -685,6 +685,7 @@ private Q_SLOTS:
         QTemporaryDir archiveDir;
         QVERIFY(archiveDir.isValid());
         const QString target = archiveDir.filePath(QStringLiteral("archive.age"));
+        QVERIFY(writeBytes(target, "prior-archive-sentinel"));
 
         Client client;
         client.testUserId = kAlice;
@@ -693,7 +694,7 @@ private Q_SLOTS:
         archive.setClient(&client);
         QSignalSpy finished(&archive, &ArchiveExportController::finished);
 
-        QVERIFY2(archive.startExport(archiveRequest(target, false)).isEmpty(),
+        QVERIFY2(archive.startExport(archiveRequest(target, true)).isEmpty(),
                  "first export did not start");
         client.emitPage({ archiveRow(kOther, QStringLiteral("text"), 1000,
                                       QStringLiteral("keep me")) },
