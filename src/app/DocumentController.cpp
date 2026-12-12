@@ -26,9 +26,34 @@ void DocumentController::setClient(MatrixClient *client)
     if (m_client)
         disconnect(m_client, nullptr, this, nullptr);
     resetState();
+    m_redactedEvents.clear();
     m_client = client;
     if (!m_client)
         return;
+    connect(m_client, &MatrixClient::eventRedacted, this,
+            [this](const QString &roomId, const QString &eventId) {
+                if (eventId.isEmpty())
+                    return;
+                if (m_redactedEvents.size() >= 4096)
+                    m_redactedEvents.clear();
+                const QString account = !m_accountId.isEmpty()
+                    ? m_accountId
+                    : m_client->currentUserId();
+                m_redactedEvents.insert(account + QChar(0x1f) + roomId
+                                        + QChar(0x1f) + eventId);
+                if (!m_roomId.isEmpty() && roomId != m_roomId)
+                    return;
+                if (!m_documentId.isEmpty() && eventId == m_documentId) {
+                    retireScope(QStringLiteral("redacted"));
+                    return;
+                }
+                if (eventId == m_versionId) {
+                    clearVersionView();
+                    setVersionError(QStringLiteral("unavailable"));
+                }
+                if (m_versions)
+                    m_versions->removeVersion(eventId);
+            });
     m_finished = connect(
         m_client, &MatrixClient::productEventFinished, this,
         [this](quint64 opId, int kind, const QString &roomId,
@@ -80,6 +105,14 @@ int DocumentController::bufferedBatchCount() const
         return 0;
     QVector<QStringList> batches;
     return splitBatches(m_buffer, &batches) ? int(batches.size()) : 1;
+}
+
+bool DocumentController::isRedacted(const QString &accountId,
+                                    const QString &roomId,
+                                    const QString &eventId) const
+{
+    return m_redactedEvents.contains(accountId + QChar(0x1f) + roomId
+                                     + QChar(0x1f) + eventId);
 }
 
 void DocumentController::resetState()
@@ -152,6 +185,10 @@ bool DocumentController::openDocument(const QString &accountId,
         || capturedAccount != m_client->currentUserId()) {
         setStatus(QStringLiteral("unavailable"),
                   QStringLiteral("account_mismatch"));
+        return false;
+    }
+    if (isRedacted(capturedAccount, roomId, rootEventId)) {
+        setStatus(QStringLiteral("unavailable"), QStringLiteral("redacted"));
         return false;
     }
     if (!m_documentId.isEmpty() || m_rootOp != 0 || !m_text.isEmpty())
@@ -263,6 +300,10 @@ bool DocumentController::applyRemotePatch(const QString &newText,
 {
     if (m_documentId.isEmpty() || m_rootOp != 0)
         return false;
+    if (isRedacted(m_accountId, m_roomId, m_documentId)) {
+        retireScope(QStringLiteral("redacted"));
+        return false;
+    }
     if (m_viewGeneration == 0 || viewGeneration != m_viewGeneration)
         return false;
     if (newText.toUtf8().size() > kMaxTextUtf8Bytes
@@ -665,6 +706,8 @@ bool DocumentController::handleVersionEvent(const QString &roomId,
         return false;
     if (eventId.isEmpty() || senderId.isEmpty())
         return false;
+    if (isRedacted(m_accountId, m_roomId, eventId))
+        return false;
     DocumentVersionEntry entry;
     entry.eventId = eventId;
     entry.label = content.value(QStringLiteral("label")).toString();
@@ -971,6 +1014,11 @@ void DocumentController::onProductEventFinished(
         }
         if (it->state == BatchState::Shared)
             return;
+        if (it->kind == BatchKind::Root
+            && isRedacted(m_accountId, m_roomId, eventId)) {
+            retireScope(QStringLiteral("redacted"));
+            return;
+        }
         const BatchKind batchKind = it->kind;
         if (batchKind == BatchKind::Version) {
             m_versions->upsertVersion(

@@ -4512,6 +4512,18 @@ if(BUILD_TESTING)
     set_tests_properties(cross-feature-lifecycle PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # Cross-feature redaction: one source deletion against every derived
+    # surface that materialized it (AI, document, playback, archive, media).
+    qt_add_executable(cross-feature-redaction-test
+        tests/CrossFeatureRedactionTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(cross-feature-redaction-test)
+    target_link_libraries(cross-feature-redaction-test PRIVATE Qt6::Test)
+    add_test(NAME cross-feature-redaction COMMAND cross-feature-redaction-test)
+    set_tests_properties(cross-feature-redaction PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/lightning-no-daemon")
+
     # Live accounts (Labs), Phase 1, WP1-S: the session pool, background
     # hosts, the keyring worker and the retirement pool (FakeRustBridge).
     foreach(_t session-pool:SessionPoolTest background-host:BackgroundHostTest

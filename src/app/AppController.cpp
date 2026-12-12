@@ -1585,6 +1585,12 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 if (m_sharedPlayback->roomId() == roomId
                     && m_sharedPlayback->sessionId() == eventId) {
                     m_sharedPlayback->handleSessionInvalidated();
+                } else if (m_sharedPlayback->roomId() == roomId
+                           && !m_sharedPlayback->sourceEventId().isEmpty()
+                           && m_sharedPlayback->sourceEventId() == eventId) {
+                    m_sharedPlayback->sourceFailed(
+                        m_sharedPlayback->sessionGeneration(),
+                        QStringLiteral("redacted"));
                 }
             });
     connect(m_client.get(), &MatrixClient::eventChangedAt, this,
