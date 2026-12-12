@@ -24,8 +24,9 @@ Dialog {
                                              && _capturedController !== undefined
                                              ? _capturedController : controller
     property string titleText: ""
-    property var versions: controller && controller.versions !== undefined
-                           ? controller.versions : []
+    property var versions: _activeController && root.scopeMatches()
+                           && _activeController.versions !== undefined
+                           ? _activeController.versions : []
     property var returnFocusItem: null
     property bool confirmCloseVisible: false
     readonly property bool undoBlocked: true
@@ -281,8 +282,11 @@ Dialog {
         root._compAreaStartText = ""
         root._bufferedRemote = []
         root._syncPending = false
-        if (!_activeController || !root.scopeMatches())
+        if (!_activeController || !root.scopeMatches()) {
+            root._bufferOverflow = false
+            root.lastAnnouncement = ""
             return
+        }
         var local = root.spanBetween(areaStart, area.text)
         if (local.deleteCount === 0 && local.inserted.length === 0) {
             root.syncFromController()
@@ -440,6 +444,7 @@ Dialog {
         sequence: "Escape"
         context: Qt.WindowShortcut
         enabled: root.visible && !versionsSheet.visible
+                 && !area.inputMethodComposing
                  && (!root._compositionActive || !root._canEdit)
         onActivated: root.requestClose()
     }
@@ -510,6 +515,7 @@ Dialog {
                 id: versionsButton
                 objectName: "documentVersionsButton"
                 Layout.minimumWidth: 0
+                enabled: !!root._activeController && root.scopeMatches()
                 text: qsTr("Versions")
                 kind: "ghost"
                 storm: true
@@ -671,7 +677,8 @@ Dialog {
         id: versionsSheet
         objectName: "documentVersionsSheetHost"
         parent: Overlay.overlay
-        controller: root._activeController
+        controller: (root._activeController && root.scopeMatches())
+                    ? root._activeController : null
         versions: root.versions
         returnFocusItem: versionsButton
         onSaveVersionRequested: (label) => root.saveVersionRequested(label)

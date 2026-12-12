@@ -111,7 +111,9 @@ bool DocumentController::createDocument(const QString &roomId,
         Q_EMIT scopeChanged();
         return false;
     }
-    m_batches.insert(m_rootOp, Batch{ BatchKind::Root, BatchState::Saving });
+    m_batches.insert(m_rootOp,
+                     Batch{ BatchKind::Root, BatchState::Saving,
+                            { initChangeBase64 }, false, ++m_nextSeq });
     setStatus(QStringLiteral("creating"));
     Q_EMIT scopeChanged();
     return true;
@@ -943,11 +945,9 @@ void DocumentController::flushBuffered()
             remaining += batch;
             continue;
         }
-        Batch record;
-        record.kind = BatchKind::Change;
-        record.state = BatchState::Saving;
-        record.changes = batch;
-        m_batches.insert(op, record);
+        m_batches.insert(op,
+                         Batch{ BatchKind::Change, BatchState::Saving, batch,
+                                false, ++m_nextSeq });
     }
     m_buffer = remaining;
     if (failed) {
