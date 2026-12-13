@@ -1497,6 +1497,7 @@ fn stable_member_row(
         display_name: String::new(),
         avatar_mxc: String::new(),
         event_id: event_id.to_owned(),
+        member_id: member_id.to_owned(),
         protocol: RtcProtocol::Stable4143,
         member_instance: member_id.to_owned(),
         authenticated_device,
