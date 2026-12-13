@@ -19,6 +19,14 @@ QString keyOf(const QString &roomId, const QString &eventId)
 {
     return roomId + QLatin1Char('\x1f') + eventId;
 }
+
+qint64 retryDelayMs(int failures)
+{
+    qint64 delay = 1000;
+    for (int i = 1; i < failures && delay < 60000; ++i)
+        delay *= 2;
+    return std::min<qint64>(delay, 60000);
+}
 }
 
 PollCloseController::PollCloseController(QObject *parent)
@@ -86,6 +94,14 @@ void PollCloseController::setClient(MatrixClient *client)
                         return;
                     }
                     if (!ok) {
+                        for (Entry &entry : m_entries) {
+                            if (entry.roomId == roomId
+                                && entry.eventId == eventId) {
+                                entry.retryAtMs =
+                                    now() + retryDelayMs(++entry.failures);
+                                break;
+                            }
+                        }
                         arm();
                         return;
                     }
@@ -236,6 +252,8 @@ void PollCloseController::schedule(const QString &roomId, const QString &threadR
             e.closeAtMs = closeAtMs;
             e.threadRootId = threadRootId;
             e.token = token;
+            e.retryAtMs = 0;
+            e.failures = 0;
             persist();
             ++m_revision;
             Q_EMIT changed();
@@ -383,9 +401,12 @@ void PollCloseController::arm()
     m_timer->stop();
     if (m_entries.isEmpty())
         return;
-    qint64 next = m_entries.first().closeAtMs;
+    const auto effectiveAt = [](const Entry &e) {
+        return std::max(e.closeAtMs, e.retryAtMs);
+    };
+    qint64 next = effectiveAt(m_entries.first());
     for (const Entry &e : std::as_const(m_entries))
-        next = std::min(next, e.closeAtMs);
+        next = std::min(next, effectiveAt(e));
     const qint64 delay = next <= now() ? 1000 : next - now();
     m_timer->start(static_cast<int>(std::min<qint64>(delay, 24 * 3600 * 1000)));
 }
@@ -424,7 +445,7 @@ void PollCloseController::checkDue()
     bool changedEntries = false;
     for (int i = m_entries.size() - 1; i >= 0; --i) {
         const Entry e = m_entries.at(i);
-        if (e.closeAtMs > due)
+        if (e.closeAtMs > due || e.retryAtMs > due)
             continue;
         const RoomInfo room = m_client->roomInfo(e.roomId);
         if (!room.id.isEmpty() && room.membership != RoomInfo::Joined) {
@@ -448,8 +469,11 @@ void PollCloseController::checkDue()
         persist();
         const quint64 op = m_client->endPollInBackground(
             roomId, threadRoot, eventId, key);
-        if (op != 0)
+        if (op != 0) {
             m_dispatchOps.insert(op, {keyOf(roomId, eventId), m_generation});
+        } else {
+            entry.retryAtMs = due + retryDelayMs(++entry.failures);
+        }
     }
     if (changedEntries) {
         persist();

@@ -189,11 +189,47 @@ private Q_SLOTS:
         QCOMPARE(m_close->entries().size(), 1);
         m_client->setPollCloseStateForTest(
             kRoom, QString(), kEvent, MockMatrixClient::PollCloseState::Open);
+        m_close->setNowForTest(m_now + 1000);
         m_close->checkNowForTest();
         settle();
         QCOMPARE(m_client->pollBackgroundEndsForTest(), 1);
         QCOMPARE(m_client->pollEndsForTest(), 1);
         QVERIFY(m_close->entries().isEmpty());
+        teardown();
+    }
+
+    void aFailedCloseBacksOffInsteadOfRedispatchingEverySecond()
+    {
+        setup();
+        m_close->schedule(kRoom, QString(), kEvent, m_now - 1);
+        m_client->resetTimelineForTest(kRoom, {}, 0);
+        m_client->deferPollEndInBackgroundForTest(true);
+        m_close->checkNowForTest();
+        quint64 op = m_client->lastPollEndOpForTest();
+        QVERIFY(op != 0);
+        const QString dispatch = m_client->lastPollEndTransactionForTest();
+        m_client->finishPollEndInBackgroundForTest(op, false);
+        settle();
+        QCOMPARE(m_close->entries().size(), 1);
+        int attempts = 1;
+        for (int elapsed = 1000; elapsed <= 10000; elapsed += 1000) {
+            m_close->setNowForTest(m_now + elapsed);
+            m_close->checkNowForTest();
+            settle();
+            const quint64 nextOp = m_client->lastPollEndOpForTest();
+            if (nextOp != op) {
+                op = nextOp;
+                ++attempts;
+                QCOMPARE(m_client->lastPollEndTransactionForTest(), dispatch);
+                m_client->finishPollEndInBackgroundForTest(op, false);
+                settle();
+            }
+        }
+        // Backoff 1s, 2s, 4s: retries at +1s, +3s, +7s within the window,
+        // never one dispatch per 1s tick, and never stuck either.
+        QVERIFY2(attempts >= 2 && attempts <= 4,
+                 qPrintable(QStringLiteral("attempts=%1").arg(attempts)));
+        QCOMPARE(m_close->entries().size(), 1);
         teardown();
     }
 
@@ -294,6 +330,7 @@ private Q_SLOTS:
         QCOMPARE(m_close->entries().size(), 1);
         QVERIFY(!m_settings->pollCloseSchedule(kUser).isEmpty());
         m_client->setEndPollInBackgroundResultForTest(true);
+        m_close->setNowForTest(m_now + 1000);
         m_close->checkNowForTest();
         settle();
         QCOMPARE(m_client->pollBackgroundEndsForTest(), 1);
@@ -506,6 +543,7 @@ private Q_SLOTS:
         settle();
         QCOMPARE(m_close->entries().size(), 1);
         m_client->deferPollEndInBackgroundForTest(false);
+        m_close->setNowForTest(m_now + 1000);
         m_close->checkNowForTest();
         settle();
         QCOMPARE(m_client->lastPollEndTransactionForTest(), dispatch);

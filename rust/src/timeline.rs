@@ -868,6 +868,7 @@ pub struct TimelineRegistry {
     threads_in_live: AtomicBool,
     unthreaded_receipts: AtomicBool,
     stable_poll_tallies: Mutex<HashMap<String, crate::stablepoll::Tally>>,
+    poll_reconcile_gen: Mutex<Option<u64>>,
 }
 
 #[derive(Clone, Copy)]
@@ -941,6 +942,7 @@ impl TimelineRegistry {
             threads_in_live: AtomicBool::new(false),
             unthreaded_receipts: AtomicBool::new(false),
             stable_poll_tallies: Mutex::new(HashMap::new()),
+            poll_reconcile_gen: Mutex::new(None),
         }
     }
 
@@ -2973,6 +2975,7 @@ impl TimelineRegistry {
                 return;
             }
             let send_registry = Arc::clone(&registry);
+            let send_client = check_client.clone();
             registry.spawn_ordered_on(&handle, lane, async move {
                 if !send_registry.lifecycle_current(lifecycle)
                     || room.state() != matrix_sdk::RoomState::Joined
@@ -2991,11 +2994,32 @@ impl TimelineRegistry {
                     );
                     return;
                 }
-                let ok = room
-                    .send(content)
-                    .with_transaction_id(txn.as_str().into())
-                    .await
-                    .is_ok();
+                let ok = if thread_root_id.is_empty() {
+                    room.send(content)
+                        .with_transaction_id(txn.as_str().into())
+                        .await
+                        .is_ok()
+                } else {
+                    let timeline = match send_registry
+                        .thread_timeline_for(&room_id, &thread_root_id)
+                    {
+                        Some((timeline, _, _)) => Some(timeline),
+                        None => bounded(build_transient_thread_timeline(
+                            &send_client,
+                            &room_id,
+                            &thread_root_id,
+                        ))
+                        .await
+                        .flatten(),
+                    };
+                    match timeline {
+                        Some(timeline) => {
+                            unwedge_send_queue(&timeline);
+                            timeline.send(content).await.is_ok()
+                        }
+                        None => false,
+                    }
+                };
                 enqueue(
                     &events,
                     json!({
@@ -3226,6 +3250,13 @@ impl TimelineRegistry {
         events: Arc<Mutex<VecDeque<String>>>,
     ) {
         let lifecycle = self.lifecycle_gen.load(Ordering::SeqCst);
+        {
+            let Ok(mut guard) = self.poll_reconcile_gen.lock() else { return };
+            if *guard == Some(lifecycle) {
+                return;
+            }
+            *guard = Some(lifecycle);
+        }
         let registry = Arc::clone(self);
         runtime.spawn(async move {
             use tokio::sync::broadcast::error::RecvError;
@@ -3247,7 +3278,7 @@ impl TimelineRegistry {
                         let registry = Arc::clone(&registry);
                         tokio::spawn(async move {
                             watch_cached_poll_settles(
-                                room, own_user, events, registry, lifecycle, deadline,
+                                room, own_user, events, registry, lifecycle,
                             ).await;
                         });
                     }
@@ -3308,6 +3339,11 @@ impl TimelineRegistry {
                     });
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+            if let Ok(mut guard) = registry.poll_reconcile_gen.lock()
+                && *guard == Some(lifecycle)
+            {
+                *guard = None;
             }
         });
     }
@@ -6416,7 +6452,6 @@ async fn watch_cached_poll_settles(
     events: Arc<Mutex<VecDeque<String>>>,
     registry: Arc<TimelineRegistry>,
     lifecycle: u64,
-    deadline: tokio::time::Instant,
 ) {
     use matrix_sdk::event_cache::RoomEventCacheUpdate;
     use tokio::{sync::broadcast::error::RecvError, time::{timeout_at, Instant}};
@@ -6434,8 +6469,8 @@ async fn watch_cached_poll_settles(
         }
     };
     stored.into_iter().for_each(&mut report);
-    while registry.lifecycle_current(lifecycle) && Instant::now() < deadline {
-        let wake = deadline.min(Instant::now() + std::time::Duration::from_secs(5));
+    while registry.lifecycle_current(lifecycle) {
+        let wake = Instant::now() + std::time::Duration::from_secs(5);
         match timeout_at(wake, updates.recv()).await {
             Ok(Ok(RoomEventCacheUpdate::UpdateTimelineEvents(update))) => {
                 for diff in update.diffs {
@@ -6747,61 +6782,12 @@ async fn poll_start_state(
     else {
         return PollCloseState::Unknown;
     };
-    let relations = match poll_relations(&room, &id).await {
-        Ok(relations) => relations,
-        Err(()) => return PollCloseState::Unknown,
-    };
+    use matrix_sdk::room::{IncludeRelations, RelationsOptions};
+    use matrix_sdk::ruma::{api::Direction, UInt};
     let mut power_levels: Option<
         matrix_sdk::ruma::events::room::power_levels::RoomPowerLevels,
     > = None;
     let mut power_loaded = false;
-    for relation in &relations {
-        if is_redacted(relation.raw()) {
-            continue;
-        }
-        if crate::stablepoll::relation_target(relation.raw()).as_deref()
-            != Some(poll_id)
-            || crate::stablepoll::relating(relation.raw())
-                .is_none_or(|relating| relating.selections.is_some())
-        {
-            continue;
-        }
-        let Some(sender) = relation
-            .raw()
-            .get_field::<OwnedUserId>("sender")
-            .ok()
-            .flatten()
-        else {
-            continue;
-        };
-        if sender == creator {
-            return PollCloseState::Terminal;
-        }
-        if !power_loaded {
-            power_levels = room.power_levels().await.ok();
-            power_loaded = true;
-        }
-        let Some(levels) = power_levels.as_ref() else {
-            // A possible moderator end with unreadable power levels is not
-            // proof that the poll is still open.
-            return PollCloseState::Unknown;
-        };
-        if end_is_authorized(&creator, &sender, Some(levels)) {
-            return PollCloseState::Terminal;
-        }
-    }
-    PollCloseState::Open
-}
-
-/// Every relation page, or `Err` if any page could not be read; a partial
-/// cache or first page must never be mistaken for a complete poll history.
-async fn poll_relations(
-    room: &matrix_sdk::Room,
-    poll_id: &EventId,
-) -> Result<Vec<matrix_sdk::deserialized_responses::TimelineEvent>, ()> {
-    use matrix_sdk::room::{IncludeRelations, RelationsOptions};
-    use matrix_sdk::ruma::{api::Direction, UInt};
-    let mut out = Vec::new();
     let mut from = None;
     loop {
         let options = RelationsOptions {
@@ -6813,17 +6799,48 @@ async fn poll_relations(
             ),
             recurse: true,
         };
-        let page = room
-            .relations(poll_id.to_owned(), options)
-            .await
-            .map_err(|_| ())?;
-        out.extend(page.chunk);
+        let page = match room.relations(id.clone(), options).await {
+            Ok(page) => page,
+            Err(_) => return PollCloseState::Unknown,
+        };
+        for relation in &page.chunk {
+            if is_redacted(relation.raw()) {
+                continue;
+            }
+            if crate::stablepoll::relation_target(relation.raw()).as_deref()
+                != Some(poll_id)
+                || crate::stablepoll::relating(relation.raw())
+                    .is_none_or(|relating| relating.selections.is_some())
+            {
+                continue;
+            }
+            let Some(sender) = relation
+                .raw()
+                .get_field::<OwnedUserId>("sender")
+                .ok()
+                .flatten()
+            else {
+                continue;
+            };
+            if sender == creator {
+                return PollCloseState::Terminal;
+            }
+            if !power_loaded {
+                power_levels = room.power_levels().await.ok();
+                power_loaded = true;
+            }
+            let Some(levels) = power_levels.as_ref() else {
+                // A possible moderator end with unreadable power levels is not
+                // proof that the poll is still open.
+                return PollCloseState::Unknown;
+            };
+            if end_is_authorized(&creator, &sender, Some(levels)) {
+                return PollCloseState::Terminal;
+            }
+        }
         from = page.next_batch_token;
         if from.is_none() {
-            return Ok(out);
-        }
-        if out.len() > 4096 {
-            return Err(());
+            return PollCloseState::Open;
         }
     }
 }
@@ -14560,6 +14577,28 @@ mod poll_queue_tests {
         })
     }
 
+    async fn sent_poll_end_requests(
+        server: &MatrixMockServer,
+    ) -> Vec<(String, Value)> {
+        server
+            .server()
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|request| {
+                request.method.as_str() == "PUT"
+                    && request.url.path().contains("/send/org.matrix.msc3381.poll.end/")
+            })
+            .map(|request| {
+                (
+                    request.url.path().to_owned(),
+                    serde_json::from_slice(&request.body).unwrap_or(Value::Null),
+                )
+            })
+            .collect()
+    }
+
     async fn wait_end_result(events: &Mutex<VecDeque<String>>, op_id: u64) -> Value {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -14687,14 +14726,19 @@ mod poll_queue_tests {
                     .mount()
                     .await;
             }
+            // The threaded case also drives the normal thread end below, for
+            // a request-level comparison with the background send.
+            let total_sends = expected_sends
+                + u64::from(thread_root.is_some() && expected_sends == 1);
             server
                 .mock_room_send()
                 .ok(event_id!("$end:localhost"))
-                .expect(expected_sends)
+                .expect(total_sends)
                 .mount()
                 .await;
             let events = Arc::new(Mutex::new(VecDeque::new()));
             let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+            let thread_client = client.clone();
             registry
                 .end_poll_in_background(
                     runtime,
@@ -14712,6 +14756,51 @@ mod poll_queue_tests {
                 Some(expected_sends > 0),
                 "{case}: {result}",
             );
+            if thread_root.is_some() && expected_sends == 1 {
+                registry
+                    .end_poll(
+                        runtime,
+                        thread_client.clone(),
+                        ROOM.to_owned(),
+                        thread_root.unwrap().to_owned(),
+                        "$poll:localhost".to_owned(),
+                    )
+                    .expect("normal thread end accepted");
+                let deadline = Instant::now() + Duration::from_secs(10);
+                let sends = loop {
+                    let sends = sent_poll_end_requests(&server).await;
+                    if sends.len() >= 2 {
+                        break sends;
+                    }
+                    assert!(
+                        Instant::now() < deadline,
+                        "the normal thread end never sent; saw {} sends",
+                        sends.len()
+                    );
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                };
+                let (background_path, background_body) = &sends[0];
+                let (_, normal_body) = &sends[1];
+                let relates = background_body
+                    .get("m.relates_to")
+                    .or_else(|| {
+                        background_body
+                            .get("org.matrix.msc3381.poll.end")
+                            .and_then(|block| block.get("m.relates_to"))
+                    })
+                    .and_then(|relates| relates.get("event_id"))
+                    .and_then(Value::as_str);
+                assert_eq!(relates, Some("$poll:localhost"), "{background_body}");
+                assert_eq!(
+                    background_body, normal_body,
+                    "the background thread end differs from the normal thread end"
+                );
+                let background_txn = background_path.rsplit('/').next().unwrap_or("");
+                assert_ne!(
+                    background_txn, "dispatch-1",
+                    "the background thread end used the room send path: {background_path}"
+                );
+            }
             server.server().verify().await;
             (registry, result)
         });
@@ -14855,6 +14944,102 @@ mod poll_queue_tests {
     }
 
     #[test]
+    fn a_poll_with_more_relations_than_the_old_cap_still_ends_once() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let (registry, result) = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            client.event_cache().subscribe().unwrap();
+            let room = server
+                .sync_joined_room(&client, room_id!("!poll:localhost"))
+                .await;
+            server.mock_room_state_encryption().plain().mount().await;
+            room.latest_encryption_state().await.unwrap();
+            let raw = Raw::from_json_string(poll_start_event(false, None).to_string())
+                .unwrap();
+            server
+                .mock_room_event()
+                .match_event_id()
+                .ok(TimelineEvent::from_plaintext(raw))
+                .mount()
+                .await;
+            // 42 pages of 100 vote relations: the old accumulate-then-cap
+            // scan failed past 4096 relations, the per-page scan ends once.
+            for page in 0..42usize {
+                let chunk: Vec<_> = (0..100)
+                    .map(|j| {
+                        let n = page * 100 + j;
+                        Raw::from_json_string(
+                            json!({
+                                "type": "org.matrix.msc3381.poll.response",
+                                "event_id": format!("$r{n}:localhost"),
+                                "sender": "@bob:localhost",
+                                "origin_server_ts": 1000 + n,
+                                "room_id": ROOM,
+                                "content": {
+                                    "org.matrix.msc3381.poll.response": {
+                                        "answers": ["a"],
+                                    },
+                                    "m.relates_to": {
+                                        "rel_type": "m.reference",
+                                        "event_id": "$poll:localhost",
+                                    },
+                                },
+                            })
+                            .to_string(),
+                        )
+                        .unwrap()
+                    })
+                    .collect();
+                let mut template = RoomRelationsResponseTemplate::default().events(chunk);
+                if page < 41 {
+                    template = template.next_batch(format!("page{}", page + 1));
+                }
+                let mock = server
+                    .mock_room_relations()
+                    .match_target_event(
+                        matrix_sdk::ruma::EventId::parse("$poll:localhost").unwrap(),
+                    );
+                let mock = if page == 0 {
+                    mock
+                } else {
+                    mock.match_from(&format!("page{page}"))
+                };
+                mock.ok(template).up_to_n_times(1).mount().await;
+            }
+            server
+                .mock_room_send()
+                .ok(event_id!("$end:localhost"))
+                .expect(1)
+                .mount()
+                .await;
+            let events = Arc::new(Mutex::new(VecDeque::new()));
+            let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+            registry
+                .end_poll_in_background(
+                    &runtime,
+                    client,
+                    ROOM.to_owned(),
+                    String::new(),
+                    "$poll:localhost".to_owned(),
+                    "dispatch-1".to_owned(),
+                    1,
+                )
+                .expect("close accepted");
+            let result = wait_end_result(&events, 1).await;
+            server.server().verify().await;
+            (registry, result)
+        });
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(result["sent"], true, "{result}");
+        registry.shutdown(&runtime);
+    }
+
+    #[test]
     fn a_held_close_lookup_does_not_block_sends_and_invalidates_before_send() {
         const HELD: &str = "!held:localhost";
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -14937,15 +15122,20 @@ mod poll_queue_tests {
 
     #[test]
     fn a_poll_settled_before_the_restart_listener_is_recovered() {
-        check_poll_restart_recovery(false);
+        check_poll_restart_recovery(false, false);
+    }
+
+    #[test]
+    fn spawning_reconcile_twice_in_one_lifecycle_recovers_each_poll_once() {
+        check_poll_restart_recovery(false, true);
     }
 
     #[test]
     fn a_poll_settled_after_the_restart_snapshot_is_recovered_in_an_unopened_room() {
-        check_poll_restart_recovery(true);
+        check_poll_restart_recovery(true, false);
     }
 
-    fn check_poll_restart_recovery(sync_late: bool) {
+    fn check_poll_restart_recovery(sync_late: bool, spawn_twice: bool) {
         use matrix_sdk::ruma::api::client::sync::sync_events::v5;
         const RECOVERED_ROOM: &str = "!recovered:localhost";
         const OWN_USER: &str = "@example:localhost";
@@ -15018,6 +15208,11 @@ mod poll_queue_tests {
             registry.spawn_poll_settle_reconcile(
                 &runtime, client.clone(), Arc::clone(&events),
             );
+            if spawn_twice {
+                registry.spawn_poll_settle_reconcile(
+                    &runtime, client.clone(), Arc::clone(&events),
+                );
+            }
             let initial = wait_event_type(&events, "poll_create_recovered").await;
             assert_eq!(initial["event_id"], initial_id);
             assert_eq!(initial["room_id"], RECOVERED_ROOM);
@@ -15034,6 +15229,20 @@ mod poll_queue_tests {
                 assert_eq!(recovered["user_id"], OWN_USER);
             } else {
                 assert_eq!(initial["transaction_id"], "pending-send");
+                if spawn_twice {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    let recovered: Vec<_> = events
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .filter_map(|e| serde_json::from_str::<Value>(e).ok())
+                        .filter(|e| {
+                            e["type"] == "poll_create_recovered"
+                                && e["event_id"] == CORRECT
+                        })
+                        .collect();
+                    assert_eq!(recovered.len(), 1, "{recovered:?}");
+                }
             }
             registry
         });
@@ -15732,12 +15941,6 @@ mod hidden_event_tests {
                 clear_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             },
         );
-        if let Ok(mut map) = registry.stable_poll_tallies.lock() {
-            let mut votes = HashMap::new();
-            votes.insert("a".to_owned(), vec!["@bob:hidden.example".to_owned()]);
-            map.insert("$tpoll:localhost".to_owned(),
-                       crate::stablepoll::Tally { votes, ended: false });
-        }
         let voters = registry
             .poll_voters(&runtime, "!threadpoll:localhost", ROOT, "$tpoll:localhost")
             .expect("voters");
@@ -15748,6 +15951,76 @@ mod hidden_event_tests {
                          "$tpoll:localhost")
             .expect("wrong root");
         assert_eq!(wrong, "{}");
+    }
+
+    #[test]
+    fn room_poll_voters_come_from_the_open_room_timeline() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let timeline = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            client.event_cache().subscribe().expect("event cache");
+            let room_id = room_id!("!roompoll:localhost");
+            let poll_id = "$rpoll:localhost";
+            let mut response = v5::Response::new("pos-1".to_owned());
+            let mut entry = v5::response::Room::default();
+            entry.timeline = vec![
+                Raw::from_json_string(json!({
+                    "type": "org.matrix.msc3381.poll.start",
+                    "event_id": poll_id, "sender": "@alice:hidden.example",
+                    "origin_server_ts": 1_790_000_000_001u64,
+                    "content": {
+                        "org.matrix.msc3381.poll.start": {
+                            "question": {"org.matrix.msc1767.text": "When?"},
+                            "kind": "org.matrix.msc3381.poll.disclosed",
+                            "max_selections": 1,
+                            "answers": [{"id": "a", "org.matrix.msc1767.text": "A"}]
+                        }
+                    }
+                }).to_string()).unwrap(),
+                Raw::from_json_string(json!({
+                    "type": "org.matrix.msc3381.poll.response",
+                    "event_id": "$rvote:localhost", "sender": "@bob:hidden.example",
+                    "origin_server_ts": 1_790_000_000_002u64,
+                    "content": {
+                        "org.matrix.msc3381.poll.response": {"answers": ["a"]},
+                        "m.relates_to": {"rel_type": "m.reference", "event_id": poll_id}
+                    }
+                }).to_string()).unwrap(),
+            ];
+            response.rooms.insert(room_id.to_owned(), entry);
+            client.process_sliding_sync_test_helper(
+                &response, &RequestedRequiredStates::default()).await.expect("sync");
+            let room = client.get_room(room_id).expect("room");
+            let timeline = TimelineBuilder::new(&room)
+                .build().await.expect("room timeline");
+            for _ in 0..100 {
+                if timeline.items().await.iter().any(|item| {
+                    item.as_event().and_then(|e| e.event_id())
+                        .map(|id| id.as_str() == poll_id).unwrap_or(false)
+                }) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            timeline
+        });
+        let registry = Arc::new(TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new()))));
+        registry.set_active_timeline_for_test(
+            "!roompoll:localhost", Arc::new(timeline));
+        let voters = registry
+            .poll_voters(&runtime, "!roompoll:localhost", "", "$rpoll:localhost")
+            .expect("voters");
+        let value: Value = serde_json::from_str(&voters).expect("json");
+        assert_eq!(value["a"], json!(["@bob:hidden.example"]));
+        let wrong_room = registry
+            .poll_voters(&runtime, "!other:localhost", "", "$rpoll:localhost")
+            .expect("wrong room");
+        assert_eq!(wrong_room, "{}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

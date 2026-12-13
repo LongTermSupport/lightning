@@ -56,6 +56,9 @@ private:
         qint64 closeAtMs = 0;
         QString dispatchId;
         QString token;
+        // In-memory only: a restart retries immediately.
+        qint64 retryAtMs = 0;
+        int failures = 0;
     };
     void arm();
     void checkDue();
