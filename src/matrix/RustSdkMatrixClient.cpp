@@ -15596,8 +15596,6 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
             event.value(QStringLiteral("raw_count")).toInt();
         session.rawMembershipCapped =
             event.value(QStringLiteral("raw_capped")).toBool();
-        session.incompleteMembership =
-            event.value(QStringLiteral("incomplete")).toBool();
         const QJsonObject focus =
             event.value(QStringLiteral("focus")).toObject();
         session.focusServiceUrl =
@@ -15738,9 +15736,7 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
             event.value(QStringLiteral("sender")).toString(),
             event.value(QStringLiteral("claimed_device_id")).toString(),
             event.value(QStringLiteral("key_index")).toInt(),
-            event.value(QStringLiteral("key")).toString(),
-            event.value(QStringLiteral("protocol")).toString(),
-            event.value(QStringLiteral("member_id")).toString());
+            event.value(QStringLiteral("key")).toString());
         return true;
     }
     if (type == QLatin1String("rtc_media_key_trust_refused")) {

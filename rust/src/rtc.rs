@@ -24,7 +24,6 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::rooms::{classify_room_error, joined_room, public_ip, require_client};
-use crate::sticky::{StickyMember, StickyView};
 use crate::{enqueue, RustClient};
 
 pub(crate) const EV_MEMBER_LEGACY: &str = "org.matrix.msc3401.call.member";
@@ -793,13 +792,6 @@ pub(crate) struct RtcMember {
     pub display_name: String,
     pub avatar_mxc: String,
     pub event_id: String,
-    /// Wire protocol that produced this row. Stable and legacy rows are
-    /// merged only when the same device is proven on both.
-    pub protocol: RtcProtocol,
-    /// Opaque member instance (stable `member.id`, legacy `membershipID`).
-    pub member_instance: String,
-    /// SDK-proven sending device. Content device claims never fill this.
-    pub authenticated_device: Option<String>,
 }
 
 impl RtcMember {
@@ -924,9 +916,6 @@ pub(crate) fn parse_session_membership(
         display_name: String::new(),
         avatar_mxc: String::new(),
         event_id: String::new(),
-        protocol: RtcProtocol::Legacy3401,
-        member_instance: member_id,
-        authenticated_device: None,
     })
 }
 
@@ -934,17 +923,9 @@ pub(crate) fn parse_session_membership(
 /// to `Stable4143` because its content is identical to the stable schema.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum RtcProtocol {
+    #[allow(dead_code)]
     Legacy3401,
     Stable4143,
-}
-
-impl RtcProtocol {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Legacy3401 => "legacy3401",
-            Self::Stable4143 => "stable4143",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -987,8 +968,6 @@ pub(crate) struct StableCallMembership {
     pub transports: Vec<RtcTransport>,
     pub sticky_key: String,
     pub authenticated: Option<AuthenticatedDevice>,
-    pub event_id: String,
-    pub origin_server_ts_ms: u64,
 }
 
 impl StableCallMembership {
@@ -1188,8 +1167,6 @@ pub(crate) fn parse_stable_call_membership(
         transports,
         sticky_key: sticky_key.to_owned(),
         authenticated,
-        event_id: String::new(),
-        origin_server_ts_ms: 0,
     })
 }
 
@@ -1313,12 +1290,17 @@ pub(crate) fn slot_state_from_events(
     }
 }
 
-fn stable_memberships_from_events(
+/// Stable joins only count while their sender is joined. Authentication comes
+/// from the SDK decryption seam, never from content.
+pub(crate) fn stable_lane_members(
     events: &[serde_json::Value],
-    sender_joined: &impl Fn(&str) -> bool,
+    sender_joined: impl Fn(&str) -> bool,
     mut authenticate: impl FnMut(&str) -> Option<AuthenticatedDevice>,
-) -> Vec<StableCallMembership> {
-    let mut out = Vec::new();
+) -> StableLaneMembers {
+    let mut lane = StableLaneMembers {
+        present: false,
+        all_authenticated: true,
+    };
     for event in events {
         let Some(event_type) = event.get("type").and_then(|value| value.as_str())
         else {
@@ -1337,31 +1319,11 @@ fn stable_memberships_from_events(
         let Some(content) = event.get("content") else {
             continue;
         };
-        let Some(mut member) =
+        let Some(member) =
             parse_stable_call_membership(content, sender, authenticate(sender))
         else {
             continue;
         };
-        member.event_id = event
-            .get("event_id")
-            .and_then(|value| value.as_str())
-            .unwrap_or_default()
-            .to_owned();
-        member.origin_server_ts_ms = event
-            .get("origin_server_ts")
-            .and_then(|value| value.as_u64())
-            .unwrap_or(0);
-        out.push(member);
-    }
-    out
-}
-
-fn lane_members(members: &[StableCallMembership]) -> StableLaneMembers {
-    let mut lane = StableLaneMembers {
-        present: false,
-        all_authenticated: true,
-    };
-    for member in members {
         if member.action != MembershipAction::Join {
             continue;
         }
@@ -1371,20 +1333,6 @@ fn lane_members(members: &[StableCallMembership]) -> StableLaneMembers {
         }
     }
     lane
-}
-
-/// Stable joins only count while their sender is joined. Authentication comes
-/// from the SDK decryption seam, never from content.
-pub(crate) fn stable_lane_members(
-    events: &[serde_json::Value],
-    sender_joined: impl Fn(&str) -> bool,
-    authenticate: impl FnMut(&str) -> Option<AuthenticatedDevice>,
-) -> StableLaneMembers {
-    lane_members(&stable_memberships_from_events(
-        events,
-        &sender_joined,
-        authenticate,
-    ))
 }
 
 pub(crate) fn stable_lane_joinable(
@@ -1411,13 +1359,12 @@ impl MembershipRead {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SlotRead {
     pub legacy: SlotState,
     pub stable: SlotState,
     pub stable_requested: bool,
     pub stable_membership: MembershipRead,
-    pub stable_members: Vec<StableCallMembership>,
 }
 
 impl SlotRead {
@@ -1446,12 +1393,8 @@ pub(crate) fn read_slots(
         room_encryption,
         &sender_joined,
     );
-    let stable_members = stable_memberships_from_events(
-        member_events,
-        &sender_joined,
-        authenticate,
-    );
-    let stable_lane = lane_members(&stable_members);
+    let stable_members =
+        stable_lane_members(member_events, &sender_joined, authenticate);
     let stable_slot = slot_state_from_events(
         slot_events,
         SlotLane::Stable,
@@ -1466,13 +1409,12 @@ pub(crate) fn read_slots(
             present: stable_slot.present,
             closed: !stable_lane_joinable(
                 stable_slot,
-                stable_lane,
+                stable_members,
                 room_encryption,
             ) || !membership_ready,
         },
-        stable_requested: stable_slot.present || stable_lane.present,
+        stable_requested: stable_slot.present || stable_members.present,
         stable_membership,
-        stable_members,
     }
 }
 
@@ -1487,36 +1429,6 @@ pub(crate) struct RtcSession {
     pub source: &'static str,
     pub raw_count: usize,
     pub raw_capped: bool,
-    /// A bounded sticky-store view overflowed, so its participant list is not
-    /// authoritative.
-    pub incomplete: bool,
-}
-
-/// Rows without a proven device are distinct members: an empty device is
-/// unknown, not a shared identity every unresolved member belongs to.
-fn member_identity_key(member: &RtcMember) -> (String, String) {
-    if member.protocol == RtcProtocol::Stable4143
-        && !member.member_instance.is_empty()
-    {
-        return (
-            member.user_id.clone(),
-            format!("\u{1f}stable\u{1f}{}", member.member_instance),
-        );
-    }
-    if !member.device_id.is_empty() {
-        return (member.user_id.clone(), member.device_id.clone());
-    }
-    let instance = if !member.member_instance.is_empty() {
-        member.member_instance.clone()
-    } else if !member.event_id.is_empty() {
-        member.event_id.clone()
-    } else {
-        member.rtc_identity.clone()
-    };
-    (
-        member.user_id.clone(),
-        format!("\u{1f}unknown\u{1f}{instance}"),
-    )
 }
 
 pub(crate) fn aggregate_session(
@@ -1527,7 +1439,7 @@ pub(crate) fn aggregate_session(
 
     let mut best: BTreeMap<(String, String), RtcMember> = BTreeMap::new();
     for member in members {
-        let key = member_identity_key(&member);
+        let key = (member.user_id.clone(), member.device_id.clone());
         match best.get(&key) {
             Some(existing) if existing.created_ts >= member.created_ts => {}
             _ => {
@@ -1704,6 +1616,12 @@ pub(crate) fn project_mixed_members(
     (aggregate_session(members, now_ms), incomplete)
 }
 
+fn room_call_members(members: Vec<RtcMember>, now_ms: u64) -> Vec<RtcMember> {
+    aggregate_session(members.into_iter()
+        .filter(|member| member.slot_id == "m.call#ROOM")
+        .collect(), now_ms)
+}
+
 /// A missing member record is unknown under lazy-loaded sliding sync. Only a
 /// recorded non-join state proves that the advertiser has left the room.
 fn sender_membership_allows_call(
@@ -1717,16 +1635,8 @@ fn sender_membership_allows_call(
 pub(crate) fn select_focus(members: &[RtcMember]) -> Option<LivekitTransport> {
     // The oldest membership's own first focus, and nothing else: the reference
     // reads `getOldestMembership()`'s `foci_preferred[0]` and yields nothing if
-    // it has none. Walking on would diverge from Element. A stable row with no
-    // legacy focus is not a legacy membership and must not win.
-    members
-        .iter()
-        .find(|member| {
-            !(member.protocol == RtcProtocol::Stable4143
-                && member.focus_selection == FocusSelection::MultiSfu
-                && member.foci.is_empty())
-        })
-        .and_then(|member| member.foci.first().cloned())
+    // it has none. Walking on would diverge from Element.
+    members.first().and_then(|member| member.foci.first().cloned())
 }
 
 mod transports_endpoint {
@@ -2634,13 +2544,6 @@ async fn read_membership_events(
     (merged, "server", capped)
 }
 
-fn session_incomplete(
-    sticky_incomplete: bool,
-    stable_membership: MembershipRead,
-) -> bool {
-    sticky_incomplete || !stable_membership.authoritative()
-}
-
 async fn read_session(
     room: &Room,
     now_ms: u64,
@@ -2696,15 +2599,7 @@ async fn read_session(
     let slots = read_slot(room).await;
     let active_slot = slots.active(STABLE_LANE_SUPPORTED);
 
-    let (mut members, sticky_incomplete) = project_mixed_members(
-        room.room_id().as_str(),
-        members,
-        slots.stable_members.clone(),
-        None,
-        now_ms,
-    );
-    let incomplete =
-        session_incomplete(sticky_incomplete, slots.stable_membership);
+    let mut members = room_call_members(members, now_ms);
     for member in &mut members {
         let Ok(user_id) = matrix_sdk::ruma::UserId::parse(&member.user_id)
         else {
@@ -2730,7 +2625,6 @@ async fn read_session(
         source,
         raw_count,
         raw_capped,
-        incomplete,
     }
 }
 
@@ -2890,7 +2784,6 @@ fn session_payload(room_id: &str, session: &RtcSession) -> serde_json::Value {
         "source": session.source,
         "raw_count": session.raw_count,
         "raw_capped": session.raw_capped,
-        "incomplete": session.incomplete,
         "focus": focus.as_ref().map(LivekitTransport::to_json),
         "members": session.members.iter().map(RtcMember::to_json)
             .collect::<Vec<_>>(),
@@ -6682,7 +6575,6 @@ fn olm_envelope_cause(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sticky::{StickyEventInput, StickyIngest, StickyStore};
     use matrix_sdk::ruma::events::StaticEventContent;
 
     #[test]
@@ -8997,9 +8889,6 @@ mod tests {
             display_name: String::new(),
             avatar_mxc: String::new(),
             event_id: String::new(),
-            protocol: RtcProtocol::Legacy3401,
-            member_instance: format!("{user}:{device}"),
-            authenticated_device: None,
         }
     }
 
@@ -9393,8 +9282,7 @@ mod tests {
         other_call.slot_id = "m.call#another-call".to_owned();
         other_call.focus_selection = FocusSelection::MultiSfu;
         other_call.foci = vec![focus("other-call.example")];
-        let members =
-            project_mixed_members("!r:x", vec![expired, other_call], vec![], None, 1_000).0;
+        let members = room_call_members(vec![expired, other_call], 1_000);
         assert!(members.is_empty(), "neither is a participant in this call");
         let own = focus("own.example");
         let plan = plan_foci(&members, "@me:x:ME", Some(own.clone()));
@@ -9425,329 +9313,6 @@ mod tests {
         );
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].created_ts, 50);
-    }
-
-    fn sticky_content(member_id: &str) -> serde_json::Value {
-        json!({
-            "slot_id": "m.call#room",
-            "sticky_key": member_id,
-            "member": { "id": member_id, "membership": "join" },
-            "application": { "type": "m.call", "intent": "m.audio" },
-            "transports": {
-                "published": [{
-                    "type": "livekit",
-                    "livekit_service_url": "https://sfu.example.org/"
-                }]
-            }
-        })
-    }
-
-    fn apply_sticky(
-        store: &mut StickyStore,
-        generation: u64,
-        room: &str,
-        sender: &str,
-        event_id: &str,
-        content: &serde_json::Value,
-        device: Option<&str>,
-        received_at: u64,
-        ttl: Option<u64>,
-    ) -> StickyIngest {
-        store.apply(
-            StickyEventInput {
-                account_generation: generation,
-                room_generation: 0,
-                room_id: room,
-                event_type: "m.rtc.member",
-                event_id,
-                sender,
-                content,
-                authenticated: device.map(|device| AuthenticatedDevice {
-                    user_id: sender.to_owned(),
-                    device_id: device.to_owned(),
-                }),
-                server_ttl_ms: ttl,
-                origin_server_ts_ms: 500,
-                sticky_duration_ms: Some(60_000),
-            },
-            received_at,
-            received_at,
-        )
-    }
-
-    #[test]
-    fn unknown_members_without_devices_are_distinct() {
-        let mut first = member_at("@a:x", "", 10, 9_000);
-        first.rtc_identity = "member-1".to_owned();
-        first.member_instance = "member-1".to_owned();
-        let mut second = member_at("@a:x", "", 20, 9_000);
-        second.rtc_identity = "member-2".to_owned();
-        second.member_instance = "member-2".to_owned();
-        let out = aggregate_session(vec![first, second], 1_000);
-        assert_eq!(out.len(), 2, "unknown members share no identity");
-    }
-
-    #[test]
-    fn a_proven_device_aliases_legacy_and_stable_rows() {
-        let mut store = StickyStore::new(1);
-        let content = sticky_content("member-1");
-        assert_eq!(
-            apply_sticky(&mut store, 1, "!r:x", "@a:x", "$sticky-1",
-                         &content, Some("DEVICE"), 1_000, Some(60_000)),
-            StickyIngest::Applied
-        );
-        let legacy = parse_session_membership(&session_content(), "@a:x", 1_000)
-            .expect("legacy membership");
-
-        let (members, incomplete) = project_mixed_members(
-            "!r:x", vec![legacy], vec![], Some(store.view(1_000)), 1_000);
-        assert!(!incomplete);
-        assert_eq!(members.len(), 1);
-        assert_eq!(members[0].device_id, "DEVICE");
-        assert_eq!(members[0].protocol, RtcProtocol::Stable4143);
-        assert_eq!(members[0].member_instance, "member-1");
-        assert_eq!(members[0].authenticated_device.as_deref(),
-                   Some("DEVICE"));
-    }
-
-    #[test]
-    fn same_user_on_two_proven_devices_stays_two_participants() {
-        let mut store = StickyStore::new(1);
-        let content = sticky_content("member-1");
-        apply_sticky(&mut store, 1, "!r:x", "@a:x", "$sticky-1",
-                     &content, Some("OTHER"), 1_000, Some(60_000));
-        let legacy = parse_session_membership(&session_content(), "@a:x", 1_000)
-            .expect("legacy membership");
-
-        let (members, _) = project_mixed_members(
-            "!r:x", vec![legacy], vec![], Some(store.view(1_000)), 1_000);
-        assert_eq!(members.len(), 2);
-        let devices: Vec<&str> = members.iter()
-            .map(|member| member.device_id.as_str()).collect();
-        assert!(devices.contains(&"DEVICE"));
-        assert!(devices.contains(&"OTHER"));
-    }
-
-    #[test]
-    fn a_forged_device_claim_does_not_alias_a_proven_row() {
-        let mut store = StickyStore::new(1);
-        let mut content = sticky_content("member-1");
-        content["device_id"] = json!("DEVICE");
-        apply_sticky(&mut store, 1, "!r:x", "@a:x", "$sticky-1",
-                     &content, None, 1_000, Some(60_000));
-
-        let (members, _) = project_mixed_members(
-            "!r:x", vec![], vec![], Some(store.view(1_000)), 1_000);
-        assert_eq!(members.len(), 1);
-        assert_eq!(members[0].device_id, "",
-                   "content device is not authentication");
-        assert!(members[0].authenticated_device.is_none());
-
-        let legacy = parse_session_membership(&session_content(), "@a:x", 1_000)
-            .expect("legacy membership");
-        let (both, _) = project_mixed_members(
-            "!r:x", vec![legacy], vec![], Some(store.view(1_000)), 1_000);
-        assert_eq!(both.len(), 2, "unproven stable row must stay separate");
-    }
-
-    #[test]
-    fn stable_state_members_without_a_device_stay_unknown_and_distinct() {
-        let mut first = stable_membership_content();
-        first["member"]["id"] = json!("member-1");
-        first["sticky_key"] = json!("member-1");
-        let mut second = first.clone();
-        second["member"]["id"] = json!("member-2");
-        second["sticky_key"] = json!("member-2");
-        let first = parse_stable_call_membership(&first, "@a:x", None)
-            .expect("first state membership");
-        let second = parse_stable_call_membership(&second, "@a:x", None)
-            .expect("second state membership");
-
-        let (members, incomplete) = project_mixed_members(
-            "!r:x", vec![], vec![first, second], None, 1_000);
-        assert!(!incomplete);
-        assert_eq!(members.len(), 2);
-        assert!(members.iter().all(|member| member.device_id.is_empty()));
-        assert!(members
-            .iter()
-            .all(|member| member.authenticated_device.is_none()));
-    }
-
-    #[test]
-    fn an_authenticated_sticky_row_replaces_its_state_copy() {
-        let mut store = StickyStore::new(1);
-        let content = sticky_content("member-1");
-        apply_sticky(&mut store, 1, "!r:x", "@a:x", "$sticky-1",
-                     &content, Some("DEVICE"), 1_000, Some(60_000));
-        let state = parse_stable_call_membership(
-            &stable_membership_content(), "@a:x", None)
-            .expect("state membership");
-
-        let (members, _) = project_mixed_members(
-            "!r:x", vec![], vec![state], Some(store.view(1_000)), 1_000);
-        assert_eq!(members.len(), 1);
-        assert_eq!(members[0].device_id, "DEVICE");
-        assert_eq!(members[0].protocol, RtcProtocol::Stable4143);
-        assert_eq!(members[0].member_instance, "member-1");
-    }
-
-    #[test]
-    fn two_sticky_instances_on_one_device_keep_two_rows() {
-        let mut store = StickyStore::new(1);
-        for (id, event) in [("member-1", "$sticky-1"), ("member-2", "$sticky-2")] {
-            assert_eq!(
-                apply_sticky(&mut store, 1, "!r:x", "@a:x", event,
-                             &sticky_content(id), Some("DEVICE"),
-                             1_000, Some(60_000)),
-                StickyIngest::Applied
-            );
-        }
-        let legacy = parse_session_membership(&session_content(), "@a:x", 1_000)
-            .expect("legacy membership");
-
-        let (members, _) = project_mixed_members(
-            "!r:x", vec![legacy], vec![], Some(store.view(1_000)), 1_000);
-        assert_eq!(members.len(), 2, "each sticky instance keeps its own row");
-        let instances: Vec<&str> = members
-            .iter()
-            .map(|member| member.member_instance.as_str())
-            .collect();
-        assert!(instances.contains(&"member-1"));
-        assert!(instances.contains(&"member-2"));
-    }
-
-    #[test]
-    fn an_older_stable_row_without_a_focus_does_not_hide_the_legacy_focus() {
-        let mut stable = member_at("@a:x", "", 10, 9_000);
-        stable.protocol = RtcProtocol::Stable4143;
-        stable.focus_selection = FocusSelection::MultiSfu;
-        stable.member_instance = "stable-member".to_owned();
-        let mut legacy = member_at("@b:x", "D2", 20, 9_000);
-        legacy.foci = vec![LivekitTransport::legacy(
-            "https://legacy.example.org/".to_owned())];
-
-        let ordered = aggregate_session(vec![stable, legacy], 1_000);
-        let focus = select_focus(&ordered).expect("the legacy focus");
-        assert_eq!(focus.service_url, "https://legacy.example.org/");
-    }
-
-    #[test]
-    fn a_duplicate_sticky_event_is_one_participant() {
-        let mut store = StickyStore::new(1);
-        let content = sticky_content("member-1");
-        assert_eq!(
-            apply_sticky(&mut store, 1, "!r:x", "@a:x", "$sticky-1",
-                         &content, Some("D1"), 1_000, Some(60_000)),
-            StickyIngest::Applied
-        );
-        assert_eq!(
-            apply_sticky(&mut store, 1, "!r:x", "@a:x", "$sticky-1",
-                         &content, Some("D1"), 1_000, Some(60_000)),
-            StickyIngest::Duplicate
-        );
-        let (members, _) = project_mixed_members(
-            "!r:x", vec![], vec![], Some(store.view(1_000)), 1_000);
-        assert_eq!(members.len(), 1);
-    }
-
-    #[test]
-    fn expiry_and_redaction_remove_sticky_members_atomically() {
-        let mut expiring = StickyStore::new(1);
-        let content = sticky_content("member-1");
-        apply_sticky(&mut expiring, 1, "!r:x", "@a:x", "$sticky-1",
-                     &content, Some("D1"), 1_000, Some(1_000));
-        let (live, _) = project_mixed_members(
-            "!r:x", vec![], vec![], Some(expiring.view(1_999)), 1_999);
-        assert_eq!(live.len(), 1);
-        let (expired, _) = project_mixed_members(
-            "!r:x", vec![], vec![], Some(expiring.view(2_000)), 2_000);
-        assert!(expired.is_empty());
-
-        let mut redacted = StickyStore::new(1);
-        apply_sticky(&mut redacted, 1, "!r:x", "@a:x", "$sticky-1",
-                     &content, Some("D1"), 1_000, Some(60_000));
-        assert_eq!(redacted.redact(1, 0, "!r:x", "$sticky-1", 1_500),
-                   StickyIngest::Applied);
-        let (gone, _) = project_mixed_members(
-            "!r:x", vec![], vec![], Some(redacted.view(1_500)), 1_500);
-        assert!(gone.is_empty());
-    }
-
-    #[test]
-    fn sticky_overflow_marks_the_projection_incomplete() {
-        let mut store = StickyStore::new(1);
-        for n in 0..=crate::sticky::MAX_STICKY_MEMBERS {
-            let id = format!("member-{n}");
-            let content = sticky_content(&id);
-            let event = format!("$sticky-{n}");
-            let result = apply_sticky(&mut store, 1, "!r:x", "@a:x",
-                                      &event, &content, Some("D1"),
-                                      1_000, Some(60_000));
-            if n == crate::sticky::MAX_STICKY_MEMBERS {
-                assert_eq!(result, StickyIngest::Incomplete);
-            }
-        }
-        let (members, incomplete) = project_mixed_members(
-            "!r:x", vec![], vec![], Some(store.view(1_000)), 1_000);
-        assert!(incomplete, "an overflowed view is not authoritative");
-        assert_eq!(members.len(), crate::sticky::MAX_STICKY_MEMBERS);
-    }
-
-    #[test]
-    fn a_stale_room_hides_that_members_projection() {
-        let mut store = StickyStore::new(1);
-        let content = sticky_content("member-1");
-        apply_sticky(&mut store, 1, "!other:x", "@a:x", "$sticky-1",
-                     &content, Some("D1"), 1_000, Some(60_000));
-        let (members, _) = project_mixed_members(
-            "!r:x", vec![], vec![], Some(store.view(1_000)), 1_000);
-        assert!(members.is_empty());
-
-        let mut other_call = member_at("@b:x", "D2", 10, 9_000);
-        other_call.slot_id = "m.call#another-call".to_owned();
-        let (legacy, _) = project_mixed_members(
-            "!r:x", vec![other_call], vec![], None, 1_000);
-        assert!(legacy.is_empty());
-    }
-
-    #[test]
-    fn an_account_generation_switch_rejects_the_old_store() {
-        let mut store = StickyStore::new(7);
-        let content = sticky_content("member-1");
-        assert_eq!(
-            apply_sticky(&mut store, 8, "!r:x", "@a:x", "$sticky-1",
-                         &content, Some("D1"), 1_000, Some(60_000)),
-            StickyIngest::Retired
-        );
-        assert!(store.view(1_000).members.is_empty());
-        assert!(!store.retire(8));
-        assert_eq!(
-            apply_sticky(&mut store, 7, "!r:x", "@a:x", "$sticky-1",
-                         &content, Some("D1"), 1_000, Some(60_000)),
-            StickyIngest::Applied
-        );
-        assert!(store.retire(7));
-        assert!(store.view(1_000).members.is_empty());
-        assert_eq!(
-            apply_sticky(&mut store, 7, "!r:x", "@a:x", "$sticky-2",
-                         &content, Some("D1"), 1_000, Some(60_000)),
-            StickyIngest::Retired
-        );
-    }
-
-    #[test]
-    fn an_incomplete_stable_read_marks_the_session_incomplete() {
-        assert!(!session_incomplete(false, MembershipRead::Complete));
-        assert!(session_incomplete(true, MembershipRead::Complete));
-        assert!(session_incomplete(false, MembershipRead::Incomplete));
-
-        let session = RtcSession {
-            source: "server",
-            incomplete: session_incomplete(false, MembershipRead::Incomplete),
-            ..Default::default()
-        };
-        let payload = session_payload("!r:x", &session);
-        assert_eq!(payload["incomplete"], json!(true));
     }
 
     #[test]

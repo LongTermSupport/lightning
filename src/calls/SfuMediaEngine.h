@@ -783,9 +783,8 @@ public:
     /// LiveKit key indices are per participant.
     void setInboundKey(const QString &senderName, int index,
                        const QByteArray &rawKey);
-    /// Protocol-explicit receive path used by the controller, which now
-    /// carries the validated wire protocol. The union overload remains for
-    /// compatibility fixtures that predate protocol-qualified keys.
+    /// Protocol-explicit receive path for the policy boundary. Production
+    /// still uses the union overload until the bridge carries the protocol.
     bool setInboundKeyForProtocol(const QString &senderName, int index,
                                   const QByteArray &rawKey,
                                   CallFrameCryptor::MediaKeyProtocol protocol);

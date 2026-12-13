@@ -2594,10 +2594,8 @@ char *mx_rust_rtc_retract_membership(void *client,
  * The key is generated on the C++ side (OpenSSL) and handed here ONLY to be
  * Olm-encrypted per device; it is never logged, never enqueued back, and
  * never reaches QML. Inbound keys arrive as rtc_key_received {room_id,
- * sender, claimed_device_id, key_index, key, protocol, member_id} —
- * `sender` and the device id are what the SDK vouches for after Olm
- * decryption and membership admission; `protocol` is legacy3401|stable4143
- * and `member_id` the authenticated protocol member instance. */
+ * sender, claimed_device_id, key_index, key} — `sender` is what the SDK
+ * vouches for after Olm decryption; the claimed device id is a CLAIM. */
 char *mx_rust_rtc_send_media_key(void *client,
                                  const char *room_id,
                                  const char *key_base64,
