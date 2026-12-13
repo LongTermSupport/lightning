@@ -5590,6 +5590,11 @@ EXIF-Ausrichtung: %4</translation>
     </message>
     <message>
         <location line="+3"/>
+        <source>Joining is paused until the identities here are verified</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Joining isn&apos;t available</source>
         <translation>Beitreten nicht verfügbar</translation>
     </message>
@@ -5655,6 +5660,11 @@ EXIF-Ausrichtung: %4</translation>
         <location line="+2"/>
         <source>Encrypted calls aren&apos;t available in this build.</source>
         <translation>Verschlüsselte Anrufe sind in dieser Version nicht verfügbar.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+4"/>
@@ -6244,6 +6254,11 @@ EXIF-Ausrichtung: %4</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>This build can&apos;t carry call media.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6666,7 +6681,7 @@ EXIF-Ausrichtung: %4</translation>
 <context>
     <name>CallStage</name>
     <message>
-        <location filename="../qml/CallStage.qml" line="+402"/>
+        <location filename="../qml/CallStage.qml" line="+422"/>
         <source>Nobody to show here yet</source>
         <translation>Hier gibt es noch niemanden zu zeigen</translation>
     </message>
@@ -6686,12 +6701,12 @@ EXIF-Ausrichtung: %4</translation>
         <translation>%1 Personen im Anruf</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>MatrixRTC</source>
         <translation>MatrixRTC</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+7"/>
         <source>MatrixRTC call: media goes through a call server</source>
         <translation>MatrixRTC-Anruf: Medien laufen über einen Anrufserver</translation>
     </message>
@@ -6701,7 +6716,7 @@ EXIF-Ausrichtung: %4</translation>
         <translation>Verbindet neu …</translation>
     </message>
     <message>
-        <location line="-367"/>
+        <location line="-372"/>
         <source>Media from an unidentified participant is being dropped because their call key hasn&apos;t reached this device.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6756,7 +6771,17 @@ EXIF-Ausrichtung: %4</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+385"/>
+        <location line="+344"/>
+        <source>MatrixRTC — identity check pending</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Someone here hasn&apos;t been verified yet, so their media may not be audible or visible.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+39"/>
         <source>This call is end-to-end encrypted.</source>
         <translation>Dieser Anruf ist Ende-zu-Ende-verschlüsselt.</translation>
     </message>
@@ -14377,6 +14402,11 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     </message>
     <message>
         <location line="+3"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Joining isn&apos;t available.</source>
         <translation>Beitreten nicht verfügbar.</translation>
     </message>
@@ -26474,7 +26504,17 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
 <context>
     <name>RoomCallBanner</name>
     <message>
-        <location filename="../qml/RoomCallBanner.qml" line="+38"/>
+        <location filename="../qml/RoomCallBanner.qml" line="+41"/>
+        <source>Stable MatrixRTC call</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Joining is paused until the identities here are verified</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>This build can&apos;t join Matrix calls</source>
         <translation>Diese Version kann Matrix-Anrufen nicht beitreten</translation>
     </message>
@@ -26494,7 +26534,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Der Anrufdienst dieses Homeservers war nicht erreichbar, daher sind Anrufe nicht verfügbar</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>This call has ended</source>
         <translation>Dieser Anruf ist beendet</translation>
     </message>
@@ -26589,17 +26629,22 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>%1 Personen im Anruf</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+33"/>
         <source>Try again</source>
         <translation>Erneut versuchen</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+13"/>
+        <source>Call settings</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>Join</source>
         <translation>Beitreten</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+10"/>
         <location line="+47"/>
         <source>Move call here</source>
         <translation type="unfinished"></translation>
@@ -39175,7 +39220,7 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
 <context>
     <name>SfuCallController</name>
     <message>
-        <location filename="../src/calls/SfuCallController.cpp" line="+924"/>
+        <location filename="../src/calls/SfuCallController.cpp" line="+927"/>
         <source>Screen sharing permission was denied. Check your desktop’s privacy settings, then try sharing again.</source>
         <translation>Die Berechtigung zur Bildschirmfreigabe wurde verweigert. Prüfe die Datenschutzeinstellungen deines Desktops und versuche dann erneut, zu teilen.</translation>
     </message>
@@ -39350,13 +39395,13 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
     </message>
     <message>
         <location line="+8"/>
-        <location line="+562"/>
+        <location line="+566"/>
         <location line="+371"/>
         <source>Couldn&apos;t connect to the call.</source>
         <translation>Verbindung zum Anruf konnte nicht hergestellt werden.</translation>
     </message>
     <message>
-        <location line="-931"/>
+        <location line="-935"/>
         <source>The calling service is having trouble.</source>
         <translation>Der Anrufdienst hat Probleme.</translation>
     </message>
@@ -39437,12 +39482,12 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
     </message>
     <message>
         <location line="+6"/>
-        <location line="+105"/>
+        <location line="+107"/>
         <source>This build can&apos;t join Matrix calls.</source>
         <translation>Diese Version kann Matrix-Anrufen nicht beitreten.</translation>
     </message>
     <message>
-        <location line="-103"/>
+        <location line="-105"/>
         <source>Still checking whether calling is available here. Try again in a moment.</source>
         <translation>Es wird noch geprüft, ob Anrufe hier verfügbar sind. Versuche es gleich noch einmal.</translation>
     </message>
@@ -39463,13 +39508,13 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
     </message>
     <message>
         <location line="+2"/>
-        <location line="+97"/>
+        <location line="+99"/>
         <location line="+5"/>
         <source>This build has no calling media support.</source>
         <translation>Diese Version hat keine Medienunterstützung für Anrufe.</translation>
     </message>
     <message>
-        <location line="-100"/>
+        <location line="-102"/>
         <source>Calls aren&apos;t available while this account uses a proxy.</source>
         <translation>Anrufe sind nicht verfügbar, solange dieses Konto einen Proxy verwendet.</translation>
     </message>
@@ -39480,6 +39525,11 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
     </message>
     <message>
         <location line="+3"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>You don&apos;t have permission to start or join calls in this room. A room admin can raise your power level in it.</source>
         <translation>Du hast keine Berechtigung, in diesem Raum Anrufe zu starten oder ihnen beizutreten. Ein Raumadministrator kann deine Berechtigungsstufe darin erhöhen.</translation>
     </message>
@@ -39494,7 +39544,7 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
         <translation>Anrufe sind noch nicht bereit.</translation>
     </message>
     <message>
-        <location line="+182"/>
+        <location line="+184"/>
         <source>Couldn&apos;t announce you in the call.</source>
         <translation>Du konntest im Anruf nicht angekündigt werden.</translation>
     </message>
@@ -39519,7 +39569,7 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
         <translation>Anruf-Audio gestoppt: Die Tonausgabe dieses Computers wurde getrennt. Es läuft weiter, sobald wieder eine Ausgabe verfügbar ist; falls nicht, verlasse den Anruf und tritt erneut bei.</translation>
     </message>
     <message>
-        <location line="+3511"/>
+        <location line="+3696"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>Der Ton der Bildschirmfreigabe ist aus: Diesem Paket fehlen die nötigen Audioaufnahme-Plugins.</translation>
     </message>
@@ -39599,7 +39649,7 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
         <translation>Der Anruf wurde abgelehnt.</translation>
     </message>
     <message>
-        <location line="+544"/>
+        <location line="+583"/>
         <location line="+141"/>
         <location line="+5"/>
         <location line="+7"/>
