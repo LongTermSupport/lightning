@@ -93,13 +93,11 @@ Q_DECLARE_METATYPE(CallHandoffOutcome)
 
 // Outcome of releasing one event's media. `keys` counts the event's media
 // source entries dropped, including gallery items and edited-file keys;
-// `queued` counts payloads handed to the backend's store; `blobs` counts
-// payloads the backend's media store actually evicted; `failures` is an
-// immediate refusal the caller must report. Only scratch removals are retried.
+// payload bytes stay in the backend store under the SDK retention policy
+// (no targeted pin-safe delete exists); `failures` is an immediate refusal.
 struct MediaEvictionReport {
     int keys = 0;
     int queued = 0;
-    int blobs = 0;
     int failures = 0;
 };
 

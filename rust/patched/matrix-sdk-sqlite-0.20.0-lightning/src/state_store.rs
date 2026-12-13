@@ -3072,6 +3072,7 @@ mod migration_tests {
 
         let pool = config.build_pool_of_connections(DATABASE_NAME).unwrap();
         let db_path = pool.manager().database_path.clone();
+        let connection_key = pool.manager().connection_key.clone();
         let conn = pool.get().await?;
 
         init(&conn).await?;
@@ -3093,7 +3094,7 @@ mod migration_tests {
             db_path,
             pool_config: deadpool::managed::PoolConfig::default(),
             runtime_config: crate::RuntimeConfig::default(),
-            connection_key: None,
+            connection_key,
         };
         this.run_migrations(1, Some(version)).await?;
 

@@ -46,6 +46,31 @@ ended finite. Rig-only warnings: no notification service (in-app ringing
 card worked), TURN fetch `not_found`.
 | MatrixRTC legacy lane: encrypted + plain rooms, mixed driver peer, rotation, faults | `57b11fdc`, source build | Linux, headless sway, private Continuwuity 26.9.1 + LiveKit 1.13.11 netns | Two Lightning peers; churn driver (legacy, 16-byte keys; node + matrix-js-sdk 39.4.0) | PASS (scripted) | stable-lane publishing (gated off), Element Call, packages | 2026-12-11 |
 
+## 2026-12-11 — PJ-1T1-10: legacy call interoperability matrix
+
+An agent's run, not Rokas's confirmation. Build `82515f1d` (0.10.7) from
+package pipeline 3187288405 (build job 18895364197; validate failed on
+`lightning-doc-worker` GNU_STACK, as in pj-1t1-13), installed as a private
+Flatpak. Private Continuwuity + LiveKit netns rig, two headless sway
+instances, private PulseAudio null sinks, no TURN (host candidates carried
+media on one namespace). Fresh plain and encrypted two-member DMs, joined
+membership verified server-side; synthetic accounts only.
+
+| Scenario | Result | Evidence |
+| --- | --- | --- |
+| Encrypted legacy voice, tx initiates, rx answers | PASS | `lane= "legacy"`, rx ring loop, both directions decoded (rx 985+, tx 179+ packets, lost= 0, ice= 3); header read "Voice call Direct" |
+| Decline | PASS | caller showed "The call was declined." with Redial/Dismiss |
+| Cancel before answer | PASS | ringing cleared on the callee, no stuck ringing |
+| Quit during active legacy call | PASS | shutdown 27 ms; media destroyed and call ended before sync stop; peer ended cleanly |
+| Peer frozen 25 s (`SIGSTOP` on the app) | FAIL (observed) | no disconnected/end within 25 s; media resumed on thaw. `SIGSTOP` is not network loss, so the 15 s budget path may simply not have been driven |
+| rx-initiated legacy, plain-room legacy | BLOCKED | "Direct" row greyed in rx menus (plain, encrypted, older DM); tx plain DM showed no call button. Same gate as pj-1t1-13: `oneToOneDmPeer(room, requireKnownCount=true)` needs a known active count the Rust room list reports as 0 |
+| Element Web, either initiator | BLOCKED | no working browser launch recipe found in the rig within this run |
+| Glare, late invite, leave during setup, sleep/wake, device unplug, source replacement, mic/camera denial on the legacy lane | NOT TESTED | needs a second legacy peer / physical devices / suspend, none available here; portal denial on the SFU lane is recorded under pj-1t1-13 |
+
+No plaintext fallback was observed: the encrypted call stayed encrypted and
+ended finite. Rig-only warnings: no notification service (in-app ringing
+card worked), TURN fetch `not_found`.
+
 ## 2026-12-11 — PJ-RTC-10: legacy-lane MatrixRTC qualification, stable lane gated
 
 An agent's run on a private copy of the rtcrig netns (Continuwuity 26.9.1,
