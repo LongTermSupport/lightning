@@ -925,7 +925,7 @@ pub(crate) fn parse_session_membership(
         avatar_mxc: String::new(),
         event_id: String::new(),
         protocol: RtcProtocol::Legacy3401,
-        member_instance: member_id,
+        member_instance: member_id.clone(),
         authenticated_device: None,
     })
 }
@@ -1581,6 +1581,7 @@ fn stable_member_row(
         foci: transports.iter().filter_map(legacy_focus).collect(),
         focus_selection: FocusSelection::MultiSfu,
         kind: MembershipKind::Rtc,
+        member_id: member_id.to_owned(),
         display_name: String::new(),
         avatar_mxc: String::new(),
         event_id: event_id.to_owned(),
