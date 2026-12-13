@@ -727,7 +727,7 @@ public:
     quint64 requestBackupProgress() override;
     void acknowledgeInterruptedSetup() override;
     quint64 pendingSavedRecoveryKey() const override;
-    bool acknowledgeSavedRecoveryKey(quint64 attempt) override;
+    quint64 acknowledgeSavedRecoveryKey(quint64 attempt) override;
     void readAccountPref(const QString &prefType) override;
     bool supportsAccountPrefs() const override { return true; }
     void writeAccountPref(const QString &prefType,

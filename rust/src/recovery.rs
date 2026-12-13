@@ -706,30 +706,6 @@ impl SetupMarker {
         Ok(Self { store: store.to_path_buf(), record, previous: expected.clone() })
     }
 
-    #[cfg(test)]
-    pub(crate) fn start(store: &Path) -> Self {
-        match Self::begin(store, SetupAction::Unknown, RecoveryFacts::unknown()) {
-            Ok(marker) => marker,
-            Err(_) => {
-                if let Ok(mut running) = SETUP_IN_FLIGHT.lock() {
-                    running.insert(store.to_path_buf());
-                }
-                Self {
-                    store: store.to_path_buf(),
-                    record: SetupRecord {
-                        v: MARKER_VERSION,
-                        action: SetupAction::Unknown,
-                        phase: SetupPhase::Prepared,
-                        attempt: 0,
-                        pre: RecoveryFacts::unknown(),
-                        post_key_id: None,
-                        started_ms: 0,
-                    },
-                    previous: MarkerState::Unknown,
-                }
-            }
-        }
-    }
 
     /// Durably record that the SDK call which can create or rotate secrets is
     /// about to start. `Err` means the caller must not perform it.
@@ -762,22 +738,7 @@ impl SetupMarker {
         Ok(true)
     }
 
-    pub(crate) fn begin_key_minting(store: &Path, action: SetupAction) -> io::Result<Self> {
-        let mut marker = Self::begin(store, action, RecoveryFacts::unknown())?;
-        if let Err(err) = marker.mutation_started() {
-            marker.finish_before_change();
-            return Err(err);
-        }
-        Ok(marker)
-    }
 
-    pub(crate) fn key_returned(mut self) -> u64 {
-        if self.result_known(None).is_ok() {
-            self.attempt()
-        } else {
-            0
-        }
-    }
 
     pub(crate) fn finish_before_change(self) {
         let Some(path) = marker_path(&self.store) else { return };
@@ -794,7 +755,13 @@ impl SetupMarker {
             MarkerState::Recorded(previous) => {
                 let _ = write_record(&path, previous);
             }
-            MarkerState::Unknown => {}
+            // The unreadable previous bytes were already replaced by begin;
+            // dropping our own record leaves no pending marker behind.
+            MarkerState::Unknown => {
+                if fs::remove_file(&path).is_ok() {
+                    sync_parent(&path);
+                }
+            }
         }
     }
 
@@ -927,22 +894,34 @@ fn pending_saved_recovery_key_locked(store: &Path) -> u64 {
     }
 }
 
-pub(crate) fn acknowledge_saved_recovery_key(store: &Path, attempt: u64) -> bool {
-    let _guard = marker_io();
-    if attempt == 0 || setup_in_flight(store)
-        || pending_saved_recovery_key_locked(store) != attempt
-    {
-        return false;
+pub(crate) fn pending_saved_recovery_key_id(
+    store: &Path,
+    attempt: u64,
+) -> Option<SsssKeyId> {
+    match read_marker(store) {
+        MarkerState::Recorded(record)
+            if is_returned_key(&record) && record.attempt == attempt =>
+        {
+            record.post_key_id
+        }
+        _ => None,
     }
-    let Some(path) = marker_path(store) else { return false };
-    if fs::remove_file(&path).is_err() {
-        return false;
-    }
-    sync_parent(&path);
-    if let Ok(mut reported) = SETUP_REPORTED.lock() {
-        reported.remove(store);
-    }
-    true
+}
+
+pub(crate) fn acknowledge_saved_recovery_key(
+    store: &Path,
+    attempt: u64,
+    current: Option<&SsssKeyId>,
+) -> bool {
+    let expected = {
+        let _guard = marker_io();
+        if attempt == 0 || setup_in_flight(store) {
+            return false;
+        }
+        pending_saved_recovery_key_id(store, attempt)
+    };
+    let Some(expected) = expected else { return false };
+    record_key_acknowledgement(store, &expected, current, Some(attempt)).recorded()
 }
 
 pub(crate) fn acknowledge_interrupted_setup(store: &Path) {
@@ -1988,41 +1967,77 @@ mod tests {
     fn saved_key_acknowledgement_is_durable_and_attempt_scoped() {
         let store = test_store("saved-key-ack");
         let other = test_store("saved-key-other-account");
-        let marker = SetupMarker::begin_key_minting(&store, SetupAction::Enable).unwrap();
-        let attempt = marker.key_returned();
+        let key = SsssKeyId::public("saved-key-id-a").unwrap();
+        let changed = SsssKeyId::public("saved-key-id-b").unwrap();
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        marker.mutation_started().unwrap();
+        let attempt = marker.attempt();
+        marker.result_known(Some(key.clone())).unwrap();
+        drop(marker);
         assert_ne!(attempt, 0);
         assert_eq!(pending_saved_recovery_key(&store), attempt);
         assert_eq!(pending_saved_recovery_key(&other), 0);
         assert!(!interrupted_setup_to_report(&store, next_bridge_id(), 1));
         acknowledge_interrupted_setup(&store);
         assert_eq!(pending_saved_recovery_key(&store), attempt);
-        assert!(!acknowledge_saved_recovery_key(&other, attempt));
-        assert!(!acknowledge_saved_recovery_key(&store, attempt + 1));
+        assert!(!acknowledge_saved_recovery_key(&other, attempt, Some(&key)));
+        assert!(!acknowledge_saved_recovery_key(&store, attempt + 1, Some(&key)));
+        assert!(!acknowledge_saved_recovery_key(&store, attempt, Some(&changed)));
+        assert_eq!(acknowledged_key(&store), None);
+        assert_eq!(pending_saved_recovery_key(&store), attempt);
+        assert!(!acknowledge_saved_recovery_key(&store, attempt, None));
+        assert_eq!(acknowledged_key(&store), None);
         assert_eq!(pending_saved_recovery_key(&store), attempt);
 
-        let newer = SetupMarker::begin_key_minting(&store, SetupAction::ResetKey).unwrap();
-        assert!(!acknowledge_saved_recovery_key(&store, attempt));
-        let newer_attempt = newer.key_returned();
+        let mut newer =
+            SetupMarker::begin(&store, SetupAction::ResetKey, RecoveryFacts::unknown()).unwrap();
+        newer.mutation_started().unwrap();
+        let newer_attempt = newer.attempt();
+        newer.result_known(Some(changed.clone())).unwrap();
+        drop(newer);
         assert_ne!(newer_attempt, attempt);
-        assert!(!acknowledge_saved_recovery_key(&store, attempt));
+        assert!(!acknowledge_saved_recovery_key(&store, attempt, Some(&changed)));
         assert_eq!(pending_saved_recovery_key(&store), newer_attempt);
-        assert!(acknowledge_saved_recovery_key(&store, newer_attempt));
+        assert!(acknowledge_saved_recovery_key(&store, newer_attempt, Some(&changed)));
+        assert_eq!(acknowledged_key(&store), Some(changed));
         assert_eq!(pending_saved_recovery_key(&store), 0);
         assert_eq!(read_marker(&store), MarkerState::Absent);
-        assert!(!acknowledge_saved_recovery_key(&store, newer_attempt));
+        assert!(!acknowledge_saved_recovery_key(&store, newer_attempt, Some(&changed)));
         let _ = fs::remove_dir_all(store);
         let _ = fs::remove_dir_all(other);
     }
 
-    #[test]
     fn saved_key_acknowledgement_survives_an_enable_that_changed_nothing() {
         let store = test_store("saved-key-no-change");
-        let attempt = SetupMarker::begin_key_minting(&store, SetupAction::Enable)
-            .unwrap().key_returned();
-        SetupMarker::begin_key_minting(&store, SetupAction::Enable)
-            .unwrap().finish_before_change();
+        let key = SsssKeyId::public("saved-key-id-a").unwrap();
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        marker.mutation_started().unwrap();
+        let attempt = marker.attempt();
+        marker.result_known(Some(key.clone())).unwrap();
+        drop(marker);
+
+        let mut retry =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        retry.mutation_started().unwrap();
+        retry.finish_before_change();
         assert_eq!(pending_saved_recovery_key(&store), attempt);
-        assert!(acknowledge_saved_recovery_key(&store, attempt));
+        assert!(acknowledge_saved_recovery_key(&store, attempt, Some(&key)));
+        assert_eq!(read_marker(&store), MarkerState::Absent);
+        let _ = fs::remove_dir_all(store);
+    }
+
+    #[test]
+    fn an_unreadable_previous_marker_is_dropped_by_an_aborted_attempt() {
+        let store = test_store("saved-key-unknown-previous");
+        std::fs::write(store.join(SETUP_MARKER), b"not a marker").unwrap();
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        marker.mutation_started().unwrap();
+        marker.finish_before_change();
+        assert_eq!(read_marker(&store), MarkerState::Absent);
+        assert_eq!(pending_saved_recovery_key(&store), 0);
         let _ = fs::remove_dir_all(store);
     }
 

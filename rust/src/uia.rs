@@ -121,7 +121,6 @@ pub(crate) struct CrossSigningJob {
     guard: Option<crate::opoutcome::CompletionGuard>,
     // The command lane that reserved this operation's terminal delivery.
     settle_queue: Option<crate::EventQueueRef>,
-    saved_key_attempt: u64,
 }
 
 impl CrossSigningJob {
@@ -145,13 +144,18 @@ impl CrossSigningJob {
             attempt: None,
             guard: None,
             settle_queue: None,
-            saved_key_attempt: 0,
         }
     }
 }
 
 /// A typed family result is the one outward terminal; release the delivery
 /// reservation it replaces instead of emitting a generic success.
+fn restore_previous_attempt(job: &mut CrossSigningJob) {
+    if let Some(attempt) = job.attempt.take() {
+        attempt.finish_before_change();
+    }
+}
+
 fn settle_typed(job: &mut CrossSigningJob) {
     let Some(guard) = job.guard.take() else { return };
     let op_id = guard.key().op_id;
@@ -1356,7 +1360,7 @@ pub(crate) async fn run_cross_signing_pass(
         Drive::Done(Some(_)) if post_key_id.is_some() => {
             job.attempt.as_ref().map_or(0, |a| a.attempt())
         }
-        _ => job.saved_key_attempt,
+        _ => 0,
     };
     let result = move |ok: bool, key: Option<String>, category: &str| {
         json!({
@@ -1391,6 +1395,7 @@ pub(crate) async fn run_cross_signing_pass(
             release_slot(&pending_slot, op_id);
         }
         Drive::Failed(category) => {
+            restore_previous_attempt(&mut job);
             release_slot(&pending_slot, op_id);
             if timelines.lifecycle_current(lifecycle) {
                 enqueue(&events, result(false, None, category));
@@ -1401,6 +1406,7 @@ pub(crate) async fn run_cross_signing_pass(
         }
         Drive::Cancelled => {
             let category = cancelled_category(&client, &job).await;
+            restore_previous_attempt(&mut job);
             release_slot(&pending_slot, op_id);
             if timelines.lifecycle_current(lifecycle) {
                 enqueue(&events, result(false, None, category));
@@ -2438,6 +2444,33 @@ mod cross_signing_server_tests {
         drop(second);
         let _ = std::fs::remove_dir_all(&other_store);
         let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn a_failed_drive_restores_the_pending_saved_key_marker() {
+        let store = test_store("failed-drive-restores-pending");
+        let key = SsssKeyId::public("uia-pending-key").unwrap();
+        let mut pending =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        pending.mutation_started().unwrap();
+        let attempt = pending.attempt();
+        pending.result_known(Some(key)).unwrap();
+        drop(pending);
+
+        let mut job = CrossSigningJob::new(
+            CrossSigningKind::Setup,
+            ACTION_SETUP_CROSS_SIGNING,
+            StorageConsent::default(),
+            CancelToken::default(),
+        );
+        job.store_path = store.clone();
+        let mut retry =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        retry.mutation_started().unwrap();
+        job.attempt = Some(retry);
+        restore_previous_attempt(&mut job);
+        assert_eq!(crate::recovery::pending_saved_recovery_key(&store), attempt);
+        let _ = std::fs::remove_dir_all(store);
     }
 
     #[test]

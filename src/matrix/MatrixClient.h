@@ -1022,8 +1022,8 @@ public:
     virtual quint64 requestBackupProgress() { return 0; }
     virtual void acknowledgeInterruptedSetup() {}
     virtual quint64 pendingSavedRecoveryKey() const { return 0; }
-    virtual bool acknowledgeSavedRecoveryKey(quint64 attempt)
-    { Q_UNUSED(attempt); return false; }
+    virtual quint64 acknowledgeSavedRecoveryKey(quint64 attempt)
+    { Q_UNUSED(attempt); return 0; }
 
     virtual bool supportsAccountPrefs() const { return false; }
     virtual void readAccountPref(const QString &prefType)

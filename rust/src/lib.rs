@@ -5822,6 +5822,7 @@ where
     match recovery::SetupMarker::begin(store, action, pre) {
         Ok(mut marker) => {
             if marker.mutation_started().is_err() {
+                marker.finish_before_change();
                 return MarkerStart::Refused;
             }
             MarkerStart::Started(marker)
@@ -6168,15 +6169,29 @@ pub unsafe extern "C" fn mx_rust_pending_saved_recovery_key(ptr: *mut c_void) ->
 
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_acknowledge_saved_recovery_key(
-    ptr: *mut c_void, attempt: u64,
-) -> c_int {
-    catch_unwind(AssertUnwindSafe(|| {
-        let Ok(bridge) = (unsafe { bridge(ptr) }) else { return 0 };
-        if rooms::require_client(bridge).is_err() {
-            return 0;
+    ptr: *mut c_void, attempt: u64, op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        if attempt == 0 {
+            return Err("no pending recovery key attempt".to_owned());
         }
-        recovery::acknowledge_saved_recovery_key(&bridge.store_path, attempt) as c_int
-    })).unwrap_or(0)
+        let Some(client) = bridge.client.lock().ok().and_then(|guard| guard.clone()) else {
+            return Err("Rust SDK session is not logged in.".to_owned());
+        };
+        let expected = recovery::pending_saved_recovery_key_id(&bridge.store_path, attempt)
+            .ok_or_else(|| "no pending recovery key attempt".to_owned())?;
+        let timelines = Arc::clone(&bridge.timelines);
+        let lifecycle = timelines.lifecycle();
+        let store_path = bridge.store_path.clone();
+        bridge.start_recovery_ack(lifecycle, op_id, async move {
+            confirm_and_acknowledge_key(
+                &store_path, &expected, lifecycle, &timelines, Some(attempt),
+                current_ssss_key_id(&client),
+            ).await
+        })?;
+        Ok(String::new())
+    })
 }
 
 fn verification_sas_confirmed_event(flow_id: &str, lifecycle: u64) -> serde_json::Value {
@@ -8814,7 +8829,11 @@ pub unsafe extern "C" fn mx_rust_backup_action(
                     if key_returned && post_key_id.is_some() {
                         saved_key_attempt = marker.attempt();
                     }
-                    marker.finish_on(before_change);
+                    if before_change {
+                        marker.finish_before_change();
+                    } else {
+                        marker.finish_on(false);
+                    }
                 }
                 match result {
                     Ok(key) => enqueue(

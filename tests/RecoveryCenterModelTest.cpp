@@ -43,13 +43,14 @@ public:
     QString currentUserId() const override { return userId; }
     quint64 pendingSavedRecoveryKey() const override
     { return pendingKeys.value(userId); }
-    bool acknowledgeSavedRecoveryKey(quint64 attempt) override
+    quint64 acknowledgeSavedRecoveryKey(quint64 attempt) override
     {
         ++savedKeyAcknowledgements;
         if (!acceptAcknowledgement || attempt == 0 || attempt != pendingSavedRecoveryKey())
-            return false;
+            return 0;
         pendingKeys.remove(userId);
-        return true;
+        lastOp = ++op;
+        return lastOp;
     }
 
     void finishKeySetup(const QString &key)
@@ -721,7 +722,11 @@ private Q_SLOTS:
             QStringLiteral("keyNotAcknowledged")));
 
         f.backup.acknowledgeSavedRecoveryKey();
+        Q_EMIT f.client.backupActionFinished(f.client.lastOp,
+                                             QStringLiteral("ack_recovery_key"), true,
+                                             QString(), QString());
         QVERIFY(f.backup.recoveryKey().isEmpty());
+        QVERIFY(f.backup.notice().isEmpty());
         QCOMPARE(f.client.savedKeyAcknowledgements, 1);
         QVERIFY(!issueIds(f.model).contains(QStringLiteral("keyNotAcknowledged")));
         f.model.refresh();
@@ -808,6 +813,9 @@ private Q_SLOTS:
 
         f.client.acceptAcknowledgement = true;
         f.backup.acknowledgeSavedRecoveryKey();
+        Q_EMIT f.client.backupActionFinished(f.client.lastOp,
+                                             QStringLiteral("ack_recovery_key"), true,
+                                             QString(), QString());
         QCOMPARE(f.client.savedKeyAcknowledgements, 2);
         QVERIFY(!issueIds(f.model).contains(QStringLiteral("keyNotAcknowledged")));
         QVERIFY(!issueIds(reopened).contains(QStringLiteral("keyNotAcknowledged")));
@@ -847,6 +855,9 @@ private Q_SLOTS:
         QVERIFY(issueIds(f.model).contains(QStringLiteral("keyNotAcknowledged")));
 
         f.backup.acknowledgeSavedRecoveryKey();
+        Q_EMIT f.client.backupActionFinished(f.client.lastOp,
+                                             QStringLiteral("ack_recovery_key"), true,
+                                             QString(), QString());
         QCOMPARE(f.client.savedKeyAcknowledgements, 1);
         QVERIFY(!issueIds(f.model).contains(QStringLiteral("keyNotAcknowledged")));
     }
@@ -878,8 +889,7 @@ private Q_SLOTS:
         QCOMPARE(f.model.rowCount(), 0);
         f.client.retireSession();
         f.client.enterSession(QStringLiteral("bob:example.org"));
-        QVERIFY(!issueIds(f.model).contains(
-            QStringLiteral("keyNotAcknowledged")));
+        QCOMPARE(f.model.rowCount(), 0);
         f.health.resetForNewGeneration();
         f.model.resetForAccount(QStringLiteral("bob:example.org"));
         f.apply(readySnapshot());
@@ -894,6 +904,9 @@ private Q_SLOTS:
         f.client.finishKeySetup(QStringLiteral("BOB-RECOVERY-KEY"));
         QVERIFY(issueIds(f.model).contains(QStringLiteral("keyNotAcknowledged")));
         f.backup.acknowledgeSavedRecoveryKey();
+        Q_EMIT f.client.backupActionFinished(f.client.lastOp,
+                                             QStringLiteral("ack_recovery_key"), true,
+                                             QString(), QString());
         QVERIFY(!issueIds(f.model).contains(QStringLiteral("keyNotAcknowledged")));
         QVERIFY(f.client.pendingKeys.contains(QStringLiteral("alice:example.org")));
         QVERIFY(!f.client.pendingKeys.contains(QStringLiteral("bob:example.org")));

@@ -51,13 +51,14 @@ public:
     QString ackedKeyId;
     bool acceptAck = true;
     quint64 pendingSavedRecoveryKey() const override { return pendingAttempt; }
-    bool acknowledgeSavedRecoveryKey(quint64 attempt) override
+    quint64 acknowledgeSavedRecoveryKey(quint64 attempt) override
     {
         ++savedAcknowledgements;
         if (!acceptSavedAcknowledgement || attempt == 0 || attempt != pendingAttempt)
-            return false;
+            return 0;
         pendingAttempt = 0;
-        return true;
+        lastOp = ++counter;
+        return lastOp;
     }
     bool isLoggedIn() const override { return !userId.isEmpty(); }
     QString currentUserId() const override { return userId; }
@@ -568,9 +569,17 @@ private Q_SLOTS:
         client.acceptSavedAcknowledgement = true;
         c.acknowledgeSavedRecoveryKey();
         QCOMPARE(client.savedAcknowledgements, 2);
+        Q_EMIT client.backupActionFinished(client.lastOp,
+                                           QStringLiteral("ack_recovery_key"), true,
+                                           QString(), QString());
         QVERIFY(!c.savedRecoveryKeyPending());
         QVERIFY(c.error().isEmpty());
+        QVERIFY(c.notice().isEmpty());
         QCOMPARE(client.pendingAttempt, quint64(0));
+        Q_EMIT client.backupActionFinished(client.lastOp,
+                                           QStringLiteral("ack_recovery_key"), true,
+                                           QString(), QString());
+        QVERIFY(!c.savedRecoveryKeyPending());
         c.acknowledgeSavedRecoveryKey();
         QCOMPARE(client.savedAcknowledgements, 2);
     }
@@ -609,7 +618,58 @@ private Q_SLOTS:
         QVERIFY(reopened.recoveryKey().isEmpty());
         reopened.acknowledgeSavedRecoveryKey();
         QCOMPARE(client.savedAcknowledgements, 1);
+        Q_EMIT client.backupActionFinished(client.lastOp,
+                                           QStringLiteral("ack_recovery_key"), true,
+                                           QString(), QString());
         QVERIFY(!reopened.savedRecoveryKeyPending());
+        QVERIFY(reopened.notice().isEmpty());
+    }
+
+    void aLoginSwitchWithoutLogoutRetiresThePreviousAccountState()
+    {
+        FakeBackupClient client;
+        client.userId = QStringLiteral("@alice:example.org");
+        BackupController c;
+        c.setClient(&client);
+        c.runAction(QStringLiteral("enable"));
+        client.pendingAttempt = client.lastOp;
+        Q_EMIT client.backupActionFinished(client.lastOp, QStringLiteral("enable"),
+                                           true, QStringLiteral("ALICE-KEY"), QString(),
+                                           QStringLiteral("alice-key-id"),
+                                           client.pendingAttempt);
+        QVERIFY(c.savedRecoveryKeyPending());
+        QVERIFY(!c.notice().isEmpty());
+
+        client.pendingAttempt = 0;
+        client.userId = QStringLiteral("@bob:example.org");
+        Q_EMIT client.loginSucceeded(client.userId);
+        QCOMPARE(c.accountUserId(), client.userId);
+        QVERIFY(c.recoveryKey().isEmpty());
+        QVERIFY(c.notice().isEmpty());
+        QVERIFY(!c.savedRecoveryKeyPending());
+
+        c.runAction(QStringLiteral("enable"));
+        client.pendingAttempt = client.lastOp;
+        Q_EMIT client.backupActionFinished(client.lastOp, QStringLiteral("enable"),
+                                           true, QStringLiteral("BOB-KEY"), QString(),
+                                           QStringLiteral("bob-key-id"),
+                                           client.pendingAttempt);
+        QCOMPARE(c.recoveryKey(), QStringLiteral("BOB-KEY"));
+        QVERIFY(c.savedRecoveryKeyPending());
+        QVERIFY(c.error().isEmpty());
+    }
+
+    void localStorageUnavailableExplainsTheMissingSetupRecord()
+    {
+        FakeBackupClient client;
+        BackupController c;
+        c.setClient(&client);
+        c.runAction(QStringLiteral("enable"));
+        Q_EMIT client.backupActionFinished(client.lastOp, QStringLiteral("enable"),
+                                           false, QString(),
+                                           QStringLiteral("local_storage_unavailable"));
+        QVERIFY(c.error().contains(
+            QStringLiteral("could not record the recovery setup")));
     }
 
     void anInterruptedSetupFromAnEarlierSessionIsReported()

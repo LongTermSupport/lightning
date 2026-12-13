@@ -395,10 +395,13 @@ char *mx_rust_recover_from_backup(void *client,
 void mx_rust_acknowledge_interrupted_setup(void *client);
 
 /* A non-secret attempt ID, scoped to this client's recorded account store.
- * Zero means no known returned key. Acknowledge only the exact attempt;
- * success means its durable pending marker was removed. */
+ * Zero means no known returned key. Acknowledge only the exact attempt; the
+ * current key is read again under the lifecycle and the acknowledgement
+ * record is written (and the marker cleared) only when it is unchanged.
+ * Answers on the poll queue as backup_action_result ack_recovery_key. */
 uint64_t mx_rust_pending_saved_recovery_key(void *client);
-int mx_rust_acknowledge_saved_recovery_key(void *client, uint64_t attempt);
+char *mx_rust_acknowledge_saved_recovery_key(void *client, uint64_t attempt,
+                                             uint64_t op_id);
 
 /*
  * The user confirmed they saved the recovery key identified by the public

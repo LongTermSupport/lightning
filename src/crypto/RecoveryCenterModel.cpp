@@ -193,6 +193,9 @@ void RecoveryCenterModel::setSources(CryptoHealthModel *health,
     m_backup = backup;
     m_generation = m_health ? m_health->generation() : 0;
     m_backupGeneration = m_backup ? m_backup->sessionGeneration() : 0;
+    m_boundHealthGeneration = m_generation;
+    m_boundHealthSnapshotAt = m_health ? m_health->lastRefreshed() : QDateTime{};
+    m_healthSnapshotStale = false;
     if (m_health) {
         connect(m_health, &CryptoHealthModel::healthChanged, this,
                 &RecoveryCenterModel::onHealthChanged);
@@ -277,6 +280,7 @@ void RecoveryCenterModel::onHealthChanged()
 {
     if (!m_health)
         return;
+    m_healthChangedSinceBind = true;
     if (m_health->generation() != m_generation) {
         // A new session epoch began: rows from the old one are not about this
         // account any more.
@@ -293,15 +297,23 @@ void RecoveryCenterModel::onHealthChanged()
     rebuild();
 }
 
-void RecoveryCenterModel::bindBackupContext()
+bool RecoveryCenterModel::bindBackupContext()
 {
     if (!m_backup)
-        return;
+        return false;
     const QString backupAccount = m_backup->accountUserId();
-    if (backupAccount.isEmpty() || m_accountUserId.isEmpty()
-        || backupAccount == m_accountUserId) {
-        m_backupGeneration = m_backup->sessionGeneration();
+    if (!backupAccount.isEmpty() && !m_accountUserId.isEmpty()
+        && backupAccount != m_accountUserId) {
+        return false;
     }
+    if (m_backup->sessionGeneration() == m_backupGeneration)
+        return false;
+    m_backupGeneration = m_backup->sessionGeneration();
+    m_boundHealthGeneration = m_generation;
+    m_boundHealthSnapshotAt = m_health ? m_health->lastRefreshed() : QDateTime{};
+    m_healthSnapshotStale = true;
+    m_healthChangedSinceBind = false;
+    return true;
 }
 
 bool RecoveryCenterModel::backupContextCurrent() const
@@ -314,7 +326,11 @@ bool RecoveryCenterModel::backupContextCurrent() const
 
 void RecoveryCenterModel::onBackupChanged()
 {
-    bindBackupContext();
+    if (bindBackupContext()) {
+        abortRefresh();
+        publish({});
+        return;
+    }
     if (backupContextCurrent()) {
         rebuild();
     } else {
@@ -467,6 +483,14 @@ void RecoveryCenterModel::rebuild()
 {
     if (!backupContextCurrent())
         return;
+    if (m_healthSnapshotStale && m_health) {
+        const bool fresh = m_healthChangedSinceBind
+            || m_health->generation() != m_boundHealthGeneration
+            || m_health->lastRefreshed() != m_boundHealthSnapshotAt;
+        if (!fresh)
+            return;
+        m_healthSnapshotStale = false;
+    }
     m_readiness = buildReadiness();
     QVector<Row> rows;
     const QDateTime healthObserved =

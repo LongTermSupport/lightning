@@ -10558,11 +10558,27 @@ quint64 RustSdkMatrixClient::pendingSavedRecoveryKey() const
     return mx_rust_pending_saved_recovery_key(m_rustHandle);
 }
 
-bool RustSdkMatrixClient::acknowledgeSavedRecoveryKey(quint64 attempt)
+quint64 RustSdkMatrixClient::acknowledgeSavedRecoveryKey(quint64 attempt)
 {
-    return m_loggedIn && m_rustHandle && attempt != 0
-        && m_lifecycle.acceptsActive(m_handleGeneration)
-        && mx_rust_acknowledge_saved_recovery_key(m_rustHandle, attempt) != 0;
+    if (!m_loggedIn || !m_rustHandle || attempt == 0
+        || !m_lifecycle.acceptsActive(m_handleGeneration)) {
+        return 0;
+    }
+    const quint64 opId = nextOpId();
+    if (m_operations.begin(opId, m_lifecycle.activeGeneration(),
+                           matrix::operations::Family::Identity,
+                           { QStringLiteral("ack_recovery_key"), QString() })
+        != matrix::operations::Admission::Accepted) {
+        return 0;
+    }
+    const QString result = takeRustString(
+        mx_rust_acknowledge_saved_recovery_key(m_rustHandle, attempt, opId));
+    if (!result.isEmpty()) {
+        m_operations.refuse(opId);
+        return 0;
+    }
+    m_operations.accept(opId);
+    return opId;
 }
 
 void RustSdkMatrixClient::recoverFromBackup(const QString &recoveryKey)
