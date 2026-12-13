@@ -3340,10 +3340,10 @@ impl TimelineRegistry {
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             }
-            if let Ok(mut guard) = registry.poll_reconcile_gen.lock()
-                && *guard == Some(lifecycle)
-            {
-                *guard = None;
+            if let Ok(mut guard) = registry.poll_reconcile_gen.lock() {
+                if *guard == Some(lifecycle) {
+                    *guard = None;
+                }
             }
         });
     }
@@ -6456,7 +6456,7 @@ async fn watch_cached_poll_settles(
     use matrix_sdk::event_cache::RoomEventCacheUpdate;
     use tokio::{sync::broadcast::error::RecvError, time::{timeout_at, Instant}};
 
-    let Ok((cache, _drop_handles)) = room.event_cache().await else {
+    let Ok((cache, _drop_handles)) = crate::sdk_room_cache(&room).await else {
         return;
     };
     let Ok((stored, mut updates)) = cache.subscribe().await else {
@@ -6526,7 +6526,7 @@ fn emit_recovered_poll(
     let Some(event_id) = event.event_id() else {
         return;
     };
-    if reported.insert(event_id.clone()) {
+    if reported.insert(event_id.to_owned()) {
         enqueue(
             events,
             json!({
@@ -14651,14 +14651,14 @@ mod poll_queue_tests {
         let (registry, result) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().unwrap();
+            client.event_cache().expect("event cache");
             let room = server
                 .sync_joined_room(&client, room_id!("!poll:localhost"))
                 .await;
             server.mock_room_state_encryption().plain().mount().await;
             room.latest_encryption_state().await.unwrap();
             if mount_power {
-                use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+                use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
                 use matrix_sdk::ruma::events::room::power_levels::RoomPowerLevelsEventContent;
                 use matrix_sdk::ruma::room_version_rules::AuthorizationRules;
                 let create = json!({
@@ -14879,7 +14879,7 @@ mod poll_queue_tests {
         let (registry, result) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().unwrap();
+            client.event_cache().expect("event cache");
             let room = server
                 .sync_joined_room(&client, room_id!("!poll:localhost"))
                 .await;
@@ -14953,7 +14953,7 @@ mod poll_queue_tests {
         let (registry, result) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().unwrap();
+            client.event_cache().expect("event cache");
             let room = server
                 .sync_joined_room(&client, room_id!("!poll:localhost"))
                 .await;
@@ -15050,7 +15050,7 @@ mod poll_queue_tests {
         let (registry, result) = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().unwrap();
+            client.event_cache().expect("event cache");
             let room = server
                 .sync_joined_room(&client, room_id!("!held:localhost"))
                 .await;
@@ -15136,7 +15136,7 @@ mod poll_queue_tests {
     }
 
     fn check_poll_restart_recovery(sync_late: bool, spawn_twice: bool) {
-        use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+        use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
         const RECOVERED_ROOM: &str = "!recovered:localhost";
         const OWN_USER: &str = "@example:localhost";
         const OLD: &str = "$older:localhost";
@@ -15167,7 +15167,7 @@ mod poll_queue_tests {
         let registry = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().unwrap();
+            client.event_cache().expect("event cache");
             let room = server
                 .sync_joined_room(&client, room_id!("!recovered:localhost"))
                 .await;
@@ -15194,7 +15194,7 @@ mod poll_queue_tests {
                 CORRECT
             };
             let id = matrix_sdk::ruma::EventId::parse(initial_id).unwrap();
-            let (cache, _handles) = room.event_cache().await.unwrap();
+            let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
             let deadline = Instant::now() + Duration::from_secs(10);
             while cache.find_event(&id).await.unwrap().is_none() {
                 assert!(Instant::now() < deadline, "the sent poll never reached the cache");
@@ -15869,7 +15869,7 @@ mod hidden_event_tests {
         let timeline = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
+            client.event_cache().expect("event cache");
             let room_id = room_id!("!threadpoll:localhost");
             let poll_id = "$tpoll:localhost";
             let root = ROOT;
@@ -15912,7 +15912,7 @@ mod hidden_event_tests {
             let room = client.get_room(room_id).expect("room");
             let timeline = TimelineBuilder::new(&room)
                 .with_focus(TimelineFocus::Thread {
-                    root_event_id: matrix_sdk::ruma::EventId::parse(root)
+                    thread_id: matrix_sdk::ruma::EventId::parse(root)
                         .expect("root id"),
                 })
                 .build().await.expect("thread timeline");
@@ -15963,7 +15963,7 @@ mod hidden_event_tests {
         let timeline = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
+            client.event_cache().expect("event cache");
             let room_id = room_id!("!roompoll:localhost");
             let poll_id = "$rpoll:localhost";
             let mut response = v5::Response::new("pos-1".to_owned());
