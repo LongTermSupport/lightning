@@ -2000,7 +2000,7 @@ mod tests {
         assert!(!acknowledge_saved_recovery_key(&store, attempt, Some(&changed)));
         assert_eq!(pending_saved_recovery_key(&store), newer_attempt);
         assert!(acknowledge_saved_recovery_key(&store, newer_attempt, Some(&changed)));
-        assert_eq!(acknowledged_key(&store), Some(changed));
+        assert_eq!(acknowledged_key(&store), Some(changed.clone()));
         assert_eq!(pending_saved_recovery_key(&store), 0);
         assert_eq!(read_marker(&store), MarkerState::Absent);
         assert!(!acknowledge_saved_recovery_key(&store, newer_attempt, Some(&changed)));

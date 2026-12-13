@@ -311,7 +311,7 @@ bool RecoveryCenterModel::bindBackupContext()
     m_backupGeneration = m_backup->sessionGeneration();
     m_boundHealthGeneration = m_generation;
     m_boundHealthSnapshotAt = m_health ? m_health->lastRefreshed() : QDateTime{};
-    m_healthSnapshotStale = true;
+    m_healthSnapshotStale = !backupAccount.isEmpty();
     m_healthChangedSinceBind = false;
     return true;
 }
@@ -326,7 +326,7 @@ bool RecoveryCenterModel::backupContextCurrent() const
 
 void RecoveryCenterModel::onBackupChanged()
 {
-    if (bindBackupContext()) {
+    if (bindBackupContext() && m_healthSnapshotStale) {
         abortRefresh();
         publish({});
         return;
