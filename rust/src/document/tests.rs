@@ -84,8 +84,6 @@ fn fresh_nonce(counter: u64) -> String {
     format!("{counter:032x}")
 }
 
-#[test]
-
 fn open_with(
     init: &[u8],
     creator: &ActorId,

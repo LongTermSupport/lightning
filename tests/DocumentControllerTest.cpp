@@ -1910,7 +1910,6 @@ private Q_SLOTS:
         QCOMPARE(client.sendCalls, 0);
     }
 };
-};
 
 QTEST_GUILESS_MAIN(DocumentControllerTest)
 #include "DocumentControllerTest.moc"
