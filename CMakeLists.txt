@@ -4646,6 +4646,30 @@ if(BUILD_TESTING)
     set_tests_properties(account-switch PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    if(LIGHTNING_ENABLE_LOCAL_AI)
+        qt_add_executable(cross-feature-lifecycle-test
+            tests/CrossFeatureLifecycleTest.cpp
+            ${APP_LIB_SOURCES}
+        )
+        lightning_configure_qml_test(cross-feature-lifecycle-test)
+        target_link_libraries(cross-feature-lifecycle-test PRIVATE Qt6::Test)
+        add_test(NAME cross-feature-lifecycle COMMAND cross-feature-lifecycle-test)
+        set_tests_properties(cross-feature-lifecycle PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+
+    # Cross-feature redaction: one source deletion against every derived
+    # surface that materialized it (AI, document, playback, archive, media).
+    qt_add_executable(cross-feature-redaction-test
+        tests/CrossFeatureRedactionTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(cross-feature-redaction-test)
+    target_link_libraries(cross-feature-redaction-test PRIVATE Qt6::Test)
+    add_test(NAME cross-feature-redaction COMMAND cross-feature-redaction-test)
+    set_tests_properties(cross-feature-redaction PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/lightning-no-daemon")
+
     # Deactivation on a real AppController: local removal only after server
     # success; failure or a missing typed word keeps the saved account.
     qt_add_executable(deactivate-account-removal-test

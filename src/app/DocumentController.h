@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/DocumentVersionsModel.h"
+#include "matrix/NotificationProducerState.h"
 
 #include <QHash>
 #include <QObject>
@@ -182,6 +183,8 @@ private:
     void retireScope(const QString &error);
     bool subscribeToCaptured();
     void unsubscribeCaptured();
+    bool isRedacted(const QString &accountId, const QString &roomId,
+                    const QString &eventId) const;
     void clearVersionView();
     void setVersionError(const QString &error);
     void clearRestorePreview();
@@ -240,6 +243,7 @@ private:
     QStringList m_buffer;
     bool m_bufferFailed = false;
     quint64 m_nextSeq = 0;
+    matrix::notification_producer::BoundedIdMap m_redactedEvents{4096};
     QTimer m_idleTimer;
     QTimer m_maxTimer;
     QMetaObject::Connection m_finished;

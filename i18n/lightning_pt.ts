@@ -1590,7 +1590,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12248"/>
+        <location filename="../src/app/AppController.cpp" line="+12254"/>
         <source>Room invitation</source>
         <translation>Convite para a sala</translation>
     </message>
@@ -1948,18 +1948,18 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>Use datas reais no formato YYYY-MM-DD, com «De» não posterior a «Até».</translation>
     </message>
     <message>
-        <location line="-8396"/>
-        <location line="+3702"/>
+        <location line="-8402"/>
+        <location line="+3708"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3701"/>
+        <location line="-3707"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Esta é uma notificação de teste. Se a conseguir ler, as notificações do ambiente de trabalho funcionam.</translation>
     </message>
     <message>
-        <location line="+724"/>
+        <location line="+730"/>
         <source>New mentions</source>
         <translation>Novas menções</translation>
     </message>

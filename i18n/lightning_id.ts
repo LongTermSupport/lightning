@@ -1579,7 +1579,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12248"/>
+        <location filename="../src/app/AppController.cpp" line="+12254"/>
         <source>Room invitation</source>
         <translation>Undangan ruang</translation>
     </message>
@@ -1936,18 +1936,18 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Gunakan tanggal yang valid dengan format YYYY-MM-DD, dengan “Dari” tidak setelah “Sampai”.</translation>
     </message>
     <message>
-        <location line="-8396"/>
-        <location line="+3702"/>
+        <location line="-8402"/>
+        <location line="+3708"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3701"/>
+        <location line="-3707"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Ini adalah notifikasi uji. Jika Anda dapat membacanya, notifikasi desktop berfungsi.</translation>
     </message>
     <message>
-        <location line="+724"/>
+        <location line="+730"/>
         <source>New mentions</source>
         <translation>Sebutan baru</translation>
     </message>

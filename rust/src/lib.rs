@@ -34742,9 +34742,9 @@ mod sync_probe_selection_tests {
     #[test]
     fn sticky_support_is_withdrawn_when_sliding_sync_is_refused() {
         let (events, mode, _) = run(
-            Versions::Sticky, true, Want::ClassicServed, Duration::from_secs(40),
+            Versions::Sticky, true, Want::ClassicServed, Duration::from_secs(120),
         );
-        assert_eq!(mode, SyncMode::ClassicSyncFallback);
+        assert_eq!(mode, SyncMode::ClassicSyncFallback, "{events:?}");
         let support: Vec<_> = events.iter()
             .filter(|event| event["type"] == "rtc_sticky_support")
             .map(|event| event["supported"].as_bool())

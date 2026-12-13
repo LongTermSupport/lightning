@@ -24,9 +24,37 @@ void DocumentController::setClient(MatrixClient *client)
     clearScope();
     if (m_client)
         disconnect(m_client, nullptr, this, nullptr);
+    m_redactedEvents.clear();
     m_client = client;
     if (!m_client)
         return;
+    connect(m_client, &MatrixClient::eventRedacted, this,
+            [this](const QString &roomId, const QString &eventId) {
+                if (eventId.isEmpty())
+                    return;
+                const QString account = !m_accountId.isEmpty()
+                    ? m_accountId
+                    : m_client->currentUserId();
+                m_redactedEvents.insert(account + QChar(0x1f) + roomId
+                                            + QChar(0x1f) + eventId,
+                                        false);
+                if (!m_roomId.isEmpty() && roomId != m_roomId)
+                    return;
+                if (!m_documentId.isEmpty() && eventId == m_documentId) {
+                    retireScope(QStringLiteral("redacted"));
+                    return;
+                }
+                if (eventId == m_versionId) {
+                    clearVersionView();
+                    setVersionError(QStringLiteral("unavailable"));
+                }
+                if (eventId == m_restoreVersionId) {
+                    clearRestorePreview();
+                    setRestoreError(QStringLiteral("unavailable"));
+                }
+                if (m_versions)
+                    m_versions->removeVersion(eventId);
+            });
     m_finished = connect(
         m_client, &MatrixClient::productEventFinished, this,
         [this](quint64 opId, int kind, const QString &roomId,
@@ -69,6 +97,14 @@ int DocumentController::bufferedBatchCount() const
         return 0;
     QVector<QStringList> batches;
     return splitBatches(m_buffer, &batches) ? int(batches.size()) : 1;
+}
+
+bool DocumentController::isRedacted(const QString &accountId,
+                                    const QString &roomId,
+                                    const QString &eventId) const
+{
+    return m_redactedEvents.contains(accountId + QChar(0x1f) + roomId
+                                     + QChar(0x1f) + eventId);
 }
 
 void DocumentController::resetState()
@@ -138,6 +174,10 @@ bool DocumentController::openDocument(const QString &accountId,
         || capturedAccount != m_client->currentUserId()) {
         setStatus(QStringLiteral("unavailable"),
                   QStringLiteral("account_mismatch"));
+        return false;
+    }
+    if (isRedacted(capturedAccount, roomId, rootEventId)) {
+        setStatus(QStringLiteral("unavailable"), QStringLiteral("redacted"));
         return false;
     }
     if (!m_documentId.isEmpty() || m_rootOp != 0 || !m_text.isEmpty())
@@ -263,7 +303,11 @@ bool DocumentController::applyRemotePatch(const QString &newText,
 {
     if (m_documentId.isEmpty() || m_rootOp != 0 || m_viewGeneration == 0)
         return false;
-    if (viewGeneration != m_viewGeneration)
+    if (isRedacted(m_accountId, m_roomId, m_documentId)) {
+        retireScope(QStringLiteral("redacted"));
+        return false;
+    }
+    if (m_viewGeneration == 0 || viewGeneration != m_viewGeneration)
         return false;
     if (newText.toUtf8().size() > kMaxTextUtf8Bytes
         || newHeads.size() > kMaxHeads || hasUnpairedSurrogate(newText)) {
@@ -445,6 +489,8 @@ void DocumentController::refreshVersions()
         if (entry.eventId.isEmpty() || entry.sender.isEmpty() || chars == 0
             || chars > 80 || !dedupHeads(&entry.heads))
             continue;
+        if (isRedacted(m_accountId, m_roomId, entry.eventId))
+            continue;
         snapshotIds.append(entry.eventId);
         const QString eventId = entry.eventId;
         const QString label = entry.label;
@@ -530,6 +576,11 @@ bool DocumentController::confirmRestore(const QString &checkpointLabel)
         setRestoreError(QStringLiteral("no_preview"));
         return false;
     }
+    if (isRedacted(m_accountId, m_roomId, m_restoreVersionId)) {
+        clearRestorePreview();
+        setRestoreError(QStringLiteral("unavailable"));
+        return false;
+    }
     if (!m_client || !m_client->supportsProductEvents() || m_documentId.isEmpty()
         || m_rootOp != 0 || m_viewGeneration != m_restoreGeneration || !canEdit()) {
         setRestoreError(QStringLiteral("unavailable"));
@@ -597,6 +648,7 @@ bool DocumentController::confirmRestore(const QString &checkpointLabel)
 
 void DocumentController::cancelRestore()
 {
+    m_pendingRestoreCheckpoint.clear();
     clearRestorePreview();
 }
 
@@ -687,6 +739,8 @@ bool DocumentController::handleVersionEvent(const QString &roomId,
         && viewGeneration != m_viewGeneration)
         return false;
     if (eventId.isEmpty() || senderId.isEmpty())
+        return false;
+    if (isRedacted(m_accountId, m_roomId, eventId))
         return false;
     DocumentVersionEntry entry;
     entry.eventId = eventId;
@@ -992,8 +1046,14 @@ void DocumentController::onProductEventFinished(
         }
         if (it->state == BatchState::Shared)
             return;
+        if (it->kind == BatchKind::Root
+            && isRedacted(m_accountId, m_roomId, eventId)) {
+            retireScope(QStringLiteral("redacted"));
+            return;
+        }
         const BatchKind batchKind = it->kind;
-        if (batchKind == BatchKind::Version) {
+        if (batchKind == BatchKind::Version
+            && !isRedacted(m_accountId, m_roomId, eventId)) {
             m_versions->upsertVersion(
                 DocumentVersionEntry{ eventId, it->label, m_accountId, -1, it->heads });
         }
@@ -1023,7 +1083,10 @@ void DocumentController::onProductEventFinished(
     }
     const bool preAdmission =
         it->kind == BatchKind::Change && !it->admitted
-        && (stage == QLatin1String("refused")
+        && ((stage == QLatin1String("refused")
+             && (category == QLatin1String("unavailable")
+                 || category == QLatin1String("rejected")
+                 || category == QLatin1String("queue_unavailable")))
             || (stage == QLatin1String("failed")
                 && (category == QLatin1String("rejected")
                     || category == QLatin1String("queue_unavailable"))));
