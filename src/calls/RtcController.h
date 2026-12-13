@@ -70,8 +70,6 @@ public:
 
     Q_INVOKABLE int participantCount(const QString &roomId) const;
     int authoritativeParticipantCount(const QString &roomId) const;
-    /// A bounded sticky projection or raw read makes this view incomplete.
-    Q_INVOKABLE bool membershipIncomplete(const QString &roomId) const;
     /// Whether the current read can prove a member absent: a complete source
     /// and neither Rust cap reached. A truncated read still names a normal
     /// source, so source alone is not enough.
@@ -80,8 +78,6 @@ public:
     static constexpr int kMembershipRawEventCap = 512;
     static constexpr int kMembershipMemberCap = 128;
     Q_INVOKABLE bool hasLiveSession(const QString &roomId) const;
-    /// Whether another participant already publishes on the stable lane.
-    bool hasStableParticipants(const QString &roomId) const;
     Q_INVOKABLE bool ownUserInSession(const QString &roomId) const;
     Q_INVOKABLE bool ownDeviceInSession(const QString &roomId) const;
     Q_INVOKABLE bool hasVideoIntent(const QString &roomId) const;

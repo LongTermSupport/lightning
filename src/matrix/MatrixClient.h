@@ -1501,10 +1501,9 @@ public:
     { Q_UNUSED(roomId); return 0; }
     virtual quint64 rtcStickyView(const QString &roomId)
     { Q_UNUSED(roomId); return 0; }
-    /// protocol is "legacy3401" (empty means legacy) or "stable4143"; stable
-    /// is capability-checked in Rust and refused as sticky_unsupported when
-    /// the homeserver lacks MSC4354. freshSession asks for a new membership
-    /// instance instead of inheriting created_ts.
+    /// protocol is "legacy3401" (empty means legacy) or "stable4143"; the
+    /// stable writer is not implemented and is refused. freshSession asks for
+    /// a new membership instance instead of inheriting created_ts.
     virtual quint64 rtcPublishMembership(const QString &roomId,
                                          const QString &focusUrl,
                                          const QString &intent,
@@ -2455,16 +2454,12 @@ Q_SIGNALS:
     void rtcMediaKeySent(quint64 opId, bool ok, const QString &category,
                          int delivered, int keyIndex,
                          const QVariantList &undelivered = {});
-    /// A media key from another device, already Olm-decrypted and admitted by
-    /// the Rust membership guard. `sender` and `senderDeviceId` are the
-    /// SDK-authenticated sender and device; `protocol` is "legacy3401" or
-    /// "stable4143" and `memberInstance` the protocol member id. The key is
+    /// A media key from another device, already Olm-decrypted. `sender` is
+    /// vouched for by the SDK; `claimedDeviceId` is only a claim. The key is
     /// base64 raw bytes: C++ memory only, never QML or logs.
     void rtcMediaKeyReceived(const QString &roomId, const QString &sender,
                              const QString &claimedDeviceId, int keyIndex,
-                             const QString &keyBase64,
-                             const QString &protocol = QString(),
-                             const QString &memberInstance = QString());
+                             const QString &keyBase64);
     /// One validated inbound handoff control; malformed or stale events are
     /// dropped at the Qt boundary.
     void callHandoffControl(const CallHandoffControl &control);
