@@ -827,6 +827,27 @@ private Q_SLOTS:
         QCOMPARE(controller.documentId(), kRoot2);
     }
 
+    void rootAdmissionFailureIsUnavailableAndCreationCanRetry()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+
+        client.failCreate = true;
+        QVERIFY(!controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                           change("init")));
+        QCOMPARE(controller.status(), QStringLiteral("unavailable"));
+        QCOMPARE(controller.error(), QStringLiteral("unsupported"));
+        QVERIFY(!controller.canEdit());
+        QCOMPARE(client.createCalls, 1);
+
+        client.failCreate = false;
+        QVERIFY(controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                          change("init")));
+        QCOMPARE(controller.status(), QStringLiteral("creating"));
+        QCOMPARE(client.createCalls, 2);
+    }
+
     void membershipLossClearsContentAndAccountMismatchIsRefused()
     {
         FakeDocumentClient client;
