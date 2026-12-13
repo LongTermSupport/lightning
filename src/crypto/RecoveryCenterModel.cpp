@@ -298,14 +298,16 @@ void RecoveryCenterModel::bindBackupContext()
     if (!m_backup)
         return;
     const QString backupAccount = m_backup->accountUserId();
-    if (backupAccount.isEmpty() || backupAccount == m_accountUserId)
+    if (backupAccount.isEmpty() || m_accountUserId.isEmpty()
+        || backupAccount == m_accountUserId) {
         m_backupGeneration = m_backup->sessionGeneration();
+    }
 }
 
 bool RecoveryCenterModel::backupContextCurrent() const
 {
     return !m_backup || !m_health || !m_health->cryptoSupported()
-        || ((m_backup->accountUserId().isEmpty()
+        || ((m_backup->accountUserId().isEmpty() || m_accountUserId.isEmpty()
              || m_backup->accountUserId() == m_accountUserId)
             && m_backup->sessionGeneration() == m_backupGeneration);
 }
