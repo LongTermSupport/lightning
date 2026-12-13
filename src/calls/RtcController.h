@@ -89,6 +89,8 @@ public:
 
     Q_INVOKABLE int participantCount(const QString &roomId) const;
     int authoritativeParticipantCount(const QString &roomId) const;
+    /// A bounded sticky projection or raw read makes this view incomplete.
+    Q_INVOKABLE bool membershipIncomplete(const QString &roomId) const;
     /// Whether the current read can prove a member absent: a complete source
     /// and neither Rust cap reached. A truncated read still names a normal
     /// source, so source alone is not enough.

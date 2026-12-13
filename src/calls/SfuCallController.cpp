@@ -2211,6 +2211,7 @@ bool SfuCallController::joinRoom(const QString &roomId, bool withVideo,
     m_remoteTrackMuted.clear();
     m_publisherParticipants.clear();
     m_inboundRingKeys.clear();
+    m_inboundKeyInstalls = 0;
     clearIdentityReconciliationState();
     m_pendingTrustRefusals.clear();
     m_pendingTrustRefusalSequence = 0;
@@ -2269,6 +2270,7 @@ bool SfuCallController::joinRoom(const QString &roomId, bool withVideo,
     m_engine->clearKeys();
 
     ++m_callGeneration;
+    m_callGenerationArmed = true;
     m_publishFallbackTried = false;
     m_sfuGeneration = 0;
     m_connectionFocusUrls.clear();
@@ -3938,10 +3940,7 @@ void SfuCallController::expireParkedKeys()
     }
 }
 
-void SfuCallController::parkMediaKey(const QString &roomId,
-                                     const QString &sender,
-                                     const QString &deviceId, int index,
-                                     const QString &keyBase64)
+void SfuCallController::parkMediaKey(const ParkedKey &key)
 {
     if (!m_parkClock.isValid())
         m_parkClock.start();
@@ -3949,10 +3948,15 @@ void SfuCallController::parkMediaKey(const QString &roomId,
     const qint64 now = m_parkClock.elapsed();
 
     for (ParkedKey &k : m_parkedKeys) {
-        if (k.sender == sender && k.deviceId == deviceId && k.index == index) {
-            k.roomId = roomId;
-            k.keyBase64 = keyBase64;
+        if (k.sender == key.sender && k.deviceId == key.deviceId
+            && k.protocol == key.protocol
+            && k.memberInstance == key.memberInstance
+            && k.index == key.index) {
+            k.roomId = key.roomId;
+            k.keyBase64 = key.keyBase64;
             k.arrivedMs = now;
+            k.callGeneration = key.callGeneration;
+            k.callGenerationArmed = key.callGenerationArmed;
             return;
         }
     }
@@ -3964,10 +3968,10 @@ void SfuCallController::parkMediaKey(const QString &roomId,
         }
         return n;
     };
-    while (countFor(sender, deviceId) >= kMaxParkedKeysPerDevice) {
+    while (countFor(key.sender, key.deviceId) >= kMaxParkedKeysPerDevice) {
         for (int i = 0; i < m_parkedKeys.size(); ++i) {
-            if (m_parkedKeys.at(i).sender == sender
-                && m_parkedKeys.at(i).deviceId == deviceId) {
+            if (m_parkedKeys.at(i).sender == key.sender
+                && m_parkedKeys.at(i).deviceId == key.deviceId) {
                 m_parkedKeys.removeAt(i);
                 break;
             }
@@ -3986,8 +3990,9 @@ void SfuCallController::parkMediaKey(const QString &roomId,
         }
         m_parkedKeys.removeAt(victim);
     }
-    m_parkedKeys.append(
-        ParkedKey{roomId, sender, deviceId, index, keyBase64, now});
+    ParkedKey parked = key;
+    parked.arrivedMs = now;
+    m_parkedKeys.append(parked);
 }
 
 void SfuCallController::applyParkedKeys()
@@ -4000,8 +4005,14 @@ void SfuCallController::applyParkedKeys()
     qCInfo(lcSfuCall) << "replaying media keys that arrived before the call"
                       << "was active count=" << pending.size();
     for (const ParkedKey &k : pending) {
+        // A key parked during a call may only replay into that same call; one
+        // parked before the first call belongs to whichever call starts next.
+        if (k.callGenerationArmed
+            && k.callGeneration != m_callGeneration)
+            continue;
         onMediaKeyReceived(k.roomId.isEmpty() ? m_roomId : k.roomId, k.sender,
-                           k.deviceId, k.index, k.keyBase64);
+                           k.deviceId, k.index, k.keyBase64, k.protocol,
+                           k.memberInstance);
     }
 }
 
@@ -4126,6 +4137,95 @@ void SfuCallController::onMediaKeyReceived(const QString &roomId,
     noteParticipantIdentities();
 }
 
+bool SfuCallController::currentMemberConfirmsKey(const InboundRing &ring) const
+{
+    // The legacy lane keeps its existing behaviour: Rust validated the claimed
+    // device against the Olm sender, and the key may name no member instance.
+    if (ring.protocol != QLatin1String("stable4143"))
+        return true;
+    if (ring.memberInstance.isEmpty() || !m_rtc || m_roomId.isEmpty())
+        return false;
+    const QVariantMap person =
+        m_rtc->participantForIdentity(m_roomId, ring.memberInstance);
+    if (!person.isEmpty()) {
+        if (person.value(QStringLiteral("userId")).toString() != ring.userId
+            || person.value(QStringLiteral("deviceId")).toString()
+                   != ring.deviceId
+            || person.value(QStringLiteral("protocol")).toString()
+                   != QLatin1String("stable4143")
+            || person.value(QStringLiteral("memberInstance")).toString()
+                   != ring.memberInstance)
+            return false;
+        return true;
+    }
+    // The same device now names another member instance: this key belongs to
+    // the membership it replaced.
+    if (!m_rtc->rtcIdentityFor(m_roomId, ring.userId, ring.deviceId).isEmpty())
+        return false;
+    // An authoritative read that omits the member proves it departed. A read
+    // still in flight cannot prove absence, and Rust already authenticated
+    // the key, so keep it until the next snapshot or the prune grace.
+    return !m_rtc->membershipViewComplete(m_roomId);
+}
+
+bool SfuCallController::installInboundKey(const InboundRing &identity,
+                                          int index, const QByteArray &raw)
+{
+    if (!m_ringClock.isValid())
+        m_ringClock.start();
+    const QString ringName = inboundRingName(identity);
+    if (ringName.isEmpty())
+        return false;
+    InboundRing &ring = m_inboundRingKeys[ringName];
+    ring.protocol = identity.protocol;
+    ring.slot = identity.slot;
+    ring.memberInstance = identity.memberInstance;
+    ring.userId = identity.userId;
+    ring.deviceId = identity.deviceId;
+    ring.keys.insert(index, raw);
+    ring.lastKeyMs = m_ringClock.elapsed();
+    ++m_inboundKeyInstalls;
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if (!m_engine)
+        return true;
+    // Raw keys stay in memory only: in m_inboundRingKeys, which replays them
+    // into each new subscriber engine and is pruned and cleared at teardown,
+    // and in the engines' cryptors. Never persisted, logged or given to QML.
+    const auto protocol =
+        identity.protocol == QLatin1String("stable4143")
+            ? CallFrameCryptor::MediaKeyProtocol::Stable
+            : CallFrameCryptor::MediaKeyProtocol::Legacy;
+    m_engine->setInboundKeyForProtocol(ringName, index, raw, protocol);
+    for (const auto &receiver : std::as_const(m_subscriberEngines)) {
+        if (!receiver.isNull())
+            receiver->setInboundKeyForProtocol(ringName, index, raw, protocol);
+    }
+    if (protocol == CallFrameCryptor::MediaKeyProtocol::Legacy) {
+        m_engine->noteParticipantIdentity(
+            identity.userId + QLatin1Char(':') + identity.deviceId, ringName);
+        for (const auto &receiver : std::as_const(m_subscriberEngines)) {
+            if (!receiver.isNull())
+                receiver->noteParticipantIdentity(
+                    identity.userId + QLatin1Char(':') + identity.deviceId,
+                    ringName);
+        }
+    }
+    if (m_rtc) {
+        const QString rtcIdentity = m_rtc->rtcIdentityFor(
+            m_roomId, identity.userId, identity.deviceId);
+        if (!rtcIdentity.isEmpty()) {
+            m_engine->noteParticipantIdentity(rtcIdentity, ringName);
+            for (const auto &receiver : std::as_const(m_subscriberEngines)) {
+                if (!receiver.isNull())
+                    receiver->noteParticipantIdentity(rtcIdentity, ringName);
+            }
+        }
+    }
+#else
+    Q_UNUSED(raw);
+#endif
+    return true;
+}
 
 void SfuCallController::onMediaKeyTrustRefused(const QString &roomId,
                                                quint64 callGeneration,
@@ -4320,13 +4420,27 @@ void SfuCallController::pruneDepartedInboundRings()
     bool newGap = false;
     int pruned = 0;
     for (auto it = m_inboundRingKeys.begin(); it != m_inboundRingKeys.end();) {
-        const QString ring = it.key();
+        const QString gapRing = mediaKeyRingName(it->userId, it->deviceId);
+        // A stable member's replacement instance means this ring's membership
+        // is gone even though the same user and device are still present.
+        const bool stableRing =
+            it->protocol == QLatin1String("stable4143")
+            && !it->memberInstance.isEmpty();
+        const QVariantMap stablePerson = stableRing
+            ? m_rtc->participantForIdentity(m_roomId, it->memberInstance)
+            : QVariantMap();
         // A row for this device with missing identity metadata still proves
         // presence; its absence is not proof that the sender departed.
-        const bool membershipPresent =
-            !m_rtc->rtcIdentityFor(m_roomId, it->userId, it->deviceId)
-                 .isEmpty()
-            || m_rtc->hasMembershipDevice(m_roomId, it->userId, it->deviceId);
+        const bool membershipPresent = stableRing
+            ? !stablePerson.isEmpty()
+                && stablePerson.value(QStringLiteral("userId")).toString()
+                       == it->userId
+                && stablePerson.value(QStringLiteral("deviceId")).toString()
+                       == it->deviceId
+            : !m_rtc->rtcIdentityFor(m_roomId, it->userId, it->deviceId)
+                   .isEmpty()
+                || m_rtc->hasMembershipDevice(m_roomId, it->userId,
+                                              it->deviceId);
         // The grace covers a key that arrives before its sender's membership.
         if (now - it->lastKeyMs < m_inboundRingGraceMs) {
             if (!membershipPresent && membershipKnown
@@ -4339,7 +4453,7 @@ void SfuCallController::pruneDepartedInboundRings()
             continue;
         }
         if (membershipPresent) {
-            m_membershipGapRings.remove(ring);
+            m_membershipGapRings.remove(gapRing);
             ++it;
             continue;
         }
@@ -4357,7 +4471,7 @@ void SfuCallController::pruneDepartedInboundRings()
             ++it;
             continue;
         }
-        m_membershipGapRings.remove(ring);
+        m_membershipGapRings.remove(gapRing);
         it = m_inboundRingKeys.erase(it);
         ++pruned;
     }
@@ -4396,8 +4510,13 @@ void SfuCallController::replayInboundKeys(SfuMediaEngine *engine) const
 #ifdef HAVE_LIGHTNING_WEBRTC
     for (auto ring = m_inboundRingKeys.cbegin(); ring != m_inboundRingKeys.cend();
          ++ring) {
+        const auto protocol =
+            ring->protocol == QLatin1String("stable4143")
+                ? CallFrameCryptor::MediaKeyProtocol::Stable
+                : CallFrameCryptor::MediaKeyProtocol::Legacy;
         for (auto key = ring->keys.cbegin(); key != ring->keys.cend(); ++key)
-            engine->setInboundKey(ring.key(), key.key(), key.value());
+            engine->setInboundKeyForProtocol(ring.key(), key.key(),
+                                             key.value(), protocol);
     }
 #else
     Q_UNUSED(engine);
@@ -4936,6 +5055,26 @@ QString SfuCallController::mediaKeyRingName(const QString &userId,
     return userId + QChar(0x1f) + deviceId;
 }
 
+QString SfuCallController::inboundRingName(const InboundRing &ring)
+{
+    if (ring.userId.isEmpty() || ring.deviceId.isEmpty())
+        return {};
+    const QString base = mediaKeyRingName(ring.userId, ring.deviceId);
+    if (ring.protocol != QLatin1String("stable4143"))
+        return base;
+    return base + QChar(0x1f) + QStringLiteral("stable") + QChar(0x1f)
+        + ring.slot + QChar(0x1f) + ring.memberInstance;
+}
+
+QString SfuCallController::mediaKeySlotForProtocol(const QString &protocol)
+{
+    if (protocol == QLatin1String("stable4143"))
+        return QStringLiteral("m.call#room");
+    if (protocol == QLatin1String("legacy3401"))
+        return QStringLiteral("m.call#ROOM");
+    return {};
+}
+
 bool SfuCallController::bindingForIdentity(const QString &identity,
                                            QString &userId,
                                            QString &deviceId) const
@@ -5099,6 +5238,8 @@ void SfuCallController::noteParticipantIdentities()
          ++it) {
         keyed.insert(it.key());
         keyed.insert(it->userId + QLatin1Char(':') + it->deviceId);
+        if (!it->memberInstance.isEmpty())
+            keyed.insert(it->memberInstance);
         const QString rtcIdentity =
             m_rtc->rtcIdentityFor(m_roomId, it->userId, it->deviceId);
         if (!rtcIdentity.isEmpty()) {
@@ -5191,8 +5332,26 @@ void SfuCallController::noteParticipantIdentities()
         if (!name.isEmpty()) {
             receiver->noteParticipantIdentity(rawSid, name);
             names.insert(name);
+            bool hasRing = m_inboundRingKeys.contains(name);
+            const QString personIdentity =
+                person.value(QStringLiteral("rtcIdentity")).toString();
+            for (auto ring = m_inboundRingKeys.cbegin();
+                 ring != m_inboundRingKeys.cend(); ++ring) {
+                if (ring->userId != userId || ring->deviceId != deviceId)
+                    continue;
+                // A stable ring names one member instance; an SFU identity
+                // for the replacement must not fall back to the old ring.
+                if (ring->protocol == QLatin1String("stable4143")
+                    && !ring->memberInstance.isEmpty()
+                    && identity != ring->memberInstance
+                    && personIdentity != ring->memberInstance)
+                    continue;
+                receiver->noteParticipantIdentity(rawSid, ring.key());
+                names.insert(ring.key());
+                hasRing = true;
+            }
             if (person.isEmpty()) {
-                if (m_inboundRingKeys.contains(name)) {
+                if (hasRing) {
                     if (noteMembershipGap(userId, deviceId))
                         rereadWanted = true;
                 } else {
@@ -6115,6 +6274,7 @@ void SfuCallController::teardown(State finalState, const QString &error)
     m_sfuGeneration = 0;
     m_connectionFocusUrls.clear();
     m_inboundRingKeys.clear();
+    m_inboundKeyInstalls = 0;
     clearIdentityReconciliationState();
     if (m_portal)
         m_portal->cancel();
@@ -9390,6 +9550,45 @@ void SfuCallController::setMembershipForTest(const QString &roomId,
     m_delayId = delayId;
     m_membershipPublished = true;
     m_lastPublishMs = 0;
+    m_callGenerationArmed = true;
+}
+
+int SfuCallController::inboundKeyInstallsForTest() const
+{
+    return m_inboundKeyInstalls;
+}
+
+int SfuCallController::inboundRingCountForTest() const
+{
+    return m_inboundRingKeys.size();
+}
+
+QStringList SfuCallController::inboundRingNamesForTest() const
+{
+    return m_inboundRingKeys.keys();
+}
+
+QByteArray SfuCallController::inboundKeyForTest(const QString &ringName,
+                                                int index) const
+{
+    const auto it = m_inboundRingKeys.constFind(ringName);
+    if (it == m_inboundRingKeys.cend())
+        return {};
+    return it->keys.value(index);
+}
+
+QString SfuCallController::inboundRingSlotForTest(
+    const QString &ringName) const
+{
+    const auto it = m_inboundRingKeys.constFind(ringName);
+    if (it == m_inboundRingKeys.cend())
+        return {};
+    return it->slot;
+}
+
+void SfuCallController::applyParkedKeysForTest()
+{
+    applyParkedKeys();
 }
 
 quint64 SfuCallController::beginMembershipPublishForTest(
