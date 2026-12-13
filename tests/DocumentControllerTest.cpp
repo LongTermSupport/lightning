@@ -1,9 +1,14 @@
+#include "app/AppController.h"
 #include "app/DocumentController.h"
+#include "app/SettingsManager.h"
 #include "matrix/MockMatrixClient.h"
+#include "storage/SecretStore.h"
 
 #include <QByteArray>
 #include <QHash>
+#include <QSettings>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QtTest>
 
 #include <climits>
@@ -236,13 +241,69 @@ public:
     bool failNextSend = false;
 };
 
+class FakeSecretStore final : public SecretStore
+{
+    Q_OBJECT
+public:
+    explicit FakeSecretStore(QObject *parent = nullptr) : SecretStore(parent) {}
+
+    bool isSecure() const override { return true; }
+    bool isAvailable() const override { return true; }
+    QString backendName() const override { return QStringLiteral("test"); }
+
+    bool storeSecret(const QString &userId, const QString &key,
+                     const QString &value) override
+    {
+        m_values.insert(userId + QLatin1Char('/') + key, value);
+        return true;
+    }
+    QString readSecret(const QString &userId, const QString &key) const override
+    {
+        return m_values.value(userId + QLatin1Char('/') + key);
+    }
+    bool deleteSecret(const QString &userId, const QString &key) override
+    {
+        return m_values.remove(userId + QLatin1Char('/') + key) > 0;
+    }
+    bool clearAccountSecrets(const QString &userId) override
+    {
+        const QString prefix = userId + QLatin1Char('/');
+        for (auto it = m_values.begin(); it != m_values.end();) {
+            if (it.key().startsWith(prefix))
+                it = m_values.erase(it);
+            else
+                ++it;
+        }
+        return true;
+    }
+    QString lastError() const override { return {}; }
+
+private:
+    QHash<QString, QString> m_values;
+};
+
 } // namespace
 
 class DocumentControllerTest : public QObject
 {
     Q_OBJECT
 
+    QTemporaryDir m_configHome;
+    QTemporaryDir m_dataHome;
+
 private Q_SLOTS:
+    void initTestCase()
+    {
+        QVERIFY(m_configHome.isValid());
+        QVERIFY(m_dataHome.isValid());
+        qputenv("XDG_CONFIG_HOME", m_configHome.path().toUtf8());
+        qputenv("XDG_DATA_HOME", m_dataHome.path().toUtf8());
+        QCoreApplication::setOrganizationName(
+            QStringLiteral("MatrixClientTests"));
+        QCoreApplication::setApplicationName(
+            QStringLiteral("document-controller-test"));
+    }
+
     void rootGatesEditsUntilServerEventId()
     {
         FakeDocumentClient client;
@@ -392,6 +453,15 @@ private Q_SLOTS:
         controller.flush();
         QCOMPARE(client.sendCalls, 1);
         QCOMPARE(controller.pendingBatches(), 1);
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QVERIFY(!controller.canEdit());
+
+        client.finish(client.sendOp,
+                      MatrixClient::ProductEventKind::DocumentChange, true,
+                      true, QStringLiteral("sent"),
+                      QStringLiteral("$change:example.org"));
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QVERIFY(!controller.canEdit());
     }
 
     void membershipLossProbeRegainsAfterRefusal()
@@ -437,6 +507,48 @@ private Q_SLOTS:
         QCOMPARE(controller.status(), QStringLiteral("shared"));
         QVERIFY(controller.canEdit());
         QVERIFY(controller.m_buffer.isEmpty());
+    }
+
+    void membershipLossThroughAppControllerBlocksAndPreserves()
+    {
+        AppController app(AppController::MockBackend);
+        FakeSecretStore secrets;
+        app.settings()->setSecretStore(&secrets);
+        QSettings settings;
+        settings.clear();
+        settings.sync();
+        const QString account = QStringLiteral("@alice:one.example");
+        app.settings()->saveSession(QStringLiteral("https://one.example"),
+                                     account,
+                                     QStringLiteral("ALICEDEV"),
+                                     QStringLiteral("alice-token-fixture"));
+        app.switchToAccount(account);
+        QTRY_VERIFY(!app.accountSwitching());
+
+        auto *mock = qobject_cast<MockMatrixClient *>(
+            app.findChild<MatrixClient *>());
+        QVERIFY(mock);
+        QTRY_COMPARE_WITH_TIMEOUT(mock->currentUserId(), account, 5000);
+        mock->mockSupportsProductEvents = true;
+
+        DocumentController *doc = app.document();
+        QVERIFY(doc);
+        QVERIFY(doc->openDocument(account, kRoom, kRoot, kDocUuid, kNonce));
+        QVERIFY(doc->applyRemotePatch(QStringLiteral("secret"),
+                                      { QStringLiteral("h1") },
+                                      doc->viewGeneration()));
+        QCOMPARE(doc->text(), QStringLiteral("secret"));
+        QVERIFY(doc->appendEdits({ change("one") }));
+
+        QVERIFY(QMetaObject::invokeMethod(
+            mock, "roomMembershipLost", Qt::DirectConnection,
+            Q_ARG(QString, kRoom), Q_ARG(QString, QStringLiteral("left")),
+            Q_ARG(QString, QStringLiteral("Room"))));
+        QCOMPARE(doc->status(), QStringLiteral("blocked"));
+        QCOMPARE(doc->error(), QStringLiteral("left"));
+        QCOMPARE(doc->text(), QStringLiteral("secret"));
+        QVERIFY(!doc->canEdit());
+        QCOMPARE(doc->m_buffer, QStringList{ change("one") });
     }
 
     void refusedForbiddenRestoresChangesAndBlocks()
