@@ -1,9 +1,14 @@
+#include "app/AppController.h"
 #include "app/DocumentController.h"
+#include "app/SettingsManager.h"
 #include "matrix/MockMatrixClient.h"
+#include "storage/SecretStore.h"
 
 #include <QByteArray>
 #include <QHash>
+#include <QSettings>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QtTest>
 
 #include <climits>
@@ -174,6 +179,12 @@ public:
             documentId, QString(), eventId, senderId, content, viewGeneration);
     }
 
+    void loseMembership(const QString &room)
+    {
+        Q_EMIT roomMembershipLost(room, QStringLiteral("left"),
+                                  QStringLiteral("Room"));
+    }
+
     void finish(quint64 op, MatrixClient::ProductEventKind kind, bool ok,
                 bool shared, const QString &stage,
                 const QString &eventId = QString(),
@@ -235,13 +246,69 @@ public:
     bool failNextSend = false;
 };
 
+class FakeSecretStore final : public SecretStore
+{
+    Q_OBJECT
+public:
+    explicit FakeSecretStore(QObject *parent = nullptr) : SecretStore(parent) {}
+
+    bool isSecure() const override { return true; }
+    bool isAvailable() const override { return true; }
+    QString backendName() const override { return QStringLiteral("test"); }
+
+    bool storeSecret(const QString &userId, const QString &key,
+                     const QString &value) override
+    {
+        m_values.insert(userId + QLatin1Char('/') + key, value);
+        return true;
+    }
+    QString readSecret(const QString &userId, const QString &key) const override
+    {
+        return m_values.value(userId + QLatin1Char('/') + key);
+    }
+    bool deleteSecret(const QString &userId, const QString &key) override
+    {
+        return m_values.remove(userId + QLatin1Char('/') + key) > 0;
+    }
+    bool clearAccountSecrets(const QString &userId) override
+    {
+        const QString prefix = userId + QLatin1Char('/');
+        for (auto it = m_values.begin(); it != m_values.end();) {
+            if (it.key().startsWith(prefix))
+                it = m_values.erase(it);
+            else
+                ++it;
+        }
+        return true;
+    }
+    QString lastError() const override { return {}; }
+
+private:
+    QHash<QString, QString> m_values;
+};
+
 } // namespace
 
 class DocumentControllerTest : public QObject
 {
     Q_OBJECT
 
+    QTemporaryDir m_configHome;
+    QTemporaryDir m_dataHome;
+
 private Q_SLOTS:
+    void initTestCase()
+    {
+        QVERIFY(m_configHome.isValid());
+        QVERIFY(m_dataHome.isValid());
+        qputenv("XDG_CONFIG_HOME", m_configHome.path().toUtf8());
+        qputenv("XDG_DATA_HOME", m_dataHome.path().toUtf8());
+        QCoreApplication::setOrganizationName(
+            QStringLiteral("MatrixClientTests"));
+        QCoreApplication::setApplicationName(
+            QStringLiteral("document-controller-test"));
+    }
+
     void rootGatesEditsUntilServerEventId()
     {
         FakeDocumentClient client;
@@ -336,6 +403,353 @@ private Q_SLOTS:
                       true, true, QStringLiteral("sent"), kRoot);
         QCOMPARE(client.sendCalls, 1);
         QCOMPARE(controller.status(), QStringLiteral("failed"));
+    }
+
+    void membershipLossBlocksAndPreservesPendingWork()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                  change("init"));
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+        QVERIFY(controller.appendEdits({ change("one") }));
+
+        client.loseMembership(kRoom);
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QVERIFY(!controller.canEdit());
+        QVERIFY(!controller.appendEdits({ change("two") }));
+        controller.flush();
+        QCOMPARE(client.sendCalls, 1);
+        QCOMPARE(client.batches.last(), QStringList{ change("one") });
+        QCOMPARE(controller.pendingBatches(), 1);
+
+        client.finish(client.sendOp,
+                      MatrixClient::ProductEventKind::DocumentChange, false,
+                      false, QStringLiteral("refused"), QString(),
+                      QStringLiteral("forbidden"));
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QCOMPARE(controller.error(), QStringLiteral("forbidden"));
+        QCOMPARE(controller.m_buffer, QStringList{ change("one") });
+        QVERIFY(!controller.canEdit());
+    }
+
+    void membershipLossKeepsQueuedBatchRepresented()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                  change("init"));
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+        QVERIFY(controller.appendEdits({ change("one") }));
+        QTRY_COMPARE_WITH_TIMEOUT(client.sendCalls, 1, 2000);
+        client.finish(client.sendOp,
+                      MatrixClient::ProductEventKind::DocumentChange, true,
+                      false, QStringLiteral("queued"));
+        QCOMPARE(controller.status(), QStringLiteral("saved_locally"));
+
+        client.loseMembership(kRoom);
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QVERIFY(!controller.canEdit());
+        QCOMPARE(controller.pendingBatches(), 1);
+        controller.flush();
+        QCOMPARE(client.sendCalls, 1);
+        QCOMPARE(controller.pendingBatches(), 1);
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QVERIFY(!controller.canEdit());
+
+        client.finish(client.sendOp,
+                      MatrixClient::ProductEventKind::DocumentChange, true,
+                      true, QStringLiteral("sent"),
+                      QStringLiteral("$change:example.org"));
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QVERIFY(!controller.canEdit());
+    }
+
+    void membershipLossProbeRegainsAfterRefusal()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                  change("init"));
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+        QVERIFY(controller.appendEdits({ change("one") }));
+
+        client.loseMembership(kRoom);
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QVERIFY(!controller.canEdit());
+
+        controller.flush();
+        QCOMPARE(client.sendCalls, 1);
+        client.finish(client.sendOp,
+                      MatrixClient::ProductEventKind::DocumentChange, false,
+                      false, QStringLiteral("refused"), QString(),
+                      QStringLiteral("forbidden"));
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QCOMPARE(controller.m_buffer, QStringList{ change("one") });
+        QVERIFY(!controller.canEdit());
+
+        controller.flush();
+        QCOMPARE(client.sendCalls, 2);
+        const quint64 probeOp = client.sendOp;
+        client.finish(probeOp,
+                      MatrixClient::ProductEventKind::DocumentChange, true,
+                      false, QStringLiteral("queued"));
+        QCOMPARE(controller.status(), QStringLiteral("saved_locally"));
+        QVERIFY(controller.canEdit());
+        QVERIFY(controller.m_buffer.isEmpty());
+        QCOMPARE(controller.pendingBatches(), 1);
+
+        client.finish(probeOp,
+                      MatrixClient::ProductEventKind::DocumentChange, true,
+                      true, QStringLiteral("sent"),
+                      QStringLiteral("$change:example.org"));
+        QCOMPARE(controller.status(), QStringLiteral("shared"));
+        QVERIFY(controller.canEdit());
+        QVERIFY(controller.m_buffer.isEmpty());
+    }
+
+    void membershipLossThroughAppControllerBlocksAndPreserves()
+    {
+        AppController app(AppController::MockBackend);
+        FakeSecretStore secrets;
+        app.settings()->setSecretStore(&secrets);
+        QSettings settings;
+        settings.clear();
+        settings.sync();
+        const QString account = QStringLiteral("@alice:one.example");
+        app.settings()->saveSession(QStringLiteral("https://one.example"),
+                                     account,
+                                     QStringLiteral("ALICEDEV"),
+                                     QStringLiteral("alice-token-fixture"));
+        app.switchToAccount(account);
+        QTRY_VERIFY(!app.accountSwitching());
+
+        auto *mock = qobject_cast<MockMatrixClient *>(
+            app.findChild<MatrixClient *>());
+        QVERIFY(mock);
+        QTRY_COMPARE_WITH_TIMEOUT(mock->currentUserId(), account, 5000);
+        mock->mockSupportsProductEvents = true;
+
+        DocumentController *doc = app.document();
+        QVERIFY(doc);
+        QVERIFY(doc->openDocument(account, kRoom, kRoot, kDocUuid, kNonce));
+        QVERIFY(doc->applyRemotePatch(QStringLiteral("secret"),
+                                      { QStringLiteral("h1") },
+                                      doc->viewGeneration()));
+        QCOMPARE(doc->text(), QStringLiteral("secret"));
+        QVERIFY(doc->appendEdits({ change("one") }));
+
+        QVERIFY(QMetaObject::invokeMethod(
+            mock, "roomMembershipLost", Qt::DirectConnection,
+            Q_ARG(QString, kRoom), Q_ARG(QString, QStringLiteral("left")),
+            Q_ARG(QString, QStringLiteral("Room"))));
+        QCOMPARE(doc->status(), QStringLiteral("blocked"));
+        QCOMPARE(doc->error(), QStringLiteral("left"));
+        QCOMPARE(doc->text(), QStringLiteral("secret"));
+        QVERIFY(!doc->canEdit());
+        QCOMPARE(doc->m_buffer, QStringList{ change("one") });
+    }
+
+    void refusedForbiddenRestoresChangesAndBlocks()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                  change("init"));
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+        QVERIFY(controller.appendEdits({ change("one") }));
+        QTRY_COMPARE_WITH_TIMEOUT(client.sendCalls, 1, 2000);
+
+        client.finish(client.sendOp,
+                      MatrixClient::ProductEventKind::DocumentChange, false,
+                      false, QStringLiteral("refused"), QString(),
+                      QStringLiteral("forbidden"));
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QCOMPARE(controller.error(), QStringLiteral("forbidden"));
+        QVERIFY(!controller.canEdit());
+        QCOMPARE(controller.pendingBatches(), 0);
+        QCOMPARE(controller.m_buffer, QStringList{ change("one") });
+        QVERIFY(!controller.appendEdits({ change("two") }));
+        QCOMPARE(client.sendCalls, 1);
+    }
+
+    void refusedUnavailableRootCanBeRetried()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        QVERIFY(controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                          change("init")));
+        const QString firstUuid = client.lastDocUuid;
+        const QString firstNonce = client.createNonce;
+
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      false, false, QStringLiteral("refused"), QString(),
+                      QStringLiteral("unavailable"));
+        QCOMPARE(controller.status(), QStringLiteral("failed"));
+        QCOMPARE(controller.error(), QStringLiteral("unavailable"));
+        QVERIFY(controller.documentId().isEmpty());
+        QCOMPARE(controller.pendingBatches(), 0);
+
+        QVERIFY(controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                          change("init")));
+        QCOMPARE(client.createCalls, 2);
+        QCOMPARE(client.lastDocUuid, firstUuid);
+        QCOMPARE(client.createNonce, firstNonce);
+        QCOMPARE(client.lastTitle, QStringLiteral("Notes"));
+        QCOMPARE(client.lastInit, change("init"));
+
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+        QVERIFY(controller.canEdit());
+        QCOMPARE(controller.documentId(), kRoot);
+    }
+
+    void refusedUnavailableRestoresChanges()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                  change("init"));
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+        QVERIFY(controller.appendEdits({ change("one") }));
+        QTRY_COMPARE_WITH_TIMEOUT(client.sendCalls, 1, 2000);
+
+        client.finish(client.sendOp,
+                      MatrixClient::ProductEventKind::DocumentChange, false,
+                      false, QStringLiteral("refused"), QString(),
+                      QStringLiteral("unavailable"));
+        QCOMPARE(controller.status(), QStringLiteral("failed"));
+        QCOMPARE(controller.error(), QStringLiteral("unavailable"));
+        QVERIFY(!controller.canEdit());
+        QCOMPARE(controller.pendingBatches(), 1);
+        QCOMPARE(controller.m_buffer, QStringList{ change("one") });
+        QCOMPARE(client.sendCalls, 1);
+    }
+
+    void refusedChangeFlushesAfterRegain()
+    {
+        {
+            FakeDocumentClient client;
+            DocumentController controller;
+            controller.setClient(&client);
+            controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                      change("init"));
+            client.finish(client.createOp,
+                          MatrixClient::ProductEventKind::Document, true,
+                          true, QStringLiteral("sent"), kRoot);
+            QVERIFY(controller.appendEdits({ change("one") }));
+            QTRY_COMPARE_WITH_TIMEOUT(client.sendCalls, 1, 2000);
+
+            client.finish(client.sendOp,
+                          MatrixClient::ProductEventKind::DocumentChange,
+                          false, false, QStringLiteral("refused"), QString(),
+                          QStringLiteral("forbidden"));
+            QCOMPARE(controller.status(), QStringLiteral("blocked"));
+            QCOMPARE(controller.m_buffer, QStringList{ change("one") });
+
+            controller.flush();
+            QCOMPARE(client.sendCalls, 2);
+            QCOMPARE(client.batches.last(), QStringList{ change("one") });
+            QVERIFY(controller.status() != QStringLiteral("blocked"));
+            QCOMPARE(controller.pendingBatches(), 1);
+            QVERIFY(controller.m_buffer.isEmpty());
+
+            client.finish(client.sendOp,
+                          MatrixClient::ProductEventKind::DocumentChange,
+                          true, false, QStringLiteral("queued"));
+            QCOMPARE(controller.status(), QStringLiteral("saved_locally"));
+        }
+        {
+            FakeDocumentClient client;
+            DocumentController controller;
+            controller.setClient(&client);
+            controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                      change("init"));
+            client.finish(client.createOp,
+                          MatrixClient::ProductEventKind::Document, true,
+                          true, QStringLiteral("sent"), kRoot);
+            QVERIFY(controller.appendEdits({ change("one") }));
+            QTRY_COMPARE_WITH_TIMEOUT(client.sendCalls, 1, 2000);
+
+            client.finish(client.sendOp,
+                          MatrixClient::ProductEventKind::DocumentChange,
+                          false, false, QStringLiteral("refused"), QString(),
+                          QStringLiteral("forbidden"));
+            QCOMPARE(controller.status(), QStringLiteral("blocked"));
+
+            controller.flush();
+            QCOMPARE(client.sendCalls, 2);
+            client.finish(client.sendOp,
+                          MatrixClient::ProductEventKind::DocumentChange,
+                          false, false, QStringLiteral("refused"), QString(),
+                          QStringLiteral("forbidden"));
+            QCOMPARE(controller.status(), QStringLiteral("blocked"));
+            QCOMPARE(controller.m_buffer, QStringList{ change("one") });
+            QCOMPARE(controller.pendingBatches(), 0);
+            QCOMPARE(client.sendCalls, 2);
+        }
+    }
+
+    void refusedRootCanBeRetriedAfterRegain()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        QVERIFY(controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                          change("init")));
+        const QString firstUuid = client.lastDocUuid;
+        const QString firstNonce = client.createNonce;
+        const quint64 firstOp = client.createOp;
+
+        client.finish(firstOp, MatrixClient::ProductEventKind::Document,
+                      false, false, QStringLiteral("refused"), QString(),
+                      QStringLiteral("forbidden"));
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QVERIFY(!controller.canEdit());
+        QVERIFY(controller.documentId().isEmpty());
+
+        QVERIFY(controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                          change("init")));
+        QCOMPARE(client.createCalls, 2);
+        QCOMPARE(client.lastDocUuid, firstUuid);
+        QCOMPARE(client.createNonce, firstNonce);
+        QCOMPARE(client.lastTitle, QStringLiteral("Notes"));
+        QCOMPARE(client.lastInit, change("init"));
+        QCOMPARE(controller.status(), QStringLiteral("creating"));
+
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+        QVERIFY(controller.canEdit());
+        QCOMPARE(controller.documentId(), kRoot);
+        QCOMPARE(controller.status(), QStringLiteral("shared"));
+    }
+
+    void blockedCreateSendsNothing()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        QVERIFY(controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                          change("init")));
+        client.loseMembership(kRoom);
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+
+        QVERIFY(!controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                           change("init")));
+        QCOMPARE(client.createCalls, 1);
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QVERIFY(controller.documentId().isEmpty());
     }
 
     void bufferedEditsReadSavingAndSentDoesNotReportSharedWhileBuffered()

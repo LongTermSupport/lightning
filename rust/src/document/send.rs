@@ -484,7 +484,9 @@ pub(crate) fn send_durable(
         let plan = match plan(
             &event_type,
             &room_id,
-            RoomFacts { joined: true },
+            RoomFacts {
+                joined: room.state() == matrix_sdk::RoomState::Joined,
+            },
             &content,
             None,
         ) {
@@ -534,6 +536,28 @@ pub(crate) fn send_durable(
         };
         if !timelines.lifecycle_current(lifecycle) {
             return Value::Null;
+        }
+        let can_send = room.power_levels().await.is_ok_and(|levels| {
+            levels.user_can_send_message(
+                room.own_user_id(),
+                matrix_sdk::ruma::events::MessageLikeEventType::from(event_type.as_str()),
+            )
+        });
+        if let Err(refusal) = admission_gate(
+            room.state() == matrix_sdk::RoomState::Joined,
+            can_send,
+        ) {
+            return send_result(
+                op_id,
+                &room_id,
+                false,
+                false,
+                "refused",
+                "",
+                refusal.label(),
+                true,
+                None,
+            );
         }
         // Subscribe before the write so the immediate local echo cannot race
         // the first status update.
@@ -1100,8 +1124,9 @@ mod tests {
                     "event_id": "$pl", "origin_server_ts": 1_700_000_000_000u64,
                     "content": {
                         "users": pl_users, "users_default": 0,
-                        "events_default": 0, "state_default": 50,
+                        "events": {}, "events_default": 0, "state_default": 50,
                         "ban": 50, "kick": 50, "redact": 50, "invite": 50,
+                        "notifications": { "room": 50 },
                     },
                 })),
             ];
@@ -1171,5 +1196,134 @@ mod tests {
         drop(bridge);
         drop(server);
         drop(rt);
+    }
+
+    #[test]
+    fn send_durable_refuses_denied_power_async_and_unjoined_at_dispatch_without_queueing() {
+        use matrix_sdk::{
+            ruma::{api::client::sync::sync_events::msc4186 as v5, serde::Raw, RoomId},
+            test_utils::mocks::MatrixMockServer,
+        };
+        use matrix_sdk_base::RequestedRequiredStates;
+
+        let dir = std::env::temp_dir().join(format!("lightning-doc-send-{}", std::process::id()));
+        let bridge = crate::RustClient::new(dir).expect("bridge");
+        let room_id = RoomId::parse("!docs:localhost").unwrap();
+        let (_server, client) = bridge.runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            let client = server.client_builder().build().await;
+            let own = client.user_id().expect("mock user").to_string();
+            let mut response = v5::Response::new("deny-pos".to_owned());
+            let mut entry = v5::response::Room::default();
+            entry.required_state = vec![
+                Raw::from_json_string(json!({
+                    "type": "m.room.create", "state_key": "",
+                    "event_id": "$create:localhost", "sender": own.clone(),
+                    "origin_server_ts": 1, "content": { "room_version": "11" },
+                }).to_string()).unwrap(),
+                Raw::from_json_string(json!({
+                    "type": "m.room.member", "state_key": own.clone(),
+                    "event_id": "$join:localhost", "sender": own.clone(),
+                    "origin_server_ts": 2, "content": { "membership": "join" },
+                }).to_string()).unwrap(),
+                Raw::from_json_string(json!({
+                    "type": "m.room.power_levels", "state_key": "",
+                    "event_id": "$levels:localhost", "sender": own.clone(),
+                    "origin_server_ts": 3,
+                    "content": {
+                        "users": { own.clone(): 0 }, "users_default": 0,
+                        "events": { "org.lightning.document.change": 50 },
+                        "events_default": 0, "state_default": 50,
+                        "ban": 50, "kick": 50, "redact": 50, "invite": 0,
+                        "notifications": { "room": 50 },
+                    },
+                }).to_string()).unwrap(),
+            ];
+            response.rooms.insert(room_id.clone(), entry);
+            client
+                .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+                .await
+                .unwrap();
+            (server, client)
+        });
+        *bridge.client.lock().unwrap() = Some(client.clone());
+
+        let content = encoded_change_content(
+            &ServerRoot::parse("$root:example.org").unwrap(),
+            DOC_UUID,
+            ACTOR_NONCE,
+            &[vec![1, 2, 3]],
+        )
+        .unwrap();
+        send_durable(
+            &bridge,
+            "org.lightning.document.change".to_owned(),
+            room_id.as_str().to_owned(),
+            content.clone(),
+            41,
+        )
+        .expect("dispatch accepted");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let result = loop {
+            let found = bridge
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .chain(bridge.command_events.lock().unwrap().iter())
+                .filter_map(|text| serde_json::from_str::<Value>(text).ok())
+                .find(|value| value["type"] == "product_event_result" && value["op_id"] == 41);
+            if let Some(value) = found {
+                break value;
+            }
+            assert!(Instant::now() < deadline, "no refused result arrived");
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        assert_eq!(result["ok"], false);
+        assert_eq!(result["stage"], "refused");
+        assert_eq!(result["category"], "forbidden");
+        assert_eq!(result["terminal"], true);
+
+        let echoes = bridge
+            .runtime
+            .block_on(async { client.send_queue().local_echoes().await.expect("echoes") });
+        assert!(
+            echoes
+                .iter()
+                .all(|(room, list)| room.as_str() != room_id.as_str() || list.is_empty()),
+            "a refused send left a queue entry"
+        );
+
+        let error = send_durable(
+            &bridge,
+            "org.lightning.document.change".to_owned(),
+            "!elsewhere:localhost".to_owned(),
+            content,
+            42,
+        )
+        .expect_err("unjoined dispatch must be refused");
+        assert!(error.contains("not-joined"), "{error}");
+        std::thread::sleep(Duration::from_millis(100));
+        let leaked = bridge
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .chain(bridge.command_events.lock().unwrap().iter())
+            .any(|text| {
+            serde_json::from_str::<Value>(text)
+                .is_ok_and(|value| value["type"] == "product_event_result" && value["op_id"] == 42)
+        });
+        assert!(!leaked, "unjoined dispatch produced a result event");
+        let echoes = bridge
+            .runtime
+            .block_on(async { client.send_queue().local_echoes().await.expect("echoes") });
+        assert!(
+            echoes
+                .iter()
+                .all(|(room, list)| room.as_str() != "!elsewhere:localhost" || list.is_empty()),
+            "unjoined dispatch left a queue entry"
+        );
     }
 }
