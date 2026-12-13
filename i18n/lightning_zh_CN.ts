@@ -39022,7 +39022,7 @@ Esc 以及 Lightning 自身使用的少数按键为保留键。另一个操作�
 <context>
     <name>SfuCallController</name>
     <message>
-        <location filename="../src/calls/SfuCallController.cpp" line="+945"/>
+        <location filename="../src/calls/SfuCallController.cpp" line="+928"/>
         <location line="+446"/>
         <location line="+190"/>
         <source>Screen sharing isn&apos;t available on this desktop.</source>
@@ -39091,12 +39091,12 @@ Esc 以及 Lightning 自身使用的少数按键为保留键。另一个操作�
         <translation>摄像头权限被拒绝。请检查桌面的摄像头隐私设置，然后重新打开摄像头。</translation>
     </message>
     <message>
-        <location line="+545"/>
+        <location line="+517"/>
         <source>Calling isn&apos;t available on this homeserver.</source>
         <translation>此家庭服务器上无法进行呼叫。</translation>
     </message>
     <message>
-        <location line="-633"/>
+        <location line="-605"/>
         <source>Too many attempts. Try again in a moment.</source>
         <translation>尝试次数太多。稍后再试一次。</translation>
     </message>
@@ -39212,13 +39212,13 @@ Esc 以及 Lightning 自身使用的少数按键为保留键。另一个操作�
     </message>
     <message>
         <location line="+8"/>
-        <location line="+590"/>
+        <location line="+562"/>
         <location line="+371"/>
         <source>Couldn&apos;t connect to the call.</source>
         <translation>无法接通通话。</translation>
     </message>
     <message>
-        <location line="-959"/>
+        <location line="-931"/>
         <source>The calling service is having trouble.</source>
         <translation>呼叫服务出现问题。</translation>
     </message>
@@ -39341,7 +39341,7 @@ Esc 以及 Lightning 自身使用的少数按键为保留键。另一个操作�
         <translation>呼叫尚未准备好。</translation>
     </message>
     <message>
-        <location line="+786"/>
+        <location line="+758"/>
         <source>You can share your screen once the call has reconnected.</source>
         <translation>通话重新连接后，你即可共享屏幕。</translation>
     </message>
@@ -39351,7 +39351,7 @@ Esc 以及 Lightning 自身使用的少数按键为保留键。另一个操作�
         <translation>通话声音已停止：此电脑的声音输出已断开。当有可用输出时将恢复；如果没有恢复，请离开并重新加入通话。</translation>
     </message>
     <message>
-        <location line="+3703"/>
+        <location line="+3511"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>屏幕共享声音已关闭：此软件包缺少所需的音频捕获插件。</translation>
     </message>
@@ -39431,7 +39431,7 @@ Esc 以及 Lightning 自身使用的少数按键为保留键。另一个操作�
         <translation>通话已被拒绝。</translation>
     </message>
     <message>
-        <location line="+585"/>
+        <location line="+544"/>
         <location line="+141"/>
         <location line="+5"/>
         <location line="+7"/>
@@ -39622,17 +39622,17 @@ Esc 以及 Lightning 自身使用的少数按键为保留键。另一个操作�
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7990"/>
+        <location line="-7729"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>该房间已加密，并且在此版本中尚不支持加密呼叫。</translation>
     </message>
     <message>
-        <location line="+292"/>
+        <location line="+285"/>
         <source>Couldn&apos;t announce you in the call.</source>
         <translation>无法在通话中通知您。</translation>
     </message>
     <message>
-        <location line="+592"/>
+        <location line="+571"/>
         <source>The call ended because the connection was lost.</source>
         <translation>由于连接丢失，通话结束。</translation>
     </message>
