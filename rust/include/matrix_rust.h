@@ -13,6 +13,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -21,6 +22,41 @@ extern "C" {
 char *mx_rust_backend_name(void);
 char *mx_rust_status_string(void);
 char *mx_rust_version(void);
+
+/* Passphrase vault document (age scrypt). Both take the recorded account
+ * binding and the provider identity the document must match. read/replace
+ * answers {"ok":true,"secrets":{…}} / {"ok":true}, or "error: <category>"
+ * (no path, passphrase, token or key). Free every result with
+ * mx_rust_free_cstring. The secrets JSON is a secret: never log it. */
+char *mx_rust_passphrase_vault_open(
+    const char *path, const char *passphrase, const char *record_id,
+    const char *homeserver, const char *user_id, const char *device_id,
+    const char *provider_identity);
+char *mx_rust_passphrase_vault_write(
+    const char *path, const char *passphrase, const char *record_id,
+    const char *homeserver, const char *user_id, const char *device_id,
+    const char *provider_identity, const char *secrets);
+
+/* Offline archive viewer index (ephemeral SQLCipher scratch keyed by the
+ * caller-supplied random key_hex; nothing persists the key). open answers
+ * {"ok":true,"handle":N,"archive_id":…,"generation":…,"coverage":…} or
+ * {"ok":false,"error":"<code>"}. Free results with mx_rust_free_cstring.
+ * Cancel an in-flight open by op_id; the worker then removes its scratch. */
+char *mx_rust_archive_open(const char *path, const char *passphrase,
+                           const char *key_hex, const char *scratch_dir,
+                           unsigned long long op_id);
+void mx_rust_archive_open_cancel(unsigned long long op_id);
+char *mx_rust_archive_rooms(unsigned long long handle);
+char *mx_rust_archive_page(unsigned long long handle, long long room_ordinal,
+                           long long offset, long long limit);
+char *mx_rust_archive_search(unsigned long long handle, const char *query,
+                             long long offset, long long limit);
+unsigned char *mx_rust_archive_media(unsigned long long handle,
+                                     long long ordinal, size_t *out_len);
+void mx_rust_archive_media_free(unsigned char *data, size_t len);
+char mx_rust_archive_has_media(unsigned long long handle, long long ordinal);
+long long mx_rust_archive_media_size(unsigned long long handle, long long ordinal);
+char *mx_rust_archive_close(unsigned long long handle);
 
 /* Before creating any clients: the caller owns the OS lock covering all of
  * its profile's account stores and retains it until actual process exit.
@@ -45,6 +81,21 @@ char *mx_rust_destroy_and_report_owned(void *client, unsigned long long close_to
  * 0 = still held; -1 = no deferred record. Never derived from an export
  * terminal or any other operation result. */
 int mx_rust_store_release_state(unsigned long long close_token);
+/* Account store-migration maintenance admission, keyed by store path +
+ * owner serial + generation. kind: 0=send 1=upload 2=export 3=call.
+ * begin: 0 begun, 1 already, 2 live call refuses, -1 refused.
+ * admit: 0 admitted, 1 maintenance, -1 refused.
+ * settle: 1 settled once, 0 stale. active: 1/0.
+ * quiesce: 0 reserved, 2..7 refusals (see lib.rs), -1 refused. */
+int mx_rust_store_maintenance_begin(void *client, unsigned long long generation, int live_call);
+int mx_rust_store_maintenance_admit(void *client, unsigned long long generation, int kind, const char *token);
+int mx_rust_store_maintenance_settle(void *client, unsigned long long generation, int kind, const char *token);
+int mx_rust_store_maintenance_abort(void *client, unsigned long long generation);
+int mx_rust_store_maintenance_active(void *client, unsigned long long generation);
+int mx_rust_store_maintenance_quiesce(const char *store_path, unsigned long long serial,
+                                      unsigned long long generation, unsigned long long budget_ms);
+int mx_rust_store_maintenance_release(const char *store_path, unsigned long long serial,
+                                      unsigned long long generation);
 
 /*
  * Optional smoke-only MatrixSession sidecar. This lets
@@ -337,12 +388,20 @@ char *mx_rust_recover_from_backup(void *client,
                                   const char *recovery_key);
 
 /*
- * The user has been shown a `setup_interrupted` backup_action_result (op 0;
- * BackupController, possibly after an operation in flight), so the
- * account store's recovery-setup marker can go. Until this is called the
- * report is repeated by every new session.
+ * The user has been shown a `setup_interrupted` backup_action_result (op 0).
+ * A ResultKnown marker (a returned key) is preserved; any other marker may
+ * be removed by this call.
  */
 void mx_rust_acknowledge_interrupted_setup(void *client);
+
+/* A non-secret attempt ID, scoped to this client's recorded account store.
+ * Zero means no known returned key. Acknowledge only the exact attempt; the
+ * current key is read again under the lifecycle and the acknowledgement
+ * record is written (and the marker cleared) only when it is unchanged.
+ * Answers on the poll queue as backup_action_result ack_recovery_key. */
+uint64_t mx_rust_pending_saved_recovery_key(void *client);
+char *mx_rust_acknowledge_saved_recovery_key(void *client, uint64_t attempt,
+                                             uint64_t op_id);
 
 /*
  * The user confirmed they saved the recovery key identified by the public
@@ -435,6 +494,9 @@ char *mx_rust_confirm_qr_verification(void *client, const char *flow_id);
  * the client is not logged in.
  */
 char *mx_rust_start_own_verification(void *client);
+/* The caller-owned attempt id is echoed on pre-flow verification failures so
+ * a dismissed or replaced start cannot settle a newer one. */
+char *mx_rust_start_own_verification_attempt(void *client, uint64_t owner_attempt);
 
 /*
  * Start an explicit verification of a DIFFERENT Matrix account through its
@@ -936,9 +998,10 @@ char *mx_rust_timeline_retry_send(void *client,
  * SendHandle::abort — which also aborts an in-flight media upload. A
  * successful abort emits nothing: the SDK's CancelledLocalEvent removes the
  * row through the ordinary timeline diff. A refusal answers
- * timeline_send_failed with category cancel_too_late (already sent or in
- * flight; never redacted automatically, carries transaction_id and the sent
- * event_id when known), cancel_target_missing or cancel_failed. */
+ * timeline_send_failed with category cancel_too_late (already sent; never
+ * redacted automatically, carries transaction_id and the sent event_id),
+ * cancel_unknown_outcome (an in-flight abort the server may have accepted,
+ * no event_id known), cancel_target_missing or cancel_failed. */
 char *mx_rust_timeline_cancel_send(void *client,
                                    const char *room_id,
                                    const char *transaction_id);
@@ -1429,7 +1492,8 @@ char *mx_rust_stickers_create_room_pack(void *client,
 /*
  * Send one `m.sticker`. An EMPTY `thread_root_id` targets the room timeline;
  * otherwise the SDK's thread-aware send attaches the `m.thread` relation
- * itself — Lightning builds no relation by hand (CLAUDE.md §8).
+ * itself (CLAUDE.md §8). An EMPTY `in_reply_to` is not a reply; with a thread
+ * root it becomes the thread relation's `m.in_reply_to`.
  *
  * `url` must be a plain `mxc://`: a pack image is already Matrix media, so
  * there is nothing to upload. Refused otherwise, so no caller can put an http
@@ -1443,7 +1507,8 @@ char *mx_rust_stickers_send(void *client,
                             const char *mimetype,
                             unsigned long long width,
                             unsigned long long height,
-                            unsigned long long size);
+                            unsigned long long size,
+                            const char *in_reply_to);
 /*
  * Add one image to a ROOM's `im.ponies.room_emotes` pack. Answers on the SAME
  * "sticker_pack_add_result" event as the user-pack path.
@@ -1512,6 +1577,10 @@ char *mx_rust_stickers_upload_to_user_pack(void *client,
  * either half — so a change takes effect at the next sign-in, not now. Takes
  * no client handle for that reason. */
 char *mx_rust_set_strict_device_trust(int enabled);
+/* The strict-trust policy this handle captured when it was built, as JSON:
+ * `strict`, `source`, the sending/receiving strategies, the configured
+ * setting and whether a rebuild would change it. */
+char *mx_rust_trust_policy(void *client);
 /* Whether media the user opens is kept between sessions: the SDK media
  * store (encrypted with the account's key; encrypted-room media only when
  * that key is in a secure keyring), plus plain kept files inside the
@@ -1557,6 +1626,16 @@ char *mx_rust_store_protection_plan(void *client);
  * "locked" or "protected". "partial" means state, event cache and crypto are
  * keyed but search is still plain. */
 char *mx_rust_store_protection_state(void *client);
+/* The local search index's key and protection state for this handle, before
+ * the first search. `state` 0: unprotected, the plaintext FTS5 index stays as
+ * it was; 1: keyed, `key_len` 32 selects SQLCipher and replaces an old
+ * plaintext index (derived data only); 2: locked, a protected account whose
+ * key is unavailable, so no index is opened or created. A wrong or missing key
+ * never rewrites an encrypted index and never touches the SDK stores. The
+ * caller scrubs `key`; nothing is logged or echoed. Returns "" or
+ * "error: ...". */
+char *mx_rust_set_search_store_key(void *client, const unsigned char *key,
+                                   unsigned long long key_len, int state);
 /* This handle's network route (rust/src/route.rs), right after mx_rust_create
  * (or mx_rust_create_background) and before any sign-in or restore, like the
  * media store key. `route_json`: {"state":"none"}, {"state":"unavailable"}, or
@@ -1887,6 +1966,9 @@ char *mx_rust_upgrade_room(void *client,
  * answers on scheduled_update_result {op_id, delay_id, action, ok,
  * category}. */
 char *mx_rust_probe_delayed_events(void *client);
+/* Which report endpoints the server advertises; answers on report_support
+ * {lifecycle, room, user}. Never sends a report. */
+char *mx_rust_probe_report_support(void *client);
 char *mx_rust_schedule_message(void *client,
                                const char *room_id,
                                const char *body,
@@ -1954,6 +2036,19 @@ char *mx_rust_save_document_version(void *client,
                                     const char *label,
                                     const char *heads,
                                     unsigned long long op_id);
+/* Named-version snapshot for one document root: a JSON array of
+   {event_id, label, sender, origin_server_ts_ms, heads}, or null when no
+   document with that identity is active and open (an empty array is the
+   authoritative snapshot of an open document). The text lookup answers a
+   JSON {ok, text} or {ok:false, category} object and never falls back to
+   the current document text. */
+char *mx_rust_document_versions(void *client,
+                                const char *room_id,
+                                const char *document_event_id);
+char *mx_rust_document_version_text(void *client,
+                                    const char *room_id,
+                                    const char *document_event_id,
+                                    const char *version_event_id);
 char *mx_rust_start_playback_session(void *client,
                                      const char *room_id,
                                      const char *source_event_id,
@@ -2067,6 +2162,20 @@ char *mx_rust_media_history_page(void *client,
                                  unsigned long long op_id);
 
 /* ---------------------------------------------------------------------------
+   ROOM MEDIA HISTORY RETRY. Same walk and answers as
+   `mx_rust_media_history_page`, plus `replay_op`: when non-zero it names the
+   page request whose start this call repeats, so a retry cannot skip a page
+   whose first answer the caller stopped waiting for. An unmatched ticket is
+   refused with an error string and moves nothing.
+*/
+char *mx_rust_media_history_replay(void *client,
+                                   const char *room_id,
+                                   unsigned int limit,
+                                   int restart,
+                                   unsigned long long replay_op,
+                                   unsigned long long op_id);
+
+/* ---------------------------------------------------------------------------
    ROOM EXPORT HISTORY WALK. See rust/src/roomexport.rs.
 
    Walks a room's history backwards from the live edge, independently of the
@@ -2096,6 +2205,32 @@ char *mx_rust_room_export_start(void *client,
    the export registered. Idempotent; emits nothing. */
 void mx_rust_room_export_cancel(void *client, unsigned long long op_id);
 
+/* Offline archive writer (rust/src/archive.rs). begin returns JSON
+   {"ok":bool,"handle":n,"error":""} and writes format.json first; records
+   and media chunks return 1 on success. finish writes the final manifest,
+   finishes the age stream and syncs the file; abort drops the writer
+   without finishing it. */
+char *mx_rust_archive_writer_begin(const char *path,
+                                   const char *passphrase,
+                                   const char *account_record_id,
+                                   const char *format_json);
+int mx_rust_archive_writer_record(unsigned long long handle,
+                                  unsigned int ordinal,
+                                  const char *line_json);
+int mx_rust_archive_writer_media_begin(unsigned long long handle,
+                                       unsigned int ordinal,
+                                       unsigned long long declared_size);
+int mx_rust_archive_writer_media_chunk(unsigned long long handle,
+                                       const unsigned char *data,
+                                       unsigned long long len);
+int mx_rust_archive_writer_media_finish(unsigned long long handle);
+int mx_rust_archive_writer_settings(unsigned long long handle,
+                                    const unsigned char *data,
+                                    unsigned long long len);
+char *mx_rust_archive_writer_finish(unsigned long long handle,
+                                    const char *manifest_extra_json);
+void mx_rust_archive_writer_abort(unsigned long long handle);
+
 /* ---------------------------------------------------------------------------
    LOCAL MESSAGE SEARCH (SQLite FTS5). See rust/src/localsearch.rs.
 
@@ -2124,11 +2259,16 @@ char *mx_rust_local_search(void *client,
                            unsigned long long op_id);
 /* What the index holds, so the UI can say what search covers instead of
    implying it covers everything. Answers on
-   `search_index_stats {op_id, messages, rooms}`. */
+   `search_index_stats {op_id, lifecycle, ok, messages, rooms, rebuild, category}`.
+   An accepted open/rebuild runs off the caller thread; while copying, the
+   nonterminal `search_index_rebuild_progress {op_id, lifecycle, kind, rebuild}`
+   may precede the terminal. */
 char *mx_rust_search_index_stats(void *client, unsigned long long op_id);
 /* Walk every joined room's cached events into the index. Bounded per call and
-   cooperative, so sign-out never waits for it. Answers on
-   `search_index_swept {op_id, rooms, written, messages, indexed_rooms}`. */
+   cooperative. Shares the asynchronous search open/rebuild and its progress
+   contract above. Answers on
+   `search_index_swept {op_id, lifecycle, ok, rooms, written, messages,
+   indexed_rooms, rebuild, category}`. */
 char *mx_rust_search_index_sweep(void *client, unsigned long long op_id);
 /* Page ONE room backwards and index what arrives — "index this room's
    history". Bounded. Answers on `search_index_deepened {op_id, ok, room_id,
@@ -2142,7 +2282,9 @@ char *mx_rust_room_search_coverage(void *client, const char *room_id, unsigned l
 /* Stop the "index this room" walk `op_id` at its next page. */
 char *mx_rust_cancel_room_search_index(void *client, unsigned long long op_id);
 /* Forget one event (the redaction path — a redacted message must not stay
-   findable by its own text), one room, or everything. Synchronous, no event. */
+   findable by its own text), one room, or everything. No event; invalidations
+   during an open/rebuild are applied before the index is exposed. Clear may
+   refuse while it is opening. */
 char *mx_rust_search_index_forget_event(void *client, const char *event_id);
 char *mx_rust_search_index_forget_room(void *client, const char *room_id);
 char *mx_rust_search_index_clear(void *client);
@@ -2238,7 +2380,8 @@ char *mx_rust_cancel_knock(void *client,
                            const char *room_id,
                            unsigned long long op_id);
 /* v0.7.x ignored users + reporting (SDK account-data / reporting APIs).
- * Results: ignore_user_result / ignored_users_list / report_message_result;
+ * Results: ignore_user_result / ignored_users_list / report_message_result /
+ * report_room_result / report_user_result;
  * remote (and local) list changes push ignored_users_changed from sync. */
 char *mx_rust_set_user_ignored(void *client,
                                const char *user_id,
@@ -2269,6 +2412,14 @@ char *mx_rust_report_message(void *client,
                              const char *event_id,
                              const char *reason,
                              unsigned long long op_id);
+char *mx_rust_report_room(void *client,
+                          const char *room_id,
+                          const char *reason,
+                          unsigned long long op_id);
+char *mx_rust_report_user(void *client,
+                          const char *user_id,
+                          const char *reason,
+                          unsigned long long op_id);
 /* 2026-08-18 voice-call signaling pipes (MSC2746 m.call.* v1 + the
  * m.rtc.notification/decline lane). Signaling only — no media stack exists;
  * SDP parameters are opaque required inputs and NEVER appear in poll
@@ -2418,6 +2569,16 @@ char *mx_rust_rtc_set_hand(void *client,
 char *mx_rust_rtc_read_hands(void *client,
                              const char *room_id,
                              unsigned long long op_id);
+/* mx_rust_rtc_sticky_view -> rtc_sticky_view {op_id, room_id, incomplete,
+ * members[], redacted_event_ids[]}. A member carries event_id, sender,
+ * member_id, slot_id, intent, ttl_ms (remaining server lifetime),
+ * expires_at_ms and authenticated (user_id/device_id from SDK decryption
+ * metadata, or null). redacted_event_ids are redactions the bounded store
+ * still remembers for the room. An empty answer string means the payload was
+ * queued; a non-empty one is an error for the caller. */
+char *mx_rust_rtc_sticky_view(void *client,
+                              const char *room_id,
+                              unsigned long long op_id);
 /* MatrixRTC phase 2 — publishing our own membership. Publish arms an
  * MSC4140 DELAYED retraction that the client restarts periodically, so a
  * crash removes the membership instead of leaving a phantom participant
@@ -2467,6 +2628,19 @@ char *mx_rust_rtc_send_media_key(void *client,
  * {"ok":false,"error":"..."}. Never returns key material.
  * Free with mx_rust_free_cstring. */
 char *mx_rust_rtc_check_media_key_envelope(const char *json);
+/* Call handoff v1 between two owner-cross-signed devices of this account.
+ * begin installs the one active binding for this bridge (room, slot, role,
+ * handoff id and the exact member instances); finish tombstones it; send
+ * carries one bounded envelope through SDK Olm to exactly the peer device.
+ * Inbound controls arrive as call_handoff {lifecycle, op, handoff_id, room_id,
+ * slot_id, source_device, target_device, source_member, target_member,
+ * source_epoch, previous_intent, reason}; send
+ * outcomes as call_handoff_sent {op_id, lifecycle, op, ok, category}. The
+ * envelope never carries a media key, access token, SFU JWT or SDP. */
+char *mx_rust_handoff_begin(void *client, const char *binding_json);
+char *mx_rust_handoff_finish(void *client, const char *handoff_id);
+char *mx_rust_handoff_send(void *client, const char *envelope_json,
+                          unsigned long long op_id);
 /* MatrixRTC phase 2 — LiveKit SFU signalling. Media stays on the C++
  * GStreamer engine; this is signalling only. Authorization uses a Matrix
  * OpenID token, so the access token never reaches the SFU, and the SFU's
@@ -2576,6 +2750,28 @@ char *mx_rust_change_password(void *client,
                               bool logout_devices,
                               unsigned long long op_id);
 char *mx_rust_password_change_probe(void *client, unsigned long long op_id);
+/* Account management: the m.3pid_changes capability + OAuth account page
+   (account_probe), the email 3PIDs (account_emails), the email token/SID
+   (email_token_result), and UIA-parked add/deactivate (email_add_result,
+   account_deactivate_result). Neither an address, the client secret nor
+   the sid is logged in Rust; only categories cross back. */
+char *mx_rust_account_probe(void *client, unsigned long long op_id);
+char *mx_rust_account_emails(void *client, unsigned long long op_id);
+char *mx_rust_email_token_request(void *client,
+                                  const char *email,
+                                  const char *client_secret,
+                                  unsigned long long send_attempt,
+                                  unsigned long long op_id);
+char *mx_rust_add_email(void *client,
+                        const char *client_secret,
+                        const char *sid,
+                        unsigned long long op_id);
+char *mx_rust_delete_email(void *client,
+                           const char *email,
+                           unsigned long long op_id);
+char *mx_rust_deactivate_account(void *client,
+                                 bool erase,
+                                 unsigned long long op_id);
 /* About page: homeserver software/features; read-only account-data listing
    (secret types redacted in Rust); SDK event-cache clear. */
 char *mx_rust_homeserver_info(void *client, unsigned long long op_id);
@@ -2905,6 +3101,15 @@ unsigned char *mx_rust_media_take(void *client,
                                   unsigned long long op_id,
                                   size_t *out_len);
 void mx_rust_media_free(unsigned char *data, size_t len);
+/*
+ * Release event-owned media lookup keys (including gallery and edit keys).
+ * SDK-cached bytes remain under SDK retention: neither exclusive event
+ * ownership nor pin-safe targeted deletion can be established. Returns
+ * immediately with JSON {"keys":n,"queued":0}.
+ */
+char *mx_rust_forget_event_media(void *client,
+                                 const char *room_id,
+                                 const char *event_id);
 
 /* Emits one upload_limit event with the server's m.upload.size. */
 char *mx_rust_fetch_upload_limit(void *client);

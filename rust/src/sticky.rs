@@ -539,6 +539,15 @@ impl StickyStore {
         self.incomplete.get(room_id).copied().unwrap_or(false)
     }
 
+    /// Event IDs whose redaction is still remembered for `room_id`.
+    pub(crate) fn redacted_events(&self, room_id: &str) -> Vec<String> {
+        self.redactions
+            .keys()
+            .filter(|(room, _)| room.as_str() == room_id)
+            .map(|(_, event_id)| event_id.clone())
+            .collect()
+    }
+
     fn collect_members(&self, room_id: Option<&str>) -> StickyView {
         let mut members: Vec<StickyMember> = self
             .members

@@ -35,6 +35,72 @@ Item {
         }
     }
 
+    QtObject {
+        id: sharedPlaybackMenuHelper
+        objectName: "sharedPlaybackMenuHelper"
+        property var controller: app.sharedPlayback
+        readonly property string joinedSession:
+            controller && controller.sessionId ? controller.sessionId : ""
+        function isVideoSource(sourceMap) {
+            return !!sourceMap && sourceMap.kind === "video"
+        }
+        function actionFor(sourceMap) {
+            return isVideoSource(sourceMap) ? qsTr("Watch together")
+                                            : qsTr("Listen together")
+        }
+        function reasonFor(sourceMap) {
+            if (!sourceMap || !sourceMap.category)
+                return qsTr("Shared playback is not available for this message.")
+            switch (sourceMap.reason || "") {
+            case "image":
+                return qsTr("Images cannot be played together.")
+            case "sticker":
+                return qsTr("Stickers cannot be played together.")
+            case "unknown_file":
+                return qsTr("This file type cannot be played together.")
+            case "not_media":
+                return qsTr("This message has no playable media.")
+            case "nonseekable":
+                return qsTr("This source cannot be seeked, so it cannot be followed.")
+            case "spoiler":
+                return qsTr("Reveal the spoiler before starting shared playback.")
+            case "redacted":
+                return qsTr("This message was deleted.")
+            case "undecryptable":
+                return qsTr("This message could not be decrypted.")
+            case "local_echo":
+                return qsTr("Wait until the message has finished sending.")
+            case "identity":
+                return qsTr("This source is no longer available in this account and room.")
+            case "unknown_event":
+                return qsTr("The source is no longer available.")
+            case "seekability_pending":
+                return qsTr("This source is still being checked.")
+            }
+            return qsTr("Shared playback is not available for this message.")
+        }
+        function menuEntry(sourceMap) {
+            const visible = !!sourceMap && (sourceMap.category || "").length > 0
+            const active = controller !== null && joinedSession.length > 0
+            const pending = !!sourceMap && sourceMap.category === "not_ready"
+                            && sourceMap.reason === "seekability_pending"
+            var enabled = visible && (sourceMap.eligible === true || pending)
+                          && !active
+            var reason = ""
+            if (active && (sourceMap.eligible === true || pending))
+                reason = qsTr("Leave the current shared session first.")
+            else if (!enabled)
+                reason = reasonFor(sourceMap)
+            return {
+                visible: visible,
+                enabled: enabled,
+                action: actionFor(sourceMap),
+                reason: reason,
+                video: isVideoSource(sourceMap)
+            }
+        }
+    }
+
     readonly property bool keyboardSelected: !!root.timelineView
         && root.timelineView.keyboardSelectedEventId !== undefined
         && root.timelineView.keyboardSelectedEventId !== ""
@@ -100,6 +166,10 @@ Item {
         && root.eventIdForActions() !== ""
         && !root.isGallery
     readonly property real selectionGutterWidth: 26
+    readonly property real selectionInset:
+        root.selectionMode && root.rowSelectable ? root.selectionGutterWidth : 0
+    readonly property real threadTagRailWidth: threadTagLoader.active
+        ? threadTagLoader.width + AppTheme.spacingXS * 2 : 0
     readonly property bool rtl: LayoutMirroring.enabled
     readonly property var messageRangeIds:
         root.timelineView && root.timelineView.messageRangeIds
@@ -364,6 +434,142 @@ Item {
     readonly property var timelineModel:
         root.timelineView && root.timelineView.timelineModel
         ? root.timelineView.timelineModel : pane.timeline
+    // Bound to the account the failed send was raised for, not the one
+    // showing when its recovery action is clicked.
+    property string rowAccountUserId: ""
+    property int sendPolicyContextGeneration: 0
+    property var sendPolicyTargetDialogItem: null
+    readonly property string activeSendPolicyAccount:
+        app.accounts ? app.accounts.activeUserId : ""
+    onActiveSendPolicyAccountChanged: invalidateSendPolicyRecovery()
+    function invalidateSendPolicyRecovery() {
+        sendPolicyContextGeneration += 1
+        if (sendPolicyTargetDialogItem)
+            sendPolicyTargetDialogItem.close()
+    }
+    function captureSendPolicyAccount() {
+        invalidateSendPolicyRecovery()
+        rowAccountUserId = model.isOwn === true
+                           ? String(model.sender || "") : ""
+    }
+    readonly property string sendPolicyCategory: model.sendErrorCategory || ""
+    readonly property var sendPolicyUsers: model.sendErrorUsers || []
+    readonly property bool sendPolicySessionAction:
+        sendPolicyCategory === "cross_signing_missing"
+        || sendPolicyCategory === "own_session_unverified"
+        || sendPolicyCategory === "cross_verification_required"
+    readonly property bool sendPolicyIdentityAction:
+        (sendPolicyCategory === "verified_identity_changed"
+         || sendPolicyCategory === "verified_user_unsigned_device")
+        && sendPolicyUsers.length > 0
+    function openSendPolicyRecovery(anchorItem) {
+        if (!root.rowActionsEnabled || model.isOwn !== true || model.status !== 2)
+            return
+        if (!app.openSendPolicyRecovery(root.rowAccountUserId,
+                                        root.sendPolicyCategory,
+                                        root.sendPolicyUsers))
+            return
+        if (!root.sendPolicyIdentityAction || !root.timelineView
+                || !root.timelineView.openSenderProfile)
+            return
+        var tl = anchorItem.mapToItem(Overlay.overlay, 0, 0)
+        var users = []
+        for (var i = 0; i < root.sendPolicyUsers.length; ++i)
+            users.push(String(root.sendPolicyUsers[i]))
+        var context = {
+            account: root.rowAccountUserId,
+            generation: root.sendPolicyContextGeneration,
+            itemKey: root.actionKey,
+            roomId: root.previewRoomId,
+            view: root.timelineView,
+            category: root.sendPolicyCategory,
+            users: users,
+            anchor: { x: tl.x, y: tl.y,
+                      width: anchorItem.width, height: anchorItem.height }
+        }
+        if (users.length === 1) {
+            openSendPolicyIdentity(context, users[0])
+            return
+        }
+        if (!sendPolicyTargetDialogItem)
+            sendPolicyTargetDialogItem = sendPolicyTargetDialogComponent.createObject(root)
+        sendPolicyTargetDialogItem.failureContext = context
+        sendPolicyTargetDialogItem.open()
+    }
+    function openSendPolicyIdentity(context, userId) {
+        if (!context || !root.rowActionsEnabled
+                || model.isOwn !== true || model.status !== 2
+                || context.generation !== root.sendPolicyContextGeneration
+                || context.account !== root.rowAccountUserId
+                || context.itemKey !== root.actionKey
+                || context.roomId !== root.previewRoomId
+                || context.view !== root.timelineView
+                || context.category !== root.sendPolicyCategory
+                || context.users.indexOf(userId) < 0
+                || root.sendPolicyUsers.indexOf(userId) < 0
+                || !root.timelineView || !root.timelineView.openSenderProfile)
+            return
+        if (!app.openSendPolicyRecovery(context.account, context.category, context.users))
+            return
+        root.timelineView.openSenderProfile({
+            userId: userId,
+            displayName: "",
+            avatarUrl: ""
+        }, context.anchor)
+    }
+    Component {
+        id: sendPolicyTargetDialogComponent
+        AppDialog {
+            id: targetDialog
+            objectName: "sendPolicyTargetDialog"
+            parent: Overlay.overlay
+            anchors.centerIn: parent
+            modal: true
+            storm: false
+            title: qsTr("Review identity")
+            standardButtons: Dialog.Cancel
+            width: Math.min(520, parent ? parent.width - 32 : 520)
+            property var failureContext: null
+            contentItem: ScrollView {
+                id: targetScroll
+                clip: true
+                contentWidth: availableWidth
+                contentHeight: targetRows.implicitHeight
+                implicitHeight: Math.min(contentHeight, Math.max(80,
+                    (targetDialog.parent ? targetDialog.parent.height : 480) - 160))
+                ColumnLayout {
+                    id: targetRows
+                    width: targetScroll.availableWidth
+                    Repeater {
+                        model: targetDialog.failureContext
+                               ? targetDialog.failureContext.users : []
+                        RowLayout {
+                            id: targetRow
+                            required property int index
+                            required property string modelData
+                            Layout.fillWidth: true
+                            Label {
+                                Layout.fillWidth: true
+                                text: targetRow.modelData
+                                textFormat: Text.PlainText
+                                wrapMode: Text.WrapAnywhere
+                            }
+                            AppButton {
+                                objectName: "sendPolicyTarget_" + targetRow.index
+                                text: qsTr("Review identity")
+                                onClicked: {
+                                    var context = targetDialog.failureContext
+                                    var userId = targetRow.modelData
+                                    targetDialog.close()
+                                    root.openSendPolicyIdentity(context, userId)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     function canCancelSendAt(viewRow) {
         return root.timelineModel !== null
             && typeof root.timelineModel.canCancelSend === "function"
@@ -570,22 +776,28 @@ Item {
             return
         var component = Qt.createComponent(
             Qt.resolvedUrl("LocalAiResultLoaders.qml"))
+        root.localAiBlockComponent = component
         if (component.status === Component.Loading) {
             component.statusChanged.connect(function() {
+                if (root.localAiBlockComponent !== component)
+                    return
                 if (component.status === Component.Ready) {
-                    root.localAiBlockComponent = component
-                    root.createLocalAiBlock()
+                    if (app.ai && app.ai.enabled)
+                        root.createLocalAiBlock()
+                    else
+                        root.syncLocalAiBlocks()
                 } else if (component.status === Component.Error) {
+                    root.localAiBlockComponent = null
                     component.destroy()
                 }
             })
             return
         }
         if (component.status !== Component.Ready) {
+            root.localAiBlockComponent = null
             component.destroy()
             return
         }
-        root.localAiBlockComponent = component
         root.createLocalAiBlock()
     }
     Connections {
@@ -971,6 +1183,7 @@ Item {
 
     objectName: "messageDelegateRoot"
     function resetForReuse() {
+        captureSendPolicyAccount()
         menuEventId = ""
         linkEdit = null
         if (linkMenuItem && linkMenuItem.visible)
@@ -1047,7 +1260,8 @@ Item {
         root.timelineView.openSenderProfile({
             userId: userId,
             displayName: model.senderDisplayName || "",
-            avatarUrl: model.senderAvatarMxc || ""
+            avatarUrl: model.senderAvatarMxc || "",
+            eventId: model.eventId || ""
         }, anchor || root.pointerAnchor())
     }
     function pointerAnchor() {
@@ -1106,6 +1320,35 @@ Item {
         if (!code || code.length === 0) return
         root.copyToClipboard(code)
         app.noticeReported(qsTr("Copied"))
+    }
+    property real pendingCopyRequestId: 0
+    property real completedCopyRequestId: 0
+    property bool completedCopyOk: true
+    property string completedCopyMessage: ""
+    function showCopyResult(requestId, ok, message) {
+        if (requestId === 0 || requestId !== root.pendingCopyRequestId)
+            return
+        root.pendingCopyRequestId = 0
+        app.noticeReported(ok ? qsTr("Copied") : message)
+    }
+    function startImageCopy() {
+        // A cached copy finishes synchronously, before its id is returned.
+        root.pendingCopyRequestId = 0
+        root.completedCopyRequestId = 0
+        var requestId = app.copyImageToClipboard(model.mediaKey || "")
+        root.pendingCopyRequestId = requestId
+        if (requestId !== 0 && root.completedCopyRequestId === requestId)
+            root.showCopyResult(requestId, root.completedCopyOk,
+                                root.completedCopyMessage)
+    }
+    Connections {
+        target: (typeof app !== "undefined" && app) ? app : null
+        function onCopyImageFinished(ok, message, requestId) {
+            root.completedCopyRequestId = requestId
+            root.completedCopyOk = ok
+            root.completedCopyMessage = message
+            root.showCopyResult(requestId, ok, message)
+        }
     }
     readonly property bool inThreadPanel:
         root.timelineView && root.timelineView.threadContext === true
@@ -1289,6 +1532,7 @@ Item {
             return false
         var kind = model.errorKind || ""
         return kind !== "membership"
+               && kind !== "malformed"
                && kind !== "sender_unverified_device"
                && kind !== "sender_identity_changed"
                && kind !== "withheld"
@@ -1430,6 +1674,7 @@ Item {
     }
 
     readonly property string replySenderKey: model.replyToSenderId || ""
+    readonly property bool replyTargetsMe: model.replyToMe === true
     readonly property bool replyOnOwnBubble:
         bubbleMode && model.isOwn === true
     readonly property bool drawsOnOwnBubble: bubbleMode && model.isOwn === true
@@ -1440,8 +1685,9 @@ Item {
     readonly property color inlineLinkInk:
         drawsOnOwnBubble ? AppTheme.ownBubbleText : AppTheme.link
     readonly property color replySenderInk:
-        replyOnOwnBubble ? AppTheme.ownBubbleText
-                         : AppTheme.userColor(replySenderKey)
+        replyTargetsMe && !replyOnOwnBubble ? AppTheme.accent
+        : replyOnOwnBubble ? AppTheme.ownBubbleText
+                           : AppTheme.userColor(replySenderKey)
     readonly property color replyBodyInk:
         replyOnOwnBubble ? ownBubbleSecondaryInk : AppTheme.textSecondary
 
@@ -1482,7 +1728,7 @@ Item {
             ownBubble: root.bubbleMode && model.isOwn === true
             contentItems: root.bubbleMode ? [bubble] : bubbleContent.children
             collisionItems: {
-                var items = [metaRowLoader, previewLoader]
+                var items = [metaRowLoader, previewLoader, threadTagLoader]
                 var chips = reactionsLoader.item
                             ? reactionsLoader.item.children : []
                 for (var i = 0; i < chips.length; ++i)
@@ -1602,6 +1848,7 @@ Item {
                                                    roomEncrypted)
     }
     Component.onCompleted: {
+        captureSendPolicyAccount()
         refreshHeightSeed()
         refreshPreview()
         refreshMediaHidden()
@@ -1609,6 +1856,7 @@ Item {
         syncLocalAiBlocks()
     }
     onActionKeyChanged: {
+        invalidateSendPolicyRecovery()
         refreshHeightSeed()
         refreshPreview()
         embedExpanded = false
@@ -1801,6 +2049,7 @@ Item {
             objectName: "stateActivityGroup"
             groupId: model.stateGroupId || ""
             entries: root.stateActivityEntries
+            timelineModel: root.timelineModel
             expanded: root.timelineView
                       ? root.timelineView.stateGroupExpanded(groupId, entries)
                       : false
@@ -1808,6 +2057,7 @@ Item {
                 if (root.timelineView)
                     root.timelineView.toggleStateGroup(groupId, entries)
             }
+            onViewSourceRequested: (eventId) => root.openEventSource(eventId)
         }
     }
 
@@ -1892,6 +2142,7 @@ Item {
         acceptedButtons: Qt.LeftButton
         function inOwnedBand(pos) {
             var skip = [bubble, avatarSlot.visible ? avatarSlot : null,
+                        threadTagLoader.visible ? threadTagLoader : null,
                         receiptStripLoader.row,
                         messageActionBarLoader.visible
                             ? messageActionBarLoader : null]
@@ -1919,12 +2170,22 @@ Item {
     }
     TapHandler {
         objectName: "rowContextTap"
-        enabled: layout.visible
+        enabled: root.isStateActivity ? root.stateActivityEntries.length > 0
+                                      : layout.visible
         acceptedButtons: Qt.RightButton
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        onTapped: (eventPoint, button) =>
+        onTapped: (eventPoint, button) => {
+            if (root.isStateActivity) {
+                if (stateActivity.item && stateActivity.item.openMenuAt) {
+                    var p = stateActivity.item.mapFromItem(
+                                root, eventPoint.position.x, eventPoint.position.y)
+                    stateActivity.item.openMenuAt(p.x, p.y)
+                }
+                return
+            }
             root.openContextMenuFrom(eventPoint.position.x, eventPoint.position.y,
                                      false, true)
+        }
     }
 
     ColumnLayout {
@@ -1933,7 +2194,9 @@ Item {
                  && !root.isThreadKeyWait
         y: root.messageTopSpacing
         x: root.selectionMode && root.rowSelectable ? root.selectionGutterWidth : 0
-        width: parent.width - x
+        // The tag rail reserves width rather than height, mirrored in RTL.
+        width: Math.max(0, parent.width - x - root.threadTagRailWidth)
+        transform: Translate { x: root.rtl ? root.threadTagRailWidth : 0 }
         spacing: 2
         z: 1
 
@@ -2068,6 +2331,9 @@ Item {
                 readonly property bool mentionBarVisible:
                     model.roomMentionHighlighted === true
                     || (model.mentionsMe === true
+                        && (model.pushHighlighted === true
+                            || model.pushVerdictKnown !== true))
+                    || (model.replyToMe === true && model.isOwn !== true
                         && (model.pushHighlighted === true
                             || model.pushVerdictKnown !== true))
                 Rectangle {
@@ -2231,68 +2497,6 @@ Item {
                     }
 
                     Loader {
-                        id: threadTagLoader
-                        objectName: "threadTagLoader"
-                        active: root.threadInline && root.rowThreadId !== ""
-                                && model.redacted !== true
-                        visible: active
-                        Layout.fillWidth: false
-                        Layout.maximumWidth: root.contentInnerCap
-                        sourceComponent: AbstractButton {
-                            id: threadTag
-                            objectName: "threadTag"
-                            readonly property bool narrowed:
-                                (root.timelineModel.threadFilterRootId || "")
-                                === root.rowThreadId
-                            readonly property color ink:
-                                AppTheme.userColor(root.rowThreadId)
-                            enabled: root.rowActionsEnabled
-                            focusPolicy: Qt.NoFocus
-                            hoverEnabled: true
-                            padding: 0
-                            leftPadding: AppTheme.spacingXS
-                            rightPadding: AppTheme.spacingS
-                            implicitHeight: AppTheme.scaled(18)
-                            Accessible.name: text
-                            text: narrowed ? qsTr("Back to the room")
-                                           : qsTr("Open this thread")
-                            ToolTip.text: text
-                            ToolTip.visible: hovered
-                            ToolTip.delay: 500
-                            background: Rectangle {
-                                radius: height / 2
-                                color: threadTag.hovered
-                                       ? Qt.alpha(threadTag.ink, 0.22)
-                                       : Qt.alpha(threadTag.ink, 0.12)
-                            }
-                            contentItem: Row {
-                                spacing: AppTheme.spacingXS
-                                Icon {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    name: threadTag.narrowed ? "close" : "forum"
-                                    size: 12
-                                    color: threadTag.ink
-                                }
-                                Label {
-                                    objectName: "threadTagLabel"
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: (model.threadRootId || "").length > 0
-                                          ? qsTr("in thread") : qsTr("thread")
-                                    color: threadTag.ink
-                                    font.pixelSize: AppTheme.textMicro
-                                    font.strikeout: threadTag.narrowed
-                                }
-                            }
-                            onClicked: {
-                                if (narrowed)
-                                    root.timelineModel.threadFilterRootId = ""
-                                else
-                                    root.showThread(root.rowThreadId)
-                            }
-                        }
-                    }
-
-                    Loader {
                         id: replyLoader
                         active: !!model.replyToEventId && model.replyToEventId.length > 0
                                 && !model.redacted
@@ -2316,9 +2520,14 @@ Item {
                             border.width: activeFocus ? 2 : 0
                             border.color: AppTheme.focusRing
                             Accessible.role: Accessible.Button
-                            Accessible.name: (model.replyToSender || "").length > 0
-                                ? qsTr("Go to message from %1").arg(model.replyToSender)
-                                : qsTr("Go to the original message")
+                            Accessible.name: root.replyTargetsMe
+                                ? qsTr("Your message, replied to by %1").arg(
+                                      model.isOwn === true
+                                      ? qsTr("You")
+                                      : (model.senderDisplayName || model.sender))
+                                : (model.replyToSender || "").length > 0
+                                    ? qsTr("Go to message from %1").arg(model.replyToSender)
+                                    : qsTr("Go to the original message")
                             Accessible.onPressAction: root.navigateToReplyTarget()
                             Keys.onReturnPressed: (event) => {
                                 root.navigateToReplyTarget()
@@ -2407,16 +2616,34 @@ Item {
                                         }
                                     }
                                 }
-                                Label {
-                                    objectName: "replyQuoteSender"
-                                    text: model.replyToSender || qsTr("Reply")
-                                    textFormat: Text.PlainText
-                                    color: root.replySenderInk
-                                    font.pixelSize: AppTheme.textMeta
-                                    font.weight: AppTheme.weightStrong
-                                    elide: Label.ElideRight
-                                    maximumLineCount: 1
-                                    Layout.maximumWidth: AppTheme.scaled(180)
+                                Rectangle {
+                                    id: replySenderPill
+                                    objectName: "replyQuoteSenderPill"
+                                    readonly property bool own: root.replyTargetsMe
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Layout.preferredWidth: Math.min(
+                                        replySenderLabel.implicitWidth + (own ? 12 : 0),
+                                        AppTheme.scaled(180))
+                                    Layout.preferredHeight:
+                                        replySenderLabel.implicitHeight + (own ? 4 : 0)
+                                    radius: height / 2
+                                    color: own ? Qt.alpha(root.replySenderInk, 0.14)
+                                               : "transparent"
+                                    Label {
+                                        id: replySenderLabel
+                                        objectName: "replyQuoteSender"
+                                        anchors.centerIn: parent
+                                        width: Math.min(implicitWidth,
+                                                        parent.width - (replySenderPill.own ? 12 : 0))
+                                        text: model.replyToSender || qsTr("Reply")
+                                        textFormat: Text.PlainText
+                                        color: root.replySenderInk
+                                        font.pixelSize: AppTheme.textMeta
+                                        font.weight: AppTheme.weightStrong
+                                        elide: Label.ElideRight
+                                        maximumLineCount: 1
+                                        horizontalAlignment: Text.AlignHCenter
+                                    }
                                 }
                                 Label {
                                     objectName: "replyQuoteBody"
@@ -2491,6 +2718,54 @@ Item {
                                               ? audioComponent
                                             : model.isFile  ? fileComponent
                                             : null
+                        }
+                    }
+
+                    Loader {
+                        id: sharedPlaybackInvitationLoader
+                        objectName: "sharedPlaybackInvitationLoader"
+                        readonly property var invitation: {
+                            if (typeof app === "undefined" || !app
+                                    || !app.sharedPlaybackInvitation)
+                                return ({})
+                            return app.sharedPlaybackInvitation
+                        }
+                        active: root.mediaMsgtype !== ""
+                                && !root.spoilerHidden
+                                && invitation.sourceEventId ===
+                                   (model.eventId || "")
+                        visible: active
+                        Layout.alignment: Qt.AlignLeft
+                        Layout.preferredWidth: item ? item.implicitWidth : 0
+                        Layout.maximumWidth: root.contentInnerCap
+                        sourceComponent: Component {
+                            SharedPlaybackCard {
+                                controller: app.sharedPlayback
+                                player: {
+                                    if (typeof app.sharedPlaybackPlayer
+                                            === "undefined"
+                                            || !app.sharedPlaybackPlayer)
+                                        return null
+                                    return app.sharedPlaybackPlayer
+                                }
+                                timelineModel: root.timelineModel
+                                source: sharedPlaybackInvitationLoader
+                                        .invitation.source || ({})
+                                sessionId: sharedPlaybackInvitationLoader
+                                           .invitation.sessionId || ""
+                                roomId: sharedPlaybackInvitationLoader
+                                        .invitation.roomId || ""
+                                invitationAgeMs:
+                                    typeof sharedPlaybackInvitationLoader
+                                        .invitation.ageMs !== "undefined"
+                                        ? sharedPlaybackInvitationLoader
+                                              .invitation.ageMs : -1
+                                maxDurationMs:
+                                    sharedPlaybackInvitationLoader
+                                        .invitation.maxDurationMs || 14400000
+                                inviterName: sharedPlaybackInvitationLoader
+                                             .invitation.senderDisplayName || ""
+                            }
                         }
                     }
 
@@ -2603,9 +2878,8 @@ Item {
                                       ? AppTheme.scaled(root.compactMode
                                                         || root.inThreadPanel ? 48 : 60)
                                       : AppTheme.scaled(
-                                            bodyLoader.isMediaCaption ? 12
-                                            : root.compactMode || root.inThreadPanel
-                                              ? 13 : 14),
+                                            root.compactMode || root.inThreadPanel
+                                            ? 13 : 14),
                                   model.redacted || model.undecryptable === true
                                   || root.isEmoteRow)
                         sourceComponent: TextEdit {
@@ -2776,9 +3050,8 @@ Item {
                                                    : AppTheme.otherBubbleText
                                             font.family: AppTheme.uiFont
                                             font.pixelSize: AppTheme.scaled(
-                                                root.mediaCaptionBody ? 12
-                                                : root.compactMode
-                                                  || root.inThreadPanel
+                                                root.compactMode
+                                                || root.inThreadPanel
                                                 ? 13 : 14)
                                             wrapMode: Text.Wrap
                                             readOnly: true
@@ -2919,6 +3192,8 @@ Item {
                                         return qsTr("This session can't unlock "
                                                     + "encrypted messages")
                                     var kind = model.errorKind || ""
+                                    if (kind === "malformed")
+                                        return qsTr("Unable to decrypt this message")
                                     if (kind === "membership")
                                         return qsTr("Sent before you joined")
                                     if (kind === "sender_unverified_device")
@@ -2936,6 +3211,7 @@ Item {
                                 font.italic: true
                             }
                             Label {
+                                visible: model.errorKind !== "malformed"
                                 text: qsTr("Retry decryption")
                                 color: root.inlineLinkInk
                                 font.pixelSize: AppTheme.textMeta
@@ -3095,6 +3371,21 @@ Item {
                                             if (why === "room_gone")
                                                 return qsTr("%1 • not sent: you're no longer in this room")
                                                     .arg(ts)
+                                            if (why === "cross_signing_missing")
+                                                return qsTr("%1 • not sent: this session has no cross-signing keys")
+                                                    .arg(ts)
+                                            if (why === "own_session_unverified")
+                                                return qsTr("%1 • not sent: this session is not verified")
+                                                    .arg(ts)
+                                            if (why === "cross_verification_required")
+                                                return qsTr("%1 • not sent: this session needs cross-signing verification")
+                                                    .arg(ts)
+                                            if (why === "verified_identity_changed")
+                                                return qsTr("%1 • not sent: a verified identity changed")
+                                                    .arg(ts)
+                                            if (why === "verified_user_unsigned_device")
+                                                return qsTr("%1 • not sent: a recipient's device is unsigned")
+                                                    .arg(ts)
                                             return qsTr("%1 • failed").arg(ts)
                                         }
                                         if (model.edited) return qsTr("(edited)")
@@ -3137,6 +3428,7 @@ Item {
                                 }
                             }
                             Label {
+                                objectName: "retrySendLink"
                                 visible: model.isOwn && model.status === 2
                                 text: qsTr("Retry")
                                 color: root.inlineLinkInk
@@ -3147,6 +3439,51 @@ Item {
                                     cursorShape: Qt.PointingHandCursor
                             onClicked: root.timelineModel.retrySend(
                                                    root.sourceModelRow(index))
+                                }
+                            }
+                            Label {
+                                id: sendPolicyActionLabel
+                                objectName: "sendPolicyActionLink"
+                                visible: model.isOwn === true
+                                         && model.status === 2
+                                         && (root.sendPolicySessionAction
+                                             || root.sendPolicyIdentityAction)
+                                text: root.sendPolicySessionAction
+                                      ? qsTr("Verify this session")
+                                      : qsTr("Review identity")
+                                color: root.inlineLinkInk
+                                font.pixelSize: AppTheme.textMicro
+                                font.underline: true
+                                activeFocusOnTab: root.rowActionsEnabled
+                                enabled: root.rowActionsEnabled
+                                Accessible.role: Accessible.Button
+                                Accessible.name: text
+                                Accessible.onPressAction: sendPolicyActionLabel.activate()
+                                function activate() {
+                                    if (enabled && visible)
+                                        root.openSendPolicyRecovery(sendPolicyActionLabel)
+                                }
+                                function activateFromKey(event) {
+                                    if (!event.isAutoRepeat)
+                                        activate()
+                                    event.accepted = true
+                                }
+                                Keys.onReturnPressed: (event) => sendPolicyActionLabel.activateFromKey(event)
+                                Keys.onEnterPressed: (event) => sendPolicyActionLabel.activateFromKey(event)
+                                Keys.onSpacePressed: (event) => sendPolicyActionLabel.activateFromKey(event)
+                                Rectangle {
+                                    anchors.fill: parent
+                                    visible: sendPolicyActionLabel.activeFocus
+                                    color: "transparent"
+                                    radius: AppTheme.radiusSm
+                                    border.width: 2
+                                    border.color: AppTheme.focusRing
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    enabled: root.rowActionsEnabled
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: sendPolicyActionLabel.activate()
                                 }
                             }
                             Label {
@@ -3895,6 +4232,96 @@ Item {
     }
 
     Loader {
+        id: threadTagLoader
+        objectName: "threadTagLoader"
+        active: root.threadInline && root.rowThreadId !== ""
+                && model.redacted !== true && root.presentableRow
+        visible: active && layout.visible && height > 0
+        readonly property real iconSize: AppTheme.scaled(13)
+        readonly property real iconOnlyWidth: iconSize + AppTheme.spacingXS * 2
+        readonly property real labelWidthCap: Math.min(AppTheme.scaled(112),
+            (root.width - root.selectionInset) / 4)
+        width: !active ? 0
+               : item && item.implicitWidth <= labelWidthCap
+                 ? item.implicitWidth : iconOnlyWidth
+        height: !active ? 0 : Math.max(0, Math.min(AppTheme.scaled(18),
+            Math.max(avatarSlot.implicitHeight, bubble.implicitHeight) - root.bubblePad,
+            root.height - y))
+        x: root.rtl ? root.selectionInset + AppTheme.spacingXS
+                    : root.width - width - AppTheme.spacingXS
+        y: layout.y + bubbleRow.y + root.bubblePad
+        z: 3
+        sourceComponent: AbstractButton {
+            id: threadTag
+            objectName: "threadTag"
+            readonly property bool narrowed:
+                (root.timelineModel.threadFilterRootId || "") === root.rowThreadId
+            readonly property color ink: AppTheme.userColor(root.rowThreadId)
+            readonly property color foreground:
+                AppTheme.contrastRatio(ink, "black") >= AppTheme.contrastRatio(ink, "white")
+                ? "black" : "white"
+            enabled: root.rowActionsEnabled
+            focusPolicy: Qt.NoFocus
+            hoverEnabled: true
+            padding: 0
+            leftPadding: AppTheme.spacingXS
+            rightPadding: AppTheme.spacingXS
+            implicitWidth: threadTagLoader.iconOnlyWidth + AppTheme.spacingXS
+                           + tagLabel.implicitWidth
+            implicitHeight: AppTheme.scaled(18)
+            Accessible.name: text
+            text: narrowed ? qsTr("Back to the room") : qsTr("Open this thread")
+            ToolTip.text: text
+            ToolTip.visible: hovered
+            ToolTip.delay: 500
+            background: Rectangle {
+                radius: height / 2
+                color: threadTag.ink
+                border.width: threadTag.hovered ? 1 : 0
+                border.color: threadTag.foreground
+            }
+            contentItem: Item {
+                Row {
+                    anchors.centerIn: parent
+                    width: Math.min(implicitWidth, parent.width)
+                    spacing: AppTheme.spacingXS
+                    Icon {
+                        objectName: "threadTagIcon"
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: threadTag.narrowed ? "close" : "forum"
+                        size: Math.max(1, Math.min(threadTagLoader.iconSize,
+                                                   Math.floor(threadTag.height - 2)))
+                        width: size
+                        height: size
+                        color: threadTag.foreground
+                    }
+                    Label {
+                        id: tagLabel
+                        objectName: "threadTagLabel"
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: threadTag.width + 0.01 >= threadTag.implicitWidth
+                                 && threadTag.height >= implicitHeight
+                        text: (model.threadRootId || "").length > 0
+                              ? qsTr("in thread")
+                              : model.threadReplyCount > 0
+                                ? qsTr("thread (%1)").arg(model.threadReplyCount)
+                                : qsTr("thread")
+                        color: threadTag.foreground
+                        font.pixelSize: AppTheme.textMicro
+                        font.strikeout: threadTag.narrowed
+                    }
+                }
+            }
+            onClicked: {
+                if (narrowed)
+                    root.timelineModel.threadFilterRootId = ""
+                else
+                    root.showThread(root.rowThreadId)
+            }
+        }
+    }
+
+    Loader {
         id: receiptStripLoader
         readonly property Item row: item ? item.row : null
         readonly property real rowWidth: row ? row.width : 0
@@ -3907,7 +4334,7 @@ Item {
         visible: active
         opacity: root.revealOpacity(root.receiptsMode)
         enabled: opacity > 0
-        x: layout.x
+        x: layout.x + (root.rtl ? root.threadTagRailWidth : 0)
         width: layout.width
         y: root.ownBubbleReceiptFooter
            ? layout.y + bubbleRow.y
@@ -4271,6 +4698,7 @@ Item {
                             receiptRow.openProfileFor(chip, reader)
                     }
                 }
+
                 ToolTip.text: readReceiptStrip.summary
                 ToolTip.visible: receiptHover.hovered && readReceiptStrip.sentOnly
                                  && readReceiptStrip.summary.length > 0
@@ -4310,6 +4738,25 @@ Item {
                            : (model.body || "").length > 0)
             && !root.isGallery
     }
+    readonly property var sharedPlaybackMenuSource: {
+        if (root.menuEventId === "" || root.mediaMsgtype === "")
+            return ({})
+        return root.timelineModel.sharedPlaybackSource(
+            root.timelineModel.ownUserId(),
+            root.timelineModel.realRoomIdForEvent(root.menuEventId),
+            root.menuEventId, !root.spoilerHidden)
+    }
+    readonly property var sharedPlaybackMenuEntry:
+        sharedPlaybackMenuHelper.menuEntry(root.sharedPlaybackMenuSource)
+    function requestSharedPlayback() {
+        if (!root.sharedPlaybackMenuEntry.enabled || root.menuEventId === "")
+            return
+        const roomId =
+            root.timelineModel.realRoomIdForEvent(root.menuEventId)
+        if (typeof app.startSharedPlayback === "function")
+            app.startSharedPlayback(root.timelineModel, roomId,
+                                    root.menuEventId, !root.spoilerHidden)
+    }
     function beginForward() {
         if (!forwardEligible() || root.menuEventId === "")
             return
@@ -4340,6 +4787,20 @@ Item {
                 mediaHeight: model.mediaHeight || 0,
                 mediaSpoiler: model.mediaSpoiler === true
             })
+    }
+    property var expiryDialogItem: null
+    function openExpiryDialog(ids, threadRootId) {
+        if (!ids || ids.length === 0)
+            return
+        if (!expiryDialogItem)
+            expiryDialogItem = expiryDialogComponent.createObject(root)
+        const account = app.accounts && app.accounts.activeUserId
+                        ? app.accounts.activeUserId
+                        : (app.messageExpiry ? app.messageExpiry.accountUserId
+                                             : "")
+        expiryDialogItem.openFor(
+            root.timelineModel.realRoomIdForEvent(ids[0]), ids,
+            threadRootId || "", account)
     }
     function deleteThisMessage() {
         var id = root.menuEventId
@@ -4390,6 +4851,94 @@ Item {
         root.copyToClipboard(root.timelineModel.plainTextForMessages(
             root.messageIdsForCopy(fromKeyboard), app.settings.clockTimeFormat))
     }
+    function summarizeSelection() {
+        var ids = root.inDragSelection ? root.timelineView.dragSelection.ids
+                : root.inMessageRange ? root.messageRangeIds : []
+        if (ids.length === 0)
+            return
+        var roomId = root.timelineModel.realRoomIdForEvent(root.menuEventId || "")
+        if (roomId === "")
+            return
+        app.summaries.summarizeSelection(
+            roomId, ids, root.inThreadPanel ? (pane.thread.rootEventId || "") : "")
+    }
+    function summarizeFromHere() {
+        if (root.menuEventId === "")
+            return
+        var roomId = root.timelineModel.realRoomIdForEvent(root.menuEventId)
+        if (roomId === "")
+            return
+        app.summaries.summarizeFrom(
+            roomId, root.menuEventId,
+            root.inThreadPanel ? (pane.thread.rootEventId || "") : "")
+    }
+    readonly property bool quoteTargetAccepts:
+        root.inThreadPanel ? pane.thread.active : !pane.thread.active
+    function insertQuote(text) {
+        if (text === "" || !root.quoteTargetAccepts)
+            return
+        var target = root.inThreadPanel ? pane.thread : pane.composer
+        if (target && target.requestQuote)
+            target.requestQuote(text)
+    }
+    function delegateForEventId(eventId) {
+        if (!root.timelineView || !root.timelineModel || eventId === "")
+            return null
+        var row = root.timelineModel.rowForEventId(eventId)
+        if (row < 0)
+            return null
+        var stableId = root.timelineModel.stableIdAt(row)
+        if (stableId !== "" && stableId === root.actionKey)
+            return root
+        if (root.timelineView.delegateForStableId && stableId !== "")
+            return root.timelineView.delegateForStableId(stableId)
+        if (root.timelineView.itemAtIndex)
+            return root.timelineView.itemAtIndex(row)
+        return null
+    }
+    function dragSelectedTextOf(item) {
+        return item && item.dragSelectedText ? item.dragSelectedText() : ""
+    }
+    function quotePartsForIds(ids, endSelectionOnly) {
+        var parts = []
+        for (var i = 0; i < ids.length; ++i) {
+            var text = ""
+            if (!endSelectionOnly || i === 0 || i === ids.length - 1)
+                text = root.dragSelectedTextOf(
+                    root.delegateForEventId(ids[i]))
+            parts.push({ eventId: ids[i], text: text })
+        }
+        return parts
+    }
+    function quoteMessage() {
+        if (root.inDragSelection
+                && root.timelineView.dragSelection.ids.length > 0) {
+            root.insertQuote(root.timelineModel.quoteTextForParts(
+                root.quotePartsForIds(
+                    root.timelineView.dragSelection.ids.slice(), false)))
+            return
+        }
+        if (root.messageRangeIds.length > 1
+                && root.messageRangeIds.indexOf(root.menuEventId) >= 0) {
+            root.insertQuote(root.timelineModel.quoteTextForParts(
+                root.quotePartsForIds(root.messageRangeIds.slice(), true)))
+            return
+        }
+        root.insertQuote(
+            root.timelineModel.quoteTextForEvent(root.menuEventId))
+    }
+    function quoteSelection() {
+        if (root.inDragSelection
+                || (root.messageRangeIds.length > 1
+                    && root.messageRangeIds.indexOf(root.menuEventId) >= 0)) {
+            root.quoteMessage()
+            return
+        }
+        if (root.menuSelection === "")
+            return
+        root.insertQuote(root.timelineModel.quoteTextForParts([
+            { eventId: root.menuEventId, text: root.menuSelection }]))
+    }
     function copyMessageLink() {
         if (root.menuEventId !== "")
             root.copyToClipboard(
@@ -4414,7 +4963,7 @@ Item {
             app.savedMessages.save(roomId, root.menuEventId, threadRootId)
         }
     }
-    function runSelectionAction(action) {
+    function runSelectionAction(action: string): bool {
         if (model.isVirtual === true || !model.eventId)
             return false
         if (action === "timeline.jumpToRepliedMessage" || action === "timeline.showReplies") {
@@ -4465,6 +5014,7 @@ Item {
         case "timeline.copyMessageText": copyMessageText(true); return true
         case "timeline.copyMessageLink": copyMessageLink(); return true
         case "timeline.copyMessages": copyMessages(true); return true
+        case "timeline.quoteMessage": quoteMessage(); return true
         case "timeline.viewMessageSource":
             if (root.timelineModel.requestEventSource)
                 openEventSource(root.menuEventId)
@@ -4655,7 +5205,8 @@ Item {
             dialogShortcuts: app.appLock.locked ? null : app.shortcuts
             ownsLocalShortcut: (event) => {
                 const key = app.shortcuts.sequenceFromKeyEvent(event.key, event.modifiers)
-                return key !== "" && Object.values(moreMenu.menuKeys).includes(key)
+                return key !== "" && moreMenu.localShortcuts.some(shortcut =>
+                    shortcut.enabled && shortcut.sequence === key)
             }
             menuWidth: AppTheme.menuWidthMessage
             contextLabel: qsTr("Message · %1 · %2")
@@ -4686,12 +5237,21 @@ Item {
                     save: app.shortcuts.sequenceFor("menu.save"),
                     copyText: app.shortcuts.sequenceFor("menu.copyText"),
                     copyMessages: app.shortcuts.sequenceFor("menu.copyMessages"),
+                    quote: app.shortcuts.sequenceFor("menu.quote"),
                     copyImage: app.shortcuts.sequenceFor("menu.copyImage"),
                     copyUserId: app.shortcuts.sequenceFor("menu.copyUserId"),
                     viewDetails: app.shortcuts.sequenceFor("menu.viewDetails"),
                     viewSource: app.shortcuts.sequenceFor("menu.viewSource"),
                     forward: app.shortcuts.sequenceFor("menu.forward")
                 }
+            }
+            readonly property var localShortcuts: [
+                replyShortcut, replyInThreadShortcut, editShortcut, saveShortcut,
+                copyTextShortcut, copyMessagesShortcut, copyImageShortcut, copyUserIdShortcut,
+                viewDetailsShortcut, viewSourceShortcut, forwardShortcut
+            ]
+            function itemAvailable(item) {
+                return item.visible && item.enabled
             }
             function runItem(item) {
                 if (item.visible && item.enabled) {
@@ -4700,70 +5260,89 @@ Item {
                 }
             }
             Shortcut {
+                id: replyShortcut
                 sequence: moreMenu.menuKeys.reply
-                enabled: moreMenu.opened && !app.appLock.locked
+                enabled: moreMenu.opened && !app.appLock.locked && moreMenu.itemAvailable(replyMenuItem)
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(replyMenuItem)
             }
             Shortcut {
+                id: replyInThreadShortcut
                 sequence: moreMenu.menuKeys.replyInThread
-                enabled: moreMenu.opened && !app.appLock.locked
+                enabled: moreMenu.opened && !app.appLock.locked && moreMenu.itemAvailable(replyInThreadMenuItem)
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(replyInThreadMenuItem)
             }
             Shortcut {
-                sequence: moreMenu.menuKeys.edit
+                sequence: moreMenu.menuKeys.quote
                 enabled: moreMenu.opened && !app.appLock.locked
+                context: Qt.ApplicationShortcut
+                onActivated: moreMenu.runItem(quoteMenuItem)
+            }
+            Shortcut {
+                id: editShortcut
+                sequence: moreMenu.menuKeys.edit
+                enabled: moreMenu.opened && !app.appLock.locked && moreMenu.itemAvailable(editMenuItem)
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(editMenuItem)
             }
             Shortcut {
+                id: saveShortcut
                 sequence: moreMenu.menuKeys.save
-                enabled: moreMenu.opened && !app.appLock.locked
+                enabled: moreMenu.opened && !app.appLock.locked && moreMenu.itemAvailable(saveMenuItem)
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(saveMenuItem)
             }
             Shortcut {
+                id: copyTextShortcut
                 sequence: moreMenu.menuKeys.copyText
                 enabled: moreMenu.opened && !app.appLock.locked
+                         && moreMenu.itemAvailable(copySelectionMenuItem.visible
+                                                   ? copySelectionMenuItem : copyTextMenuItem)
                 context: Qt.ApplicationShortcut
                 onActivated: copySelectionMenuItem.visible
                              ? moreMenu.runItem(copySelectionMenuItem)
                              : moreMenu.runItem(copyTextMenuItem)
             }
             Shortcut {
+                id: copyMessagesShortcut
                 sequence: moreMenu.menuKeys.copyMessages
-                enabled: moreMenu.opened && !app.appLock.locked
+                enabled: moreMenu.opened && !app.appLock.locked && moreMenu.itemAvailable(copyMessagesMenuItem)
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(copyMessagesMenuItem)
             }
             Shortcut {
+                id: copyImageShortcut
                 sequence: moreMenu.menuKeys.copyImage
-                enabled: moreMenu.opened && !app.appLock.locked
+                enabled: moreMenu.opened && !app.appLock.locked && moreMenu.itemAvailable(copyImageMenuItem)
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(copyImageMenuItem)
             }
             Shortcut {
+                id: copyUserIdShortcut
                 sequence: moreMenu.menuKeys.copyUserId
-                enabled: moreMenu.opened && !app.appLock.locked
+                enabled: moreMenu.opened && !app.appLock.locked && moreMenu.itemAvailable(copyUserIdMenuItem)
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(copyUserIdMenuItem)
             }
             Shortcut {
+                id: viewDetailsShortcut
                 sequence: moreMenu.menuKeys.viewDetails
-                enabled: moreMenu.opened && !app.appLock.locked
+                enabled: moreMenu.opened && !app.appLock.locked && moreMenu.itemAvailable(viewDetailsMenuItem)
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(viewDetailsMenuItem)
             }
             Shortcut {
+                id: viewSourceShortcut
                 sequence: moreMenu.menuKeys.viewSource
-                enabled: moreMenu.opened && !app.appLock.locked
+                enabled: moreMenu.opened && !app.appLock.locked && moreMenu.itemAvailable(viewSourceMenuItem)
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(viewSourceMenuItem)
             }
             Shortcut {
+                id: forwardShortcut
                 sequence: moreMenu.menuKeys.forward
-                enabled: moreMenu.opened && !app.appLock.locked
+                enabled: moreMenu.opened && !app.appLock.locked && moreMenu.itemAvailable(forwardMenuItem)
                 context: Qt.ApplicationShortcut
                 onActivated: moreMenu.runItem(forwardMenuItem)
             }
@@ -4789,6 +5368,24 @@ Item {
                                                true)
                     moreMenu.close()
                 }
+            }
+            AppMenuItem {
+                id: sharedPlaybackStartMenuItem
+                objectName: "sharedPlaybackStartMenuItem"
+                iconName: sharedPlaybackMenuEntry.video ? "videocam"
+                                                        : "graphic_eq"
+                text: sharedPlaybackMenuEntry.action || ""
+                visible: sharedPlaybackMenuEntry.visible
+                enabled: sharedPlaybackMenuEntry.enabled
+                onTriggered: root.requestSharedPlayback()
+            }
+            AppMenuItem {
+                objectName: "sharedPlaybackUnavailableMenuItem"
+                iconName: "info"
+                text: sharedPlaybackMenuEntry.reason || ""
+                visible: sharedPlaybackMenuEntry.visible
+                         && !sharedPlaybackMenuEntry.enabled
+                enabled: false
             }
             AppMenuItem {
                 id: copySelectionMenuItem
@@ -4987,6 +5584,31 @@ Item {
                                                           root.menuEventId)
             }
             AppMenuItem {
+                id: removeLaterMenuItem
+                objectName: "removeLaterMenuItem"
+                iconName: "schedule"
+                readonly property string targetRoom:
+                    root.timelineModel.realRoomIdForEvent(root.menuEventId)
+                readonly property string threadRootId:
+                    root.inThreadPanel
+                    ? (pane.thread.rootEventId || "")
+                    : (root.timelineModel.messageDetails(
+                           root.menuEventId).threadRootId || "")
+                readonly property bool eligible:
+                    !!app.messageExpiry && !!app.settings
+                    && app.settings.labsMessageExpiry === true
+                    && app.messageExpiry.revision >= 0
+                    && root.menuEventId.length > 0
+                    && app.messageExpiry.canSchedule(targetRoom,
+                                                     root.menuEventId,
+                                                     threadRootId)
+                text: qsTr("Remove later…")
+                visible: eligible
+                enabled: visible
+                onTriggered: root.openExpiryDialog([root.menuEventId],
+                                                  threadRootId)
+            }
+            AppMenuItem {
                 id: needsReplyMenuItem
                 objectName: "needsReplyMenuItem"
                 iconName: "flag"
@@ -5041,6 +5663,47 @@ Item {
                 visible: root.inMessageRange || root.inDragSelection
                 enabled: visible
                 onTriggered: root.copyMessages()
+            }
+            AppMenuItem {
+                id: summarizeSelectionMenuItem
+                objectName: "summarizeSelectionMenuItem"
+                iconName: "description"
+                text: qsTr("Summarize selected messages… (experimental)")
+                visible: !!app.summaries && app.summaries.available
+                         && (root.inMessageRange || root.inDragSelection)
+                enabled: visible
+                onTriggered: root.summarizeSelection()
+            }
+            AppMenuItem {
+                id: summarizeFromHereMenuItem
+                objectName: "summarizeFromHereMenuItem"
+                iconName: "description"
+                text: qsTr("Summarize from here… (experimental)")
+                visible: !!app.summaries && app.summaries.available
+                         && root.menuEventId !== ""
+                         && model.redacted !== true && model.isVirtual !== true
+                enabled: visible
+                onTriggered: root.summarizeFromHere()
+            }
+            AppMenuItem {
+                id: quoteSelectionMenuItem
+                objectName: "quoteSelectionMenuItem"
+                iconName: "format_quote"
+                text: qsTr("Quote selection")
+                visible: root.menuSelection !== "" || root.inDragSelection
+                         || root.inMessageRange
+                enabled: visible && root.quoteTargetAccepts
+                onTriggered: root.quoteSelection()
+            }
+            AppMenuItem {
+                id: quoteMenuItem
+                objectName: "quoteMenuItem"
+                iconName: "format_quote"
+                text: qsTr("Quote")
+                accel: moreMenu.menuKeys.quote
+                enabled: root.menuEventId !== "" && root.quoteTargetAccepts
+                         && root.timelineModel.canQuoteEvent(root.menuEventId)
+                onTriggered: root.quoteMessage()
             }
             AppMenuItem {
                 iconName: "link"
@@ -5203,7 +5866,7 @@ Item {
                          && app.mediaBridge.supported
                          && !root.isGallery
                 enabled: visible && root.menuEventId !== ""
-                onTriggered: app.copyImageToClipboard(model.mediaKey || "")
+                onTriggered: root.startImageCopy()
             }
             AppMenuItem {
                 objectName: "useAsBackgroundMenuItem"
@@ -5429,6 +6092,10 @@ Item {
         id: handoffDialogComponent
         HandoffDialog {}
     }
+    Component {
+        id: expiryDialogComponent
+        MessageExpiryDialog {}
+    }
     property var detailsDialogItem: null
     Component {
         id: detailsDialogComponent
@@ -5465,6 +6132,7 @@ Item {
         function onTargetChanged() {
             if (root.moreMenuItem) root.moreMenuItem.close()
             if (root.detailsDialogItem) root.detailsDialogItem.close()
+            if (root.expiryDialogItem) root.expiryDialogItem.close()
             root.menuEventId = ""
         }
     }
@@ -6810,6 +7478,10 @@ Item {
                 }
             }
 
+            // Decoded bytes over the preview budget never load; Open still saves them.
+            readonly property bool tooLargeToPreview: !bridgeFailed
+                && img.status === Image.Error && bridgeSource.length > 0
+                && app.mediaBridge.cachedImageTooLarge(bridgeSource)
             readonly property string resolvedSource:
                 usesBridge ? bridgeSource
                            : root.isSvgImage ? ""
@@ -7075,12 +7747,15 @@ Item {
                 width: parent.width - 12
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
+                textFormat: Text.PlainText
                 text: imageBox.bridgeFailed
                       ? (imageBox.retrySeconds > 0
                          ? qsTr("Media server unreachable — retrying in %1 min")
                                .arg(Math.max(1, Math.ceil(imageBox.retrySeconds / 60)))
                          : qsTr("Image failed to load — click to retry"))
-                      : qsTr("Image unavailable")
+                      : imageBox.tooLargeToPreview
+                        ? qsTr("Image too large to preview — open it to view or save")
+                        : qsTr("Image unavailable")
                 color: AppTheme.textMuted
                 font.pixelSize: AppTheme.textMeta
                 visible: !root.mediaHidden

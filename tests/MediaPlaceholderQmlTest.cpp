@@ -1,6 +1,7 @@
 #include <QtTest/QtTest>
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QMimeData>
 
 #include <QTemporaryDir>
 #include <QImage>
@@ -1390,6 +1391,67 @@ QtObject {
         }
     }
 
+    void mediaCaptionsUseTheBodyFontSize_data()
+    {
+        QTest::addColumn<double>("scale");
+        QTest::newRow("default") << 1.0;
+        QTest::newRow("largest") << 1.5;
+    }
+
+    void mediaCaptionsUseTheBodyFontSize()
+    {
+        QFETCH(double, scale);
+        AppController controller(AppController::MockBackend);
+
+        const auto setScale = [&](Delegate &d) {
+            auto *theme = d.engine->singletonInstance<QObject *>(
+                QStringLiteral("MatrixClient"), QStringLiteral("AppTheme"));
+            QVERIFY(theme != nullptr);
+            QVERIFY(theme->setProperty("textScale", scale));
+            for (int i = 0; i < 8; ++i)
+                QCoreApplication::processEvents();
+        };
+        const auto pixelSize = [](QQuickItem *item) {
+            return item->property("font").value<QFont>().pixelSize();
+        };
+
+        QVariantMap ordinaryFixture = baseFixture(controller);
+        ordinaryFixture.insert(QStringLiteral("body"),
+                               QStringLiteral("Ordinary message"));
+        Delegate ordinary;
+        QVERIFY(createDelegate(controller, ordinaryFixture, ordinary));
+        auto *ordinaryBody = ordinary.root->findChild<QQuickItem *>(
+            QStringLiteral("messageBody"));
+        QVERIFY(ordinaryBody != nullptr && ordinaryBody->isVisible());
+
+        QVariantMap captionFixture = baseFixture(controller);
+        captionFixture.insert(QStringLiteral("isImage"), true);
+        captionFixture.insert(QStringLiteral("mediaWidth"), 800);
+        captionFixture.insert(QStringLiteral("mediaHeight"), 600);
+        captionFixture.insert(QStringLiteral("mediaFilename"),
+                              QStringLiteral("IMG_2041.jpg"));
+        captionFixture.insert(QStringLiteral("body"),
+                              QStringLiteral("Sunset over the harbour"));
+        captionFixture.insert(QStringLiteral("mediaSourceAvailable"), true);
+        captionFixture.insert(QStringLiteral("mediaKey"),
+                              QStringLiteral("$fixture"));
+        Delegate caption;
+        QVERIFY(createDelegate(controller, captionFixture, caption));
+        QVERIFY2(QQmlProperty::read(caption.root,
+                                     QStringLiteral("mediaCaptionBody"))
+                     .toBool(),
+                 "probe sanity: the fixture body is not a caption");
+        auto *captionBody = caption.root->findChild<QQuickItem *>(
+            QStringLiteral("messageBody"));
+        QVERIFY(captionBody != nullptr && captionBody->isVisible());
+
+        setScale(ordinary);
+        setScale(caption);
+
+        QCOMPARE(pixelSize(captionBody), pixelSize(ordinaryBody));
+        QCOMPARE(caption.warnings, QStringList{});
+    }
+
     void doubleClickOnTheEmptyPartOfABubbleStartsAReply()
     {
         AppController controller(AppController::MockBackend);
@@ -1989,6 +2051,122 @@ QtObject {
         QTRY_COMPARE_WITH_TIMEOUT(controller.forward()->sourceEventId(), id,
                                   kSignalTimeoutMs);
         controller.forward()->cancel();
+    }
+
+    void timelineImageCopyShowsCopiedNotice()
+    {
+        AppController controller(AppController::MockBackend);
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        mock->setSupportsMediaBridgeForTest(true);
+        QVERIFY(loginToGeneral(controller));
+        const QString id = repliableMockEvent(controller);
+        QVERIFY(!id.isEmpty());
+        const QString mxc = QStringLiteral("mxc://mock.local/timeline-copy");
+        QImage pixels(8, 8, QImage::Format_ARGB32);
+        pixels.fill(Qt::red);
+        QByteArray png;
+        QBuffer buffer(&png);
+        QVERIFY(buffer.open(QIODevice::WriteOnly));
+        QVERIFY(pixels.save(&buffer, "PNG"));
+        mock->setAvatarBytesForTest(mxc, png, QStringLiteral("image/png"));
+
+        QVariantMap image = baseFixture(controller);
+        image.insert(QStringLiteral("eventId"), id);
+        image.insert(QStringLiteral("isImage"), true);
+        image.insert(QStringLiteral("mediaFilename"), QStringLiteral("cat.png"));
+        image.insert(QStringLiteral("mediaSourceAvailable"), true);
+        image.insert(QStringLiteral("mediaKey"), mxc);
+        Delegate d;
+        QVERIFY(createDelegate(controller, image, d));
+        QMetaObject::invokeMethod(d.root, "openContextMenu",
+                                  Q_ARG(QVariant, 10), Q_ARG(QVariant, 10),
+                                  Q_ARG(QVariant, false));
+        auto *menu = d.root->findChild<QObject *>(
+            QStringLiteral("messageContextMenu"));
+        QVERIFY(menu != nullptr);
+        for (int waited = 0; !menu->property("opened").toBool()
+             && waited < kSignalTimeoutMs; waited += 20)
+            QTest::qWait(20);
+        QVERIFY(menu->property("opened").toBool());
+
+        QSignalSpy notices(&controller, &AppController::noticeReported);
+        QSignalSpy copies(&controller, &AppController::copyImageFinished);
+        QGuiApplication::clipboard()->setText(QStringLiteral("untouched"));
+        QTest::keyClick(d.window.get(), Qt::Key_C);
+        QTRY_COMPARE_WITH_TIMEOUT(copies.count(), 1, kSignalTimeoutMs);
+        QVERIFY(copies.at(0).at(0).toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(notices.count(), 1, kSignalTimeoutMs);
+        QCOMPARE(notices.at(0).at(0).toString(), QStringLiteral("Copied"));
+        const QMimeData *clip = QGuiApplication::clipboard()->mimeData();
+        QVERIFY(clip);
+        QCOMPARE(clip->data(QStringLiteral("image/png")), png);
+    }
+
+    void timelineImageCopyShowsItsFailureNotice()
+    {
+        AppController controller(AppController::MockBackend);
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        mock->setSupportsMediaBridgeForTest(true);
+        const QString mxc = QStringLiteral("mxc://mock.local/timeline-copy-fail");
+        mock->setAvatarBytesForTest(
+            mxc, QByteArray("<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+            QStringLiteral("image/png"));
+
+        QVariantMap image = baseFixture(controller);
+        image.insert(QStringLiteral("isImage"), true);
+        image.insert(QStringLiteral("mediaFilename"), QStringLiteral("cat.png"));
+        image.insert(QStringLiteral("mediaSourceAvailable"), true);
+        image.insert(QStringLiteral("mediaKey"), mxc);
+        Delegate d;
+        QVERIFY(createDelegate(controller, image, d));
+
+        QSignalSpy notices(&controller, &AppController::noticeReported);
+        QSignalSpy copies(&controller, &AppController::copyImageFinished);
+        QVERIFY(QMetaObject::invokeMethod(d.root, "startImageCopy"));
+        QTRY_COMPARE_WITH_TIMEOUT(copies.count(), 1, kSignalTimeoutMs);
+        QVERIFY(!copies.at(0).at(0).toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(notices.count(), 1, kSignalTimeoutMs);
+        QCOMPARE(notices.at(0).at(0).toString(),
+                 QStringLiteral("This isn't a copyable image."));
+    }
+
+    void aStaleTimelineCopyCompletionShowsNoNotice()
+    {
+        AppController controller(AppController::MockBackend);
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        mock->setSupportsMediaBridgeForTest(true);
+        const QString mxc = QStringLiteral("mxc://mock.local/timeline-copy-stale");
+        QImage pixels(8, 8, QImage::Format_ARGB32);
+        pixels.fill(Qt::green);
+        QByteArray png;
+        QBuffer buffer(&png);
+        QVERIFY(buffer.open(QIODevice::WriteOnly));
+        QVERIFY(pixels.save(&buffer, "PNG"));
+        mock->setAvatarBytesForTest(mxc, png, QStringLiteral("image/png"));
+
+        QVariantMap image = baseFixture(controller);
+        image.insert(QStringLiteral("isImage"), true);
+        image.insert(QStringLiteral("mediaFilename"), QStringLiteral("cat.png"));
+        image.insert(QStringLiteral("mediaSourceAvailable"), true);
+        image.insert(QStringLiteral("mediaKey"), mxc);
+        Delegate d;
+        QVERIFY(createDelegate(controller, image, d));
+
+        QSignalSpy notices(&controller, &AppController::noticeReported);
+        QVERIFY(QMetaObject::invokeMethod(d.root, "startImageCopy"));
+        const quint64 pending =
+            d.root->property("pendingCopyRequestId").toULongLong();
+        const int before = notices.count();
+        QVERIFY(QMetaObject::invokeMethod(
+            &controller, "copyImageFinished", Q_ARG(bool, true),
+            Q_ARG(QString, QString()), Q_ARG(quint64, pending + 999)));
+        QCOMPARE(notices.count(), before);
+        QVERIFY(QMetaObject::invokeMethod(d.root, "startImageCopy"));
+        QTRY_COMPARE_WITH_TIMEOUT(notices.count(), before + 1, kSignalTimeoutMs);
+        QCOMPARE(notices.at(before).at(0).toString(), QStringLiteral("Copied"));
     }
 
     void formattedBodyRendersInsteadOfRawMarkdown()

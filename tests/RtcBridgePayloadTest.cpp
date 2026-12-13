@@ -163,6 +163,16 @@ private:
         return QJsonDocument::fromJson(bytes).object();
     }
 
+    static QJsonObject takeRustCommandEvent(void *handle)
+    {
+        char *raw = mx_rust_poll_command_event(handle);
+        if (!raw)
+            return {};
+        const QByteArray bytes(raw);
+        mx_rust_free_cstring(raw);
+        return QJsonDocument::fromJson(bytes).object();
+    }
+
     static quint64 admitRoomRead(RustSdkMatrixClient &client, quint64 opId,
                                  const QString &kind)
     {
@@ -243,6 +253,54 @@ private slots:
         snapshot = spy.takeFirst().at(2).toMap();
         QCOMPARE(snapshot.value(QStringLiteral("canPublishCallMembership")),
                  QVariant(true));
+#endif
+    }
+
+    void rtcSessionRowsCarryTheirProtocolMemberId()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("needs the Rust backend");
+#else
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy spy(&client, &MatrixClient::rtcSessionReceived);
+        QCOMPARE(client.admitOperationForTest(
+                     21, matrix::operations::Family::Calls,
+                     QStringLiteral("rtc_session"),
+                     QStringLiteral("!r:example.org")),
+                 21ULL);
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QJsonObject member;
+        member.insert(QStringLiteral("user_id"),
+                      QStringLiteral("@me:example.org"));
+        member.insert(QStringLiteral("device_id"), QStringLiteral("PHONE"));
+        member.insert(QStringLiteral("rtc_identity"),
+                      QStringLiteral("@me:example.org:PHONE"));
+        member.insert(QStringLiteral("kind"), QStringLiteral("session"));
+        member.insert(QStringLiteral("protocol_member_id"),
+                      QStringLiteral("member-phone-1"));
+        member.insert(QStringLiteral("created_ts"), now - 60000);
+        member.insert(QStringLiteral("expires_at_ms"), now + 3600000);
+        member.insert(QStringLiteral("event_id"), QStringLiteral("$ev1"));
+        QJsonObject event;
+        event.insert(QStringLiteral("type"), QStringLiteral("rtc_session"));
+        event.insert(QStringLiteral("op_id"), 21);
+        event.insert(QStringLiteral("room_id"),
+                     QStringLiteral("!r:example.org"));
+        event.insert(QStringLiteral("source"), QStringLiteral("server"));
+        event.insert(QStringLiteral("raw_count"), 1);
+        event.insert(QStringLiteral("members"), QJsonArray{member});
+        client.handleRustEventForTest(event);
+        QCOMPARE(spy.count(), 1);
+        const RtcSessionData session =
+            spy.takeFirst().at(1).value<RtcSessionData>();
+        QCOMPARE(session.participants.size(), 1);
+        QCOMPARE(session.participants.first().protocolMemberId,
+                 QStringLiteral("member-phone-1"));
+        QCOMPARE(session.participants.first().deviceId,
+                 QStringLiteral("PHONE"));
+        QCOMPARE(session.participants.first().wireFormat,
+                 QStringLiteral("session"));
 #endif
     }
 
@@ -705,6 +763,11 @@ private slots:
 #else
         SettingsManager settings;
         RustSdkMatrixClient client(&settings);
+        QCOMPARE(client.admitOperationForTest(
+                     7, matrix::operations::Family::Calls,
+                     QStringLiteral("rtc_publish"),
+                     QStringLiteral("!r:example.org")),
+                 7ull);
         QSignalSpy spy(&client, &MatrixClient::rtcMembershipPublished);
         client.handleRustEventForTest(
             publishedEvent(QString(), QStringLiteral("unrecognized")));
@@ -775,6 +838,11 @@ private slots:
 #else
         SettingsManager settings;
         RustSdkMatrixClient client(&settings);
+        QCOMPARE(client.admitOperationForTest(
+                     7, matrix::operations::Family::Calls,
+                     QStringLiteral("rtc_publish"),
+                     QStringLiteral("!r:example.org")),
+                 7ull);
         QSignalSpy spy(&client, &MatrixClient::rtcMembershipPublished);
         client.handleRustEventForTest(
             publishedEvent(QStringLiteral("delay-1"), QString()));
@@ -873,6 +941,7 @@ private slots:
         RustSdkMatrixClient client(&settings);
         client.m_rustHandle = mx_rust_create(store.path().toUtf8().constData());
         QVERIFY(client.m_rustHandle);
+        client.m_handleGeneration = client.m_lifecycle.beginSession();
         const auto cleanup = qScopeGuard([&] {
             mx_rust_destroy(client.m_rustHandle);
             client.m_rustHandle = nullptr;
@@ -886,17 +955,28 @@ private slots:
             QStringLiteral("stable4143"));
         QVERIFY2(op != 0, "a refused start must still return the op it settles");
 
-        QList<QJsonObject> outcomes;
+        QList<QJsonObject> reserved;
+        for (int i = 0; i < 64; ++i) {
+            const QJsonObject next =
+                takeRustCommandEvent(client.m_rustHandle);
+            if (next.isEmpty())
+                break;
+            if (next.value(QStringLiteral("type")).toString()
+                == QLatin1String("rtc_membership_published"))
+                reserved.append(next);
+        }
+        QCOMPARE(reserved.size(), 1);
+        QList<QJsonObject> ordinary;
         for (int i = 0; i < 64; ++i) {
             const QJsonObject next = takeRustEvent(client.m_rustHandle);
             if (next.isEmpty())
                 break;
             if (next.value(QStringLiteral("type")).toString()
                 == QLatin1String("rtc_membership_published"))
-                outcomes.append(next);
+                ordinary.append(next);
         }
-        QCOMPARE(outcomes.size(), 1);
-        const QJsonObject event = outcomes.first();
+        QCOMPARE(ordinary.size(), 0);
+        const QJsonObject event = reserved.first();
         QCOMPARE(static_cast<quint64>(
                      event.value(QStringLiteral("op_id")).toDouble()),
                  op);
@@ -930,6 +1010,11 @@ private slots:
 #else
         SettingsManager settings;
         RustSdkMatrixClient client(&settings);
+        QCOMPARE(client.admitOperationForTest(
+                     7, matrix::operations::Family::Calls,
+                     QStringLiteral("rtc_publish"),
+                     QStringLiteral("!r:example.org")),
+                 7ull);
         QSignalSpy outcome(&client, &MatrixClient::rtcMembershipPublishOutcome);
         QSignalSpy published(&client, &MatrixClient::rtcMembershipPublished);
 
@@ -948,6 +1033,71 @@ private slots:
         QCOMPARE(outcomeArgs.at(4).toString(), QStringLiteral("network"));
         QCOMPARE(published.count(), 1);
         QCOMPARE(published.takeFirst().at(0).toULongLong(), 7ULL);
+#endif
+    }
+
+    void sfuConnectKeepsItsSessionIdentityAndRejectsStaleReports()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("needs the Rust backend");
+#else
+        QTemporaryDir store;
+        QVERIFY(store.isValid());
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        client.m_rustHandle =
+            mx_rust_create(store.path().toUtf8().constData());
+        QVERIFY(client.m_rustHandle);
+        const auto cleanup = qScopeGuard([&] {
+            mx_rust_destroy(client.m_rustHandle);
+            client.m_rustHandle = nullptr;
+        });
+        QSignalSpy states(&client, &MatrixClient::sfuStateChanged);
+        QSignalSpy joined(&client, &MatrixClient::sfuJoined);
+        QSignalSpy participants(&client,
+                                &MatrixClient::sfuParticipantsChanged);
+
+        QCOMPARE(client.sfuConnect(QStringLiteral("https://focus.example.org"),
+                                   QStringLiteral("!room:example.org")),
+                 0ull);
+        QCOMPARE(client.m_sfuConnectOp, 0ull);
+
+        client.m_sfuConnectOp = 31;
+        QJsonObject signal;
+        signal.insert(QStringLiteral("type"), QStringLiteral("sfu_state"));
+        signal.insert(QStringLiteral("op_id"), 31);
+        signal.insert(QStringLiteral("generation"), 7);
+        signal.insert(QStringLiteral("state"), QStringLiteral("signalling"));
+        client.handleRustEventForTest(signal);
+        QCOMPARE(states.count(), 1);
+        QCOMPARE(client.m_sfuSessionGeneration, 7ull);
+
+        QJsonObject abandoned = signal;
+        abandoned.insert(QStringLiteral("op_id"), 30);
+        client.handleRustEventForTest(abandoned);
+        QCOMPARE(states.count(), 1);
+
+        QJsonObject join;
+        join.insert(QStringLiteral("type"), QStringLiteral("sfu_joined"));
+        join.insert(QStringLiteral("generation"), 6);
+        join.insert(QStringLiteral("identity"), QStringLiteral("local"));
+        client.handleRustEventForTest(join);
+        QCOMPARE(joined.count(), 0);
+        join.insert(QStringLiteral("generation"), 7);
+        client.handleRustEventForTest(join);
+        QCOMPARE(joined.count(), 1);
+
+        QJsonObject roster;
+        roster.insert(QStringLiteral("type"),
+                      QStringLiteral("sfu_participants"));
+        roster.insert(QStringLiteral("generation"), 6);
+        roster.insert(QStringLiteral("participants"), QJsonArray{});
+        client.handleRustEventForTest(roster);
+        QCOMPARE(participants.count(), 0);
+        roster.insert(QStringLiteral("generation"), 7);
+        client.handleRustEventForTest(roster);
+        QCOMPARE(participants.count(), 1);
 #endif
     }
 };

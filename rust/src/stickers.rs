@@ -41,11 +41,14 @@ use matrix_sdk::{
     deserialized_responses::RawAnySyncOrStrippedState,
     ruma::{
         events::{
-            macros::EventContent, room::ImageInfo, sticker::StickerEventContent,
+            macros::EventContent,
+            relation::{InReplyTo, Reply, Thread},
+            room::{message::Relation, ImageInfo},
+            sticker::StickerEventContent,
             AnyMessageLikeEventContent, GlobalAccountDataEvent, GlobalAccountDataEventType,
             StateEventType,
         },
-        MxcUri, OwnedMxcUri, RoomId, UInt,
+        MxcUri, OwnedEventId, OwnedMxcUri, RoomId, UInt,
     },
 };
 use serde_json::{json, Value};
@@ -139,6 +142,18 @@ fn one_line(text: &str, max_chars: usize) -> String {
         .collect();
     let trimmed = collapsed.split_whitespace().collect::<Vec<_>>().join(" ");
     trimmed.chars().take(max_chars).collect()
+}
+
+/// The bounded display name a room pack state event carries. Only the name is
+/// read; the rest of the content never reaches a timeline sentence.
+pub(crate) fn pack_state_name(content: &Value) -> String {
+    content
+        .get("pack")
+        .and_then(Value::as_object)
+        .and_then(|pack| pack.get("display_name"))
+        .and_then(Value::as_str)
+        .map(|name| one_line(name, MAX_PACK_NAME_CHARS))
+        .unwrap_or_default()
 }
 
 pub(crate) fn is_valid_shortcode(key: &str) -> bool {
@@ -1633,6 +1648,25 @@ fn sticker_image_info(mimetype: String, width: u64, height: u64, size: u64) -> I
     info
 }
 
+// A thread send with no explicit reply keeps no relation here: the SDK's
+// thread timeline attaches its own `m.thread` fallback when sending.
+fn sticker_content(
+    body: String,
+    info: ImageInfo,
+    url: OwnedMxcUri,
+    thread_root: Option<OwnedEventId>,
+    in_reply_to: Option<OwnedEventId>,
+) -> StickerEventContent {
+    let mut content = StickerEventContent::new(body, info, url);
+    content.relates_to = match (thread_root, in_reply_to) {
+        (Some(root), Some(reply)) => Some(Relation::Thread(Thread::reply(root, reply))),
+        (Some(_), None) => None,
+        (None, Some(reply)) => Some(Relation::Reply(Reply::new(InReplyTo::new(reply)))),
+        (None, None) => None,
+    };
+    content
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn send_sticker(
     bridge: &RustClient,
@@ -1644,6 +1678,7 @@ pub(crate) fn send_sticker(
     width: u64,
     height: u64,
     size: u64,
+    in_reply_to: String,
 ) -> Result<(), String> {
     // Re-check at the edge: a non-mxc source must never be sent.
     if !is_valid_mxc(&url) {
@@ -1661,10 +1696,14 @@ pub(crate) fn send_sticker(
         return Err("Rust SDK session is not logged in.".to_owned());
     };
 
-    let content = StickerEventContent::new(
+    let reply = crate::timeline::parse_reply_target(&in_reply_to)?;
+    let thread_root = crate::timeline::parse_reply_target(&thread_root_id)?;
+    let content = sticker_content(
         body,
         sticker_image_info(mimetype, width, height, size),
         OwnedMxcUri::from(url),
+        thread_root,
+        reply,
     );
 
     bridge.timelines.send_content(
@@ -3234,6 +3273,49 @@ mod tests {
     }
 
     #[test]
+    fn a_sticker_carries_its_reply_and_thread_relations() {
+        let root = OwnedEventId::try_from("$root:example.org").unwrap();
+        let target = OwnedEventId::try_from("$target:example.org").unwrap();
+        let build = |thread_root: Option<OwnedEventId>, reply: Option<OwnedEventId>| {
+            serde_json::to_value(sticker_content(
+                "cat".to_owned(),
+                sticker_image_info("image/png".to_owned(), 128, 96, 4096),
+                OwnedMxcUri::from("mxc://example.org/abc"),
+                thread_root,
+                reply,
+            ))
+            .unwrap()
+        };
+
+        let plain = build(None, None);
+        assert!(plain.get("m.relates_to").is_none(), "{plain}");
+
+        let reply = build(None, Some(target.clone()));
+        assert_eq!(
+            reply["m.relates_to"]["m.in_reply_to"]["event_id"],
+            "$target:example.org",
+            "{reply}"
+        );
+        assert!(reply["m.relates_to"].get("rel_type").is_none(), "{reply}");
+
+        let in_thread = build(Some(root.clone()), Some(target.clone()));
+        assert_eq!(in_thread["m.relates_to"]["rel_type"], "m.thread", "{in_thread}");
+        assert_eq!(
+            in_thread["m.relates_to"]["event_id"],
+            "$root:example.org",
+            "{in_thread}"
+        );
+        assert_eq!(
+            in_thread["m.relates_to"]["m.in_reply_to"]["event_id"],
+            "$target:example.org",
+            "{in_thread}"
+        );
+
+        let thread_plain = build(Some(root), None);
+        assert!(thread_plain.get("m.relates_to").is_none(), "{thread_plain}");
+    }
+
+    #[test]
     fn a_non_mxc_url_is_dropped_not_carried() {
         let pack = parse(json!({
             "images": {
@@ -4343,7 +4425,7 @@ mod tests {
 
     #[test]
     fn canonical_ancestry_is_bounded_cycle_safe_and_membership_scoped() {
-        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id, serde::Raw};
+        use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id, serde::Raw};
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use matrix_sdk_base::RequestedRequiredStates;
 
@@ -4620,7 +4702,7 @@ mod tests {
 
     #[tokio::test]
     async fn pack_and_space_changes_in_sync_poke_cpp_with_their_room() {
-        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id, serde::Raw};
+        use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id, serde::Raw};
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use matrix_sdk_base::RequestedRequiredStates;
         use std::collections::VecDeque;
@@ -4920,5 +5002,20 @@ mod tests {
         assert!(absent_answers().is_absent(account, USER_EMOTES, std::time::Instant::now()));
         absent_answers().forget(account, USER_EMOTES);
         assert!(!absent_answers().is_absent(account, USER_EMOTES, std::time::Instant::now()));
+    }
+
+    #[test]
+    fn a_pack_state_name_is_one_bounded_line() {
+        assert_eq!(
+            pack_state_name(&json!({"pack": {"display_name": "Cat\nLovers\u{0007}"}})),
+            "Cat Lovers"
+        );
+        let long = "x".repeat(MAX_PACK_NAME_CHARS + 20);
+        assert_eq!(
+            pack_state_name(&json!({"pack": {"display_name": long}})).chars().count(),
+            MAX_PACK_NAME_CHARS
+        );
+        assert_eq!(pack_state_name(&json!({"pack": {"display_name": 7}})), "");
+        assert_eq!(pack_state_name(&json!({"images": {}})), "");
     }
 }

@@ -94,6 +94,10 @@ public:
     Q_INVOKABLE QVariantList ownOtherDeviceCandidates(
         const QString &roomId) const;
 
+    /// This device's own live membership instance in the room (protocol,
+    /// memberId, joinedAtMs, deviceId), or an empty map when none is known.
+    QVariantMap ownMembership(const QString &roomId) const;
+
     QString mediaKeyTargetsJson(const QString &roomId) const;
 
     QString sessionFocusFor(const QString &roomId) const;
@@ -109,6 +113,7 @@ public:
     /// trailing slashes remain distinct. Never rewrite the advertised URL.
     static bool sameFocusUrl(const QString &left, const QString &right);
     bool usesLegacyFocusFor(const QString &roomId) const;
+    bool legacyFocusAllowsFreshMembership(const QString &roomId) const;
 
     Q_INVOKABLE JoinBlock joinBlock(const QString &roomId) const;
 
@@ -155,6 +160,10 @@ public:
     /// negative lists the candidate but never marks it Move-eligible.
     void setDeviceTrustResolver(DeviceTrustResolver resolver);
 
+    /// Re-asks candidate trust for the current room after the eligible set
+    /// changed, without any participant change.
+    void notifyDeviceTrustChanged();
+
     /// Whether this room's media must be encrypted. Unknown fails closed to
     /// true, so the failure mode is a refused call, never a cleartext one.
     /// Asks the resolver rather than relying on callers having pushed a value.
@@ -167,6 +176,10 @@ Q_SIGNALS:
 
 private Q_SLOTS:
     void onSessionReceived(quint64 opId, const RtcSessionData &session);
+    void onSessionReadFinished(quint64 opId, bool ok,
+                               const QString &category);
+    void onSessionReadFailed(quint64 opId, const QString &roomId,
+                             const QString &category);
     void onSessionPoked(const QString &roomId);
     void onTransportsReceived(quint64 opId, bool serverAnswered,
                               const QString &category,

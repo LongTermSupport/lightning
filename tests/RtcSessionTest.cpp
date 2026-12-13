@@ -208,6 +208,8 @@ private Q_SLOTS:
     void unsupportedBackendDoesNothingAtAll();
     void availabilityNeedsAPositiveTransport();
     void anUnansweredReadReleasesItsRoom();
+    void aFailedReadReleasesItsRoomImmediately();
+    void aSessionReadFailureReleasesTheRoomForARetry();
     void aReplacedClientsLateReplyCannotBeDelivered();
     void oneRoomsFocusDoesNotDecideAnothers();
     void anEncryptedRoomRefusesWithoutMediaEncryption();
@@ -623,16 +625,16 @@ void RtcSessionTest::unknownTrustIsNotMoveEligible()
                               QStringLiteral("@me:example.org"),
                               QStringLiteral("UNKNOWN"),
                               QStringLiteral("Unknown"), false),
-                 candidateRow(QStringLiteral("legacy3401"),
-                              QStringLiteral("member-plain"), 3000,
-                              QStringLiteral("@me:example.org"),
-                              QStringLiteral("PLAIN"),
-                              QStringLiteral("Plain"), false),
-                 candidateRow(QStringLiteral("legacy3401"),
-                              QStringLiteral("member-unauth"), 4000,
-                              QStringLiteral("@me:example.org"),
-                              QStringLiteral("UNAUTH"),
-                              QStringLiteral("Unauth"), false)}));
+                  candidateRow(QStringLiteral("legacy3401"),
+                               QStringLiteral("member-plain"), 3000,
+                               QStringLiteral("@me:example.org"),
+                               QStringLiteral("PLAIN"),
+                               QStringLiteral("Plain"), true),
+                  candidateRow(QStringLiteral("legacy3401"),
+                               QStringLiteral("member-unauth"), 4000,
+                               QStringLiteral("@me:example.org"),
+                               QStringLiteral("UNAUTH"),
+                               QStringLiteral("Unauth"), true)}));
 
     controller.setDeviceTrustResolver({});
     const QVariantList withoutResolver =
@@ -1053,6 +1055,27 @@ void RtcSessionTest::anUnansweredReadReleasesItsRoom()
     QTest::qWait(60);
     controller.refresh(kRoom);
     QCOMPARE(client.sessionReads.count(), 2);
+}
+
+void RtcSessionTest::aFailedReadReleasesItsRoomImmediately()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+
+    controller.refresh(kRoom);
+    QCOMPARE(client.sessionReads.count(), 1);
+    const quint64 failedOp = client.lastSessionOp;
+
+    Q_EMIT client.rtcSessionReadFinished(failedOp, false,
+                                         QStringLiteral("panicked"));
+    controller.refresh(kRoom);
+    QCOMPARE(client.sessionReads.count(), 2);
+
+    Q_EMIT client.rtcSessionReceived(
+        failedOp, sessionFor(kRoom, {person(QStringLiteral("@a:example.org"),
+                                            QStringLiteral("D1"))}));
+    QCOMPARE(controller.participantCount(kRoom), 0);
 }
 
 void RtcSessionTest::aReplacedClientsLateReplyCannotBeDelivered()
@@ -1808,6 +1831,28 @@ void RtcSessionTest::onePermissionReadPerRoomAtATime()
     Q_EMIT client.roomMemberEventSeen(kRoom);
     controller.setCurrentRoom(kRoom);
     QCOMPARE(client.memberRequests.count(), 2);
+}
+
+void RtcSessionTest::aSessionReadFailureReleasesTheRoomForARetry()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+
+    controller.refresh(kRoom);
+    QCOMPARE(client.sessionReads.count(), 1);
+    const quint64 op = client.lastSessionOp;
+
+    Q_EMIT client.rtcSessionReadFailed(op + 1000, kRoom,
+                                       QStringLiteral("network"));
+    controller.refresh(kRoom);
+    QCOMPARE(client.sessionReads.count(), 1);
+
+    Q_EMIT client.rtcSessionReadFailed(op, kRoom,
+                                       QStringLiteral("network"));
+    controller.refresh(kRoom);
+    QCOMPARE(client.sessionReads.count(), 2);
+    QCOMPARE(client.sessionReads.last(), kRoom);
 }
 
 QTEST_MAIN(RtcSessionTest)

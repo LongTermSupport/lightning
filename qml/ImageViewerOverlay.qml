@@ -342,19 +342,12 @@ Popup {
     }
     // The next covered-spoiler-free image index in `direction`, extending the
     // window when the walk leaves it.
-    function nextShownGlobal(from, direction, wrap) {
+    function nextShownGlobal(from, direction) {
         var g = from
         for (var guard = 0; guard < windowTotal; ++guard) {
             g += direction
-            if (g < 0) {
-                if (!wrap)
-                    return -1
-                g = windowTotal - 1
-            } else if (g >= windowTotal) {
-                if (!wrap)
-                    return -1
-                g = 0
-            }
+            if (g < 0 || g >= windowTotal)
+                return -1
             if (localForGlobal(g) >= 0)
                 return g
             if (g < windowFirst || g > windowLast) {
@@ -390,27 +383,6 @@ Popup {
         if (entries.length === 0)
             return
         if (!windowed) {
-            showAt(currentIndex + delta)
-            return
-        }
-        var start = entries[currentIndex] ? entries[currentIndex].imageIndex : -1
-        if (start < 0)
-            return
-        var g = start
-        var direction = delta < 0 ? -1 : 1
-        for (var i = 0; i < Math.abs(delta); ++i) {
-            var next = nextShownGlobal(g, direction, true)
-            if (next < 0)
-                break
-            g = next
-        }
-        showGlobal(g)
-    }
-    // Page keys clamp at the ends; only next/previous wrap.
-    function stepClamped(delta) {
-        if (entries.length === 0)
-            return
-        if (!windowed) {
             showAt(Math.max(0, Math.min(entries.length - 1, currentIndex + delta)))
             return
         }
@@ -419,7 +391,7 @@ Popup {
             return
         var direction = delta < 0 ? -1 : 1
         for (var i = 0; i < Math.abs(delta); ++i) {
-            var next = nextShownGlobal(g, direction, false)
+            var next = nextShownGlobal(g, direction)
             if (next < 0)
                 break
             g = next
@@ -437,7 +409,7 @@ Popup {
         if (!loadImageWindow(g))
             return
         if (localForGlobal(g) < 0)
-            g = nextShownGlobal(g, start ? 1 : -1, false)
+            g = nextShownGlobal(g, start ? 1 : -1)
         if (g >= 0)
             showGlobal(g)
     }
@@ -721,6 +693,50 @@ Popup {
         }
     }
 
+    // Not gated on usesBridge: an event may be redacted while its row is
+    // listed but its bytes are still arriving.
+    Connections {
+        target: app.mediaBridge
+        function onEventMediaInvalidated(roomId, eventId) {
+            if (!viewer.opened || eventId.length === 0)
+                return
+            var kept = []
+            var removedBefore = 0
+            var currentRemoved = false
+            for (var i = 0; i < viewer.entries.length; ++i) {
+                var entry = viewer.entries[i]
+                var key = entry.mediaKey || ""
+                var owned = (entry.eventId || "") === eventId
+                    || key === eventId
+                    || (key.length > eventId.length
+                        && key.indexOf(eventId + "#") === 0)
+                    || key.slice(-(6 + eventId.length)) === "#edit:" + eventId
+                if (owned) {
+                    if (i < viewer.currentIndex)
+                        ++removedBefore
+                    if (i === viewer.currentIndex)
+                        currentRemoved = true
+                    continue
+                }
+                kept.push(entry)
+            }
+            if (kept.length === viewer.entries.length)
+                return
+            if (kept.length === 0) {
+                viewer.close()
+                return
+            }
+            var index = viewer.currentIndex - removedBefore
+            if (currentRemoved)
+                index = Math.min(index, kept.length - 1)
+            viewer.entries = kept
+            viewer.currentIndex = Math.max(0, index)
+            viewer.dropPendingCopy()
+            viewer.resetView()
+            viewer.loadCurrent()
+        }
+    }
+
     Connections {
         target: app
         function onCopyImageFinished(ok, message, requestId) {
@@ -819,10 +835,10 @@ Popup {
                 viewer.goToBoundary(false)
                 event.accepted = true
             } else if (event.key === Qt.Key_PageDown) {
-                viewer.stepClamped(viewer.pageStep())
+                viewer.step(viewer.pageStep())
                 event.accepted = true
             } else if (event.key === Qt.Key_PageUp) {
-                viewer.stepClamped(-viewer.pageStep())
+                viewer.step(-viewer.pageStep())
                 event.accepted = true
             } else if (event.key === Qt.Key_Menu
                        || (event.key === Qt.Key_F10
@@ -1074,7 +1090,9 @@ Popup {
                         y: -3
                     }
                     RotationAnimator on rotation {
-                        running: viewerSpinner.visible && !AppTheme.reducedMotion
+                        running: viewerSpinner.visible
+                                 && !MotionPolicy.suspended
+                                 && !AppTheme.reducedMotion
                         from: 0
                         to: 360
                         duration: 900

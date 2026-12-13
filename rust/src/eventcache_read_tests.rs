@@ -1,7 +1,7 @@
 use super::*;
 use crate::ectrace::{Counted, Snapshot, Stats};
 use crate::pagewalk::{walk_backwards, PageTrace, WalkBudget};
-use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id, serde::Raw};
+use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id, serde::Raw};
 use matrix_sdk::test_utils::mocks::{MatrixMockServer, RoomMessagesResponseTemplate};
 use matrix_sdk_base::RequestedRequiredStates;
 use matrix_sdk_ui::timeline::{Timeline, TimelineBuilder, TimelineFocus};
@@ -74,7 +74,6 @@ async fn counted_client(server: &MatrixMockServer, dir: &std::path::Path, stats:
         })
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     client
 }
 
@@ -91,7 +90,7 @@ async fn sync_history(client: &Client) {
         .await
         .unwrap();
     let room = client.get_room(room_id!("!reads:localhost")).unwrap();
-    let (cache, _handles) = room.event_cache().await.unwrap();
+    let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
     let last = EventId::parse("$x5").unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while cache.find_event(&last).await.unwrap().is_none() {
@@ -265,7 +264,6 @@ async fn persistent_client(server: &MatrixMockServer, dir: &std::path::Path) -> 
         })
         .build()
         .await;
-    client.event_cache().subscribe().unwrap();
     client
 }
 
@@ -299,7 +297,7 @@ async fn sync_limited_newest(server: &MatrixMockServer, client: &Client) {
         .await
         .unwrap();
     let room = client.get_room(room_id!("!reads:localhost")).unwrap();
-    let (cache, _handles) = room.event_cache().await.unwrap();
+    let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while cache.events().await.unwrap().iter().all(|event| {
         event.event_id().map(|id| id.to_string()).as_deref() != Some("$newest")
@@ -365,7 +363,7 @@ async fn sync_later_limited(client: &Client) {
         .await
         .unwrap();
     let room = client.get_room(room_id!("!reads:localhost")).unwrap();
-    let (cache, _handles) = room.event_cache().await.unwrap();
+    let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while cache.find_event(&EventId::parse("$tail").unwrap()).await.unwrap().is_none() {
         assert!(Instant::now() < deadline, "the new tail never reached the event cache");

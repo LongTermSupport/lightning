@@ -151,7 +151,7 @@ async fn get(
     token: Option<String>,
     cap: usize,
 ) -> Result<(u16, Option<Value>), &'static str> {
-    let mut request = client.http_client().get(url).timeout(REQUEST_TIMEOUT);
+    let mut request = client.http_client().raw().get(url).timeout(REQUEST_TIMEOUT);
     if let Some(token) = token {
         request = request.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
     }
@@ -454,7 +454,7 @@ pub(crate) fn clear_event_cache(bridge: &RustClient, op_id: u64) -> Result<(), S
                 .await
                 .unwrap_or(0)
         };
-        let ok = client.event_cache().clear_all_rooms().await.is_ok();
+        let ok = client.event_cache().expect("event cache").clear_all_rooms().await.is_ok();
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
@@ -1733,8 +1733,8 @@ mod profile_directory_outcome_tests {
         bridge.runtime.block_on(async {
             server
                 .mock_room_messages()
-                .ok(RoomMessagesResponseTemplate::default()
-                    .with_delay(Duration::from_millis(300)))
+                .with_delay(Duration::from_millis(300))
+                .ok(RoomMessagesResponseTemplate::default())
                 .mount()
                 .await;
         });
@@ -1977,7 +1977,7 @@ mod profile_directory_outcome_tests {
         use std::net::TcpListener;
 
         use matrix_sdk::authentication::matrix::MatrixSession;
-        use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+        use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
         use matrix_sdk::ruma::events::AnySyncStateEvent;
         use matrix_sdk::ruma::serde::Raw;
         use matrix_sdk::store::RoomLoadSettings;

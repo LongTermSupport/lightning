@@ -163,7 +163,7 @@ pub(crate) fn pick_preview(newest_first: &[TimelineEvent]) -> Option<Outcome> {
         .find_map(|event| Some((event, crate::event_ordering_stamp_ms(event)?)))?;
     let raw = event.raw();
     if raw.get_field::<String>("type").ok().flatten().as_deref() == Some("m.room.encrypted") {
-        return Some(Outcome::Undecryptable(ts, event.event_id()));
+        return Some(Outcome::Undecryptable(ts, event.event_id().map(Into::into)));
     }
     let text = crate::raw_event_preview_line(raw);
     let sender = raw.get_field::<OwnedUserId>("sender").ok().flatten();
@@ -457,6 +457,14 @@ pub(crate) fn across_ignore_change(
     };
     let keep = Remembered::Message(l.preview.clone(), l.ts, l.sender.clone());
     if may_replace(remembered, &keep) { AcrossIgnore::Keep(keep) } else { AcrossIgnore::Leave }
+}
+
+/// A left room with no snapshot: what the UI shows for it may be anyone's.
+pub(crate) fn unproven_preview(
+    decision: &AcrossIgnore,
+    latest: Option<&LatestSnapshot>,
+) -> bool {
+    matches!(decision, AcrossIgnore::Leave) && latest.is_none()
 }
 
 /// What a refreshed room keeps until its look answers.
@@ -799,6 +807,31 @@ mod tests {
         let unknown = Remembered::Message("decrypted later".into(), 7, None);
         assert_eq!(across_ignore_change(&[uid("@bob:hs")], None, Some(&unknown), false),
                    AcrossIgnore::Refresh, "a preview of unknown authorship is not kept on trust");
+    }
+
+    #[test]
+    fn a_room_with_no_proof_of_authorship_is_refreshed_on_an_ignore_change() {
+        let bob = [uid("@bob:hs")];
+        let left = across_ignore_change(&bob, None, None, false);
+        assert_eq!(left, AcrossIgnore::Leave);
+        assert!(unproven_preview(&left, None),
+                "nothing says who wrote the shown preview, so it cannot stay");
+        let carols = Remembered::Message("carol's".into(), 50, Some(uid("@carol:hs")));
+        let left_with_message = across_ignore_change(&bob, None, Some(&carols), false);
+        assert_eq!(left_with_message, AcrossIgnore::Leave);
+        assert!(unproven_preview(&left_with_message, None),
+                "a remembered author is not proof the shown line is theirs");
+        let utd = Remembered::Undecryptable(50, None);
+        let left_with_utd = across_ignore_change(&bob, None, Some(&utd), false);
+        assert_eq!(left_with_utd, AcrossIgnore::Leave);
+        assert!(unproven_preview(&left_with_utd, None),
+                "a remembered placeholder does not prove the shown line either");
+        let eve = snap("hi", 9, "@eve:hs");
+        let proven = across_ignore_change(&bob, Some(&eve), Some(&carols), false);
+        assert_eq!(proven, AcrossIgnore::Leave);
+        assert!(!unproven_preview(&proven, Some(&eve)), "a snapshot names its author");
+        let kept = across_ignore_change(&bob, Some(&eve), None, false);
+        assert!(!unproven_preview(&kept, None), "only a left room can be unproven");
     }
 
     #[test]

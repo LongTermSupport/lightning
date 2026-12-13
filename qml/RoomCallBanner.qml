@@ -66,6 +66,61 @@ Rectangle {
 
     readonly property bool locallyInCall: app.groupCall.active && app.groupCall.roomId === root.roomId
 
+    readonly property var moveCandidates: {
+        var _ = root.refreshTick;
+        if (roomId.length === 0)
+            return [];
+        var all = app.rtc.ownOtherDeviceCandidates(roomId);
+        var out = [];
+        for (var i = 0; i < all.length; ++i) {
+            if (all[i].trusted === true)
+                out.push(all[i]);
+        }
+        return out;
+    }
+    readonly property var handoffCandidate: root.moveCandidates.length > 0
+                                             ? root.moveCandidates[0] : null
+    readonly property string handoffCandidateLabel: {
+        if (!root.handoffCandidate)
+            return "";
+        return root.handoffCandidate.displayName.length > 0
+            ? root.handoffCandidate.displayName
+            : root.handoffCandidate.deviceId;
+    }
+    property bool moveChooserOpen: false
+    property bool moveMicrophone: true
+    property bool moveCamera: false
+    readonly property string handoffState: app.groupCall.handoffState
+    readonly property string handoffReason: app.groupCall.handoffReason
+    readonly property string handoffRoom: app.groupCall.handoffRoom
+    readonly property bool handoffJoinAnywayAvailable: app.groupCall.handoffJoinAnywayAvailable
+    readonly property string handoffFailureText: {
+        switch (root.handoffReason) {
+        case "untrusted":
+        case "trust_changed":
+            return qsTr("That device is not verified for moving calls, so the call stayed where it is.");
+        case "busy":
+            return qsTr("Another device is already moving this call.");
+        case "already_moved":
+            return qsTr("This call has already moved to another device.");
+        case "cancelled":
+            return qsTr("Move cancelled. Nothing is transmitting from this device.");
+        case "join_failed":
+            return qsTr("This device could not join the call to take it over.");
+        case "publish_failed":
+            return qsTr("This device could not start publishing, so the move did not happen.");
+        case "quiescence_timeout":
+        case "activation_timeout":
+        case "expired":
+            return qsTr("The other device did not answer in time, so the move did not happen.");
+        case "invalid":
+        case "rejected":
+            return qsTr("The other device refused the move.");
+        default:
+            return qsTr("The move did not happen.");
+        }
+    }
+
     objectName: "roomCallBanner"
     visible: hasCall && !locallyInCall
     implicitHeight: visible ? content.implicitHeight + AppTheme.spacing12 * 2 : 0
@@ -97,10 +152,14 @@ Rectangle {
             app.rtc.refresh(roomId);
     }
 
-    RowLayout {
+    ColumnLayout {
         id: content
         anchors.fill: parent
         anchors.margins: AppTheme.spacing12
+        spacing: AppTheme.spacing8
+
+    RowLayout {
+        Layout.fillWidth: true
         spacing: AppTheme.spacing12
 
         Icon {
@@ -200,5 +259,127 @@ Rectangle {
             enabled: visible
             onClicked: app.groupCall.join(root.roomId, false)
         }
+
+        AppButton {
+            objectName: "roomCallMoveButton"
+            text: qsTr("Move call here")
+            Layout.minimumWidth: implicitWidth
+            visible: root.blockReason.length === 0
+                     && root.handoffCandidate !== null
+                     && !root.moveChooserOpen
+                     && !(root.handoffState === "failed"
+                          && root.handoffRoom === root.roomId
+                          && root.roomId.length > 0)
+            enabled: visible
+            onClicked: root.moveChooserOpen = true
+        }
+    }
+
+    RowLayout {
+        objectName: "roomCallMoveChooser"
+        Layout.fillWidth: true
+        spacing: AppTheme.spacing8
+        visible: root.moveChooserOpen && root.handoffCandidate !== null
+
+        Text {
+            text: root.handoffCandidateLabel.length > 0
+                  ? qsTr("Move this call here from %1?").arg(root.handoffCandidateLabel)
+                  : qsTr("Move this call here?")
+            color: AppTheme.callBannerText
+            font.pixelSize: AppTheme.scaled(12)
+            font.weight: Font.Medium
+            elide: Text.ElideRight
+            Layout.minimumWidth: 0
+        }
+        AppButton {
+            objectName: "roomCallMoveMicrophoneButton"
+            text: qsTr("Microphone")
+            size: "sm"
+            checkable: true
+            checked: root.moveMicrophone
+            onToggled: root.moveMicrophone = checked
+        }
+        AppButton {
+            objectName: "roomCallMoveCameraButton"
+            text: qsTr("Camera")
+            size: "sm"
+            checkable: true
+            checked: root.moveCamera
+            onToggled: root.moveCamera = checked
+        }
+        AppButton {
+            objectName: "roomCallMoveConfirmButton"
+            text: qsTr("Move call here")
+            size: "sm"
+            kind: "primary"
+            enabled: visible && root.handoffCandidate !== null
+            onClicked: {
+                if (app.groupCall.moveCallHere(root.roomId,
+                                               root.handoffCandidate.deviceId,
+                                               root.moveMicrophone,
+                                               root.moveCamera))
+                    root.moveChooserOpen = false;
+            }
+        }
+        AppButton {
+            objectName: "roomCallMoveCancelButton"
+            text: qsTr("Cancel")
+            size: "sm"
+            onClicked: root.moveChooserOpen = false
+        }
+    }
+
+    RowLayout {
+        objectName: "roomCallHandoffFailure"
+        Layout.fillWidth: true
+        spacing: AppTheme.spacing8
+        visible: root.handoffState === "failed"
+                 && root.handoffRoom === root.roomId
+                 && root.roomId.length > 0
+
+        Icon {
+            name: "warning"
+            size: 16
+            color: AppTheme.warning
+            Layout.alignment: Qt.AlignVCenter
+        }
+        Text {
+            objectName: "roomCallHandoffFailureText"
+            Layout.fillWidth: true
+            text: root.handoffFailureText
+                  + (root.handoffJoinAnywayAvailable
+                     ? " " + qsTr("Join here anyway? The other device may still be transmitting, so this attempt would create a second participant. You would start muted with the camera off.")
+                     : "")
+            color: AppTheme.callBannerText
+            font.pixelSize: AppTheme.scaled(12)
+            wrapMode: Text.WordWrap
+        }
+        AppButton {
+            objectName: "roomCallJoinAnywayButton"
+            text: qsTr("Join here anyway")
+            size: "sm"
+            kind: "primary"
+            Layout.minimumWidth: implicitWidth
+            visible: root.handoffJoinAnywayAvailable
+            enabled: visible
+            onClicked: app.groupCall.joinHereAnyway()
+        }
+        AppButton {
+            objectName: "roomCallHandoffDismissButton"
+            text: qsTr("Dismiss")
+            size: "sm"
+            Layout.minimumWidth: implicitWidth
+            onClicked: app.groupCall.dismissHandoff()
+        }
+        AppButton {
+            objectName: "roomCallMoveRetryButton"
+            text: qsTr("Try move again")
+            size: "sm"
+            Layout.minimumWidth: implicitWidth
+            visible: root.handoffCandidate !== null
+            enabled: visible
+            onClicked: root.moveChooserOpen = true
+        }
+    }
     }
 }

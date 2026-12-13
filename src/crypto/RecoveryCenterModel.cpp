@@ -192,6 +192,10 @@ void RecoveryCenterModel::setSources(CryptoHealthModel *health,
     m_bootstrap = bootstrap;
     m_backup = backup;
     m_generation = m_health ? m_health->generation() : 0;
+    m_backupGeneration = m_backup ? m_backup->sessionGeneration() : 0;
+    m_boundHealthGeneration = m_generation;
+    m_boundHealthSnapshotAt = m_health ? m_health->lastRefreshed() : QDateTime{};
+    m_healthSnapshotStale = false;
     if (m_health) {
         connect(m_health, &CryptoHealthModel::healthChanged, this,
                 &RecoveryCenterModel::onHealthChanged);
@@ -204,7 +208,9 @@ void RecoveryCenterModel::setSources(CryptoHealthModel *health,
         connect(m_backup, &BackupController::progressChanged, this,
                 &RecoveryCenterModel::onProgressChanged);
         connect(m_backup, &BackupController::setupInterruptedChanged, this,
-                [this] { rebuild(); });
+                &RecoveryCenterModel::onBackupChanged);
+        connect(m_backup, &BackupController::stateChanged, this,
+                &RecoveryCenterModel::onBackupChanged);
     }
     Q_EMIT generationChanged();
     publish({});
@@ -228,6 +234,7 @@ void RecoveryCenterModel::resetForAccount(const QString &userId)
     }
     m_pendingAccountUserId.clear();
     m_pendingGeneration = 0;
+    bindBackupContext();
     publish({});
 }
 
@@ -273,6 +280,7 @@ void RecoveryCenterModel::onHealthChanged()
 {
     if (!m_health)
         return;
+    m_healthChangedSinceBind = true;
     if (m_health->generation() != m_generation) {
         // A new session epoch began: rows from the old one are not about this
         // account any more.
@@ -281,6 +289,7 @@ void RecoveryCenterModel::onHealthChanged()
         m_devicesLoaded = false;
         m_devicesObservedAt = QDateTime{};
         m_generation = m_health->generation();
+        bindBackupContext();
         Q_EMIT generationChanged();
         publish({});
         return;
@@ -288,8 +297,53 @@ void RecoveryCenterModel::onHealthChanged()
     rebuild();
 }
 
+bool RecoveryCenterModel::bindBackupContext()
+{
+    if (!m_backup)
+        return false;
+    const QString backupAccount = m_backup->accountUserId();
+    if (!backupAccount.isEmpty() && !m_accountUserId.isEmpty()
+        && backupAccount != m_accountUserId) {
+        return false;
+    }
+    if (m_backup->sessionGeneration() == m_backupGeneration)
+        return false;
+    m_backupGeneration = m_backup->sessionGeneration();
+    m_boundHealthGeneration = m_generation;
+    m_boundHealthSnapshotAt = m_health ? m_health->lastRefreshed() : QDateTime{};
+    m_healthSnapshotStale = !backupAccount.isEmpty();
+    m_healthChangedSinceBind = false;
+    return true;
+}
+
+bool RecoveryCenterModel::backupContextCurrent() const
+{
+    return !m_backup || !m_health || !m_health->cryptoSupported()
+        || ((m_backup->accountUserId().isEmpty() || m_accountUserId.isEmpty()
+             || m_backup->accountUserId() == m_accountUserId)
+            && m_backup->sessionGeneration() == m_backupGeneration);
+}
+
+void RecoveryCenterModel::onBackupChanged()
+{
+    if (bindBackupContext() && m_healthSnapshotStale) {
+        abortRefresh();
+        publish({});
+        return;
+    }
+    if (backupContextCurrent()) {
+        rebuild();
+    } else {
+        abortRefresh();
+        if (!m_rows.isEmpty())
+            publish({});
+    }
+}
+
 void RecoveryCenterModel::onProgressChanged()
 {
+    if (!backupContextCurrent())
+        return;
     const bool answered = m_backup && m_backup->progressAnswered();
     bool captured = false;
     if (answered
@@ -327,12 +381,15 @@ void RecoveryCenterModel::onProgressChanged()
 
 void RecoveryCenterModel::refresh()
 {
-    if (m_refreshing)
+    if (m_refreshing || !backupContextCurrent())
         return;
     if (m_health) {
         if (m_health->generation() != m_generation) {
             m_generation = m_health->generation();
+            bindBackupContext();
             Q_EMIT generationChanged();
+            if (!backupContextCurrent())
+                return;
         }
         m_pendingGeneration = m_generation;
     } else {
@@ -351,8 +408,89 @@ void RecoveryCenterModel::refresh()
     m_refreshTimer.start(m_refreshTimeoutMs);
 }
 
+void RecoveryCenterModel::appendSetupRows(QVector<Row> &rows,
+                                          const QDateTime &healthObserved,
+                                          const QDateTime &progressObserved) const
+{
+    if (m_backup && m_backup->hasDisplayedRecoveryKey()) {
+        rows.append(row(
+            QStringLiteral("keyNotAcknowledged"), Severity::Warning,
+            Knowledge::Known, tr("Confirm that your recovery key is saved"),
+            tr("Save the recovery key shown in the recovery controls, then "
+               "confirm that you have saved it."),
+            QStringLiteral("openBackupSetup"), healthObserved));
+        return;
+    }
+
+    if (m_backup && m_backup->savedRecoveryKeyPending()) {
+        rows.append(row(
+            QStringLiteral("keyNotAcknowledged"), Severity::Warning,
+            Knowledge::Known, tr("A recovery key may not have been saved"),
+            tr("Lightning has not recorded that you saved the new recovery "
+               "key. Check the recovery controls before changing the setup."),
+            QStringLiteral("openBackupSetup"), healthObserved));
+        return;
+    }
+
+    const bool interrupted = m_backup && m_backup->setupInterrupted();
+    const bool ready = m_health && m_health->cryptoReady();
+    const bool reported = ready
+        && m_health->recoveryState() != QLatin1String("unknown");
+    const bool required = ready && m_health->recoveryRequired();
+    if (!interrupted && !required)
+        return;
+
+    if (interrupted && !reported) {
+        const bool checking =
+            !ready && m_health && !m_health->cryptoError();
+        rows.append(row(
+            QStringLiteral("setupStateUnknown"), Severity::Warning,
+            checking ? Knowledge::Checking : Knowledge::Unknown,
+            tr("Recovery setup state is not known yet"),
+            tr("An earlier recovery setup did not finish, and Lightning has "
+               "not yet read what it left on your account. Check again before "
+               "changing anything."),
+            QStringLiteral("refresh"), progressObserved));
+        return;
+    }
+
+    if (interrupted && m_health->recoveryAvailable()) {
+        rows.append(row(
+            QStringLiteral("keyNotAcknowledged"), Severity::Warning,
+            Knowledge::Known, tr("A recovery key may not have been saved"),
+            tr("Recovery is set up on this account, but an earlier setup did "
+               "not finish. Lightning cannot confirm whether you saved its "
+               "recovery key. Check the recovery controls before changing "
+               "the setup."),
+            QStringLiteral("openBackupSetup"), healthObserved));
+        return;
+    }
+
+    const QString guidance =
+        interrupted ? m_backup->setupInterruptedGuidance() : QString();
+    rows.append(row(
+        QStringLiteral("setupIncomplete"), Severity::Warning, Knowledge::Known,
+        tr("Recovery setup is incomplete"),
+        guidance.isEmpty()
+            ? tr("A previous recovery setup may have been partly applied. "
+                 "Lightning does not reset or reconcile it automatically; "
+                 "check the recovery controls.")
+            : guidance,
+        QStringLiteral("openBackupSetup"), healthObserved));
+}
+
 void RecoveryCenterModel::rebuild()
 {
+    if (!backupContextCurrent())
+        return;
+    if (m_healthSnapshotStale && m_health) {
+        const bool fresh = m_healthChangedSinceBind
+            || m_health->generation() != m_boundHealthGeneration
+            || m_health->lastRefreshed() != m_boundHealthSnapshotAt;
+        if (!fresh)
+            return;
+        m_healthSnapshotStale = false;
+    }
     m_readiness = buildReadiness();
     QVector<Row> rows;
     const QDateTime healthObserved =
@@ -527,24 +665,9 @@ void RecoveryCenterModel::rebuild()
             break;
         }
         }
-
-        const bool setupInterrupted =
-            m_backup && m_backup->setupInterrupted();
-        if (m_health->recoveryRequired() || setupInterrupted) {
-            const QString guidance =
-                setupInterrupted ? m_backup->setupInterruptedGuidance()
-                                 : QString();
-            rows.append(row(
-                QStringLiteral("setupIncomplete"), Severity::Warning,
-                Knowledge::Known, tr("Recovery setup is incomplete"),
-                guidance.isEmpty()
-                    ? tr("A previous recovery setup may have been partly "
-                         "applied. Lightning does not reset or reconcile it "
-                         "automatically; check the recovery controls.")
-                    : guidance,
-                QStringLiteral("openBackupSetup"), healthObserved));
-        }
     }
+
+    appendSetupRows(rows, healthObserved, progressObserved);
 
     if (m_credentialsUnavailable) {
         rows.append(row(

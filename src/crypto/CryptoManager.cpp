@@ -99,6 +99,8 @@ bool CryptoManager::isOwnDeviceHandoffEligible(const QString &deviceId) const
 
 bool CryptoManager::noteOwnDeviceTrustListRequest()
 {
+    if (m_retiringOwnDeviceTrust)
+        return false;
     if (m_requestInFlight) {
         m_queuedRequest = true;
         return false;
@@ -115,7 +117,7 @@ bool CryptoManager::applyOwnDeviceTrustList(bool ok, const QVariantList &devices
     const bool current = m_requestGeneration == m_trustGeneration;
     m_requestInFlight = false;
     m_requestGeneration = 0;
-    m_handoffEligibleDevices.clear();
+    QSet<QString> eligible;
     if (current && ok) {
         for (const QVariant &value : devices) {
             const QVariantMap row = value.toMap();
@@ -129,28 +131,42 @@ bool CryptoManager::applyOwnDeviceTrustList(bool ok, const QVariantList &devices
             const QString deviceId =
                 row.value(QStringLiteral("deviceId")).toString();
             if (!deviceId.isEmpty())
-                m_handoffEligibleDevices.insert(deviceId);
+                eligible.insert(deviceId);
         }
     }
-    if (!m_queuedRequest)
-        return false;
-    m_queuedRequest = false;
-    m_requestInFlight = true;
-    m_requestGeneration = m_trustGeneration;
-    return true;
+    const bool changed = eligible != m_handoffEligibleDevices;
+    m_handoffEligibleDevices = eligible;
+    bool issueQueued = false;
+    if (m_queuedRequest) {
+        m_queuedRequest = false;
+        m_requestInFlight = true;
+        m_requestGeneration = m_trustGeneration;
+        issueQueued = true;
+    }
+    if (changed)
+        Q_EMIT ownDeviceTrustChanged();
+    return issueQueued;
 }
 
 void CryptoManager::clearOwnDeviceTrust()
 {
     ++m_trustGeneration;
-    m_handoffEligibleDevices.clear();
+    if (!m_handoffEligibleDevices.isEmpty()) {
+        m_handoffEligibleDevices.clear();
+        Q_EMIT ownDeviceTrustChanged();
+    }
 }
 
 void CryptoManager::retireOwnDeviceTrust()
 {
+    m_retiringOwnDeviceTrust = true;
     ++m_trustGeneration;
+    const bool changed = !m_handoffEligibleDevices.isEmpty();
     m_handoffEligibleDevices.clear();
     m_requestInFlight = false;
     m_requestGeneration = 0;
     m_queuedRequest = false;
+    if (changed)
+        Q_EMIT ownDeviceTrustChanged();
+    m_retiringOwnDeviceTrust = false;
 }

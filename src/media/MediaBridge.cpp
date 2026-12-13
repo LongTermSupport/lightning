@@ -4,7 +4,9 @@
 #include "media/AnimatedImageSniff.h"
 #include "media/ImageFormatSupport.h"
 #include "media/ImageMetadataSize.h"
+#include "media/MediaDecodeDiagnostics.h"
 
+#include "storage/AtomicFilePublish.h"
 #include "storage/PortableMode.h"
 #include "storage/ScratchFile.h"
 
@@ -26,24 +28,15 @@
 #include <QMutexLocker>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QThreadPool>
 #include <QUuid>
 
 #include <algorithm>
-#include <cerrno>
 #include <cstring>
+#include <filesystem>
+#include <system_error>
 #include <utility>
-
-#if defined(Q_OS_UNIX)
-#include <fcntl.h>
-#include <stdio.h>
-#include <unistd.h>
-#if defined(Q_OS_LINUX)
-#include <sys/syscall.h>
-#endif
-#elif defined(Q_OS_WIN)
-#include <windows.h>
-#endif
 
 Q_LOGGING_CATEGORY(lcMedia, "lightning.media")
 
@@ -81,6 +74,18 @@ QString mxcCacheKey(const QString &mxc, int size)
     return QStringLiteral("mxc:%1:%2").arg(size).arg(mxc);
 }
 
+// Media keys are event ids, sometimes with a `#itemN` or `#edit:<id>` suffix.
+bool mediaKeyBelongsToEvent(const QString &mediaKey, const QString &eventId)
+{
+    if (eventId.isEmpty())
+        return false;
+    return mediaKey == eventId
+        || (mediaKey.size() > eventId.size()
+            && mediaKey.startsWith(eventId)
+            && mediaKey.at(eventId.size()) == QLatin1Char('#'))
+        || mediaKey.endsWith(QStringLiteral("#edit:") + eventId);
+}
+
 // Save and copy take a timeline media key or, for a room or user picture, its
 // mxc; the latter shares the viewer's full-size cache entry.
 QString fullContentCacheKey(const QString &mediaKey)
@@ -102,10 +107,6 @@ MediaBridge::MediaBridge(QObject *parent)
 {
     m_failureClock.start();
     m_handoutClock.start();
-    connect(this, &MediaBridge::saveFinished, this,
-            [this](bool, const QString &, const QString &mediaKey) {
-                removeActiveSave(mediaKey);
-            });
     m_animatedDir = std::make_unique<QTemporaryDir>(
         lightning::portable::mediaScratchRoot()
         + QStringLiteral("/lightning-animated-XXXXXX"));
@@ -139,6 +140,8 @@ MediaBridge::MediaBridge(QObject *parent)
 
 MediaBridge::~MediaBridge()
 {
+    for (const SaveWrite &write : std::as_const(m_saveWrites))
+        write.cancelled->store(true);
     if (m_animatedDir)
         lightning::portable::releaseScratchDir(m_animatedDir->path());
 }
@@ -156,19 +159,45 @@ void MediaBridge::setClient(MatrixClient *client)
         return;
     if (m_client)
         m_client->disconnect(this);
+    const bool replacing = m_clientGeneration != 0;
+    const quint64 generation = ++m_clientGeneration;
+    m_client = nullptr;
+    if (replacing)
+        clear();
     m_client = client;
     if (m_client) {
-        connect(m_client, &MatrixClient::mediaReady,
-                this, &MediaBridge::onMediaReady);
-        connect(m_client, &MatrixClient::mediaFailed,
-                this, &MediaBridge::onMediaFailed);
-        connect(m_client, &MatrixClient::loggedOut,
-                this, &MediaBridge::onLoggedOut);
+        connect(m_client.data(), &MatrixClient::mediaReady, this,
+                [this, generation](quint64 id, const QString &key, int kind,
+                                   const QByteArray &bytes, const QString &mime,
+                                   const QString &name) {
+            if (m_client && generation == m_clientGeneration)
+                onMediaReady(id, key, kind, bytes, mime, name);
+        });
+        connect(m_client.data(), &MatrixClient::mediaFailed, this,
+                [this, generation](quint64 id, const QString &key, int kind,
+                                   const QString &category) {
+            if (m_client && generation == m_clientGeneration)
+                onMediaFailed(id, key, kind, category);
+        });
+        connect(m_client.data(), &MatrixClient::operationCancelled, this,
+                [this, generation](quint64 id) {
+            if (m_client && generation == m_clientGeneration)
+                onOperationCancelled(id);
+        });
+        connect(m_client.data(), &MatrixClient::loggedOut, this, [this, generation] {
+            if (m_client && generation == m_clientGeneration)
+                onLoggedOut();
+        });
         // Queued: the account-change clear runs synchronously on the same
         // signal and must drop requests parked for the previous account first.
-        connect(m_client, &MatrixClient::loginSucceeded,
-                this, &MediaBridge::onClientReady, Qt::QueuedConnection);
-        connect(m_client, &MatrixClient::loginFailed, this, [this] { m_parked.clear(); });
+        connect(m_client.data(), &MatrixClient::loginSucceeded, this, [this, generation] {
+            if (m_client && generation == m_clientGeneration)
+                onClientReady();
+        }, Qt::QueuedConnection);
+        connect(m_client.data(), &MatrixClient::loginFailed, this, [this, generation] {
+            if (m_client && generation == m_clientGeneration)
+                m_parked.clear();
+        });
     }
     Q_EMIT supportedChanged();
 }
@@ -294,9 +323,10 @@ bool MediaBridge::cachedImageTooLarge(const QString &source) const
     QImageReader reader(&buffer, QByteArray(sniffed->qtFormat));
     reader.setAutoDetectImageFormat(false);
     const QSize target = imagemeta::decodeSizeWithinBudget(
-        reader, QSize(), imagemeta::kPreviewDecodeBudgetBytes);
+        reader, QSize(), imagemeta::kMediaPreviewDecodeBudgetBytes);
     return reader.size().isValid()
-        && !imagemeta::decodeFitsBudget(reader, target, imagemeta::kPreviewDecodeBudgetBytes);
+        && !imagemeta::decodeFitsBudget(reader, target,
+                                        imagemeta::kMediaPreviewDecodeBudgetBytes);
 }
 
 QImage MediaBridge::cachedArtwork(const QString &cacheKey) const
@@ -332,9 +362,11 @@ QString MediaBridge::audioArtworkSource(const QString &mediaKey,
                        || m_artworkBytes + bytes > kArtworkMaxBytes)) {
                 const QString victim = m_artworkLru.takeLast();
                 const auto removed = m_artworkCache.take(victim);
+                m_artworkMediaKeys.remove(victim);
                 m_artworkBytes -= static_cast<qint64>(removed.sizeInBytes());
             }
             m_artworkCache.insert(cacheKey, image);
+            m_artworkMediaKeys.insert(cacheKey, mediaKey);
             m_artworkLru.prepend(cacheKey);
             m_artworkBytes += bytes;
             ++m_revision[cacheKey];
@@ -1038,29 +1070,113 @@ QString MediaBridge::requestVideoPoster(const QString &mediaKey, double sizeByte
 
 void MediaBridge::abortFetch(const QString &cacheKey)
 {
-    m_prefetchWanted.remove(cacheKey);
-    m_posterWanted.remove(cacheKey);
-    if (m_playableWriting.remove(cacheKey) > 0 && m_playableWriter)
-        m_playableWriter->cancel(cacheKey);
-    for (int i = m_queue.size() - 1; i >= 0; --i) {
-        const Pending &p = m_queue.at(i);
-        if (p.cacheKey == cacheKey && !p.saveRequest && !p.starRequest)
-            m_queue.removeAt(i);
-    }
-    for (auto it = m_inflight.begin(); it != m_inflight.end(); ++it) {
-        if (it->cacheKey == cacheKey && !it->saveRequest && !it->starRequest) {
-            const quint64 opId = it.key();
-            m_inflight.erase(it);
-            ++m_statCancelled;
-            qCDebug(lcMediaTrace, "cancel %s opId=%llu",
-                    qUtf8Printable(keyTag(cacheKey)),
-                    static_cast<unsigned long long>(opId));
-            if (m_client)
-                m_client->cancelMediaFetch(opId);
-            break;
+    abortFetches({cacheKey}, QString());
+    pump();
+}
+
+MediaBridge::CancelledClaims MediaBridge::abortFetches(
+    const QSet<QString> &cacheKeys, const QString &eventId)
+{
+    const bool invalidating = !eventId.isEmpty();
+    CancelledClaims claims;
+    for (const QString &key : cacheKeys) {
+        m_prefetchWanted.remove(key);
+        m_posterWanted.remove(key);
+        if (m_playableWriting.remove(key) > 0) {
+            if (m_playableWriter)
+                m_playableWriter->cancel(key);
+            if (invalidating)
+                claims.media.insert(key);
         }
     }
-    pump();
+    const auto matches = [&](const Pending &p) {
+        return invalidating ? mediaKeyBelongsToEvent(p.mediaKey, eventId)
+                            : cacheKeys.contains(p.cacheKey)
+                                && !p.saveRequest && !p.starRequest;
+    };
+    const auto collect = [&](const Pending &p) {
+        if (!invalidating)
+            return;
+        if (p.starRequest)
+            claims.stars.insert(p.mediaKey);
+        else if (p.saveRequest)
+            claims.saves.insert(p.mediaKey);
+        else
+            claims.media.insert(p.cacheKey);
+    };
+    for (int i = m_queue.size() - 1; i >= 0; --i) {
+        if (matches(m_queue.at(i))) {
+            collect(m_queue.at(i));
+            m_queue.removeAt(i);
+        }
+    }
+    for (int i = m_parked.size() - 1; i >= 0; --i) {
+        if (matches(m_parked.at(i))) {
+            collect(m_parked.at(i));
+            m_parked.removeAt(i);
+        }
+    }
+    QList<quint64> cancelled;
+    for (auto it = m_inflight.begin(); it != m_inflight.end();) {
+        if (!matches(it.value())) {
+            ++it;
+            continue;
+        }
+        collect(it.value());
+        cancelled.append(it.key());
+        ++m_statCancelled;
+        qCDebug(lcMediaTrace, "cancel %s opId=%llu",
+                qUtf8Printable(keyTag(it->cacheKey)),
+                static_cast<unsigned long long>(it.key()));
+        it = m_inflight.erase(it);
+    }
+    if (invalidating) {
+        for (auto it = m_saveWrites.begin(); it != m_saveWrites.end();) {
+            if (!mediaKeyBelongsToEvent(it->mediaKey, eventId)) {
+                ++it;
+                continue;
+            }
+            claims.saves.insert(it->mediaKey);
+            it->cancelled->store(true);
+            it = m_saveWrites.erase(it);
+        }
+    }
+    // Detach every matching operation before a backend or claimant can reenter.
+    for (const quint64 opId : std::as_const(cancelled)) {
+        if (m_client)
+            m_client->cancelMediaFetch(opId);
+    }
+    return claims;
+}
+
+namespace {
+enum class ScratchRemoval { Removed, Absent, Failed };
+
+ScratchRemoval removePrivateScratchFile(const QString &path)
+{
+    if (path.isEmpty())
+        return ScratchRemoval::Absent;
+    if (QFile::remove(path))
+        return ScratchRemoval::Removed;
+    std::error_code error;
+    const auto status = std::filesystem::symlink_status(
+        QFileInfo(path).filesystemAbsoluteFilePath(), error);
+    if (status.type() == std::filesystem::file_type::not_found
+        && (!error || error == std::errc::no_such_file_or_directory))
+        return ScratchRemoval::Absent;
+    return ScratchRemoval::Failed;
+}
+}
+
+void MediaBridge::recordScratchFailures(const QStringList &failed)
+{
+    if (failed.isEmpty())
+        return;
+    qCWarning(lcMedia) << "media scratch removal failed count=" << failed.size();
+    for (const QString &path : failed) {
+        if (!m_failedScratchRemovals.contains(path))
+            m_failedScratchRemovals.append(path);
+    }
 }
 
 bool MediaBridge::hasPrefetch(const QString &mediaKey) const
@@ -1101,10 +1217,19 @@ void MediaBridge::cancelPlayable(const QString &mediaKey)
     abortFetch(cacheKey);
 }
 
+void MediaBridge::setWorkPermits(
+    std::shared_ptr<lightning::WorkPermits> permits)
+{
+    m_workPermits = std::move(permits);
+    if (m_posterExtractor)
+        m_posterExtractor->setWorkPermits(m_workPermits);
+}
+
 VideoPosterExtractor *MediaBridge::ensurePosterExtractor()
 {
     if (!m_posterExtractor) {
         m_posterExtractor = new VideoPosterExtractor(this);
+        m_posterExtractor->setWorkPermits(m_workPermits);
         connect(m_posterExtractor, &VideoPosterExtractor::posterReady,
                 this, &MediaBridge::onPosterReady);
     }
@@ -1118,7 +1243,7 @@ void MediaBridge::startPosterExtraction(const QString &mediaKey,
         return;
     const QString job = QString::number(++m_nextPosterJob);
     m_posterExtracting.insert(mediaKey, job);
-    ensurePosterExtractor()->requestPoster(job, filePath);
+    ensurePosterExtractor()->requestPoster(job, filePath, false);
 }
 
 void MediaBridge::warmMultimediaBackend()
@@ -1348,7 +1473,8 @@ QImage MediaBridge::cachedAvatarImage(const QString &mxcUri) const
 {
     if (!mxcUri.startsWith(QLatin1String("mxc://")))
         return {};
-    QByteArray bytes = cachedBytes(mxcCacheKey(mxcUri, kAvatarCanonicalEdge));
+    const QString cacheKey = mxcCacheKey(mxcUri, kAvatarCanonicalEdge);
+    QByteArray bytes = cachedBytes(cacheKey);
     if (bytes.isEmpty())
         return {};
     QBuffer buffer(&bytes);
@@ -1372,9 +1498,20 @@ QImage MediaBridge::cachedAvatarImage(const QString &mxcUri) const
         target = natural.scaled(kAvatarCanonicalEdge, kAvatarCanonicalEdge,
                                 Qt::KeepAspectRatio);
     target = imagemeta::decodeSizeWithinBudget(reader, target,
-                                               imagemeta::kPreviewDecodeBudgetBytes);
-    if (!imagemeta::decodeFitsBudget(reader, target, imagemeta::kPreviewDecodeBudgetBytes))
+                                               imagemeta::kMediaPreviewDecodeBudgetBytes);
+    if (!imagemeta::decodeFitsBudget(reader, target,
+                                     imagemeta::kMediaPreviewDecodeBudgetBytes)) {
+        const qint64 needed = imagemeta::decodeAllocationBytes(reader, target);
+        const qint64 processLimit = qint64(QImageReader::allocationLimit()) << 20;
+        mediadecode::logRefusal(
+            cacheKey, processLimit > 0 && needed > processLimit
+                          ? "allocation_limit" : "too_large",
+            QStringLiteral("format=%1 need=%2")
+                .arg(sniffed ? QString::fromLatin1(sniffed->qtFormat)
+                             : QString::fromLatin1(reader.format()))
+                .arg(needed));
         return {};
+    }
     if (target != natural)
         reader.setScaledSize(target);
     return reader.read();
@@ -1563,8 +1700,7 @@ void MediaBridge::dispatch(const Pending &request)
         qCWarning(lcMedia, "fetch %s unavailable (backend returned opId=0)",
                   qUtf8Printable(keyTag(tracked.cacheKey)));
         if (tracked.saveRequest) {
-            Q_EMIT saveFinished(false, tr("The file could not be downloaded."),
-                                tracked.mediaKey);
+            finishSave(tracked.saveId, false, tr("The file could not be downloaded."));
         } else if (tracked.starRequest) {
             Q_EMIT mediaBytesForStar(tracked.mediaKey, false, {},
                                      QStringLiteral("unavailable"));
@@ -1644,8 +1780,15 @@ quint64 MediaBridge::dispatchLinkMedia(Pending &request)
         const QString mime = target.value(QStringLiteral("mime")).toString();
         QMetaObject::invokeMethod(
             this,
-            [this, opId, mediaKey, held, mime] {
-                onMediaReady(opId, mediaKey, 0, held, mime, QString());
+            [this, opId, mediaKey, payload = held, mime]() mutable {
+                const auto it = m_inflight.constFind(opId);
+                if (it != m_inflight.constEnd() && it->saveRequest
+                    && m_cancelRequestedSaves.contains(it->saveId)) {
+                    payload.clear();
+                    onOperationCancelled(opId);
+                    return;
+                }
+                onMediaReady(opId, mediaKey, 0, payload, mime, QString());
             },
             Qt::QueuedConnection);
         return opId;
@@ -1666,6 +1809,8 @@ quint64 MediaBridge::dispatchLinkMedia(Pending &request)
 
 void MediaBridge::pump()
 {
+    if (!m_client)
+        return;
     while (!m_queue.isEmpty() && m_inflight.size() < m_maxConcurrent) {
         const qint64 now = m_failureClock.elapsed();
         int chosen = -1;
@@ -1698,6 +1843,8 @@ void MediaBridge::checkInflightTimeouts()
     QList<quint64> expired;
     for (auto it = m_inflight.constBegin(); it != m_inflight.constEnd(); ++it) {
         const Pending &p = it.value();
+        if (p.saveRequest && m_cancelRequestedSaves.contains(p.saveId))
+            continue;
         const qint64 limit = (p.saveRequest || p.starRequest) ? m_saveTimeoutMs
                            : p.timeoutClass == 1 ? m_playableTimeoutMs
                                                  : m_inflightTimeoutMs;
@@ -1717,8 +1864,7 @@ void MediaBridge::checkInflightTimeouts()
                   qUtf8Printable(keyTag(request.cacheKey)),
                   static_cast<long long>(m_inflight.size()));
         if (request.saveRequest) {
-            Q_EMIT saveFinished(false, tr("The download timed out."),
-                                request.mediaKey);
+            finishSave(request.saveId, false, tr("The download timed out."));
         } else if (request.starRequest) {
             Q_EMIT mediaBytesForStar(request.mediaKey, false, {},
                                      QStringLiteral("timeout"));
@@ -1780,20 +1926,28 @@ void MediaBridge::onMediaReady(quint64 opId, const QString &mediaKey, int kind,
     }
     const Pending request = it.value();
     m_inflight.erase(it);
-    pump();
+    const auto pumpAfterCompletion = qScopeGuard([self = QPointer<MediaBridge>(this)] {
+        if (self)
+            self->pump();
+    });
 
     const qint64 elapsedMs = request.dispatchedAtMs > 0
         ? m_failureClock.elapsed() - request.dispatchedAtMs : -1;
 
     if (request.saveRequest) {
-        writeSaveFile(request.saveDestination, bytes, request.mediaKey,
-                      request.saveHints, filename, mimetype);
+        // The fetch completed before its cancellation acknowledgement. Its
+        // save may proceed, and a later cancel can still stop the writer.
+        m_cancelRequestedSaves.remove(request.saveId);
+        writeSaveFile(request.saveDestination, bytes, request.saveId,
+                      request.mediaKey, request.saveHints, filename, mimetype);
+        pump();
         return;
     }
     if (request.starRequest) {
         Q_EMIT mediaBytesForStar(request.mediaKey, true, bytes, QString());
         return;
     }
+    pump();
     // Markup is refused on every class (CLAUDE.md §6): image rows fall back to
     // "full" when the sender omits a thumbnail, the viewer always asks for
     // "full", and banners are fetched as kind 0. Nothing legitimate here starts
@@ -1826,10 +1980,8 @@ void MediaBridge::onMediaReady(quint64 opId, const QString &mediaKey, int kind,
     m_failed.remove(request.cacheKey);
     const bool playableWanted = m_playableWanted.contains(request.cacheKey);
     const bool prefetchWanted = m_prefetchWanted.contains(request.cacheKey);
-    if (request.kind == 0 && !isLinkMediaKey(request.mediaKey)
-        && looksLikeAvContainer(bytes))
-        Q_EMIT playableSizeLearned(request.mediaKey,
-                                   static_cast<qint64>(bytes.size()));
+    const bool learnedSize = request.kind == 0 && !isLinkMediaKey(request.mediaKey)
+        && looksLikeAvContainer(bytes);
     const bool motionProbe =
         request.cacheKey.startsWith(QLatin1String("motion:"));
     // A speculative A/V payload is served from its playable file; in the byte
@@ -1856,24 +2008,42 @@ void MediaBridge::onMediaReady(quint64 opId, const QString &mediaKey, int kind,
             Q_EMIT animatedMediaReady(request.cacheKey);
         return;
     }
+    bool animatedReady = false;
+    bool animatedFailed = false;
     if (m_animatedWanted.remove(request.cacheKey)) {
         const bool demanded = m_animatedDemanded.remove(request.cacheKey);
-        if (!writeAnimatedFile(request.cacheKey, bytes).isEmpty())
-            Q_EMIT animatedMediaReady(request.cacheKey);
-        else if (demanded)
-            Q_EMIT mediaFetchFailed(request.cacheKey, QStringLiteral("invalid_gif"));
+        animatedReady = !writeAnimatedFile(request.cacheKey, bytes).isEmpty();
+        animatedFailed = !animatedReady && demanded;
     }
+    bool playableFailed = false;
+    QString playableFailureCategory = QStringLiteral("rejected");
     if (playableWanted || prefetchWanted) {
         if (!beginPlayableWrite(request.cacheKey, request.mediaKey, bytes,
                                 mimetype, playableWanted)) {
             m_playableWanted.remove(request.cacheKey);
             m_prefetchWanted.remove(request.cacheKey);
             m_posterWanted.remove(request.cacheKey);
-            if (playableWanted)
-                Q_EMIT mediaFetchFailed(request.cacheKey,
-                                        QStringLiteral("rejected"));
+            if (playableWanted) {
+                playableFailureCategory =
+                    playableExtensionFor(bytes, mimetype).isEmpty()
+                        ? QStringLiteral("format")
+                        : bytes.size() > m_playableMaxBytes
+                            ? QStringLiteral("too_large")
+                            : QStringLiteral("rejected");
+                if (playableFailureCategory != QLatin1String("rejected"))
+                    markFailed(request, playableFailureCategory);
+                playableFailed = true;
+            }
         }
     }
+    if (learnedSize)
+        Q_EMIT playableSizeLearned(request.mediaKey, static_cast<qint64>(bytes.size()));
+    if (animatedReady)
+        Q_EMIT animatedMediaReady(request.cacheKey);
+    else if (animatedFailed)
+        Q_EMIT mediaFetchFailed(request.cacheKey, QStringLiteral("invalid_gif"));
+    if (playableFailed)
+        Q_EMIT mediaFetchFailed(request.cacheKey, playableFailureCategory);
     Q_EMIT mediaCached(request.cacheKey);
 }
 
@@ -1932,6 +2102,7 @@ bool MediaBridge::beginPlayableWrite(const QString &cacheKey,
     const QString name = QString::fromLatin1(QCryptographicHash::hash(
         (m_playableNameSalt + cacheKey).toUtf8(),
         QCryptographicHash::Sha256).toHex())
+        + QLatin1Char('-') + QString::number(++m_animatedWriteSerial)
         + QLatin1Char('.') + extension;
     const QString path = m_animatedDir->filePath(name);
     const quint64 serial = ensurePlayableWriter()->write(
@@ -1965,8 +2136,8 @@ void MediaBridge::onPlayableWriteFinished(quint64 serial,
     const auto it = m_playableWriting.find(cacheKey);
     if (it == m_playableWriting.end() || it->serial != serial
         || generation != m_sessionGeneration) {
-        if (ok)
-            QFile::remove(path);
+        if (ok && removePrivateScratchFile(path) == ScratchRemoval::Failed)
+            recordScratchFailures({path});
         return;
     }
     const PendingPlayableWrite pending = it.value();
@@ -2271,17 +2442,20 @@ void MediaBridge::onMediaFailed(quint64 opId, const QString &mediaKey, int kind,
     }
     const Pending request = it.value();
     m_inflight.erase(it);
-    pump();
+    const auto pumpAfterCompletion = qScopeGuard([self = QPointer<MediaBridge>(this)] {
+        if (self)
+            self->pump();
+    });
     if (request.saveRequest) {
-        Q_EMIT saveFinished(
-            false,
+        finishSave(request.saveId, false,
             category == kUnreachable
                 ? tr("The media server is unreachable. Try again in a few "
                      "minutes.")
-                : tr("The file could not be downloaded."),
-            request.mediaKey);
+                : tr("The file could not be downloaded."));
+        pump();
         return;
     }
+    pump();
     if (request.starRequest) {
         Q_EMIT mediaBytesForStar(request.mediaKey, false, {}, category);
         return;
@@ -2362,59 +2536,85 @@ QString MediaBridge::suggestedSaveName(const QString &rawName) const
 
 void MediaBridge::saveAs(const QString &mediaKey, const QUrl &destination)
 {
-    startSave(mediaKey, destination, MediaSaveHints{});
+    saveAsTracked(reserveSaveId(), mediaKey, destination);
 }
 
 void MediaBridge::saveAs(const QString &mediaKey, const QUrl &destination,
                          const SaveHints &hints)
 {
-    startSave(mediaKey, destination, hints);
+    saveAsTracked(reserveSaveId(), mediaKey, destination, hints);
+}
+
+void MediaBridge::saveAsTracked(quint64 saveId, const QString &mediaKey,
+                                const QUrl &destination)
+{
+    startSave(saveId, mediaKey, destination);
+}
+
+void MediaBridge::saveAsTracked(quint64 saveId, const QString &mediaKey,
+                                const QUrl &destination, const SaveHints &hints)
+{
+    startSave(saveId, mediaKey, destination, hints);
 }
 
 void MediaBridge::saveInto(const QString &mediaKey, const QString &folder,
                            const QString &leaf)
 {
-    saveInto(mediaKey, folder, leaf, MediaSaveHints{});
+    saveIntoTracked(reserveSaveId(), mediaKey, folder, leaf);
 }
 
 void MediaBridge::saveInto(const QString &mediaKey, const QString &folder,
                            const QString &leaf, const SaveHints &hints)
 {
-    if (folder.isEmpty() || leaf.isEmpty()) {
-        Q_EMIT saveFinished(false, tr("No destination selected."), mediaKey);
-        return;
-    }
-    startSave(mediaKey,
-              QUrl::fromLocalFile(QDir(folder).filePath(sanitizedFileName(leaf))),
-              hints);
+    saveIntoTracked(reserveSaveId(), mediaKey, folder, leaf, hints);
 }
 
-void MediaBridge::startSave(const QString &mediaKey, const QUrl &destination,
-                            const SaveHints &hints)
+void MediaBridge::saveIntoTracked(quint64 saveId, const QString &mediaKey,
+                                  const QString &folder, const QString &leaf)
 {
+    const QUrl destination = folder.isEmpty() || leaf.isEmpty() ? QUrl()
+        : QUrl::fromLocalFile(QDir(folder).filePath(sanitizedFileName(leaf)));
+    startSave(saveId, mediaKey, destination);
+}
+
+void MediaBridge::saveIntoTracked(quint64 saveId, const QString &mediaKey,
+                                  const QString &folder, const QString &leaf,
+                                  const SaveHints &hints)
+{
+    const QUrl destination = folder.isEmpty() || leaf.isEmpty() ? QUrl()
+        : QUrl::fromLocalFile(QDir(folder).filePath(sanitizedFileName(leaf)));
+    startSave(saveId, mediaKey, destination, hints);
+}
+
+void MediaBridge::startSave(quint64 saveId, const QString &mediaKey,
+                            const QUrl &destination, const SaveHints &hints)
+{
+    Q_ASSERT(saveId != 0 && !isSaving(saveId));
+    m_activeSaves.append({saveId, mediaKey,
+                          sanitizedFileName(destination.fileName())});
     if (mediaKey.isEmpty() || !supported() || !destination.isLocalFile()) {
-        Q_EMIT saveFinished(false, tr("No destination selected."), mediaKey);
+        finishSave(saveId, false, tr("No destination selected."));
         return;
     }
     Pending request;
     request.cacheKey = fullContentCacheKey(mediaKey);
-    m_activeSaves.append({mediaKey,
-                          sanitizedFileName(destination.fileName())});
     Q_EMIT activeSavesChanged();
     const QByteArray cached = cachedBytes(request.cacheKey);
     if (!cached.isEmpty()) {
-        writeSaveFile(destination, cached, mediaKey, hints);
+        writeSaveFile(destination, cached, saveId, mediaKey, hints);
         return;
     }
     request.isMxc = mediaKey.startsWith(QLatin1String("mxc://"));
     request.mediaKey = mediaKey;
     request.kind = 0;
     request.saveRequest = true;
+    request.saveId = saveId;
     request.saveDestination = destination;
     request.saveHints = hints;
     request.timeoutClass = 2;
     request.priority = 0;
     dispatch(request);
+    Q_EMIT activeSavesChanged();
 }
 
 QVariantList MediaBridge::activeSaves() const
@@ -2435,55 +2635,111 @@ QStringList MediaBridge::savingKeys() const
     return out;
 }
 
-void MediaBridge::removeActiveSave(const QString &mediaKey)
+bool MediaBridge::isSaving(quint64 saveId) const
 {
-    for (int i = 0; i < m_activeSaves.size(); ++i) {
-        if (m_activeSaves.at(i).mediaKey == mediaKey) {
-            m_activeSaves.removeAt(i);
-            Q_EMIT activeSavesChanged();
-            return;
-        }
+    for (const ActiveSave &save : m_activeSaves) {
+        if (save.id == saveId)
+            return true;
+    }
+    return false;
+}
+
+void MediaBridge::finishSave(quint64 saveId, bool ok, const QString &message,
+                             const QString &path, bool cancelled)
+{
+    for (qsizetype i = 0; i < m_activeSaves.size(); ++i) {
+        if (m_activeSaves.at(i).id != saveId)
+            continue;
+        const QString mediaKey = m_activeSaves.at(i).mediaKey;
+        m_activeSaves.removeAt(i);
+        m_cancelRequestedSaves.remove(saveId);
+        Q_EMIT saveRequestFinished(saveId, ok, cancelled, message, path);
+        if (ok)
+            Q_EMIT saveCompleted(mediaKey, path);
+        if (cancelled)
+            Q_EMIT saveCancelled(mediaKey);
+        Q_EMIT saveFinished(ok, message, mediaKey);
+        Q_EMIT activeSavesChanged();
+        return;
     }
 }
 
 void MediaBridge::cancelSave(const QString &mediaKey)
 {
-    // saveCancelled can free the caller's QString before saveFinished reuses it.
-    const QString key = mediaKey;
-    bool tracked = false;
-    for (const ActiveSave &s : std::as_const(m_activeSaves))
-        tracked = tracked || s.mediaKey == key;
-    if (!tracked)
+    // Snapshot IDs: a synchronous acknowledgement may start a new save of
+    // this media, which is not part of this cancellation request.
+    QList<quint64> ids;
+    for (const ActiveSave &save : std::as_const(m_activeSaves)) {
+        if (save.mediaKey == mediaKey)
+            ids.append(save.id);
+    }
+    cancelSaveRequests(ids);
+}
+
+void MediaBridge::cancelSaveRequest(quint64 saveId)
+{
+    cancelSaveRequests({saveId});
+}
+
+void MediaBridge::cancelSaveRequests(const QList<quint64> &ids)
+{
+    QSet<quint64> immediate;
+    for (quint64 id : ids) {
+        if (isSaving(id) && !m_cancelRequestedSaves.contains(id)) {
+            immediate.insert(id);
+            m_cancelRequestedSaves.insert(id);
+        }
+    }
+    if (immediate.isEmpty())
         return;
-    for (int i = m_queue.size() - 1; i >= 0; --i) {
-        const Pending &p = m_queue.at(i);
-        if (p.saveRequest && p.mediaKey == key)
-            m_queue.removeAt(i);
+    // Remove all selected queued requests before a synchronous fetch ack
+    // can pump the queue. Writers retain ownership until their result arrives.
+    m_queue.removeIf([&](const Pending &p) {
+        return p.saveRequest && immediate.contains(p.saveId);
+    });
+    QList<QPair<quint64, quint64>> fetches;
+    for (auto it = m_inflight.constBegin(); it != m_inflight.constEnd(); ++it) {
+        if (it->saveRequest && immediate.remove(it->saveId))
+            fetches.append({it.key(), it->saveId});
     }
-    for (auto it = m_inflight.begin(); it != m_inflight.end();) {
-        if (it->saveRequest && it->mediaKey == key) {
-            const quint64 opId = it.key();
-            it = m_inflight.erase(it);
-            ++m_statCancelled;
-            if (m_client)
-                m_client->cancelMediaFetch(opId);
-        } else {
-            ++it;
-        }
+    for (const SaveWrite &write : std::as_const(m_saveWrites)) {
+        if (!immediate.contains(write.saveId))
+            continue;
+        write.cancelled->store(true);
+        // A writer at the publish hook settles from its own result; any
+        // other writer settles now and drops its late result.
+        if (write.publishing && write.publishing->load())
+            immediate.remove(write.saveId);
     }
-    for (auto it = m_saveWrites.begin(); it != m_saveWrites.end();) {
-        if (it->mediaKey == key) {
-            it->cancelled->store(true);
-            it = m_saveWrites.erase(it);
-        } else {
-            ++it;
-        }
+    for (quint64 id : ids) {
+        if (immediate.contains(id))
+            settleSaveCancel(id);
     }
-    m_activeSaves.removeIf(
-        [&](const ActiveSave &s) { return s.mediaKey == key; });
-    Q_EMIT activeSavesChanged();
-    Q_EMIT saveCancelled(key);
-    Q_EMIT saveFinished(false, tr("Download cancelled."), key);
+    for (const auto &[opId, saveId] : std::as_const(fetches)) {
+        const auto it = m_inflight.constFind(opId);
+        if (it == m_inflight.constEnd() || it->saveId != saveId)
+            continue;
+        ++m_statCancelled;
+        if (m_client && opId < kLocalOpIdBase)
+            m_client->cancelMediaFetch(opId);
+    }
+    pump();
+}
+
+void MediaBridge::settleSaveCancel(quint64 saveId)
+{
+    finishSave(saveId, false, tr("Download cancelled."), {}, true);
+}
+
+void MediaBridge::onOperationCancelled(quint64 opId)
+{
+    const auto it = m_inflight.find(opId);
+    if (it == m_inflight.end())
+        return;
+    const Pending request = it.value();
+    m_inflight.erase(it);
+    if (request.saveRequest)
+        settleSaveCancel(request.saveId);
     pump();
 }
 
@@ -2569,49 +2825,7 @@ struct SaveWriteResult
     QString path;
 };
 
-enum class SavePublish { Done, NameTaken, Unsupported, Failed };
-
-SavePublish publishSaveByRename(const QString &tempPath, const QString &target)
-{
-#if defined(Q_OS_WIN)
-    if (::MoveFileW(reinterpret_cast<LPCWSTR>(tempPath.utf16()),
-                    reinterpret_cast<LPCWSTR>(target.utf16())))
-        return SavePublish::Done;
-    const DWORD error = ::GetLastError();
-    if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS)
-        return SavePublish::NameTaken;
-    return SavePublish::Failed;
-#elif defined(Q_OS_LINUX) && defined(SYS_renameat2)
-    const QByteArray from = QFile::encodeName(tempPath);
-    const QByteArray to = QFile::encodeName(target);
-#ifdef RENAME_NOREPLACE
-    constexpr unsigned noReplace = RENAME_NOREPLACE;
-#else
-    constexpr unsigned noReplace = 1u;
-#endif
-    if (::syscall(SYS_renameat2, AT_FDCWD, from.constData(), AT_FDCWD,
-                  to.constData(), noReplace)
-        == 0)
-        return SavePublish::Done;
-    if (errno == EEXIST)
-        return SavePublish::NameTaken;
-    if (errno == EINVAL || errno == ENOSYS || errno == ENOTSUP
-        || errno == EOPNOTSUPP)
-        return SavePublish::Unsupported;
-    return SavePublish::Failed;
-#elif defined(Q_OS_DARWIN) && defined(RENAME_EXCL)
-    if (::renameatx_np(AT_FDCWD, QFile::encodeName(tempPath).constData(),
-                       AT_FDCWD, QFile::encodeName(target).constData(),
-                       RENAME_EXCL)
-        == 0)
-        return SavePublish::Done;
-    if (errno == EEXIST)
-        return SavePublish::NameTaken;
-    return SavePublish::Unsupported;
-#else
-    return SavePublish::Unsupported;
-#endif
-}
+using SavePublish = lightning::filepublish::Result;
 
 SavePublish publishSaveNoReplace(const QString &tempPath, const QString &target,
                                  bool forceRename, bool unavailable)
@@ -2619,21 +2833,8 @@ SavePublish publishSaveNoReplace(const QString &tempPath, const QString &target,
     if (unavailable)
         return SavePublish::Unsupported;
     if (forceRename)
-        return publishSaveByRename(tempPath, target);
-#if defined(Q_OS_WIN)
-    return publishSaveByRename(tempPath, target);
-#else
-    // A hard link is an atomic create-if-absent; there is no copy fallback,
-    // which could publish through a symlink or leave a partial destination.
-    if (::link(QFile::encodeName(tempPath).constData(),
-               QFile::encodeName(target).constData()) == 0)
-        return SavePublish::Done;
-    if (errno == EEXIST)
-        return SavePublish::NameTaken;
-    if (errno == EPERM || errno == EOPNOTSUPP)
-        return publishSaveByRename(tempPath, target);
-    return SavePublish::Failed;
-#endif
+        return lightning::filepublish::publishByRename(tempPath, target);
+    return lightning::filepublish::publishNoReplace(tempPath, target);
 }
 
 SaveWriteResult writeSaveFileNoReplace(const QDir &parent, const QString &leaf,
@@ -2717,7 +2918,8 @@ SaveWriteResult writeSaveFileBlocking(const QString &folder, const QString &leaf
 }
 
 void MediaBridge::writeSaveFile(const QUrl &destination, const QByteArray &bytes,
-                                const QString &mediaKey, const SaveHints &hints,
+                                quint64 saveId, const QString &mediaKey,
+                                const SaveHints &hints,
                                 const QString &hydratedName,
                                 const QString &hydratedMime)
 {
@@ -2748,18 +2950,28 @@ void MediaBridge::writeSaveFile(const QUrl &destination, const QByteArray &bytes
     }
     const quint64 serial = m_nextSaveWrite++;
     auto cancelled = std::make_shared<std::atomic<bool>>(false);
-    m_saveWrites.insert(serial, {mediaKey, cancelled});
+    auto publishing = std::make_shared<std::atomic<bool>>(false);
+    m_saveWrites.insert(serial, {mediaKey, saveId, cancelled, publishing});
     QPointer<MediaBridge> self(this);
     QThreadPool::globalInstance()->start(
-        [self, folder, leaf, bytes, cancelled, serial,
+        [self, folder, leaf, payload = bytes, cancelled, publishing, serial,
          hook = m_saveWriteHook, publishHook = m_savePublishHook,
          forceRename = m_saveForceRenamePublish,
-         unavailable = m_savePublishUnavailable] {
-            if (hook)
+         unavailable = m_savePublishUnavailable]() mutable {
+            const std::function<void()> publishGate =
+                publishHook ? [publishHook, publishing] {
+                                  publishing->store(true);
+                                  publishHook();
+                              }
+                            : std::function<void()>{};
+            if (hook) {
+                publishing->store(true);
                 hook();
+            }
             const SaveWriteResult result = writeSaveFileBlocking(
-                folder, leaf, bytes, publishHook, forceRename, unavailable,
+                folder, leaf, payload, publishGate, forceRename, unavailable,
                 *cancelled);
+            payload.clear();
             if (!self)
                 return;
             QMetaObject::invokeMethod(
@@ -2779,24 +2991,23 @@ void MediaBridge::finishSaveWrite(quint64 serial, SaveWriteOutcome outcome,
     const auto it = m_saveWrites.constFind(serial);
     if (it == m_saveWrites.constEnd())
         return;
-    const QString mediaKey = it->mediaKey;
+    const quint64 saveId = it->saveId;
     m_saveWrites.erase(it);
     switch (outcome) {
     case SaveWriteOutcome::Saved:
-        Q_EMIT saveCompleted(mediaKey, path);
-        Q_EMIT saveFinished(true, tr("Saved."), mediaKey);
+        finishSave(saveId, true, tr("Saved."), path);
         return;
     case SaveWriteOutcome::FolderUnavailable:
-        Q_EMIT saveFinished(false, tr("The destination folder is not available."),
-                            mediaKey);
+        finishSave(saveId, false, tr("The destination folder is not available."));
         return;
     case SaveWriteOutcome::NotWritable:
-        Q_EMIT saveFinished(false, tr("The destination is not writable."),
-                            mediaKey);
+        finishSave(saveId, false, tr("The destination is not writable."));
+        return;
+    case SaveWriteOutcome::Cancelled:
+        settleSaveCancel(saveId);
         return;
     case SaveWriteOutcome::WriteFailed:
-    case SaveWriteOutcome::Cancelled:
-        Q_EMIT saveFinished(false, tr("Writing the file failed."), mediaKey);
+        finishSave(saveId, false, tr("Writing the file failed."));
         return;
     }
 }
@@ -2815,6 +3026,7 @@ void MediaBridge::clear()
         m_cacheBytesMain = 0;
         m_cacheBytesAvatar = 0;
         m_artworkCache.clear();
+        m_artworkMediaKeys.clear();
         m_artworkLru.clear();
         m_artworkBytes = 0;
         m_revision.clear();
@@ -2826,13 +3038,12 @@ void MediaBridge::clear()
     m_inflight.clear();
     m_queue.clear();
     m_parked.clear();
-    if (!m_activeSaves.isEmpty()) {
-        m_activeSaves.clear();
-        Q_EMIT activeSavesChanged();
-    }
+    const bool hadSaves = !m_activeSaves.isEmpty();
+    m_activeSaves.clear();
     for (const SaveWrite &write : std::as_const(m_saveWrites))
         write.cancelled->store(true);
     m_saveWrites.clear();
+    m_cancelRequestedSaves.clear();
     m_failed.clear();
     m_animatedFiles.clear();
     m_animatedSizes.clear();
@@ -2871,10 +3082,219 @@ void MediaBridge::clear()
     if (m_animatedDir)
         lightning::portable::releaseScratchDir(m_animatedDir->path());
     m_animatedDir.reset();
+    retryMediaEviction();
     m_animatedDir = std::make_unique<QTemporaryDir>(
         lightning::portable::mediaScratchRoot()
         + QStringLiteral("/lightning-animated-XXXXXX"));
     lightning::portable::holdScratchDirLive(m_animatedDir->path());
+    if (hadSaves)
+        Q_EMIT activeSavesChanged();
+}
+
+bool MediaBridge::cacheKeyBelongsToEvent(const QString &cacheKey,
+                                         const QString &eventId)
+{
+    const qsizetype colon = cacheKey.indexOf(QLatin1Char(':'));
+    if (colon <= 0)
+        return false;
+    const QString scope = cacheKey.left(colon);
+    if (scope != QLatin1String("full") && scope != QLatin1String("thumb")
+        && scope != QLatin1String("listthumb"))
+        return false;
+    return mediaKeyBelongsToEvent(cacheKey.mid(colon + 1), eventId);
+}
+
+void MediaBridge::invalidateEvent(const QString &roomId, const QString &eventId)
+{
+    if (eventId.isEmpty())
+        return;
+    retryMediaEviction();
+
+    QSet<QString> keys;
+    const auto note = [&keys, &eventId](const QString &key) {
+        if (cacheKeyBelongsToEvent(key, eventId))
+            keys.insert(key);
+    };
+    {
+        QMutexLocker lock(&m_cacheMutex);
+        for (auto it = m_cache.constBegin(); it != m_cache.constEnd(); ++it)
+            note(it.key());
+        for (const QString &key : std::as_const(m_lru))
+            note(key);
+        for (const QString &key : std::as_const(m_avatarLru))
+            note(key);
+        for (auto it = m_awaitingDecode.constBegin();
+             it != m_awaitingDecode.constEnd(); ++it)
+            note(it.key());
+    }
+    for (const Pending &p : std::as_const(m_inflight))
+        note(p.cacheKey);
+    for (const Pending &p : std::as_const(m_queue))
+        note(p.cacheKey);
+    for (const Pending &p : std::as_const(m_parked))
+        note(p.cacheKey);
+    for (auto it = m_playableFiles.constBegin(); it != m_playableFiles.constEnd(); ++it)
+        note(it.key());
+    for (auto it = m_playableWriting.constBegin();
+         it != m_playableWriting.constEnd(); ++it)
+        note(it.key());
+    for (auto it = m_playableWanted.constBegin();
+         it != m_playableWanted.constEnd(); ++it)
+        note(it.key());
+    for (const QString &key : std::as_const(m_prefetchWanted))
+        note(key);
+    for (const QString &key : std::as_const(m_posterWanted))
+        note(key);
+    for (const QString &key : std::as_const(m_animatedWanted))
+        note(key);
+    for (const QString &key : std::as_const(m_animatedDemanded))
+        note(key);
+    for (auto it = m_animatedFiles.constBegin(); it != m_animatedFiles.constEnd(); ++it)
+        note(it.key());
+    for (auto it = m_motionVerdict.constBegin(); it != m_motionVerdict.constEnd(); ++it)
+        note(it.key());
+    for (auto it = m_failed.constBegin(); it != m_failed.constEnd(); ++it)
+        note(it.key());
+
+    int dropped = 0;
+    int droppedArtwork = 0;
+    {
+        QMutexLocker lock(&m_cacheMutex);
+        for (const QString &key : std::as_const(keys)) {
+            const auto it = m_cache.find(key);
+            if (it != m_cache.end()) {
+                if (isAvatarClassKey(key))
+                    m_cacheBytesAvatar -= it.value().size();
+                else
+                    m_cacheBytesMain -= it.value().size();
+                m_cache.erase(it);
+                ++dropped;
+            }
+            m_lru.removeAll(key);
+            m_avatarLru.removeAll(key);
+            m_awaitingDecode.remove(key);
+            m_contentHashCache.remove(key);
+            m_revision.remove(key);
+        }
+        for (auto it = m_artworkMediaKeys.begin();
+             it != m_artworkMediaKeys.end();) {
+            if (!mediaKeyBelongsToEvent(it.value(), eventId)) {
+                ++it;
+                continue;
+            }
+            const QString key = it.key();
+            const QImage removed = m_artworkCache.take(key);
+            m_artworkBytes -= static_cast<qint64>(removed.sizeInBytes());
+            m_artworkLru.removeAll(key);
+            m_revision.remove(key);
+            it = m_artworkMediaKeys.erase(it);
+            ++droppedArtwork;
+        }
+    }
+    const CancelledClaims claims = abortFetches(keys, eventId);
+    for (const QString &key : std::as_const(keys)) {
+        m_playableWanted.remove(key);
+        m_prefetchWanted.remove(key);
+        m_posterWanted.remove(key);
+        m_animatedWanted.remove(key);
+        m_animatedDemanded.remove(key);
+        m_motionVerdict.remove(key);
+        m_failed.remove(key);
+        m_pinnedPlayables.remove(key);
+    }
+    QStringList failedScratch;
+    int removedScratch = 0;
+    for (auto it = m_playableFiles.begin(); it != m_playableFiles.end();) {
+        if (!cacheKeyBelongsToEvent(it.key(), eventId)) {
+            ++it;
+            continue;
+        }
+        const ScratchRemoval outcome = removePrivateScratchFile(it.value());
+        if (outcome == ScratchRemoval::Failed)
+            failedScratch.append(it.value());
+        else if (outcome == ScratchRemoval::Removed)
+            ++removedScratch;
+        m_playableSizes.remove(it.key());
+        m_playableLru.removeAll(it.key());
+        it = m_playableFiles.erase(it);
+    }
+    for (auto it = m_animatedFiles.begin(); it != m_animatedFiles.end();) {
+        if (!cacheKeyBelongsToEvent(it.key(), eventId)) {
+            ++it;
+            continue;
+        }
+        const ScratchRemoval outcome = removePrivateScratchFile(it.value());
+        if (outcome == ScratchRemoval::Failed)
+            failedScratch.append(it.value());
+        else if (outcome == ScratchRemoval::Removed)
+            ++removedScratch;
+        m_animatedSizes.remove(it.key());
+        m_animatedLru.removeAll(it.key());
+        it = m_animatedFiles.erase(it);
+    }
+    recordScratchFailures(failedScratch);
+    for (auto it = m_posterExtracting.begin(); it != m_posterExtracting.end();) {
+        if (!mediaKeyBelongsToEvent(it.key(), eventId)) {
+            ++it;
+            continue;
+        }
+        if (m_posterExtractor)
+            m_posterExtractor->cancel(it.value());
+        it = m_posterExtracting.erase(it);
+    }
+
+    const MediaEvictionReport report =
+        m_client ? m_client->evictEventMedia(roomId, eventId)
+                 : MediaEvictionReport{};
+    if (report.failures > 0) {
+        // Reported once: retryMediaEviction() covers scratch unlinks only.
+        qCWarning(lcMedia) << "media eviction refused keys=" << report.keys
+                           << "queued=" << report.queued
+                           << "failures=" << report.failures;
+    } else if (report.keys > 0 || dropped > 0 || droppedArtwork > 0
+               || removedScratch > 0 || !claims.media.isEmpty()
+               || !claims.stars.isEmpty() || !claims.saves.isEmpty()) {
+        qCInfo(lcMedia) << "media invalidated keys=" << report.keys
+                        << "queued=" << report.queued << "cached=" << dropped
+                        << "artwork=" << droppedArtwork;
+    }
+    const qsizetype activeBefore = m_activeSaves.size();
+    m_activeSaves.removeIf([&](const ActiveSave &save) {
+        return claims.saves.contains(save.mediaKey);
+    });
+    if (m_activeSaves.size() != activeBefore)
+        Q_EMIT activeSavesChanged();
+    for (const QString &key : claims.stars)
+        Q_EMIT mediaBytesForStar(key, false, {}, QStringLiteral("removed"));
+    for (const QString &key : claims.saves) {
+        Q_EMIT saveCancelled(key);
+        Q_EMIT saveFinished(false, tr("Download cancelled."), key);
+    }
+    for (const QString &key : claims.media)
+        Q_EMIT mediaFetchFailed(key, QStringLiteral("removed"));
+    Q_EMIT eventMediaInvalidated(roomId, eventId);
+    pump();
+}
+
+void MediaBridge::retryMediaEviction()
+{
+    if (m_failedScratchRemovals.isEmpty())
+        return;
+    QStringList remaining;
+    int recovered = 0;
+    for (const QString &path : std::as_const(m_failedScratchRemovals)) {
+        const ScratchRemoval outcome = removePrivateScratchFile(path);
+        if (outcome == ScratchRemoval::Removed)
+            ++recovered;
+        else if (outcome == ScratchRemoval::Failed)
+            remaining.append(path);
+    }
+    m_failedScratchRemovals = remaining;
+    if (recovered > 0)
+        qCInfo(lcMedia) << "media scratch removal retried count=" << recovered;
+    if (!remaining.isEmpty())
+        qCWarning(lcMedia) << "media scratch removal still failing count="
+                           << remaining.size();
 }
 
 void MediaBridge::retryAvatar(const QString &mxcUri)
