@@ -15648,7 +15648,10 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
                 row.value(QStringLiteral("member_instance")).toString();
             participant.authenticatedDevice =
                 row.value(QStringLiteral("authenticated_device")).toString();
-            participant.protocolMemberId = participant.memberInstance;
+            if (participant.memberInstance.isEmpty())
+                participant.memberInstance = participant.protocolMemberId;
+            if (participant.protocolMemberId.isEmpty())
+                participant.protocolMemberId = participant.memberInstance;
             participant.authenticated =
                 !participant.authenticatedDevice.isEmpty();
             participant.ownUser =
