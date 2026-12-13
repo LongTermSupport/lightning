@@ -40,6 +40,20 @@ Remove the local changes and the `[patch.crates-io]` entries in
 `rust/Cargo.toml` when a matrix-sdk release includes the pagination change,
 the event-send abort and the call-key receipt hook.
 
+`matrix-sdk-sqlite-0.20.0-lightning/` is the crates.io `matrix-sdk-sqlite`
+0.20.0 package with local changes, ported from the 0.18 patch (see its
+`PROVENANCE.md`): `SqliteStoreConfig::connection_key` and the internal
+`ConnectionKey` type — `connection::Manager::create` applies the SQLCipher
+key with `PRAGMA key` before the connection's first schema query and verifies
+that the linked SQLite is SQLCipher; `close_connections`/`reopen_connections`
+retain the key because every store keeps its `ConnectionKey` — plus
+`migration::copy_plain_database_to_encrypted`, a schema-agnostic
+plaintext-to-SQLCipher copy using SQLCipher's `sqlcipher_export`, with
+explicit `page_size`, `auto_vacuum`, `user_version` and `application_id`
+handling and post-copy keyed verification. The SDK value cipher (`Secret`,
+`SqliteStoreConfig::key`/`passphrase`) and the SQLCipher connection key are
+separate layers; the patch does not change the former.
+
 Another local change adds `EventCache::clear_room`: it empties one room's
 events and reloads its caches without dropping the cache or its subscribers,
 the per-room equivalent of `clear_all_rooms`. `forget_room` removes the caches,
