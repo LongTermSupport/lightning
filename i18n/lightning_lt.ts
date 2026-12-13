@@ -1601,7 +1601,7 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12254"/>
+        <location filename="../src/app/AppController.cpp" line="+12249"/>
         <source>Room invitation</source>
         <translation>Kvietimas į kambarį</translation>
     </message>
@@ -1960,18 +1960,18 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
         <translation>Naudokite tikras datas formatu YYYY-MM-DD, kai „Nuo“ nėra vėlesnė už „Iki“.</translation>
     </message>
     <message>
-        <location line="-8402"/>
-        <location line="+3708"/>
+        <location line="-8397"/>
+        <location line="+3703"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3707"/>
+        <location line="-3702"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Tai bandomasis pranešimas. Jei jį matote, darbalaukio pranešimai veikia.</translation>
     </message>
     <message>
-        <location line="+730"/>
+        <location line="+725"/>
         <source>New mentions</source>
         <translation>Nauji paminėjimai</translation>
     </message>
@@ -10969,12 +10969,12 @@ Dydis: %3</translation>
     <message>
         <location line="+2"/>
         <location line="+2"/>
-        <location line="+9"/>
+        <location line="+11"/>
         <source>Offline</source>
         <translation type="unfinished">Neprisijungus</translation>
     </message>
     <message>
-        <location line="-11"/>
+        <location line="-13"/>
         <source>Saving…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -10986,6 +10986,11 @@ Dydis: %3</translation>
     <message>
         <location line="+2"/>
         <source>Creating…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Read-only</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -11014,8 +11019,13 @@ Dydis: %3</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+7"/>
         <source>You are no longer a member of this room, so this document is read-only.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>You do not have permission to edit this document, so it is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

@@ -1590,7 +1590,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12254"/>
+        <location filename="../src/app/AppController.cpp" line="+12249"/>
         <source>Room invitation</source>
         <translation>রুমের আমন্ত্রণ</translation>
     </message>
@@ -1948,18 +1948,18 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>YYYY-MM-DD ফরম্যাটে প্রকৃত তারিখ দিন; “শুরু” তারিখ “শেষ” তারিখের পরে হতে পারবে না।</translation>
     </message>
     <message>
-        <location line="-8402"/>
-        <location line="+3708"/>
+        <location line="-8397"/>
+        <location line="+3703"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3707"/>
+        <location line="-3702"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>এটি একটি পরীক্ষামূলক বিজ্ঞপ্তি। এটি পড়তে পারলে ডেস্কটপ বিজ্ঞপ্তি কাজ করছে।</translation>
     </message>
     <message>
-        <location line="+730"/>
+        <location line="+725"/>
         <source>New mentions</source>
         <translation>নতুন উল্লেখ</translation>
     </message>
@@ -10927,12 +10927,12 @@ Size: %3</source>
     <message>
         <location line="+2"/>
         <location line="+2"/>
-        <location line="+9"/>
+        <location line="+11"/>
         <source>Offline</source>
         <translation type="unfinished">অফলাইন</translation>
     </message>
     <message>
-        <location line="-11"/>
+        <location line="-13"/>
         <source>Saving…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -10944,6 +10944,11 @@ Size: %3</source>
     <message>
         <location line="+2"/>
         <source>Creating…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Read-only</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -10972,8 +10977,13 @@ Size: %3</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+7"/>
         <source>You are no longer a member of this room, so this document is read-only.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>You do not have permission to edit this document, so it is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

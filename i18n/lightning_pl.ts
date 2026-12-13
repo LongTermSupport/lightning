@@ -1602,7 +1602,7 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
     <name>AppController</name>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+441"/>
-        <location filename="../src/app/AppController.cpp" line="+11042"/>
+        <location filename="../src/app/AppController.cpp" line="+11037"/>
         <location line="+25"/>
         <location line="+782"/>
         <location line="+499"/>
@@ -1610,18 +1610,18 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
         <translation>Lightning nie może teraz odczytać zapisanych logowań tego urządzenia — systemowy pęk kluczy jest zablokowany lub niedostępny. Odblokuj go i spróbuj ponownie.</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-10966"/>
-        <location line="+3708"/>
+        <location filename="../src/app/AppController.cpp" line="-10961"/>
+        <location line="+3703"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3707"/>
+        <location line="-3702"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>To jest powiadomienie testowe. Jeśli je widzisz, powiadomienia na pulpicie działają.</translation>
     </message>
     <message>
-        <location line="+730"/>
+        <location line="+725"/>
         <source>New mentions</source>
         <translation>Nowe wzmianki</translation>
     </message>
@@ -10973,12 +10973,12 @@ Rozmiar: %3</translation>
     <message>
         <location line="+2"/>
         <location line="+2"/>
-        <location line="+9"/>
+        <location line="+11"/>
         <source>Offline</source>
         <translation type="unfinished">Offline</translation>
     </message>
     <message>
-        <location line="-11"/>
+        <location line="-13"/>
         <source>Saving…</source>
         <translation type="unfinished">Zapisywanie…</translation>
     </message>
@@ -10990,6 +10990,11 @@ Rozmiar: %3</translation>
     <message>
         <location line="+2"/>
         <source>Creating…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Read-only</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -11018,8 +11023,13 @@ Rozmiar: %3</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+7"/>
         <source>You are no longer a member of this room, so this document is read-only.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>You do not have permission to edit this document, so it is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
