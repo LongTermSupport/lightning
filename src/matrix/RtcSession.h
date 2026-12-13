@@ -75,6 +75,9 @@ struct RtcSessionData {
     QString source;
     int rawMembershipEvents = 0;
     bool rawMembershipCapped = false;
+    /// A bounded sticky-store projection overflowed, so this participant
+    /// list is not authoritative.
+    bool incompleteMembership = false;
 
     bool live() const { return !participants.isEmpty() && !slotClosed; }
 };
