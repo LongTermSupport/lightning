@@ -1118,7 +1118,7 @@ mod tests {
     #[test]
     fn send_durable_refuses_denied_power_async_and_unjoined_at_dispatch_without_queueing() {
         use matrix_sdk::{
-            ruma::{api::client::sync::sync_events::v5, serde::Raw, RoomId},
+            ruma::{api::client::sync::sync_events::msc4186 as v5, serde::Raw, RoomId},
             test_utils::mocks::MatrixMockServer,
         };
         use matrix_sdk_base::RequestedRequiredStates;
