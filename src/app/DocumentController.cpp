@@ -655,7 +655,6 @@ bool DocumentController::confirmRestore(const QString &checkpointLabel)
 
 void DocumentController::cancelRestore()
 {
-    m_pendingRestoreCheckpoint.clear();
     clearRestorePreview();
 }
 
@@ -1095,10 +1094,7 @@ void DocumentController::onProductEventFinished(
     }
     const bool preAdmission =
         it->kind == BatchKind::Change && !it->admitted
-        && ((stage == QLatin1String("refused")
-             && (category == QLatin1String("unavailable")
-                 || category == QLatin1String("rejected")
-                 || category == QLatin1String("queue_unavailable")))
+        && (stage == QLatin1String("refused")
             || (stage == QLatin1String("failed")
                 && (category == QLatin1String("rejected")
                     || category == QLatin1String("queue_unavailable"))));
