@@ -59,10 +59,23 @@ class RoomTabBarQmlTest : public QObject
 
     RoomTabsController *tabs() const { return m_controller->roomTabs(); }
 
+    static QQuickItem *findItem(QQuickItem *root, const QString &name)
+    {
+        if (!root)
+            return nullptr;
+        if (root->objectName() == name)
+            return root;
+        for (QQuickItem *child : root->childItems()) {
+            if (QQuickItem *hit = findItem(child, name))
+                return hit;
+        }
+        return nullptr;
+    }
+
     QQuickItem *tab(int index) const
     {
-        return m_windowObject->findChild<QQuickItem *>(
-            QStringLiteral("roomTab_%1").arg(index));
+        return findItem(m_quick->contentItem(),
+                        QStringLiteral("roomTab_%1").arg(index));
     }
 
     bool focusTab(int index)
@@ -185,7 +198,8 @@ private Q_SLOTS:
         QVERIFY(!idleIface->state().selected);
         const QString name = activeIface->text(QAccessible::Name);
         QVERIFY2(!name.isEmpty(), "the active tab has no accessible name");
-        QVERIFY(m_windowObject->findChild<QQuickItem *>(QStringLiteral("roomTabAvatar_1")));
+        QVERIFY(findItem(m_quick->contentItem(),
+                         QStringLiteral("roomTabAvatar_1")));
     }
 
     void stripIsHiddenWhileTabsAreOff()
