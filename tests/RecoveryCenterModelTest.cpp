@@ -39,6 +39,38 @@ class FakeBackupClient : public MockMatrixClient
 public:
     using MockMatrixClient::MockMatrixClient;
 
+    bool isLoggedIn() const override { return !userId.isEmpty(); }
+    QString currentUserId() const override { return userId; }
+    quint64 pendingSavedRecoveryKey() const override
+    { return pendingKeys.value(userId); }
+    bool acknowledgeSavedRecoveryKey(quint64 attempt) override
+    {
+        ++savedKeyAcknowledgements;
+        if (!acceptAcknowledgement || attempt == 0 || attempt != pendingSavedRecoveryKey())
+            return false;
+        pendingKeys.remove(userId);
+        return true;
+    }
+
+    void finishKeySetup(const QString &key)
+    {
+        pendingKeys.insert(userId, lastOp);
+        Q_EMIT backupActionFinished(lastOp, QStringLiteral("enable"), true,
+                                     key, QString(), QString(), lastOp);
+    }
+
+    void retireSession()
+    {
+        userId.clear();
+        Q_EMIT loggedOut();
+    }
+
+    void enterSession(const QString &account)
+    {
+        userId = account;
+        Q_EMIT loginSucceeded(userId);
+    }
+
     quint64 backupAction(const QString &action) override
     {
         backupActionNames.append(action);
@@ -79,6 +111,10 @@ public:
     int progressRequests = 0;
     int acknowledged = 0;
     QStringList backupActionNames;
+    int savedKeyAcknowledgements = 0;
+    bool acceptAcknowledgement = true;
+    QString userId = QStringLiteral("alice:example.org");
+    QHash<QString, quint64> pendingKeys;
     quint64 op = 0;
     quint64 lastOp = 0;
     quint64 lastProgressId = 0;
@@ -96,6 +132,7 @@ struct Fixture {
         backup.setClient(&client);
         health.setSupported(true);
         model.setSources(&health, &bootstrap, &backup);
+        model.setAccountUserId(client.currentUserId());
         model.setRefreshTimeoutMsForTest(10);
     }
 
@@ -572,19 +609,48 @@ private Q_SLOTS:
         QVERIFY(!issueIds(f.model).contains(QStringLiteral("backupUsable")));
     }
 
-    void interruptedSetupShowsItsGuidanceWithEnabledRecovery()
+    void interruptedSetupWithRecoveryEnabledIsKeyNotAcknowledged()
     {
         Fixture f;
         f.apply(readySnapshot());
-        QVERIFY(!issueIds(f.model).contains(QStringLiteral("setupIncomplete")));
+        QVERIFY(!issueIds(f.model).contains(
+            QStringLiteral("keyNotAcknowledged")));
 
         Q_EMIT f.client.backupActionFinished(
             0, QStringLiteral("enable"), false, QString(),
             QStringLiteral("setup_interrupted"));
 
-        QVERIFY(issueIds(f.model).contains(QStringLiteral("setupIncomplete")));
+        const QVariantMap row =
+            rowFor(f.model, QStringLiteral("keyNotAcknowledged"));
+        QCOMPARE(row.value(QString::fromLatin1(kKnowledge)).toString(),
+                 QStringLiteral("known"));
+        QCOMPARE(row.value(QString::fromLatin1(kSeverity)).toString(),
+                 QStringLiteral("warning"));
+        QCOMPARE(row.value(QString::fromLatin1(kActionId)).toString(),
+                 QStringLiteral("openBackupSetup"));
+        QVERIFY(!issueIds(f.model).contains(QStringLiteral("setupIncomplete")));
+        QVERIFY(row.value(QString::fromLatin1(kLabel)).toString()
+                    .contains(QStringLiteral("saved")));
+        QVERIFY(row.value(QString::fromLatin1(kExplanation)).toString()
+                    .contains(QStringLiteral("cannot confirm")));
+    }
+
+    void interruptedSetupWithRecoveryNotSetUpIsIncomplete()
+    {
+        Fixture f;
+        QVariantMap snapshot = readySnapshot();
+        snapshot.insert(QStringLiteral("recovery_state"),
+                        QStringLiteral("disabled"));
+        f.apply(snapshot);
+
+        Q_EMIT f.client.backupActionFinished(
+            0, QStringLiteral("enable"), false, QString(),
+            QStringLiteral("setup_interrupted"));
+
         const QVariantMap row =
             rowFor(f.model, QStringLiteral("setupIncomplete"));
+        QCOMPARE(row.value(QString::fromLatin1(kKnowledge)).toString(),
+                 QStringLiteral("known"));
         QCOMPARE(row.value(QString::fromLatin1(kActionId)).toString(),
                  QStringLiteral("openBackupSetup"));
         const QString explanation =
@@ -898,6 +964,16 @@ private Q_SLOTS:
 
     void everyActionIdComesFromTheFixedAllowlist()
     {
+        const QStringList allowed = {
+            QStringLiteral("openVerification"),
+            QStringLiteral("openRecoveryKeyEntry"),
+            QStringLiteral("openBackupSetup"),
+            QStringLiteral("openBackupProgress"),
+            QStringLiteral("openCredentialHelp"),
+            QStringLiteral("refresh"),
+            QString(),
+        };
+
         Fixture f;
         QVariantMap snapshot = readySnapshot();
         snapshot.insert(QStringLiteral("device_cross_signed"), false);
@@ -909,17 +985,20 @@ private Q_SLOTS:
         f.apply(snapshot);
         f.model.setCredentialsUnavailable(true);
         f.health.setError(false);
-
-        const QStringList allowed = {
-            QStringLiteral("openVerification"),
-            QStringLiteral("openRecoveryKeyEntry"),
-            QStringLiteral("openBackupSetup"),
-            QStringLiteral("openBackupProgress"),
-            QStringLiteral("openCredentialHelp"),
-            QStringLiteral("refresh"),
-            QString(),
-        };
+        Q_EMIT f.client.backupActionFinished(
+            0, QStringLiteral("enable"), false, QString(),
+            QStringLiteral("setup_interrupted"));
         for (const QString &action : actionIds(f.model))
+            QVERIFY2(allowed.contains(action), qPrintable(action));
+
+        Fixture interrupted;
+        interrupted.apply(readySnapshot());
+        Q_EMIT interrupted.client.backupActionFinished(
+            0, QStringLiteral("enable"), false, QString(),
+            QStringLiteral("setup_interrupted"));
+        QVERIFY(issueIds(interrupted.model).contains(
+            QStringLiteral("keyNotAcknowledged")));
+        for (const QString &action : actionIds(interrupted.model))
             QVERIFY2(allowed.contains(action), qPrintable(action));
     }
 
@@ -951,9 +1030,7 @@ private Q_SLOTS:
         Fixture f;
         f.backup.runAction(QStringLiteral("enable"));
         QCOMPARE(f.client.backupActions, 1);
-        Q_EMIT f.client.backupActionFinished(f.client.lastOp,
-                                             QStringLiteral("enable"), true,
-                                             secret, QString());
+        f.client.finishKeySetup(secret);
         QCOMPARE(f.backup.recoveryKey(), secret);
         f.apply(readySnapshot());
         f.model.refresh();
