@@ -113,7 +113,7 @@ private:
     void onHealthChanged();
     void onProgressChanged();
     void onBackupChanged();
-    void bindBackupContext();
+    void bindBackupContext(bool explicitAccountSwitch);
     bool backupContextCurrent() const;
     QDateTime now() const;
 

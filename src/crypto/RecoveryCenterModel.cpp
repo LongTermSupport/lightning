@@ -232,7 +232,7 @@ void RecoveryCenterModel::resetForAccount(const QString &userId)
     }
     m_pendingAccountUserId.clear();
     m_pendingGeneration = 0;
-    bindBackupContext();
+    bindBackupContext(true);
     publish({});
 }
 
@@ -286,7 +286,7 @@ void RecoveryCenterModel::onHealthChanged()
         m_devicesLoaded = false;
         m_devicesObservedAt = QDateTime{};
         m_generation = m_health->generation();
-        bindBackupContext();
+        bindBackupContext(false);
         Q_EMIT generationChanged();
         publish({});
         return;
@@ -294,14 +294,26 @@ void RecoveryCenterModel::onHealthChanged()
     rebuild();
 }
 
-void RecoveryCenterModel::bindBackupContext()
+void RecoveryCenterModel::bindBackupContext(bool explicitAccountSwitch)
 {
-    if (m_backup && m_backup->accountUserId() == m_accountUserId
-        && m_backup->sessionGeneration() != m_backupGeneration
-        && (!m_health || m_generation != m_backupHealthGeneration)) {
-        m_backupGeneration = m_backup->sessionGeneration();
-        m_backupHealthGeneration = m_generation;
+    if (!m_backup)
+        return;
+    const QString backupAccount = m_backup->accountUserId();
+    if (!backupAccount.isEmpty() && backupAccount != m_accountUserId)
+        return;
+    const bool backupChanged =
+        m_backup->sessionGeneration() != m_backupGeneration;
+    const bool healthChanged =
+        !m_health || m_generation != m_backupHealthGeneration;
+    if ((!backupChanged && !healthChanged)
+        || (!explicitAccountSwitch && healthChanged && !backupChanged)
+        || (!explicitAccountSwitch && backupChanged && !healthChanged
+            && !backupAccount.isEmpty())) {
+        // Only an explicit account switch rebinds a concrete new session.
+        return;
     }
+    m_backupGeneration = m_backup->sessionGeneration();
+    m_backupHealthGeneration = m_generation;
 }
 
 bool RecoveryCenterModel::backupContextCurrent() const
@@ -315,7 +327,7 @@ bool RecoveryCenterModel::backupContextCurrent() const
 
 void RecoveryCenterModel::onBackupChanged()
 {
-    bindBackupContext();
+    bindBackupContext(false);
     if (backupContextCurrent()) {
         rebuild();
     } else {
@@ -371,7 +383,7 @@ void RecoveryCenterModel::refresh()
     if (m_health) {
         if (m_health->generation() != m_generation) {
             m_generation = m_health->generation();
-            bindBackupContext();
+            bindBackupContext(false);
             Q_EMIT generationChanged();
             if (!backupContextCurrent())
                 return;

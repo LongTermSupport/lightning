@@ -701,6 +701,8 @@ private Q_SLOTS:
     void successfulSetupKeepsTheWarningUntilTheKeyIsSaved()
     {
         Fixture f;
+        f.client.enterSession(QStringLiteral("alice:example.org"));
+        f.model.setAccountUserId(QStringLiteral("alice:example.org"));
         f.apply(readySnapshot());
         Q_EMIT f.client.backupActionFinished(
             0, QStringLiteral("enable"), false, QString(),
@@ -737,6 +739,8 @@ private Q_SLOTS:
     void aFreshlyDisplayedKeyAppearsImmediatelyAndWhenRefreshed()
     {
         Fixture f;
+        f.client.enterSession(QStringLiteral("alice:example.org"));
+        f.model.setAccountUserId(QStringLiteral("alice:example.org"));
         f.apply(readySnapshot());
         QVERIFY(!issueIds(f.model).contains(
             QStringLiteral("keyNotAcknowledged")));
@@ -762,6 +766,8 @@ private Q_SLOTS:
     void dismissedKeyRemainsPendingWhenTheCenterIsReopened()
     {
         Fixture f;
+        f.client.enterSession(QStringLiteral("alice:example.org"));
+        f.model.setAccountUserId(QStringLiteral("alice:example.org"));
         f.apply(readySnapshot());
         f.backup.runAction(QStringLiteral("enable"));
         f.client.finishKeySetup(QStringLiteral("TEST-RECOVERY-KEY"));
@@ -811,6 +817,8 @@ private Q_SLOTS:
     void pendingKeyIsReadAgainOnlyForTheNewAccountGeneration()
     {
         Fixture f;
+        f.client.enterSession(QStringLiteral("alice:example.org"));
+        f.model.setAccountUserId(QStringLiteral("alice:example.org"));
         f.apply(readySnapshot());
         f.backup.runAction(QStringLiteral("enable"));
         f.client.finishKeySetup(QStringLiteral("TEST-RECOVERY-KEY"));
@@ -846,6 +854,7 @@ private Q_SLOTS:
     void oldBackupStateCannotRestoreRowsAfterAnAccountSwitch()
     {
         Fixture f;
+        f.client.enterSession(QStringLiteral("alice:example.org"));
         f.model.setAccountUserId(QStringLiteral("alice:example.org"));
         f.apply(readySnapshot());
         f.backup.runAction(QStringLiteral("enable"));
@@ -887,6 +896,22 @@ private Q_SLOTS:
         QVERIFY(!issueIds(f.model).contains(QStringLiteral("keyNotAcknowledged")));
         QVERIFY(f.client.pendingKeys.contains(QStringLiteral("alice:example.org")));
         QVERIFY(!f.client.pendingKeys.contains(QStringLiteral("bob:example.org")));
+    }
+
+    void backupSessionRebindsOnExplicitSwitchWithoutHealthGenerationChange()
+    {
+        Fixture f;
+        f.client.enterSession(QStringLiteral("alice:example.org"));
+        f.model.setAccountUserId(QStringLiteral("alice:example.org"));
+        f.apply(readySnapshot());
+        QVERIFY(f.model.rowCount() > 0);
+
+        f.client.enterSession(QStringLiteral("bob:example.org"));
+        QCOMPARE(f.model.rowCount(), 0);
+
+        f.model.setAccountUserId(QStringLiteral("bob:example.org"));
+        f.apply(readySnapshot());
+        QVERIFY(f.model.rowCount() > 0);
     }
 
     void switchingAccountsDropsTheSetupFact()
