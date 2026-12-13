@@ -16619,17 +16619,17 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location filename="../qml/MainScreen.qml" line="+769"/>
         <source>Resize room list</source>
-        <translation type="unfinished"></translation>
+        <translation>调整房间列表大小</translation>
     </message>
     <message>
         <location line="+226"/>
         <source>Signing out…</source>
-        <translation type="unfinished"></translation>
+        <translation>正在退出登录…</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Switching account…</source>
-        <translation type="unfinished"></translation>
+        <translation>正在切换账号…</translation>
     </message>
 </context>
 <context>
@@ -24019,29 +24019,29 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location filename="../qml/QuickSwitcher.qml" line="+162"/>
         <source>Open Settings</source>
-        <translation type="unfinished">打开设置</translation>
+        <translation>打开设置</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>Application action</source>
-        <translation type="unfinished"></translation>
+        <translation>应用操作</translation>
     </message>
     <message>
         <location line="+7"/>
         <source>Saved messages</source>
-        <translation type="unfinished">已保存的消息</translation>
+        <translation>已保存的消息</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Open your saved message hub</source>
-        <translation type="unfinished"></translation>
+        <translation>打开您保存的消息中心</translation>
     </message>
     <message>
         <location line="+1"/>
         <location line="+11"/>
         <location line="+18"/>
         <source>Available after signing in</source>
-        <translation type="unfinished"></translation>
+        <translation>登录后可用</translation>
     </message>
     <message>
         <location line="-20"/>
@@ -24066,95 +24066,95 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+8"/>
         <source>Threads activity</source>
-        <translation type="unfinished">话题活动</translation>
+        <translation>话题活动</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Review threads across rooms</source>
-        <translation type="unfinished"></translation>
+        <translation>审查各个房间的话题</translation>
     </message>
     <message>
         <location line="+11"/>
         <source>Use Lightning layout</source>
-        <translation type="unfinished"></translation>
+        <translation>使用 Lightning 布局</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>Use compact layout</source>
-        <translation type="unfinished"></translation>
+        <translation>使用紧凑布局</translation>
     </message>
     <message>
         <location line="+1"/>
         <location line="+226"/>
         <source>Layout</source>
-        <translation type="unfinished">布局</translation>
+        <translation>布局</translation>
     </message>
     <message>
         <location line="-216"/>
         <source>Move thread to side view</source>
-        <translation type="unfinished"></translation>
+        <translation>将话题移至侧视图</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Move thread to main view</source>
-        <translation type="unfinished"></translation>
+        <translation>将话题移至主视图</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Current thread</source>
-        <translation type="unfinished"></translation>
+        <translation>当前话题</translation>
     </message>
     <message>
         <location line="+1"/>
         <location line="+12"/>
         <location line="+9"/>
         <source>Open a thread first</source>
-        <translation type="unfinished"></translation>
+        <translation>先开个话题</translation>
     </message>
     <message>
         <location line="-11"/>
         <source>Return to room</source>
-        <translation type="unfinished"></translation>
+        <translation>返回房间</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Close the current thread</source>
-        <translation type="unfinished"></translation>
+        <translation>关闭当前话题</translation>
     </message>
     <message>
         <location line="+8"/>
         <source>Open thread root in room</source>
-        <translation type="unfinished">在房间中打开话题根</translation>
+        <translation>在房间中打开话题根</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Jump to the original message</source>
-        <translation type="unfinished"></translation>
+        <translation>跳转至原始消息</translation>
     </message>
     <message>
         <location line="+10"/>
         <source>Discover rooms</source>
-        <translation type="unfinished">发现房间</translation>
+        <translation>发现房间</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Browse the public room directory</source>
-        <translation type="unfinished"></translation>
+        <translation>浏览公开房间目录</translation>
     </message>
     <message>
         <location line="+8"/>
         <source>Join a room by address…</source>
-        <translation type="unfinished"></translation>
+        <translation>通过地址加入房间…</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>#room:server, !roomid or a Matrix link</source>
-        <translation type="unfinished"></translation>
+        <translation>#room:server、!roomid 或 Matrix 链接</translation>
     </message>
     <message>
         <location line="+10"/>
         <source>Search messages…</source>
-        <translation type="unfinished"></translation>
+        <translation>搜索消息…</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -24164,32 +24164,32 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+11"/>
         <source>Chat background…</source>
-        <translation type="unfinished">聊天背景…</translation>
+        <translation>聊天背景…</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Your own picture behind every room</source>
-        <translation type="unfinished"></translation>
+        <translation>为每个房间设置你自己的图片</translation>
     </message>
     <message>
         <location line="+9"/>
         <source>Chat background for this room…</source>
-        <translation type="unfinished"></translation>
+        <translation>此房间的聊天背景…</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Only the room you have open</source>
-        <translation type="unfinished"></translation>
+        <translation>仅适用于你当前打开的房间</translation>
     </message>
     <message>
         <location line="+14"/>
         <source>Create your own theme…</source>
-        <translation type="unfinished"></translation>
+        <translation>创建你自己的主题…</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Colours and gradients, in Appearance</source>
-        <translation type="unfinished"></translation>
+        <translation>颜色和渐变，位于“外观”中</translation>
     </message>
     <message>
         <location line="+9"/>
@@ -24239,218 +24239,218 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+14"/>
         <source>Account</source>
-        <translation type="unfinished">账号</translation>
+        <translation>账号</translation>
     </message>
     <message>
         <location line="+1"/>
         <location line="+45"/>
         <location line="+11"/>
         <source>Appearance</source>
-        <translation type="unfinished">外观</translation>
+        <translation>外观</translation>
     </message>
     <message>
         <location line="-54"/>
         <source>Chat</source>
-        <translation type="unfinished">聊天</translation>
+        <translation>聊天</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Keyboard shortcuts</source>
-        <translation type="unfinished">键盘快捷键</translation>
+        <translation>键盘快捷键</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Notifications</source>
-        <translation type="unfinished">通知</translation>
+        <translation>通知</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Sound &amp; video</source>
-        <translation type="unfinished">声音和视频</translation>
+        <translation>声音和视频</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Privacy &amp; security</source>
-        <translation type="unfinished">隐私与安全</translation>
+        <translation>隐私与安全</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Sessions</source>
-        <translation type="unfinished">会话</translation>
+        <translation>会话</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Labs</source>
-        <translation type="unfinished">实验室</translation>
+        <translation>实验室</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Updates</source>
-        <translation type="unfinished">更新</translation>
+        <translation>更新</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>About</source>
-        <translation type="unfinished">关于</translation>
+        <translation>关于</translation>
     </message>
     <message>
         <location line="+6"/>
         <source>Open %1</source>
-        <translation type="unfinished">打开 %1</translation>
+        <translation>打开 %1</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Settings</source>
-        <translation type="unfinished">设置</translation>
+        <translation>设置</translation>
     </message>
     <message>
         <location line="+17"/>
         <source>Switch to %1</source>
-        <translation type="unfinished"></translation>
+        <translation>切换到 %1</translation>
     </message>
     <message>
         <location line="+11"/>
         <source>Theme: Match system</source>
-        <translation type="unfinished"></translation>
+        <translation>主题：跟随系统</translation>
     </message>
     <message>
         <location line="+10"/>
         <source>Theme: %1</source>
-        <translation type="unfinished"></translation>
+        <translation>主题：%1</translation>
     </message>
     <message>
         <location line="+135"/>
         <source>Try %1</source>
-        <translation type="unfinished"></translation>
+        <translation>试试 %1</translation>
     </message>
     <message>
         <location line="+135"/>
         <source>%1 is no longer listed.</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 已不在列表中。</translation>
     </message>
     <message numerus="yes">
         <location line="+1"/>
         <source>%n result(s).</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>%n 个结果。</numerusform>
         </translation>
     </message>
     <message>
         <location line="+0"/>
         <source>No results.</source>
-        <translation type="unfinished"></translation>
+        <translation>没有结果。</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>%1 selected.</source>
-        <translation type="unfinished"></translation>
+        <translation>已选择 %1。</translation>
     </message>
     <message>
         <location line="+14"/>
         <source>ROOMS</source>
-        <translation type="unfinished"></translation>
+        <translation>房间</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>PEOPLE</source>
-        <translation type="unfinished"></translation>
+        <translation>联系人</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>SPACES</source>
-        <translation type="unfinished"></translation>
+        <translation>空间</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>INVITES</source>
-        <translation type="unfinished"></translation>
+        <translation>邀请</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>MATRIX ADDRESS</source>
-        <translation type="unfinished"></translation>
+        <translation>MATRIX 地址</translation>
     </message>
     <message>
         <location line="+198"/>
         <source>Type a command…</source>
-        <translation type="unfinished"></translation>
+        <translation>输入命令…</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Jump to a room, person, or Space…</source>
-        <translation type="unfinished"></translation>
+        <translation>跳转到房间、联系人或空间…</translation>
     </message>
     <message>
         <location line="+132"/>
         <source>Actions</source>
-        <translation type="unfinished"></translation>
+        <translation>操作</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Rooms</source>
-        <translation type="unfinished">房间</translation>
+        <translation>房间</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>People</source>
-        <translation type="unfinished"></translation>
+        <translation>联系人</translation>
     </message>
     <message>
         <location line="+66"/>
         <source>No matching rooms, people or Spaces</source>
-        <translation type="unfinished"></translation>
+        <translation>没有匹配的房间、用户或空间</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Type to search your rooms</source>
-        <translation type="unfinished"></translation>
+        <translation>输入内容以搜索房间</translation>
     </message>
     <message>
         <location line="+19"/>
         <source>Search messages for “%1”</source>
-        <translation type="unfinished"></translation>
+        <translation>在消息中搜索“%1”</translation>
     </message>
     <message>
         <location line="+18"/>
         <source>Look for public rooms</source>
-        <translation type="unfinished"></translation>
+        <translation>查找公开房间</translation>
     </message>
     <message>
         <location line="+12"/>
         <source>No matching rooms</source>
-        <translation type="unfinished"></translation>
+        <translation>没有匹配的房间</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>No matching people</source>
-        <translation type="unfinished"></translation>
+        <translation>没有匹配的用户</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>No matching actions</source>
-        <translation type="unfinished"></translation>
+        <translation>没有匹配的操作</translation>
     </message>
     <message numerus="yes">
         <location line="+44"/>
         <source>%n MORE, TYPE TO NARROW</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>还有 %n 个，输入以缩小范围</numerusform>
         </translation>
     </message>
     <message>
         <location line="+268"/>
         <source>navigate</source>
-        <translation type="unfinished"></translation>
+        <translation>导航</translation>
     </message>
     <message>
         <location line="+14"/>
         <source>open</source>
-        <translation type="unfinished"></translation>
+        <translation>打开</translation>
     </message>
     <message>
         <location line="+14"/>
         <source>sections</source>
-        <translation type="unfinished"></translation>
+        <translation>切换分区</translation>
     </message>
     <message>
         <location line="+15"/>
@@ -24460,7 +24460,7 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+17"/>
         <source>commands</source>
-        <translation type="unfinished"></translation>
+        <translation>命令</translation>
     </message>
 </context>
 <context>
@@ -47683,45 +47683,45 @@ Proposed audience
         <location filename="../qml/TimelinePane.qml" line="-7679"/>
         <location line="+985"/>
         <source>Home</source>
-        <translation type="unfinished"></translation>
+        <translation>主页</translation>
     </message>
     <message>
         <location line="-515"/>
         <source>Seen by 1 person</source>
-        <translation type="unfinished"></translation>
+        <translation>1 人已读</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Seen by %1 people</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 人已读</translation>
     </message>
     <message numerus="yes">
         <location line="+113"/>
         <source>…and %n more (names not loaded)</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>…还有 %n 人（名称未加载）</numerusform>
         </translation>
     </message>
     <message>
         <location line="+363"/>
         <location line="+65"/>
         <source>View profile</source>
-        <translation type="unfinished">查看个人资料</translation>
+        <translation>查看个人资料</translation>
     </message>
     <message>
         <location line="+20"/>
         <source>Room encrypted</source>
-        <translation type="unfinished"></translation>
+        <translation>房间已加密</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Not encrypted</source>
-        <translation type="unfinished">未加密</translation>
+        <translation>未加密</translation>
     </message>
     <message>
         <location line="+15"/>
         <source>Public room</source>
-        <translation type="unfinished"></translation>
+        <translation>公开房间</translation>
     </message>
     <message>
         <location line="+47"/>
@@ -47737,94 +47737,94 @@ Proposed audience
         <location line="+70"/>
         <location line="+2"/>
         <source>Start a voice call</source>
-        <translation type="unfinished"></translation>
+        <translation>开始语音通话</translation>
     </message>
     <message>
         <location line="+16"/>
         <location line="+1"/>
         <location line="+202"/>
         <source>Call options</source>
-        <translation type="unfinished"></translation>
+        <translation>通话选项</translation>
     </message>
     <message>
         <location line="-169"/>
         <location line="+2"/>
         <source>Pinned messages</source>
-        <translation type="unfinished"></translation>
+        <translation>置顶消息</translation>
     </message>
     <message>
         <location line="+20"/>
         <location line="+368"/>
         <source>Show thread replies</source>
-        <translation type="unfinished"></translation>
+        <translation>显示话题回复</translation>
     </message>
     <message>
         <location line="-367"/>
         <source>Hide thread replies</source>
-        <translation type="unfinished"></translation>
+        <translation>隐藏话题回复</translation>
     </message>
     <message>
         <location line="+21"/>
         <source>Threads, mention in a thread</source>
-        <translation type="unfinished"></translation>
+        <translation>话题，话题中有提及</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Threads, unread in a thread</source>
-        <translation type="unfinished"></translation>
+        <translation>话题，话题中有未读消息</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Threads</source>
-        <translation type="unfinished">话题</translation>
+        <translation>话题</translation>
     </message>
     <message>
         <location line="+3"/>
         <source>Mention in a thread</source>
-        <translation type="unfinished">话题中有提及</translation>
+        <translation>话题中有提及</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Unread in a thread</source>
-        <translation type="unfinished">话题中有未读消息</translation>
+        <translation>话题中有未读消息</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Threads in this room</source>
-        <translation type="unfinished"></translation>
+        <translation>此房间中的话题</translation>
     </message>
     <message>
         <location line="+36"/>
         <source>Search messages</source>
-        <translation type="unfinished">搜索消息</translation>
+        <translation>搜索消息</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Search room messages</source>
-        <translation type="unfinished"></translation>
+        <translation>搜索房间内的消息</translation>
     </message>
     <message>
         <location line="+16"/>
         <source>Members</source>
-        <translation type="unfinished">成员</translation>
+        <translation>成员</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Room members</source>
-        <translation type="unfinished"></translation>
+        <translation>房间成员</translation>
     </message>
     <message>
         <location line="+16"/>
         <location line="+2"/>
         <location line="+4382"/>
         <source>Room information</source>
-        <translation type="unfinished">房间信息</translation>
+        <translation>房间信息</translation>
     </message>
     <message>
         <location line="-4371"/>
         <location line="+1"/>
         <source>More room actions</source>
-        <translation type="unfinished"></translation>
+        <translation>更多房间操作</translation>
     </message>
     <message>
         <location line="+71"/>
@@ -47859,7 +47859,7 @@ Proposed audience
     <message>
         <location line="+8"/>
         <source>Chat background…</source>
-        <translation type="unfinished">聊天背景…</translation>
+        <translation>聊天背景…</translation>
     </message>
     <message>
         <location line="+12"/>
@@ -47879,22 +47879,22 @@ Proposed audience
     <message>
         <location line="+56"/>
         <source>Thread replies are hidden</source>
-        <translation type="unfinished"></translation>
+        <translation>话题回复已隐藏</translation>
     </message>
     <message>
         <location line="+4"/>
         <source>Thread: %1</source>
-        <translation type="unfinished">话题：%1</translation>
+        <translation>话题：%1</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Showing one thread</source>
-        <translation type="unfinished"></translation>
+        <translation>正在显示一个话题</translation>
     </message>
     <message>
         <location line="+6"/>
         <source>Back to the room</source>
-        <translation type="unfinished">返回房间</translation>
+        <translation>返回房间</translation>
     </message>
     <message>
         <location line="+188"/>
@@ -47906,7 +47906,7 @@ Proposed audience
         <location line="+4"/>
         <location line="+301"/>
         <source>Dismiss</source>
-        <translation type="unfinished"></translation>
+        <translation>忽略</translation>
     </message>
     <message>
         <location line="-296"/>
@@ -47941,197 +47941,197 @@ Proposed audience
     <message>
         <location line="+42"/>
         <source>This room has been upgraded.</source>
-        <translation type="unfinished"></translation>
+        <translation>此房间已升级。</translation>
     </message>
     <message>
         <location line="+14"/>
         <source>Continue in new room</source>
-        <translation type="unfinished">前往新房间继续</translation>
+        <translation>在新房间中继续</translation>
     </message>
     <message>
         <location line="+5"/>
         <source>Continue in the new room</source>
-        <translation type="unfinished">在新房间中继续</translation>
+        <translation>在新房间中继续</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Opens the room that replaced this one, joining it first if you are not already a member.</source>
-        <translation type="unfinished"></translation>
+        <translation>打开取代此房间的新房间；若你尚未加入，会先加入它。</translation>
     </message>
     <message>
         <location line="+32"/>
         <source>This room replaced an earlier one.</source>
-        <translation type="unfinished"></translation>
+        <translation>此房间取代了一个更早的房间。</translation>
     </message>
     <message>
         <location line="+13"/>
         <source>Previous room</source>
-        <translation type="unfinished"></translation>
+        <translation>上一个房间</translation>
     </message>
     <message>
         <location line="+4"/>
         <source>Open the previous room</source>
-        <translation type="unfinished"></translation>
+        <translation>打开上一个房间</translation>
     </message>
     <message>
         <location line="+79"/>
         <source>Joining adds the Space to your sidebar and lets you see its rooms. It does not join you to any of its other rooms. Other members of the Space can see that you joined it. You can leave at any time, and you can also join later from this room&apos;s info panel.</source>
-        <translation type="unfinished"></translation>
+        <translation>加入后，该空间会添加到你的侧边栏，你可以看到其中的房间。这不会让你加入其中的其他房间。空间的其他成员可以看到你已加入。你可以随时退出，也可以稍后从此房间的信息面板中加入。</translation>
     </message>
     <message>
         <location line="+12"/>
         <source>Could not join: %1</source>
-        <translation type="unfinished"></translation>
+        <translation>无法加入：%1</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>This room is in %1. Joining adds the Space to your sidebar; you can leave at any time.</source>
-        <translation type="unfinished"></translation>
+        <translation>此房间位于 %1 中。加入后，该空间会添加到你的侧边栏；你可以随时退出。</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>This room is in a Space you have not joined. Joining adds the Space to your sidebar; you can leave at any time.</source>
-        <translation type="unfinished"></translation>
+        <translation>此房间位于你尚未加入的空间中。加入后，该空间会添加到你的侧边栏；你可以随时退出。</translation>
     </message>
     <message>
         <location line="+11"/>
         <source>Joining…</source>
-        <translation type="unfinished">正在加入…</translation>
+        <translation>正在加入…</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Join space</source>
-        <translation type="unfinished"></translation>
+        <translation>加入空间</translation>
     </message>
     <message>
         <location line="+11"/>
         <source>Join the space this room belongs to</source>
-        <translation type="unfinished"></translation>
+        <translation>加入此房间所属的空间</translation>
     </message>
     <message>
         <location line="+8"/>
         <source>Dismiss this notice for this Space</source>
-        <translation type="unfinished"></translation>
+        <translation>在此空间中不再显示此提示</translation>
     </message>
     <message>
         <location line="+39"/>
         <source>Loaded</source>
-        <translation type="unfinished"></translation>
+        <translation>已加载</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>History</source>
-        <translation type="unfinished">历史</translation>
+        <translation>历史</translation>
     </message>
     <message>
         <location line="+35"/>
         <source>Jump to date</source>
-        <translation type="unfinished">跳转到日期</translation>
+        <translation>跳转到日期</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Jump to a date in this room</source>
-        <translation type="unfinished"></translation>
+        <translation>跳转到此房间中的某个日期</translation>
     </message>
     <message>
         <location line="+19"/>
         <source>Search this room&apos;s history…</source>
-        <translation type="unfinished"></translation>
+        <translation>搜索此房间的历史…</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Search visible messages…</source>
-        <translation type="unfinished"></translation>
+        <translation>搜索可见消息…</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Search room history</source>
-        <translation type="unfinished"></translation>
+        <translation>搜索房间历史</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Find in loaded messages</source>
-        <translation type="unfinished">在已加载的消息中查找</translation>
+        <translation>在已加载的消息中查找</translation>
     </message>
     <message>
         <location line="+31"/>
         <source>%1 of %2</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 / %2</translation>
     </message>
     <message>
         <location line="+3"/>
         <source>No matches</source>
-        <translation type="unfinished">没有匹配项</translation>
+        <translation>没有匹配项</translation>
     </message>
     <message>
         <location line="+12"/>
         <source>Previous match</source>
-        <translation type="unfinished"></translation>
+        <translation>上一个匹配</translation>
     </message>
     <message>
         <location line="+10"/>
         <source>Next match</source>
-        <translation type="unfinished"></translation>
+        <translation>下一个匹配</translation>
     </message>
     <message>
         <location line="+8"/>
         <source>Close find</source>
-        <translation type="unfinished"></translation>
+        <translation>关闭查找</translation>
     </message>
     <message>
         <location line="+19"/>
         <source>No matches in loaded messages</source>
-        <translation type="unfinished"></translation>
+        <translation>已加载的消息中没有匹配项</translation>
     </message>
     <message>
         <location line="+9"/>
         <source>Search all rooms for &apos;%1&apos;</source>
-        <translation type="unfinished"></translation>
+        <translation>在所有房间中搜索“%1”</translation>
     </message>
     <message>
         <location line="+28"/>
         <source>Indexed</source>
-        <translation type="unfinished">本地索引</translation>
+        <translation>本地索引</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Lightning&apos;s own index. Works in encrypted rooms.</source>
-        <translation type="unfinished"></translation>
+        <translation>Lightning 自带的索引。可在加密房间中使用。</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Server</source>
-        <translation type="unfinished">服务器</translation>
+        <translation>服务器</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Your homeserver&apos;s search. Covers history this device has never seen, and cannot read encrypted rooms.</source>
-        <translation type="unfinished"></translation>
+        <translation>你的主服务器自带的搜索。涵盖本设备从未见过的历史记录，但无法读取加密房间。</translation>
     </message>
     <message>
         <location line="+44"/>
         <source>Jump to message from %1</source>
-        <translation type="unfinished"></translation>
+        <translation>跳转到 %1 的消息</translation>
     </message>
     <message>
         <location line="+56"/>
         <source>Searching…</source>
-        <translation type="unfinished">正在搜索…</translation>
+        <translation>正在搜索…</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Loading more…</source>
-        <translation type="unfinished">正在加载更多…</translation>
+        <translation>正在加载更多…</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>No messages found in this room&apos;s history</source>
-        <translation type="unfinished"></translation>
+        <translation>在此房间的历史中未找到消息</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>The search could not be completed.</source>
-        <translation type="unfinished">搜索未能完成。</translation>
+        <translation>搜索无法完成。</translation>
     </message>
     <message>
         <location line="+3007"/>
@@ -48143,7 +48143,7 @@ Proposed audience
         <location line="+27"/>
         <location line="+470"/>
         <source>Loading older messages…</source>
-        <translation type="unfinished"></translation>
+        <translation>正在加载更早的消息…</translation>
     </message>
     <message>
         <location line="-468"/>
@@ -48153,77 +48153,77 @@ Proposed audience
     <message>
         <location line="+1"/>
         <source>Could not load older messages —</source>
-        <translation type="unfinished"></translation>
+        <translation>无法加载更早的消息 —</translation>
     </message>
     <message>
         <location line="+23"/>
         <source>Retry loading older messages</source>
-        <translation type="unfinished"></translation>
+        <translation>重试加载更早的消息</translation>
     </message>
     <message>
         <location line="+15"/>
         <source>Retry</source>
-        <translation type="unfinished">重试</translation>
+        <translation>重试</translation>
     </message>
     <message>
         <location line="+128"/>
         <source>Loading conversation…</source>
-        <translation type="unfinished"></translation>
+        <translation>正在加载对话…</translation>
     </message>
     <message>
         <location line="+31"/>
         <source>No messages yet</source>
-        <translation type="unfinished"></translation>
+        <translation>还没有消息</translation>
     </message>
     <message>
         <location line="+15"/>
         <source>No messages here yet. Say hello.</source>
-        <translation type="unfinished"></translation>
+        <translation>这里还没有消息。打个招呼吧。</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>No messages here yet. Start the conversation.</source>
-        <translation type="unfinished"></translation>
+        <translation>这里还没有消息。开始对话吧。</translation>
     </message>
     <message>
         <location line="+15"/>
         <source>Messages are end-to-end encrypted</source>
-        <translation type="unfinished"></translation>
+        <translation>消息已端到端加密</translation>
     </message>
     <message>
         <location line="+13"/>
         <source>Invite people</source>
-        <translation type="unfinished"></translation>
+        <translation>邀请他人</translation>
     </message>
     <message>
         <location line="+44"/>
         <source>Jump to first unread message</source>
-        <translation type="unfinished"></translation>
+        <translation>跳转到第一条未读消息</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Go to where you stopped reading</source>
-        <translation type="unfinished"></translation>
+        <translation>前往你上次停止阅读的位置</translation>
     </message>
     <message>
         <location line="+31"/>
         <source>First unread</source>
-        <translation type="unfinished"></translation>
+        <translation>第一条未读</translation>
     </message>
     <message>
         <location line="+50"/>
         <source>Couldn&apos;t find the first unread message</source>
-        <translation type="unfinished"></translation>
+        <translation>找不到第一条未读消息</translation>
     </message>
     <message>
         <location line="+29"/>
         <source>Jump to latest</source>
-        <translation type="unfinished">跳到最新</translation>
+        <translation>跳到最新</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Return to the newest message</source>
-        <translation type="unfinished"></translation>
+        <translation>返回最新消息</translation>
     </message>
     <message>
         <location line="+81"/>
@@ -48231,254 +48231,254 @@ Proposed audience
         <location line="+1316"/>
         <location line="+77"/>
         <source>Cancel</source>
-        <translation type="unfinished">取消</translation>
+        <translation>取消</translation>
     </message>
     <message numerus="yes">
         <location line="-1409"/>
         <source>%n message(s) selected</source>
-        <translation type="unfinished">
+        <translation>
             <numerusform>已选中 %n 条消息</numerusform>
         </translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Tap messages to select them</source>
-        <translation type="unfinished"></translation>
+        <translation>点击消息以选择</translation>
     </message>
     <message>
         <location line="+21"/>
         <source>Delete…</source>
-        <translation type="unfinished"></translation>
+        <translation>删除…</translation>
     </message>
     <message>
         <location line="+15"/>
         <source>Forward…</source>
-        <translation type="unfinished"></translation>
+        <translation>转发…</translation>
     </message>
     <message>
         <location line="+492"/>
         <source>Room added — waiting for the server to confirm.</source>
-        <translation type="unfinished"></translation>
+        <translation>房间已添加 —— 正在等待服务器确认。</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>The room could not be added to this Space.</source>
-        <translation type="unfinished"></translation>
+        <translation>无法将该房间添加到此空间。</translation>
     </message>
     <message>
         <location line="+13"/>
         <source>Room removed from this Space. The room itself is untouched.</source>
-        <translation type="unfinished"></translation>
+        <translation>房间已从此空间移除。房间本身未受影响。</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>The room could not be removed — you may not have permission.</source>
-        <translation type="unfinished"></translation>
+        <translation>无法移除该房间 —— 你可能没有权限。</translation>
     </message>
     <message>
         <location line="+12"/>
         <source>The suggested flag could not be changed — you may not have permission.</source>
-        <translation type="unfinished"></translation>
+        <translation>无法更改“推荐”标记 —— 你可能没有权限。</translation>
     </message>
     <message>
         <location line="+129"/>
         <source>Choose a banner image</source>
-        <translation type="unfinished">选择横幅图片</translation>
+        <translation>选择横幅图片</translation>
     </message>
     <message>
         <location line="+3"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
-        <translation type="unfinished">图片 (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
+        <translation>图片 (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>
     <message>
         <location line="+44"/>
         <source>Crop the banner</source>
-        <translation type="unfinished"></translation>
+        <translation>裁剪横幅</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Show the whole banner</source>
-        <translation type="unfinished"></translation>
+        <translation>显示整个横幅</translation>
     </message>
     <message>
         <location line="+16"/>
         <source>Hide space banners</source>
-        <translation type="unfinished"></translation>
+        <translation>隐藏空间横幅</translation>
     </message>
     <message>
         <location line="+18"/>
         <source>Change banner</source>
-        <translation type="unfinished"></translation>
+        <translation>更换横幅</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>Add a banner</source>
-        <translation type="unfinished"></translation>
+        <translation>添加横幅</translation>
     </message>
     <message>
         <location line="+17"/>
         <source>Remove banner</source>
-        <translation type="unfinished">删除横幅</translation>
+        <translation>删除横幅</translation>
     </message>
     <message>
         <location line="+20"/>
         <source>The banner could not be saved (%1).</source>
-        <translation type="unfinished">横幅无法保存（%1）。</translation>
+        <translation>横幅无法保存（%1）。</translation>
     </message>
     <message numerus="yes">
         <location line="+62"/>
         <source>%n joined room(s)</source>
         <comment>joined rooms inside a Space</comment>
-        <translation type="unfinished">
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>%n 个已加入的房间</numerusform>
         </translation>
     </message>
     <message>
         <location line="+3"/>
         <source>%1 • %2 unread</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 • %2 条未读</translation>
     </message>
     <message>
         <location line="+19"/>
         <source>Create room here</source>
-        <translation type="unfinished"></translation>
+        <translation>在此创建房间</translation>
     </message>
     <message>
         <location line="+14"/>
         <source>Invite</source>
-        <translation type="unfinished">邀请</translation>
+        <translation>邀请</translation>
     </message>
     <message>
         <location line="+6"/>
         <source>Add existing room</source>
-        <translation type="unfinished"></translation>
+        <translation>添加已有房间</translation>
     </message>
     <message>
         <location line="+13"/>
         <source>Hide people</source>
-        <translation type="unfinished"></translation>
+        <translation>隐藏联系人</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>People (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>联系人（%1）</translation>
     </message>
     <message>
         <location line="+14"/>
         <source>Hide settings</source>
-        <translation type="unfinished"></translation>
+        <translation>隐藏设置</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>Space settings</source>
-        <translation type="unfinished">空间设置</translation>
+        <translation>空间设置</translation>
     </message>
     <message>
         <location line="+9"/>
         <source>Show banner</source>
-        <translation type="unfinished"></translation>
+        <translation>显示横幅</translation>
     </message>
     <message>
         <location line="+28"/>
         <source>Choose Space avatar</source>
-        <translation type="unfinished"></translation>
+        <translation>选择空间头像</translation>
     </message>
     <message>
         <location line="+3"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</source>
-        <translation type="unfinished">图片 (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</translation>
+        <translation>图片 (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</translation>
     </message>
     <message>
         <location line="+16"/>
         <source>Avatar</source>
-        <translation type="unfinished"></translation>
+        <translation>头像</translation>
     </message>
     <message>
         <location line="+13"/>
         <source>Change avatar…</source>
-        <translation type="unfinished">更换头像…</translation>
+        <translation>更换头像…</translation>
     </message>
     <message>
         <location line="+5"/>
         <source>Change the Space avatar</source>
-        <translation type="unfinished"></translation>
+        <translation>更换空间头像</translation>
     </message>
     <message>
         <location line="+5"/>
         <source>Only Space admins can change this.</source>
-        <translation type="unfinished">只有空间管理员可以更改此项。</translation>
+        <translation>只有空间管理员可以更改此项。</translation>
     </message>
     <message>
         <location line="+5"/>
         <source>Remove avatar</source>
-        <translation type="unfinished">移除头像</translation>
+        <translation>移除头像</translation>
     </message>
     <message>
         <location line="+5"/>
         <source>Remove the Space avatar</source>
-        <translation type="unfinished"></translation>
+        <translation>移除空间头像</translation>
     </message>
     <message>
         <location line="+5"/>
         <source>Name</source>
-        <translation type="unfinished">名称</translation>
+        <translation>名称</translation>
     </message>
     <message>
         <location line="+20"/>
         <source>Rename</source>
-        <translation type="unfinished">重命名</translation>
+        <translation>重命名</translation>
     </message>
     <message>
         <location line="+3"/>
         <source>Space name</source>
-        <translation type="unfinished">空间名称</translation>
+        <translation>空间名称</translation>
     </message>
     <message>
         <location line="+9"/>
         <source>Topic</source>
-        <translation type="unfinished"></translation>
+        <translation>主题</translation>
     </message>
     <message>
         <location line="+19"/>
         <source>Save</source>
-        <translation type="unfinished">保存</translation>
+        <translation>保存</translation>
     </message>
     <message>
         <location line="+3"/>
         <source>Space topic</source>
-        <translation type="unfinished">空间主题</translation>
+        <translation>空间主题</translation>
     </message>
     <message>
         <location line="+24"/>
         <location line="+305"/>
         <source>Leave Space</source>
-        <translation type="unfinished">退出空间</translation>
+        <translation>退出空间</translation>
     </message>
     <message>
         <location line="-299"/>
         <source>Leaving does not remove the rooms inside it.</source>
-        <translation type="unfinished">退出不会移除其中的房间。</translation>
+        <translation>退出不会移除其中的房间。</translation>
     </message>
     <message>
         <location line="+126"/>
         <source>People in this Space</source>
-        <translation type="unfinished"></translation>
+        <translation>此空间中的联系人</translation>
     </message>
     <message>
         <location line="+8"/>
         <source>Members of the Space itself. Its rooms each have their own members.</source>
-        <translation type="unfinished"></translation>
+        <translation>空间本身的成员。它的每个房间各有自己的成员。</translation>
     </message>
     <message>
         <location line="+29"/>
         <source>Showing the first 60 of %1.</source>
-        <translation type="unfinished"></translation>
+        <translation>显示 %1 位中的前 60 位。</translation>
     </message>
     <message numerus="yes">
         <location line="+28"/>
         <source>Remove %n room(s) from %1?</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>从 %1 中移除 %n 个房间？</numerusform>
         </translation>
     </message>
     <message>
@@ -48486,72 +48486,72 @@ Proposed audience
         <location line="+61"/>
         <location line="+87"/>
         <source>this Space</source>
-        <translation type="unfinished"></translation>
+        <translation>此空间</translation>
     </message>
     <message>
         <location line="-140"/>
         <source>The rooms keep existing and you stay in them — they just leave this Space&apos;s list.</source>
-        <translation type="unfinished"></translation>
+        <translation>这些房间会继续存在，你也仍在其中 —— 它们只是离开这个空间的列表。</translation>
     </message>
     <message>
         <location line="+52"/>
         <source>Leave %1?</source>
-        <translation type="unfinished"></translation>
+        <translation>退出 %1？</translation>
     </message>
     <message>
         <location line="+9"/>
         <source>The rooms inside stay untouched.</source>
-        <translation type="unfinished"></translation>
+        <translation>其中的房间不受影响。</translation>
     </message>
     <message>
         <location line="+14"/>
         <source>You are the only administrator. If you leave, nobody will be able to change this Space&apos;s settings or manage its rooms and members. Make someone else an administrator first.</source>
-        <translation type="unfinished"></translation>
+        <translation>你是唯一的管理员。如果你离开，将没有人能够更改此空间的设置或管理其房间和成员。请先将其他人设为管理员。</translation>
     </message>
     <message>
         <location line="+64"/>
         <source>Add a room to %1</source>
-        <translation type="unfinished"></translation>
+        <translation>向 %1 添加房间</translation>
     </message>
     <message>
         <location line="+14"/>
         <source>Search your rooms…</source>
-        <translation type="unfinished"></translation>
+        <translation>搜索你的房间…</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Search rooms to add</source>
-        <translation type="unfinished"></translation>
+        <translation>搜索要添加的房间</translation>
     </message>
     <message>
         <location line="+8"/>
         <source>No rooms to add.</source>
-        <translation type="unfinished"></translation>
+        <translation>没有可添加的房间。</translation>
     </message>
     <message>
         <location line="+45"/>
         <source>Already added</source>
-        <translation type="unfinished"></translation>
+        <translation>已添加</translation>
     </message>
     <message>
         <location line="+8"/>
         <source>Add</source>
-        <translation type="unfinished">添加</translation>
+        <translation>添加</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Add %1 to the Space</source>
-        <translation type="unfinished"></translation>
+        <translation>将 %1 添加到空间</translation>
     </message>
     <message>
         <location line="+17"/>
         <source>Close</source>
-        <translation type="unfinished">关闭</translation>
+        <translation>关闭</translation>
     </message>
     <message>
         <location line="+189"/>
         <source>Drop files to attach</source>
-        <translation type="unfinished"></translation>
+        <translation>拖放文件以添加附件</translation>
     </message>
 </context>
 <context>

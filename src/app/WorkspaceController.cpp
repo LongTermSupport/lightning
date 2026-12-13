@@ -232,6 +232,8 @@ bool WorkspaceController::switchWorkspace(const QString &id)
             return;
         if (!m_set.activate(id))
             return;
+        if (m_settings && m_settings->roomTabsEnabled())
+            m_set.collapseActiveToFocused();
         m_applying = true;
         applyActive();
         m_applying = false;

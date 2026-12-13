@@ -209,6 +209,20 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(!m_bar->isVisible(), 5000);
     }
 
+    void summaryRefreshEmitsOnlyWhenASummaryChanged()
+    {
+        QSignalSpy changed(tabs(), &RoomTabsController::tabsChanged);
+        QVERIFY(changed.isValid());
+        settle();
+        changed.clear();
+        tabs()->refreshSummaries();
+        settle();
+        QCOMPARE(changed.count(), 0);
+
+        m_mock->setRoomNameForTest(kDevs, QStringLiteral("Renamed Devs"));
+        QTRY_VERIFY_WITH_TIMEOUT(changed.count() >= 1, 5000);
+    }
+
     void focusSurvivesARenameRefresh()
     {
         QVERIFY(focusTab(1));
