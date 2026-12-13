@@ -25,15 +25,26 @@ Rectangle {
         return roomId.length > 0
                 && app.rtc.ownOtherDeviceCandidates(roomId).length > 0;
     }
+    readonly property string capability: {
+        var _ = root.refreshTick;
+        if (roomId.length === 0 || !app.rtc
+                || typeof app.rtc.capabilityReason !== "function")
+            return "unsupported";
+        return app.rtc.capabilityReason(roomId);
+    }
     readonly property string blockReason: {
         var _ = root.refreshTick;
         return roomId.length > 0 ? app.rtc.joinBlockReason(roomId) : "unsupported";
     }
 
     readonly property string blockText: {
-        switch (root.blockReason) {
-        case "":
+        switch (root.capability) {
+        case "legacy_available":
             return "";
+        case "stable_available":
+            return qsTr("Stable MatrixRTC call");
+        case "unresolved_trust":
+            return qsTr("Joining is paused until the identities here are verified");
         case "unsupported":
             return qsTr("This build can't join Matrix calls");
         case "undiscovered":
@@ -43,6 +54,7 @@ Rectangle {
         case "discovery_failed":
             return qsTr("Couldn't reach this homeserver's call service, "
                         + "so calling isn't available");
+        case "closed_slot":
         case "session_closed":
             return qsTr("This call has ended");
         case "no_media_transport":
@@ -224,6 +236,7 @@ Rectangle {
         // The block reason is inline, not a tooltip: a disabled button receives
         // no hover events.
         Text {
+            objectName: "roomCallBlockText"
             Layout.fillWidth: true
             Layout.preferredWidth: Math.min(implicitWidth, 220)
             Layout.maximumWidth: 220
@@ -247,15 +260,34 @@ Rectangle {
             text: qsTr("Try again")
             size: "sm"
             Layout.minimumWidth: implicitWidth
-            visible: root.blockReason === "discovery_failed"
-            onClicked: app.rtc.discover(root.roomId)
+            visible: root.capability === "discovery_failed"
+                     || root.capability === "unresolved_trust"
+            onClicked: {
+                app.rtc.refreshFromServer(root.roomId);
+                app.rtc.discover(root.roomId);
+            }
+        }
+
+        AppButton {
+            objectName: "roomCallSettingsButton"
+            text: qsTr("Call settings")
+            size: "sm"
+            Layout.minimumWidth: implicitWidth
+            visible: root.capability === "unsupported"
+                     || root.capability === "no_media_transport"
+                     || root.capability === "media_encryption_unavailable"
+            onClicked: {
+                if (app.showSettingsSection)
+                    app.showSettingsSection("sound");
+            }
         }
 
         AppButton {
             objectName: "roomCallJoinButton"
             text: qsTr("Join")
             Layout.minimumWidth: implicitWidth
-            visible: root.blockReason.length === 0
+            visible: root.capability === "legacy_available"
+                     || root.capability === "stable_available"
             enabled: visible
             onClicked: app.groupCall.join(root.roomId, false)
         }

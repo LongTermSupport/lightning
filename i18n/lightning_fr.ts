@@ -1590,7 +1590,7 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12249"/>
+        <location filename="../src/app/AppController.cpp" line="+12254"/>
         <source>Room invitation</source>
         <translation>Invitation au salon</translation>
     </message>
@@ -1713,7 +1713,7 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         <translation>Appel entrant</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-9202"/>
+        <location filename="../src/app/AppController.cpp" line="-9207"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>La déconnexion a été annulée car le compte a changé. Rien n&apos;a été réinitialisé.</translation>
     </message>
@@ -1758,20 +1758,20 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         <translation>Le nom affiché n&apos;a pas pu être enregistré. Veuillez réessayer.</translation>
     </message>
     <message>
-        <location line="+55"/>
+        <location line="+51"/>
         <source>Idle</source>
         <translation>Inactif</translation>
     </message>
     <message>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+7567"/>
+        <location line="+7576"/>
         <location line="+1239"/>
         <source>Not connected</source>
         <translation>Non connecté</translation>
     </message>
     <message>
-        <location line="-8847"/>
+        <location line="-8856"/>
         <source>Connecting…</source>
         <translation>Connexion…</translation>
     </message>
@@ -1842,27 +1842,27 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
     </message>
     <message>
         <location line="+4"/>
-        <location line="+5980"/>
+        <location line="+5989"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>Lightning n&apos;a pas pu lire le fichier sélectionné.</translation>
     </message>
     <message>
-        <location line="-5986"/>
+        <location line="-5995"/>
         <location line="+23"/>
-        <location line="+5978"/>
+        <location line="+5987"/>
         <source>A room-key import is already in progress.</source>
         <translation>Un import de clés de salon est déjà en cours.</translation>
     </message>
     <message>
-        <location line="-5998"/>
-        <location line="+5999"/>
+        <location line="-6007"/>
+        <location line="+6008"/>
         <location line="+1240"/>
         <source>Not signed in.</source>
         <translation>Non connecté.</translation>
     </message>
     <message>
-        <location line="-7234"/>
+        <location line="-7243"/>
         <source>Room-key import failed.</source>
         <translation>L&apos;import des clés de salon a échoué.</translation>
     </message>
@@ -1927,7 +1927,7 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1514"/>
+        <location line="+1523"/>
         <source>The image is too large — %1×%1 at most.</source>
         <translation>L’image est trop grande — %1×%1 au maximum.</translation>
     </message>
@@ -1948,13 +1948,13 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         <translation>Utilisez des dates réelles au format YYYY-MM-DD, avec « Du » pas après « Au ».</translation>
     </message>
     <message>
-        <location line="-8397"/>
-        <location line="+3703"/>
+        <location line="-8402"/>
+        <location line="+3699"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3702"/>
+        <location line="-3698"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Ceci est une notification de test. Si vous pouvez la lire, les notifications du bureau fonctionnent.</translation>
     </message>
@@ -1979,7 +1979,7 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         <translation>Vous avez rejoint %1</translation>
     </message>
     <message>
-        <location line="+841"/>
+        <location line="+837"/>
         <source>The room-key import stopped because the account changed.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2123,7 +2123,7 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
     </message>
     <message>
         <location line="+8"/>
-        <location line="+2466"/>
+        <location line="+2475"/>
         <location line="+41"/>
         <location line="+201"/>
         <source>This build has no Rust SDK backend.</source>
@@ -2384,8 +2384,8 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         <translation>Les noms affichés sont limités à %1 caractères.</translation>
     </message>
     <message>
-        <location line="-7041"/>
-        <location line="+7203"/>
+        <location line="-7050"/>
+        <location line="+7212"/>
         <location line="+983"/>
         <location line="+568"/>
         <source>That account is not signed in on this device.</source>
@@ -5590,6 +5590,11 @@ Orientation EXIF : %4</translation>
     </message>
     <message>
         <location line="+3"/>
+        <source>Joining is paused until the identities here are verified</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Joining isn&apos;t available</source>
         <translation>Rejoindre n&apos;est pas disponible</translation>
     </message>
@@ -5655,6 +5660,11 @@ Orientation EXIF : %4</translation>
         <location line="+2"/>
         <source>Encrypted calls aren&apos;t available in this build.</source>
         <translation>Les appels chiffrés ne sont pas disponibles dans cette version.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+4"/>
@@ -6244,6 +6254,11 @@ Orientation EXIF : %4</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>This build can&apos;t carry call media.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6666,7 +6681,7 @@ Orientation EXIF : %4</translation>
 <context>
     <name>CallStage</name>
     <message>
-        <location filename="../qml/CallStage.qml" line="+402"/>
+        <location filename="../qml/CallStage.qml" line="+422"/>
         <source>Nobody to show here yet</source>
         <translation>Personne à montrer ici pour l&apos;instant</translation>
     </message>
@@ -6686,12 +6701,12 @@ Orientation EXIF : %4</translation>
         <translation>%1 personnes en appel</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>MatrixRTC</source>
         <translation>MatrixRTC</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+7"/>
         <source>MatrixRTC call: media goes through a call server</source>
         <translation>Appel MatrixRTC : le média passe par un serveur d&apos;appel</translation>
     </message>
@@ -6701,7 +6716,7 @@ Orientation EXIF : %4</translation>
         <translation>Reconnexion…</translation>
     </message>
     <message>
-        <location line="-367"/>
+        <location line="-372"/>
         <source>Media from an unidentified participant is being dropped because their call key hasn&apos;t reached this device.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6756,7 +6771,17 @@ Orientation EXIF : %4</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+385"/>
+        <location line="+344"/>
+        <source>MatrixRTC — identity check pending</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Someone here hasn&apos;t been verified yet, so their media may not be audible or visible.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+39"/>
         <source>This call is end-to-end encrypted.</source>
         <translation>Cet appel est chiffré de bout en bout.</translation>
     </message>
@@ -14377,6 +14402,11 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
     </message>
     <message>
         <location line="+3"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Joining isn&apos;t available.</source>
         <translation>L&apos;adhésion n&apos;est pas disponible.</translation>
     </message>
@@ -26474,7 +26504,17 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
 <context>
     <name>RoomCallBanner</name>
     <message>
-        <location filename="../qml/RoomCallBanner.qml" line="+38"/>
+        <location filename="../qml/RoomCallBanner.qml" line="+41"/>
+        <source>Stable MatrixRTC call</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Joining is paused until the identities here are verified</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>This build can&apos;t join Matrix calls</source>
         <translation>Cette version ne peut pas rejoindre les appels Matrix</translation>
     </message>
@@ -26494,7 +26534,7 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>Impossible de joindre le service d&apos;appel de ce serveur d&apos;accueil, les appels ne sont donc pas disponibles</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>This call has ended</source>
         <translation>Cet appel est terminé</translation>
     </message>
@@ -26589,17 +26629,22 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>%1 personnes en appel</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+33"/>
         <source>Try again</source>
         <translation>Réessayer</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+13"/>
+        <source>Call settings</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>Join</source>
         <translation>Rejoindre</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+10"/>
         <location line="+47"/>
         <source>Move call here</source>
         <translation type="unfinished"></translation>
@@ -39175,7 +39220,7 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
 <context>
     <name>SfuCallController</name>
     <message>
-        <location filename="../src/calls/SfuCallController.cpp" line="+928"/>
+        <location filename="../src/calls/SfuCallController.cpp" line="+931"/>
         <location line="+446"/>
         <location line="+190"/>
         <source>Screen sharing isn&apos;t available on this desktop.</source>
@@ -39244,12 +39289,12 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
         <translation>L’autorisation caméra a été refusée. Vérifiez les paramètres de confidentialité de la caméra de votre bureau, puis réactivez la caméra.</translation>
     </message>
     <message>
-        <location line="+517"/>
+        <location line="+521"/>
         <source>Calling isn&apos;t available on this homeserver.</source>
         <translation>Les appels ne sont pas disponibles sur ce serveur domestique.</translation>
     </message>
     <message>
-        <location line="-605"/>
+        <location line="-609"/>
         <source>Too many attempts. Try again in a moment.</source>
         <translation>Trop de tentatives. Réessayez dans un instant.</translation>
     </message>
@@ -39365,13 +39410,13 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
     </message>
     <message>
         <location line="+8"/>
-        <location line="+562"/>
+        <location line="+566"/>
         <location line="+371"/>
         <source>Couldn&apos;t connect to the call.</source>
         <translation>Impossible de se connecter à l&apos;appel.</translation>
     </message>
     <message>
-        <location line="-931"/>
+        <location line="-935"/>
         <source>The calling service is having trouble.</source>
         <translation>Le service appelant rencontre des problèmes.</translation>
     </message>
@@ -39442,12 +39487,12 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
     </message>
     <message>
         <location line="+6"/>
-        <location line="+105"/>
+        <location line="+107"/>
         <source>This build can&apos;t join Matrix calls.</source>
         <translation>Cette version ne peut pas rejoindre les appels Matrix.</translation>
     </message>
     <message>
-        <location line="-103"/>
+        <location line="-105"/>
         <source>Still checking whether calling is available here. Try again in a moment.</source>
         <translation>Vérification en cours de la disponibilité des appels ici. Réessayez dans un instant.</translation>
     </message>
@@ -39468,18 +39513,23 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
     </message>
     <message>
         <location line="+2"/>
-        <location line="+97"/>
+        <location line="+99"/>
         <location line="+5"/>
         <source>This build has no calling media support.</source>
         <translation>Cette version n&apos;a pas de support multimédia d&apos;appel.</translation>
     </message>
     <message>
-        <location line="-100"/>
+        <location line="-102"/>
         <source>Calls aren&apos;t available while this account uses a proxy.</source>
         <translation>Les appels ne sont pas disponibles tant que ce compte utilise un proxy.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>You don&apos;t have permission to start or join calls in this room. A room admin can raise your power level in it.</source>
         <translation>Vous n&apos;avez pas la permission de démarrer ou de rejoindre des appels dans ce salon. Un administrateur du salon peut augmenter votre niveau de droits.</translation>
     </message>
@@ -39494,7 +39544,7 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
         <translation>L&apos;appel n&apos;est pas encore prêt.</translation>
     </message>
     <message>
-        <location line="+758"/>
+        <location line="+760"/>
         <source>You can share your screen once the call has reconnected.</source>
         <translation>Vous pourrez partager votre écran une fois l&apos;appel reconnecté.</translation>
     </message>
@@ -39504,7 +39554,7 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
         <translation>Le son de l&apos;appel s&apos;est arrêté : la sortie audio de cet ordinateur s&apos;est déconnectée. Il reprend lorsqu&apos;une sortie est à nouveau disponible ; sinon, quittez l&apos;appel et rejoignez-le.</translation>
     </message>
     <message>
-        <location line="+3511"/>
+        <location line="+3696"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>Le son du partage d&apos;écran est désactivé : les modules de capture audio nécessaires sont absents de ce paquet.</translation>
     </message>
@@ -39584,7 +39634,7 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
         <translation>L&apos;appel a été refusé.</translation>
     </message>
     <message>
-        <location line="+544"/>
+        <location line="+583"/>
         <location line="+141"/>
         <location line="+5"/>
         <location line="+7"/>
@@ -39775,12 +39825,12 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7729"/>
+        <location line="-7957"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>Cette salle est cryptée et les appels cryptés ne sont pas encore disponibles sur cette version.</translation>
     </message>
     <message>
-        <location line="+285"/>
+        <location line="+289"/>
         <source>Couldn&apos;t announce you in the call.</source>
         <translation>Je n&apos;ai pas pu vous annoncer lors de l&apos;appel.</translation>
     </message>

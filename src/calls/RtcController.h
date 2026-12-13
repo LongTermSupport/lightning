@@ -49,8 +49,27 @@ public:
         /// The room is encrypted but call media E2EE is not active; refused
         /// rather than joined in the clear.
         MediaEncryptionUnavailable,
+        /// An encrypted stable member's sending device is not authenticated
+        /// yet; joining would start a different security mode in silence.
+        UnresolvedTrust,
     };
     Q_ENUM(JoinBlock)
+
+    enum class Capability {
+        LegacyAvailable,
+        StableAvailable,
+        DiscoveryFailed,
+        Unsupported,
+        ClosedSlot,
+        UnresolvedTrust,
+        Undiscovered,
+        NoTransport,
+        NoMediaTransport,
+        NetworkRoute,
+        NoPermission,
+        MediaEncryptionUnavailable,
+    };
+    Q_ENUM(Capability)
 
     explicit RtcController(QObject *parent = nullptr);
 
@@ -70,6 +89,8 @@ public:
 
     Q_INVOKABLE int participantCount(const QString &roomId) const;
     int authoritativeParticipantCount(const QString &roomId) const;
+    /// A bounded sticky projection or raw read makes this view incomplete.
+    Q_INVOKABLE bool membershipIncomplete(const QString &roomId) const;
     /// Whether the current read can prove a member absent: a complete source
     /// and neither Rust cap reached. A truncated read still names a normal
     /// source, so source alone is not enough.
@@ -116,6 +137,10 @@ public:
     bool legacyFocusAllowsFreshMembership(const QString &roomId) const;
 
     Q_INVOKABLE JoinBlock joinBlock(const QString &roomId) const;
+    Q_INVOKABLE Capability capabilityFor(const QString &roomId) const;
+    Q_INVOKABLE QString capabilityReason(const QString &roomId) const;
+    /// Off until stable publishing is live-qualified; presence alone never claims stable.
+    void setStableQualified(bool qualified);
 
     void setCanPublishMembership(const QString &roomId, bool can);
     void setCurrentRoom(const QString &roomId, bool snapshotRequested = false);
@@ -259,6 +284,7 @@ private:
     quint64 m_discoveryOp = 0;
     bool m_mediaEncryption = false;
     bool m_mediaAvailable = false;
+    bool m_stableQualified = false;
     // Mutable because the const roomEncrypted() remembers a resolver Yes, so
     // the irreversibility guard covers every room seen encrypted.
     mutable QHash<QString, RoomEncryption> m_encryptedRooms;

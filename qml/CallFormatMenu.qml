@@ -35,6 +35,8 @@ AppMenu {
             return qsTr("Calls aren't available while this account uses a proxy.")
         case "media_encryption_unavailable":
             return qsTr("Encrypted calls aren't available in this build.")
+        case "unresolved_trust":
+            return qsTr("Joining is paused until the identities here are verified.")
         case "":
             return ""
         default:

@@ -971,6 +971,74 @@ struct KeyLaneCall {
     int adopted() const { return call.adoptedKeyIndexForTest(); }
 };
 
+struct StableKeyCall {
+    RecordingCallClient client;
+    RtcController rtc;
+    SfuCallController call;
+    const QString room = QStringLiteral("!stable-keys:example.org");
+    const QString peer = QStringLiteral("@keypeer:example.org");
+
+    StableKeyCall()
+    {
+        rtc.setClient(&client);
+        rtc.setPokeCoalesceMsForTest(0);
+        call.setClient(&client);
+        call.setRtcController(&rtc);
+    }
+    static RtcParticipant member(const QString &device,
+                                 const QString &instance,
+                                 const QString &wireFormat =
+                                     QStringLiteral("rtc"),
+                                 const QString &protocol = QString())
+    {
+        RtcParticipant member;
+        member.userId = QStringLiteral("@keypeer:example.org");
+        member.deviceId = device;
+        member.wireFormat = wireFormat;
+        member.protocol = protocol.isEmpty()
+            ? (wireFormat == QLatin1String("rtc")
+                   ? QStringLiteral("stable4143")
+                   : QStringLiteral("legacy3401"))
+            : protocol;
+        member.memberInstance = instance;
+        member.protocolMemberId = instance;
+        member.rtcIdentity = instance;
+        member.authenticated = wireFormat == QLatin1String("rtc");
+        if (member.authenticated)
+            member.authenticatedDevice = device;
+        member.intent = QStringLiteral("audio");
+        member.membershipEventId = QStringLiteral("$m") + instance;
+        return member;
+    }
+    void session(const QList<RtcParticipant> &members)
+    {
+        RtcSessionData data;
+        data.roomId = room;
+        data.source = QStringLiteral("server");
+        data.participants = members;
+        rtc.refresh(room);
+        client.answerSession(client.lastSessionOp, data);
+    }
+    void enter()
+    {
+        call.setMembershipForTest(room, QString());
+        call.setCallStateForTest(SfuCallController::State::Connected);
+    }
+    void key(const QString &device, int index, int bytes, char fill,
+             const QString &instance,
+             const QString &protocol = QStringLiteral("stable4143"))
+    {
+        const QByteArray raw(bytes, fill);
+        QVERIFY2(QMetaObject::invokeMethod(
+                     &call, "onMediaKeyReceived", Qt::DirectConnection,
+                     Q_ARG(QString, room), Q_ARG(QString, peer),
+                     Q_ARG(QString, device), Q_ARG(int, index),
+                     Q_ARG(QString, QString::fromLatin1(raw.toBase64())),
+                     Q_ARG(QString, protocol), Q_ARG(QString, instance)),
+                 "the bridge must call the identified key slot");
+    }
+};
+
 struct CameraPortalCall {
     RecordingCallClient client;
     SfuCallController call;
@@ -1993,7 +2061,8 @@ private Q_SLOTS:
         Q_EMIT fixture.client.rtcMediaKeyReceived(
             fixture.room, QStringLiteral("@alice:example.org"),
             QStringLiteral("ALICEDEV"), 0,
-            QString::fromLatin1(QByteArray(16, 'e').toBase64()));
+            QString::fromLatin1(QByteArray(16, 'e').toBase64()),
+            QStringLiteral("legacy3401"), QString());
         QVERIFY(!call.remoteMediaBlocked());
 
         // The producer released a refusal captured for the previous call.
@@ -2022,7 +2091,8 @@ private Q_SLOTS:
         Q_EMIT fixture.client.rtcMediaKeyReceived(
             fixture.room, QStringLiteral("@alice:example.org"),
             QStringLiteral("ALICEDEV"), 0,
-            QString::fromLatin1(QByteArray(16, 'e').toBase64()));
+            QString::fromLatin1(QByteArray(16, 'e').toBase64()),
+            QStringLiteral("legacy3401"), QString());
         QVERIFY(!call.remoteMediaBlocked());
         QVERIFY(mediaBlockReason(call, kBlockedAlice).isEmpty());
     }
@@ -3481,6 +3551,212 @@ private Q_SLOTS:
                  qPrintable(QStringLiteral("parked=%1")
                                 .arg(call.parkedKeyCountForTest())));
         QVERIFY(call.hasParkedKeyForTest(QStringLiteral("@victim:x")));
+    }
+
+    void aStableRejoinGetsANewRingInsteadOfTheOldMembership()
+    {
+        StableKeyCall f;
+        f.session({StableKeyCall::member(QStringLiteral("BOBDEV"),
+                                        QStringLiteral("member-old"))});
+        f.enter();
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+              QStringLiteral("member-old"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 1);
+        QCOMPARE(f.call.inboundRingCountForTest(), 1);
+        const QString oldRing = f.call.inboundRingNamesForTest().constFirst();
+        QVERIFY2(oldRing.contains(QStringLiteral("member-old")),
+                 qPrintable(oldRing));
+        QCOMPARE(f.call.inboundRingSlotForTest(oldRing),
+                 QStringLiteral("m.call#room"));
+
+        f.session({StableKeyCall::member(QStringLiteral("BOBDEV"),
+                                        QStringLiteral("member-new"))});
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'b',
+              QStringLiteral("member-new"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 2);
+        QCOMPARE(f.call.inboundRingCountForTest(), 1);
+        const QString newRing = f.call.inboundRingNamesForTest().constFirst();
+        QVERIFY2(newRing != oldRing,
+                 qPrintable(QStringLiteral("old=%1 new=%2")
+                                .arg(oldRing, newRing)));
+        QCOMPARE(f.call.inboundKeyForTest(newRing, 0), QByteArray(32, 'b'));
+        QVERIFY2(f.call.inboundKeyForTest(newRing, 0)
+                     != QByteArray(32, 'a'),
+                 "the replacement session inherited the old membership's key");
+    }
+
+    void aStableKeyForAReplacedMembershipDoesNotInstall()
+    {
+        StableKeyCall f;
+        f.session({StableKeyCall::member(QStringLiteral("BOBDEV"),
+                                        QStringLiteral("member-new"))});
+        f.enter();
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+              QStringLiteral("member-old"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 0);
+        QCOMPARE(f.call.inboundRingCountForTest(), 0);
+    }
+
+    void aStableKeyCannotUseALegacyMemberSlot()
+    {
+        StableKeyCall f;
+        f.session({StableKeyCall::member(
+            QStringLiteral("BOBDEV"), QStringLiteral("legacy-instance"),
+            QStringLiteral("session"))});
+        f.enter();
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+              QStringLiteral("legacy-instance"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 0);
+        QCOMPARE(f.call.inboundRingCountForTest(), 0);
+    }
+
+    void aStableKeyUsesTheNormalizedProtocolNotTheWireFormat()
+    {
+        StableKeyCall f;
+        f.session({StableKeyCall::member(
+            QStringLiteral("BOBDEV"), QStringLiteral("member-1"),
+            QStringLiteral("session"), QStringLiteral("stable4143"))});
+        f.enter();
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+              QStringLiteral("member-1"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 1);
+        QCOMPARE(f.call.inboundRingCountForTest(), 1);
+        const QString ring = f.call.inboundRingNamesForTest().constFirst();
+        QVERIFY2(ring.contains(QStringLiteral("member-1")), qPrintable(ring));
+        QCOMPARE(f.call.inboundRingSlotForTest(ring),
+                 QStringLiteral("m.call#room"));
+    }
+
+    void aStableKeyLengthFollowsItsProtocol()
+    {
+        StableKeyCall f;
+        f.session({StableKeyCall::member(QStringLiteral("BOBDEV"),
+                                        QStringLiteral("member-1"))});
+        f.enter();
+        f.key(QStringLiteral("BOBDEV"), 0, 16, 'a',
+              QStringLiteral("member-1"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 0);
+        f.key(QStringLiteral("BOBDEV"), 0, 64, 'b',
+              QStringLiteral("member-1"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 1);
+        const QString ring = f.call.inboundRingNamesForTest().constFirst();
+        QCOMPARE(f.call.inboundKeyForTest(ring, 0), QByteArray(64, 'b'));
+    }
+
+    void aStableKeyParkedBeforeTheJoinInstallsOnce()
+    {
+        StableKeyCall f;
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+              QStringLiteral("member-1"));
+        QCOMPARE(f.call.parkedKeyCountForTest(), 1);
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 0);
+
+        f.session({StableKeyCall::member(QStringLiteral("BOBDEV"),
+                                        QStringLiteral("member-1"))});
+        f.enter();
+        f.call.applyParkedKeysForTest();
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 1);
+        QCOMPARE(f.call.inboundRingCountForTest(), 1);
+        QCOMPARE(f.call.parkedKeyCountForTest(), 0);
+
+        f.call.applyParkedKeysForTest();
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 1);
+    }
+
+    void teardownClearsTheRingAndALateKeyCannotReachTheNextCall()
+    {
+        StableKeyCall f;
+        f.session({StableKeyCall::member(QStringLiteral("BOBDEV"),
+                                        QStringLiteral("member-old"))});
+        f.enter();
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+              QStringLiteral("member-old"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 1);
+
+        f.call.leave();
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 0);
+        QCOMPARE(f.call.inboundRingCountForTest(), 0);
+        QCOMPARE(f.call.parkedKeyCountForTest(), 0);
+
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+              QStringLiteral("member-old"));
+        QCOMPARE(f.call.parkedKeyCountForTest(), 0);
+
+        f.session({StableKeyCall::member(QStringLiteral("BOBDEV"),
+                                        QStringLiteral("member-new"))});
+        f.enter();
+        f.call.applyParkedKeysForTest();
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 0);
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+              QStringLiteral("member-old"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 0);
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'b',
+              QStringLiteral("member-new"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 1);
+    }
+
+    void everyArrivalOrderOfMemberKeyAndJoinInstallsTheKeyOnce()
+    {
+        const QStringList orders = {
+            QStringLiteral("SEK"), QStringLiteral("ESK"),
+            QStringLiteral("SKE"), QStringLiteral("KSE")};
+        for (const QString &order : orders) {
+            StableKeyCall f;
+            const RtcParticipant member = StableKeyCall::member(
+                QStringLiteral("BOBDEV"), QStringLiteral("member-1"));
+            for (const QChar step : order) {
+                if (step == QLatin1Char('S'))
+                    f.session({member});
+                else if (step == QLatin1Char('E'))
+                    f.enter();
+                else
+                    f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+                          QStringLiteral("member-1"));
+            }
+            f.call.applyParkedKeysForTest();
+            QVERIFY2(f.call.inboundKeyInstallsForTest() == 1,
+                     qPrintable(QStringLiteral("arrival order %1 installed "
+                                               "%2 keys")
+                                    .arg(order)
+                                    .arg(f.call.inboundKeyInstallsForTest())));
+            QCOMPARE(f.call.inboundRingCountForTest(), 1);
+            QCOMPARE(f.call.parkedKeyCountForTest(), 0);
+            const QString ring = f.call.inboundRingNamesForTest().constFirst();
+            QCOMPARE(f.call.inboundKeyForTest(ring, 0), QByteArray(32, 'a'));
+        }
+    }
+
+    void signOutClearsInstalledAndWaitingKeysForTheNextAccount()
+    {
+        StableKeyCall f;
+        f.session({StableKeyCall::member(QStringLiteral("BOBDEV"),
+                                         QStringLiteral("member-old"))});
+        f.enter();
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+              QStringLiteral("member-old"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 1);
+
+        f.client.emitLoggedOut();
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 0);
+        QCOMPARE(f.call.inboundRingCountForTest(), 0);
+        QCOMPARE(f.call.parkedKeyCountForTest(), 0);
+        QCOMPARE(f.rtc.participantCount(f.room), 0);
+
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+              QStringLiteral("member-old"));
+        QCOMPARE(f.call.parkedKeyCountForTest(), 0);
+
+        f.session({StableKeyCall::member(QStringLiteral("BOBDEV"),
+                                         QStringLiteral("member-new"))});
+        f.enter();
+        f.call.applyParkedKeysForTest();
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 0);
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'a',
+              QStringLiteral("member-old"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 0);
+        f.key(QStringLiteral("BOBDEV"), 0, 32, 'b',
+              QStringLiteral("member-new"));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 1);
     }
 
     void hashedSessionIdentityResolvesTheTileAndKeyTarget()

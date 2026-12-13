@@ -50,6 +50,26 @@ Rectangle {
                                      && typeof app.callCaptions !== "undefined")
                                     ? app.callCaptions : null
 
+    property int capabilityTick: 0
+    readonly property string callCapability: {
+        var _ = root.capabilityTick;
+        if (typeof app === "undefined" || !app || !app.rtc
+                || typeof app.rtc.capabilityReason !== "function"
+                || !app.groupCall || !app.groupCall.roomId)
+            return "";
+        return app.rtc.capabilityReason(app.groupCall.roomId);
+    }
+    Connections {
+        target: (typeof app !== "undefined" && app) ? app.rtc : null
+        function onSessionChanged(changedRoomId) {
+            if (app.groupCall && changedRoomId === app.groupCall.roomId)
+                root.capabilityTick = root.capabilityTick + 1;
+        }
+        function onAvailabilityChanged() {
+            root.capabilityTick = root.capabilityTick + 1;
+        }
+    }
+
     readonly property int peopleCount:
         root.participantModel ? root.participantModel.count : 0
     readonly property int shareCount:
@@ -443,11 +463,16 @@ Rectangle {
             Text {
                 objectName: "callStageFormatLabel"
                 visible: root.width >= root.headerFacesMinimumWidth
-                text: qsTr("MatrixRTC")
-                color: AppTheme.stormTextMuted
+                text: root.callCapability === "unresolved_trust"
+                      ? qsTr("MatrixRTC — identity check pending")
+                      : qsTr("MatrixRTC")
+                color: root.callCapability === "unresolved_trust"
+                       ? AppTheme.warning : AppTheme.stormTextMuted
                 font.pixelSize: AppTheme.textMeta
                 HoverHandler { id: stageFormatHover }
-                ToolTip.text: qsTr("MatrixRTC call: media goes through a call server")
+                ToolTip.text: root.callCapability === "unresolved_trust"
+                              ? qsTr("Someone here hasn't been verified yet, so their media may not be audible or visible.")
+                              : qsTr("MatrixRTC call: media goes through a call server")
                 ToolTip.visible: stageFormatHover.hovered
                 ToolTip.delay: 500
             }
