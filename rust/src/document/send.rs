@@ -43,8 +43,6 @@ pub(crate) enum SendRefusal {
     ChangeTooLarge,
     EnvelopeTooLarge,
     Malformed,
-    NotJoined,
-    Forbidden,
 }
 
 impl SendRefusal {
@@ -57,8 +55,6 @@ impl SendRefusal {
             Self::ChangeTooLarge => "change_too_large",
             Self::EnvelopeTooLarge => "envelope_too_large",
             Self::Malformed => "malformed",
-            Self::NotJoined => "not_joined",
-            Self::Forbidden => "forbidden",
         }
     }
 }
@@ -264,13 +260,6 @@ impl EditBatcher {
         self.last_at = None;
         Ok(std::mem::take(&mut self.changes))
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LaggedOutcome<'a> {
-    Queued,
-    Gone,
-    Wedged(&'a str),
 }
 
 fn lagged_outcome<'a>(
