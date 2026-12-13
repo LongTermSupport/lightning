@@ -4267,12 +4267,12 @@ EXIF orientation: %4</source>
 <context>
     <name>BackupController</name>
     <message>
-        <location filename="../src/crypto/BackupController.cpp" line="+215"/>
+        <location filename="../src/crypto/BackupController.cpp" line="+203"/>
         <source>Lightning could not confirm the identity of this recovery key, so it cannot be marked as saved. Keep a safe copy of the key shown here, and check the recovery state before starting another setup.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+6"/>
         <source>The approval had already gone through before Cancel took effect, so the change was completed.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -4287,7 +4287,7 @@ EXIF orientation: %4</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+100"/>
+        <location line="+65"/>
         <source>This account already has a cross-signing identity, but this session does not hold its keys and they could not be created again without replacing that identity. Lightning will not replace it automatically. Verify this session with another session, or enter your recovery key; resetting is the last resort.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -4362,18 +4362,13 @@ EXIF orientation: %4</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-213"/>
-        <location line="+262"/>
+        <location line="-173"/>
+        <location line="+218"/>
         <source>Save this recovery key now. Once you leave this screen Lightning cannot show it again.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-45"/>
-        <source>Lightning could not record the recovery setup on this device. The recovery key change was not started.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+4"/>
+        <location line="-41"/>
         <source>Setting up recovery (or creating a new recovery key) was interrupted before Lightning could confirm what the server did. Lightning cannot tell yet whether a new key was created, and it cannot show a key from an interrupted setup again. Check the recovery state above and try setting up again if it is still incomplete.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -4433,7 +4428,7 @@ EXIF orientation: %4</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+67"/>
+        <location line="+65"/>
         <source>Lightning could not reach your homeserver. Try again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -4514,33 +4509,28 @@ EXIF orientation: %4</source>
     </message>
     <message>
         <location line="+17"/>
-        <location line="+28"/>
+        <location line="+29"/>
         <source>Unknown backup action.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="-17"/>
-        <location line="+36"/>
+        <location line="+37"/>
         <source>Backup management is not available on this backend.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-13"/>
+        <location line="-14"/>
         <source>Use either your current recovery key or a new one, not both.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+59"/>
+        <location line="+60"/>
         <source>The recovery key is no longer shown. If you did not save it, Lightning cannot show it again; set up recovery again to create a new key you can keep.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+16"/>
-        <source>Lightning could not record that your recovery key is saved. Keep your copy of the key and try again.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+29"/>
+        <location line="+20"/>
         <source>Lightning could not confirm which recovery key you saved, so it was not marked as saved. Keep a safe copy of the key shown here, and check the recovery state before starting another setup.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -25303,7 +25293,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>RecoveryCenterModel</name>
     <message>
-        <location filename="../src/crypto/RecoveryCenterModel.cpp" line="+481"/>
+        <location filename="../src/crypto/RecoveryCenterModel.cpp" line="+366"/>
         <source>Recovery is not available</source>
         <translation type="unfinished"></translation>
     </message>
@@ -25450,53 +25440,17 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-179"/>
+        <location line="+17"/>
         <source>Recovery setup is incomplete</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-55"/>
-        <source>Confirm that your recovery key is saved</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Save the recovery key shown in the recovery controls, then confirm that you have saved it.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <location line="+32"/>
-        <source>A recovery key may not have been saved</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="-31"/>
-        <source>Lightning has not recorded that you saved the new recovery key. Check the recovery controls before changing the setup.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+20"/>
-        <source>Recovery setup state is not known yet</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>An earlier recovery setup did not finish, and Lightning has not yet read what it left on your account. Check again before changing anything.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Recovery is set up on this account, but an earlier setup did not finish. Lightning cannot confirm whether you saved its recovery key. Check the recovery controls before changing the setup.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+14"/>
+        <location line="+2"/>
         <source>A previous recovery setup may have been partly applied. Lightning does not reset or reconcile it automatically; check the recovery controls.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+192"/>
+        <location line="+11"/>
         <source>Unlock the credential store</source>
         <translation type="unfinished"></translation>
     </message>
@@ -30545,7 +30499,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+199"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+6708"/>
+        <location line="+6692"/>
         <location line="+161"/>
         <location line="+48"/>
         <location line="+27"/>
@@ -30554,15 +30508,15 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7211"/>
+        <location line="-7195"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+7006"/>
+        <location line="+6990"/>
         <source>Unknown room: %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7213"/>
+        <location line="-7197"/>
         <location line="+59"/>
         <location line="+152"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -30570,13 +30524,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+910"/>
-        <location line="+4189"/>
+        <location line="+4188"/>
         <location line="+98"/>
         <source>The sticker could not be sent.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-2548"/>
+        <location line="-2547"/>
         <source>Lightning cannot send that yet.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -30602,7 +30556,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1164"/>
+        <location line="+1163"/>
         <source>%1 is already on this device, so this sign-in was not kept and the saved account was not changed. Switch to it from the account menu, or sign in with the full Matrix ID %1. The server now lists an unused session from this attempt; you can sign it out under Sessions.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -30679,7 +30633,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-8577"/>
+        <location line="-8576"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -30709,7 +30663,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+7447"/>
+        <location line="+7446"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -30757,7 +30711,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+18"/>
         <source>Recovery key is empty.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -33294,12 +33248,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+1063"/>
         <location line="+940"/>
         <location line="+8424"/>
-        <location line="+542"/>
+        <location line="+521"/>
         <source>Sessions</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-11065"/>
+        <location line="-11044"/>
         <location line="+1850"/>
         <location line="+4925"/>
         <source>Automatically load previews in unencrypted rooms</source>
@@ -33399,12 +33353,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="-5889"/>
-        <location line="+11551"/>
+        <location line="+11530"/>
         <source>Recovery key or passphrase</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-11550"/>
+        <location line="-11529"/>
         <source>recovery key passphrase backup restore</source>
         <translation type="unfinished"></translation>
     </message>
@@ -33429,12 +33383,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+8"/>
-        <location line="+11744"/>
+        <location line="+11723"/>
         <source>Danger Zone</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-11743"/>
+        <location line="-11722"/>
         <source>reset danger local session</source>
         <translation type="unfinished"></translation>
     </message>
@@ -33445,12 +33399,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+3"/>
-        <location line="+11326"/>
+        <location line="+11305"/>
         <source>Current session</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-11325"/>
+        <location line="-11304"/>
         <source>device id session status</source>
         <translation type="unfinished"></translation>
     </message>
@@ -33469,12 +33423,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+5"/>
         <location line="+6028"/>
         <location line="+3701"/>
-        <location line="+1642"/>
+        <location line="+1621"/>
         <source>Verify this session</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-11370"/>
+        <location line="-11349"/>
         <source>verify verification sas cross-signing</source>
         <translation type="unfinished"></translation>
     </message>
@@ -33502,12 +33456,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+4"/>
         <location line="+997"/>
         <location line="+994"/>
-        <location line="+9762"/>
+        <location line="+9741"/>
         <source>Labs</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-11761"/>
+        <location line="-11740"/>
         <source>Sync mode</source>
         <translation type="unfinished"></translation>
     </message>
@@ -33528,12 +33482,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+3"/>
-        <location line="+12033"/>
+        <location line="+12012"/>
         <source>Refresh current room</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-12032"/>
+        <location line="-12011"/>
         <source>refresh reload timeline</source>
         <translation type="unfinished"></translation>
     </message>
@@ -33543,12 +33497,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+977"/>
         <location line="+1032"/>
         <location line="+11"/>
-        <location line="+10035"/>
+        <location line="+10014"/>
         <source>About</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-12056"/>
+        <location line="-12035"/>
         <source>about version license</source>
         <translation type="unfinished"></translation>
     </message>
@@ -33589,12 +33543,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+48"/>
         <location line="+7956"/>
         <location line="+183"/>
-        <location line="+1899"/>
+        <location line="+1878"/>
         <source>Cancel</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-9776"/>
+        <location line="-9755"/>
         <source>Needs attention</source>
         <translation type="unfinished"></translation>
     </message>
@@ -34127,7 +34081,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+124"/>
+        <location line="+103"/>
         <source>Resetting creates a NEW recovery key and the old one stops working — anything currently recoverable only with the old key is gone. Press again to confirm.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -34215,7 +34169,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-9464"/>
+        <location line="-9443"/>
         <source>Moss Light</source>
         <translation type="unfinished"></translation>
     </message>
@@ -34677,12 +34631,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message>
         <location line="+150"/>
         <location line="+7966"/>
-        <location line="+3867"/>
+        <location line="+3846"/>
         <source>Microphone noise suppression</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-11832"/>
+        <location line="-11811"/>
         <source>noise suppression cancellation microphone background webrtc rnnoise deepfilternet denoise</source>
         <translation type="unfinished"></translation>
     </message>
@@ -35224,7 +35178,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+4288"/>
+        <location line="+4267"/>
         <source>Experimental features, and diagnostics.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -35234,7 +35188,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-12108"/>
+        <location line="-12087"/>
         <location line="+7898"/>
         <source>Ring for incoming voice calls</source>
         <translation type="unfinished"></translation>
@@ -36052,12 +36006,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+43"/>
-        <location line="+11845"/>
+        <location line="+11824"/>
         <source>Music activity</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-11844"/>
+        <location line="-11823"/>
         <source>listening music spotify song status presence activity</source>
         <translation type="unfinished"></translation>
     </message>
@@ -36220,12 +36174,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+2"/>
-        <location line="+11078"/>
+        <location line="+11057"/>
         <source>Recovery key</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-10533"/>
+        <location line="-10512"/>
         <source>Collapse %1</source>
         <translation type="unfinished"></translation>
     </message>
@@ -36681,12 +36635,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+21"/>
-        <location line="+876"/>
+        <location line="+855"/>
         <source>Refresh</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-814"/>
+        <location line="-793"/>
         <source>Request keys again</source>
         <translation type="unfinished"></translation>
     </message>
@@ -36702,19 +36656,19 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+13"/>
-        <location line="+1185"/>
+        <location line="+1164"/>
         <source>Use recovery key instead</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-1174"/>
-        <location line="+696"/>
+        <location line="-1153"/>
+        <location line="+675"/>
         <location line="+505"/>
         <source>Use recovery key</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-1189"/>
+        <location line="-1168"/>
         <source>Yes</source>
         <translation type="unfinished"></translation>
     </message>
@@ -36807,12 +36761,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+236"/>
-        <location line="+11839"/>
+        <location line="+11818"/>
         <source>Game activity</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-11838"/>
+        <location line="-11817"/>
         <source>playing game status steam presence activity</source>
         <translation type="unfinished"></translation>
     </message>
@@ -37508,13 +37462,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+50"/>
-        <location line="+11919"/>
+        <location line="+11898"/>
         <location line="+16"/>
         <source>Protect storage for new accounts</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-11934"/>
+        <location line="-11913"/>
         <source>protect encrypted local storage new accounts fresh stores passphrase vault experimental</source>
         <translation type="unfinished"></translation>
     </message>
@@ -37615,12 +37569,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message>
         <location line="+2"/>
         <location line="+339"/>
-        <location line="+11147"/>
+        <location line="+11126"/>
         <source>Local storage passphrase</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-11485"/>
+        <location line="-11464"/>
         <source>storage passphrase vault unlock enroll keyringless encrypted local</source>
         <translation type="unfinished"></translation>
     </message>
@@ -38616,18 +38570,12 @@ Escape and a few keys Lightning uses itself are reserved. A key another action h
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+23"/>
-        <source>Lightning has not recorded that you saved the new recovery key. Only confirm if you have a copy of that key.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+33"/>
+        <location line="+35"/>
         <source>Your new recovery key. Write it down now: Lightning does not keep it, and it will not be shown again once you leave this card.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-24"/>
-        <location line="+55"/>
+        <location line="+31"/>
         <source>I have saved it</source>
         <translation type="unfinished"></translation>
     </message>
@@ -38657,8 +38605,8 @@ Escape and a few keys Lightning uses itself are reserved. A key another action h
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-2455"/>
-        <location line="+980"/>
+        <location line="-2434"/>
+        <location line="+959"/>
         <source>Set up recovery and backup</source>
         <translation type="unfinished"></translation>
     </message>
@@ -38743,17 +38691,17 @@ Escape and a few keys Lightning uses itself are reserved. A key another action h
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-10929"/>
+        <location line="-10908"/>
         <location line="+10"/>
-        <location line="+10825"/>
+        <location line="+10804"/>
         <location line="+100"/>
         <source>Verified</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-10934"/>
+        <location line="-10913"/>
         <location line="+10"/>
-        <location line="+10926"/>
+        <location line="+10905"/>
         <source>Not verified</source>
         <translation type="unfinished"></translation>
     </message>
@@ -38873,15 +38821,15 @@ Escape and a few keys Lightning uses itself are reserved. A key another action h
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-12339"/>
-        <location line="+12525"/>
+        <location line="-12318"/>
+        <location line="+12504"/>
         <source>Hide</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-12527"/>
+        <location line="-12506"/>
         <location line="+7885"/>
-        <location line="+4642"/>
+        <location line="+4621"/>
         <source>Show</source>
         <translation type="unfinished"></translation>
     </message>
@@ -38986,7 +38934,7 @@ Escape and a few keys Lightning uses itself are reserved. A key another action h
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-12716"/>
+        <location line="-12695"/>
         <location line="+4170"/>
         <source>Disable cursor blinking</source>
         <translation type="unfinished"></translation>

@@ -4272,12 +4272,12 @@ Orientação EXIF: %4</translation>
 <context>
     <name>BackupController</name>
     <message>
-        <location filename="../src/crypto/BackupController.cpp" line="+215"/>
+        <location filename="../src/crypto/BackupController.cpp" line="+203"/>
         <source>Lightning could not confirm the identity of this recovery key, so it cannot be marked as saved. Keep a safe copy of the key shown here, and check the recovery state before starting another setup.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+6"/>
         <source>The approval had already gone through before Cancel took effect, so the change was completed.</source>
         <translation>A aprovação já tinha sido concluída antes de Cancelar fazer efeito, por isso a alteração foi concluída.</translation>
     </message>
@@ -4292,7 +4292,7 @@ Orientação EXIF: %4</translation>
         <translation>O servidor pediu um passo de autenticação que o Lightning não consegue fazer aqui. Use a página de gestão da sua conta para esta alteração.</translation>
     </message>
     <message>
-        <location line="+100"/>
+        <location line="+65"/>
         <source>This account already has a cross-signing identity, but this session does not hold its keys and they could not be created again without replacing that identity. Lightning will not replace it automatically. Verify this session with another session, or enter your recovery key; resetting is the last resort.</source>
         <translation>Esta conta já tem uma identidade de certificação cruzada, mas esta sessão não tem as suas chaves, e estas não podem ser criadas de novo sem substituir essa identidade. O Lightning não a substitui automaticamente. Verifique esta sessão a partir de outra sessão ou introduza a sua chave de recuperação; repor é o último recurso.</translation>
     </message>
@@ -4367,18 +4367,13 @@ Orientação EXIF: %4</translation>
         <translation>O Lightning não conseguiu determinar se o armazenamento seguro já está configurado. Aguarde um momento e tente novamente.</translation>
     </message>
     <message>
-        <location line="-213"/>
-        <location line="+262"/>
+        <location line="-173"/>
+        <location line="+218"/>
         <source>Save this recovery key now. Once you leave this screen Lightning cannot show it again.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-45"/>
-        <source>Lightning could not record the recovery setup on this device. The recovery key change was not started.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+4"/>
+        <location line="-41"/>
         <source>Setting up recovery (or creating a new recovery key) was interrupted before Lightning could confirm what the server did. Lightning cannot tell yet whether a new key was created, and it cannot show a key from an interrupted setup again. Check the recovery state above and try setting up again if it is still incomplete.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -4438,7 +4433,7 @@ Orientação EXIF: %4</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+67"/>
+        <location line="+65"/>
         <source>Lightning could not reach your homeserver. Try again.</source>
         <translation>O Lightning não conseguiu contactar o seu servidor doméstico. Tente novamente.</translation>
     </message>
@@ -4519,33 +4514,28 @@ Orientação EXIF: %4</translation>
     </message>
     <message>
         <location line="+17"/>
-        <location line="+28"/>
+        <location line="+29"/>
         <source>Unknown backup action.</source>
         <translation>Ação de cópia de segurança desconhecida.</translation>
     </message>
     <message>
         <location line="-17"/>
-        <location line="+36"/>
+        <location line="+37"/>
         <source>Backup management is not available on this backend.</source>
         <translation>A gestão de cópias de segurança não está disponível neste backend.</translation>
     </message>
     <message>
-        <location line="-13"/>
+        <location line="-14"/>
         <source>Use either your current recovery key or a new one, not both.</source>
         <translation>Use a sua chave de recuperação atual ou uma nova, não ambas.</translation>
     </message>
     <message>
-        <location line="+59"/>
+        <location line="+60"/>
         <source>The recovery key is no longer shown. If you did not save it, Lightning cannot show it again; set up recovery again to create a new key you can keep.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+16"/>
-        <source>Lightning could not record that your recovery key is saved. Keep your copy of the key and try again.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+29"/>
+        <location line="+20"/>
         <source>Lightning could not confirm which recovery key you saved, so it was not marked as saved. Keep a safe copy of the key shown here, and check the recovery state before starting another setup.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -25317,7 +25307,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
 <context>
     <name>RecoveryCenterModel</name>
     <message>
-        <location filename="../src/crypto/RecoveryCenterModel.cpp" line="+481"/>
+        <location filename="../src/crypto/RecoveryCenterModel.cpp" line="+366"/>
         <source>Recovery is not available</source>
         <translation type="unfinished"></translation>
     </message>
@@ -25464,53 +25454,17 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-179"/>
+        <location line="+17"/>
         <source>Recovery setup is incomplete</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-55"/>
-        <source>Confirm that your recovery key is saved</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Save the recovery key shown in the recovery controls, then confirm that you have saved it.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <location line="+32"/>
-        <source>A recovery key may not have been saved</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="-31"/>
-        <source>Lightning has not recorded that you saved the new recovery key. Check the recovery controls before changing the setup.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+20"/>
-        <source>Recovery setup state is not known yet</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>An earlier recovery setup did not finish, and Lightning has not yet read what it left on your account. Check again before changing anything.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Recovery is set up on this account, but an earlier setup did not finish. Lightning cannot confirm whether you saved its recovery key. Check the recovery controls before changing the setup.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+14"/>
+        <location line="+2"/>
         <source>A previous recovery setup may have been partly applied. Lightning does not reset or reconcile it automatically; check the recovery controls.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+192"/>
+        <location line="+11"/>
         <source>Unlock the credential store</source>
         <translation type="unfinished"></translation>
     </message>
@@ -30564,7 +30518,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <location line="+199"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+6708"/>
+        <location line="+6692"/>
         <location line="+161"/>
         <location line="+48"/>
         <location line="+27"/>
@@ -30573,15 +30527,15 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Sessão não iniciada.</translation>
     </message>
     <message>
-        <location line="-7211"/>
+        <location line="-7195"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+7006"/>
+        <location line="+6990"/>
         <source>Unknown room: %1</source>
         <translation>Sala desconhecida: %1</translation>
     </message>
     <message>
-        <location line="-7213"/>
+        <location line="-7197"/>
         <location line="+59"/>
         <location line="+152"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -30589,13 +30543,13 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     </message>
     <message>
         <location line="+910"/>
-        <location line="+4189"/>
+        <location line="+4188"/>
         <location line="+98"/>
         <source>The sticker could not be sent.</source>
         <translation>Não foi possível enviar o adesivo.</translation>
     </message>
     <message>
-        <location line="-2548"/>
+        <location line="-2547"/>
         <source>Lightning cannot send that yet.</source>
         <translation>O Lightning ainda não consegue enviar isso.</translation>
     </message>
@@ -30621,7 +30575,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Sessão local do Lightning reposta. Pode iniciar sessão novamente.</translation>
     </message>
     <message>
-        <location line="+1164"/>
+        <location line="+1163"/>
         <source>%1 is already on this device, so this sign-in was not kept and the saved account was not changed. Switch to it from the account menu, or sign in with the full Matrix ID %1. The server now lists an unused session from this attempt; you can sign it out under Sessions.</source>
         <translation>%1 já está neste dispositivo, pelo que este início de sessão não foi guardado e a conta guardada não foi alterada. Mude para essa conta no menu de contas ou inicie sessão com o ID Matrix completo %1. O servidor apresenta agora uma sessão não utilizada resultante desta tentativa; pode terminá-la em Sessões.</translation>
     </message>
@@ -30698,7 +30652,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Não foi possível concluir a ação da sondagem.</translation>
     </message>
     <message>
-        <location line="-8577"/>
+        <location line="-8576"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation>Os dados desta conta ainda estão em uso por uma sessão em segundo plano. Aguarde um momento e tente novamente.</translation>
     </message>
@@ -30728,7 +30682,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Introduza a sua palavra-passe.</translation>
     </message>
     <message>
-        <location line="+7447"/>
+        <location line="+7446"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation>Não foi possível enviar a mensagem. Pode tentar de novo a partir da ação Tentar novamente da mensagem.</translation>
     </message>
@@ -30776,7 +30730,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>O envio pelo Rust SDK falhou.</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+18"/>
         <source>Recovery key is empty.</source>
         <translation>A chave de recuperação está vazia.</translation>
     </message>
@@ -33313,12 +33267,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <location line="+1063"/>
         <location line="+940"/>
         <location line="+8424"/>
-        <location line="+542"/>
+        <location line="+521"/>
         <source>Sessions</source>
         <translation>Sessões</translation>
     </message>
     <message>
-        <location line="-11065"/>
+        <location line="-11044"/>
         <location line="+1850"/>
         <location line="+4925"/>
         <source>Automatically load previews in unencrypted rooms</source>
@@ -33418,12 +33372,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     </message>
     <message>
         <location line="-5889"/>
-        <location line="+11551"/>
+        <location line="+11530"/>
         <source>Recovery key or passphrase</source>
         <translation>Chave de recuperação ou frase-passe</translation>
     </message>
     <message>
-        <location line="-11550"/>
+        <location line="-11529"/>
         <source>recovery key passphrase backup restore</source>
         <translation>chave recuperação frase-passe cópia de segurança restaurar</translation>
     </message>
@@ -33448,12 +33402,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     </message>
     <message>
         <location line="+8"/>
-        <location line="+11744"/>
+        <location line="+11723"/>
         <source>Danger Zone</source>
         <translation>Zona de perigo</translation>
     </message>
     <message>
-        <location line="-11743"/>
+        <location line="-11722"/>
         <source>reset danger local session</source>
         <translation>repor perigo sessão local</translation>
     </message>
@@ -33464,12 +33418,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     </message>
     <message>
         <location line="+3"/>
-        <location line="+11326"/>
+        <location line="+11305"/>
         <source>Current session</source>
         <translation>Sessão atual</translation>
     </message>
     <message>
-        <location line="-11325"/>
+        <location line="-11304"/>
         <source>device id session status</source>
         <translation>id dispositivo estado sessão</translation>
     </message>
@@ -33488,12 +33442,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <location line="+5"/>
         <location line="+6028"/>
         <location line="+3701"/>
-        <location line="+1642"/>
+        <location line="+1621"/>
         <source>Verify this session</source>
         <translation>Verificar esta sessão</translation>
     </message>
     <message>
-        <location line="-11370"/>
+        <location line="-11349"/>
         <source>verify verification sas cross-signing</source>
         <translation>verificar verificação sas assinatura cruzada</translation>
     </message>
@@ -33521,12 +33475,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <location line="+4"/>
         <location line="+997"/>
         <location line="+994"/>
-        <location line="+9762"/>
+        <location line="+9741"/>
         <source>Labs</source>
         <translation>Labs</translation>
     </message>
     <message>
-        <location line="-11761"/>
+        <location line="-11740"/>
         <source>Sync mode</source>
         <translation>Modo de sincronização</translation>
     </message>
@@ -33547,12 +33501,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     </message>
     <message>
         <location line="+3"/>
-        <location line="+12033"/>
+        <location line="+12012"/>
         <source>Refresh current room</source>
         <translation>Atualizar a sala atual</translation>
     </message>
     <message>
-        <location line="-12032"/>
+        <location line="-12011"/>
         <source>refresh reload timeline</source>
         <translation>atualizar recarregar conversa</translation>
     </message>
@@ -33562,12 +33516,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <location line="+977"/>
         <location line="+1032"/>
         <location line="+11"/>
-        <location line="+10035"/>
+        <location line="+10014"/>
         <source>About</source>
         <translation>Sobre</translation>
     </message>
     <message>
-        <location line="-12056"/>
+        <location line="-12035"/>
         <source>about version license</source>
         <translation>sobre versão licença</translation>
     </message>
@@ -33608,12 +33562,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <location line="+48"/>
         <location line="+7956"/>
         <location line="+183"/>
-        <location line="+1899"/>
+        <location line="+1878"/>
         <source>Cancel</source>
         <translation>Cancelar</translation>
     </message>
     <message>
-        <location line="-9776"/>
+        <location line="-9755"/>
         <source>Needs attention</source>
         <translation>Precisa de atenção</translation>
     </message>
@@ -34146,7 +34100,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>O Lightning não conseguiu verificar se esta conta tem uma cópia de segurança de chaves. Nada foi excluído.</translation>
     </message>
     <message>
-        <location line="+124"/>
+        <location line="+103"/>
         <source>Resetting creates a NEW recovery key and the old one stops working — anything currently recoverable only with the old key is gone. Press again to confirm.</source>
         <translation>Repor cria uma NOVA chave de recuperação e a antiga deixa de funcionar — tudo o que só é recuperável com a antiga fica perdido. Prima novamente para confirmar.</translation>
     </message>
@@ -34234,7 +34188,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Repor elimina apenas o armazenamento local do SDK Rust do Lightning para esta conta (também disponível num terminal: lightning-matrix --reset-crypto-store). Não toca em mensagens do servidor nem nos dados do Element. Terá de voltar a iniciar sessão depois.</translation>
     </message>
     <message>
-        <location line="-9464"/>
+        <location line="-9443"/>
         <source>Moss Light</source>
         <translation>Moss Light</translation>
     </message>
@@ -34696,12 +34650,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     <message>
         <location line="+150"/>
         <location line="+7966"/>
-        <location line="+3867"/>
+        <location line="+3846"/>
         <source>Microphone noise suppression</source>
         <translation>Supressão de ruído do microfone</translation>
     </message>
     <message>
-        <location line="-11832"/>
+        <location line="-11811"/>
         <source>noise suppression cancellation microphone background webrtc rnnoise deepfilternet denoise</source>
         <translation>supressão de ruído cancelamento microfone fundo webrtc rnnoise deepfilternet remover ruído</translation>
     </message>
@@ -35243,7 +35197,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>O som só toca quando é mostrada uma notificação, por isso as salas silenciadas e ativas ficam em silêncio. As rajadas são agrupadas num único alerta.</translation>
     </message>
     <message>
-        <location line="+4288"/>
+        <location line="+4267"/>
         <source>Experimental features, and diagnostics.</source>
         <translation>Funcionalidades experimentais e diagnósticos.</translation>
     </message>
@@ -35253,7 +35207,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Filtra o ruído de fundo do seu microfone nas chamadas. Um método de cada vez, e uma alteração aplica-se a uma chamada em curso.</translation>
     </message>
     <message>
-        <location line="-12108"/>
+        <location line="-12087"/>
         <location line="+7898"/>
         <source>Ring for incoming voice calls</source>
         <translation>Tocar nas chamadas de voz recebidas</translation>
@@ -36071,12 +36025,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     </message>
     <message>
         <location line="+43"/>
-        <location line="+11845"/>
+        <location line="+11824"/>
         <source>Music activity</source>
         <translation>Atividade musical</translation>
     </message>
     <message>
-        <location line="-11844"/>
+        <location line="-11823"/>
         <source>listening music spotify song status presence activity</source>
         <translation>a ouvir música spotify canção estado presença atividade</translation>
     </message>
@@ -36239,12 +36193,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     </message>
     <message>
         <location line="+2"/>
-        <location line="+11078"/>
+        <location line="+11057"/>
         <source>Recovery key</source>
         <translation>Chave de recuperação</translation>
     </message>
     <message>
-        <location line="-10533"/>
+        <location line="-10512"/>
         <source>Collapse %1</source>
         <translation>Recolher %1</translation>
     </message>
@@ -36700,12 +36654,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     </message>
     <message>
         <location line="+21"/>
-        <location line="+876"/>
+        <location line="+855"/>
         <source>Refresh</source>
         <translation>Atualizar</translation>
     </message>
     <message>
-        <location line="-814"/>
+        <location line="-793"/>
         <source>Request keys again</source>
         <translation>Pedir as chaves novamente</translation>
     </message>
@@ -36721,19 +36675,19 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     </message>
     <message>
         <location line="+13"/>
-        <location line="+1185"/>
+        <location line="+1164"/>
         <source>Use recovery key instead</source>
         <translation>Usar antes a chave de recuperação</translation>
     </message>
     <message>
-        <location line="-1174"/>
-        <location line="+696"/>
+        <location line="-1153"/>
+        <location line="+675"/>
         <location line="+505"/>
         <source>Use recovery key</source>
         <translation>Usar chave de recuperação</translation>
     </message>
     <message>
-        <location line="-1189"/>
+        <location line="-1168"/>
         <source>Yes</source>
         <translation>Sim</translation>
     </message>
@@ -36826,12 +36780,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     </message>
     <message>
         <location line="+236"/>
-        <location line="+11839"/>
+        <location line="+11818"/>
         <source>Game activity</source>
         <translation>Atividade de jogo</translation>
     </message>
     <message>
-        <location line="-11838"/>
+        <location line="-11817"/>
         <source>playing game status steam presence activity</source>
         <translation>jogar jogo estado steam presença atividade</translation>
     </message>
@@ -37527,13 +37481,13 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     </message>
     <message>
         <location line="+50"/>
-        <location line="+11919"/>
+        <location line="+11898"/>
         <location line="+16"/>
         <source>Protect storage for new accounts</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-11934"/>
+        <location line="-11913"/>
         <source>protect encrypted local storage new accounts fresh stores passphrase vault experimental</source>
         <translation type="unfinished"></translation>
     </message>
@@ -37634,12 +37588,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     <message>
         <location line="+2"/>
         <location line="+339"/>
-        <location line="+11147"/>
+        <location line="+11126"/>
         <source>Local storage passphrase</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-11485"/>
+        <location line="-11464"/>
         <source>storage passphrase vault unlock enroll keyringless encrypted local</source>
         <translation type="unfinished"></translation>
     </message>
@@ -38641,18 +38595,12 @@ Escape e algumas teclas que o próprio Lightning usa estão reservadas. Uma tecl
         <translation>Envio: %1 · cópia de segurança: %2</translation>
     </message>
     <message>
-        <location line="+23"/>
-        <source>Lightning has not recorded that you saved the new recovery key. Only confirm if you have a copy of that key.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+33"/>
+        <location line="+35"/>
         <source>Your new recovery key. Write it down now: Lightning does not keep it, and it will not be shown again once you leave this card.</source>
         <translation>A sua nova chave de recuperação. Anote-a agora: o Lightning não a guarda, e não voltará a ser mostrada depois de sair deste cartão.</translation>
     </message>
     <message>
-        <location line="-24"/>
-        <location line="+55"/>
+        <location line="+31"/>
         <source>I have saved it</source>
         <translation>Guardei-a</translation>
     </message>
@@ -38682,8 +38630,8 @@ Escape e algumas teclas que o próprio Lightning usa estão reservadas. Uma tecl
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-2455"/>
-        <location line="+980"/>
+        <location line="-2434"/>
+        <location line="+959"/>
         <source>Set up recovery and backup</source>
         <translation>Configurar recuperação e cópia de segurança</translation>
     </message>
@@ -38768,17 +38716,17 @@ Escape e algumas teclas que o próprio Lightning usa estão reservadas. Uma tecl
         <translation>Esta sessão</translation>
     </message>
     <message>
-        <location line="-10929"/>
+        <location line="-10908"/>
         <location line="+10"/>
-        <location line="+10825"/>
+        <location line="+10804"/>
         <location line="+100"/>
         <source>Verified</source>
         <translation>Verificada</translation>
     </message>
     <message>
-        <location line="-10934"/>
+        <location line="-10913"/>
         <location line="+10"/>
-        <location line="+10926"/>
+        <location line="+10905"/>
         <source>Not verified</source>
         <translation>Não verificada</translation>
     </message>
@@ -38898,15 +38846,15 @@ Escape e algumas teclas que o próprio Lightning usa estão reservadas. Uma tecl
         <translation>A verificação estabelece confiança nesta sessão. A cópia de segurança segura e as importações de chaves de sala fornecem chaves de desencriptação para o histórico de mensagens. São operações distintas.</translation>
     </message>
     <message>
-        <location line="-12339"/>
-        <location line="+12525"/>
+        <location line="-12318"/>
+        <location line="+12504"/>
         <source>Hide</source>
         <translation>Ocultar</translation>
     </message>
     <message>
-        <location line="-12527"/>
+        <location line="-12506"/>
         <location line="+7885"/>
-        <location line="+4642"/>
+        <location line="+4621"/>
         <source>Show</source>
         <translation>Mostrar</translation>
     </message>
@@ -39011,7 +38959,7 @@ Escape e algumas teclas que o próprio Lightning usa estão reservadas. Uma tecl
         <translation>Licença: GPL-3.0-or-later</translation>
     </message>
     <message>
-        <location line="-12716"/>
+        <location line="-12695"/>
         <location line="+4170"/>
         <source>Disable cursor blinking</source>
         <translation>Desativar o piscar do cursor</translation>
