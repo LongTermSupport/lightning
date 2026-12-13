@@ -148,14 +148,14 @@ impl CrossSigningJob {
     }
 }
 
-/// A typed family result is the one outward terminal; release the delivery
-/// reservation it replaces instead of emitting a generic success.
 fn restore_previous_attempt(job: &mut CrossSigningJob) {
     if let Some(attempt) = job.attempt.take() {
         attempt.finish_before_change();
     }
 }
 
+/// A typed family result is the one outward terminal; release the delivery
+/// reservation it replaces instead of emitting a generic success.
 fn settle_typed(job: &mut CrossSigningJob) {
     let Some(guard) = job.guard.take() else { return };
     let op_id = guard.key().op_id;
@@ -2448,29 +2448,71 @@ mod cross_signing_server_tests {
 
     #[test]
     fn a_failed_drive_restores_the_pending_recovery_marker() {
-        let store = test_store("failed-drive-restores-pending");
-        let key = SsssKeyId::public("uia-pending-key").unwrap();
+        let _serial = crate::cross_signing_outcome_tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let op_id = 9113;
+        let dir = test_store("failed-drive-recovery");
+        let bridge = RustClient::new(dir.clone()).expect("bridge");
+        let (server, client) = bridge.runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            (server, client)
+        });
+        let key = crate::opoutcome::OperationKey::new(
+            bridge.bridge_id,
+            bridge.timelines.lifecycle(),
+            op_id,
+        );
+        let guard = crate::admit_correlated_key(
+            &bridge,
+            crate::opoutcome::Family::Identity,
+            key,
+        )
+        .expect("admitted");
+        let lifecycle = guard.key().lifecycle;
+
+        let store = test_store("failed-drive-recovery-store");
+        let key_id = SsssKeyId::public("uia-pending-key").unwrap();
         let mut pending =
             SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
         pending.mutation_started().unwrap();
         let attempt = pending.attempt();
-        pending.result_known(Some(key)).unwrap();
+        pending.result_known(Some(key_id)).unwrap();
         drop(pending);
 
-        let mut job = CrossSigningJob::new(
-            CrossSigningKind::Setup,
-            ACTION_SETUP_CROSS_SIGNING,
-            StorageConsent::default(),
-            CancelToken::default(),
-        );
-        job.store_path = store.clone();
         let mut retry =
             SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
         retry.mutation_started().unwrap();
+
+        let mut job = job_with(CrossSigningKind::Setup);
+        job.store_path = store.clone();
         job.attempt = Some(retry);
-        restore_previous_attempt(&mut job);
+        job.guard = Some(guard);
+        job.settle_queue = Some(Arc::clone(&bridge.command_events));
+        *bridge.uia_pending.lock().unwrap() = Some(UiaPending {
+            uia_id: op_id,
+            session: None,
+            op: None,
+            cancel: Some(CancelToken::default()),
+        });
+        let _env = crate::cross_signing_outcome_tests::PhaseEnv::set(op_id, "failed");
+        bridge.runtime.block_on(run_cross_signing_pass(
+            client,
+            job,
+            None,
+            op_id,
+            lifecycle,
+            Arc::clone(&bridge.events),
+            Arc::clone(&bridge.timelines),
+            Arc::clone(&bridge.uia_pending),
+        ));
+        drop(_env);
+
         assert_eq!(crate::recovery::pending_saved_recovery_key(&store), attempt);
+        drop(server);
         let _ = std::fs::remove_dir_all(store);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

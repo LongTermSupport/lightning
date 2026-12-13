@@ -217,7 +217,7 @@ void BackupController::setClient(MatrixClient *client)
                              "the key shown here, and check the recovery state before "
                              "starting another setup.");
             }
-            if (hasDisplayedRecoveryKey()) {
+            if (hasDisplayedRecoveryKey() && savedKeyAttempt != 0) {
                 m_savedRecoveryKeyPending = true;
                 m_savedKeyAttempt = savedKeyAttempt;
             }

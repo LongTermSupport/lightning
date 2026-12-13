@@ -879,6 +879,7 @@ pub(crate) fn interrupted_setup_to_report(store: &Path, bridge: u64, lifecycle: 
 
 fn is_returned_key(record: &SetupRecord) -> bool {
     record.phase == SetupPhase::ResultKnown
+        && record.post_key_id.is_some()
         && matches!(record.action, SetupAction::Enable | SetupAction::ResetKey)
 }
 
@@ -2008,6 +2009,7 @@ mod tests {
         let _ = fs::remove_dir_all(other);
     }
 
+    #[test]
     fn saved_key_acknowledgement_survives_an_enable_that_changed_nothing() {
         let store = test_store("saved-key-no-change");
         let key = SsssKeyId::public("saved-key-id-a").unwrap();
@@ -2025,6 +2027,18 @@ mod tests {
         assert_eq!(pending_saved_recovery_key(&store), attempt);
         assert!(acknowledge_saved_recovery_key(&store, attempt, Some(&key)));
         assert_eq!(read_marker(&store), MarkerState::Absent);
+        let _ = fs::remove_dir_all(store);
+    }
+
+    #[test]
+    fn a_result_known_marker_without_a_key_id_is_not_pending() {
+        let store = test_store("saved-key-no-key-id");
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        marker.mutation_started().unwrap();
+        marker.result_known(None).unwrap();
+        drop(marker);
+        assert_eq!(pending_saved_recovery_key(&store), 0);
         let _ = fs::remove_dir_all(store);
     }
 

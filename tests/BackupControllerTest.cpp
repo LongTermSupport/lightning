@@ -625,6 +625,22 @@ private Q_SLOTS:
         QVERIFY(reopened.notice().isEmpty());
     }
 
+    void aKeyWithoutASavedAttemptIsNotPendingAfterDismissal()
+    {
+        FakeBackupClient client;
+        BackupController c;
+        c.setClient(&client);
+        c.runAction(QStringLiteral("enable"));
+        Q_EMIT client.backupActionFinished(client.lastOp, QStringLiteral("enable"),
+                                           true, QStringLiteral("TEST-KEY"), QString(),
+                                           QStringLiteral("public-key-id"), quint64(0));
+        QVERIFY(!c.recoveryKey().isEmpty());
+        QVERIFY(!c.savedRecoveryKeyPending());
+        c.dismissRecoveryKey();
+        QVERIFY(c.recoveryKey().isEmpty());
+        QVERIFY(!c.savedRecoveryKeyPending());
+    }
+
     void aLoginSwitchWithoutLogoutRetiresThePreviousAccountState()
     {
         FakeBackupClient client;
