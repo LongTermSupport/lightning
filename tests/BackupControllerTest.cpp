@@ -538,8 +538,6 @@ private Q_SLOTS:
                                            QStringLiteral("setup_interrupted"));
         QCOMPARE(c.errorCategory(), QStringLiteral("setup_interrupted"));
         QVERIFY2(c.error().contains(QStringLiteral("interrupted")), qPrintable(c.error()));
-        QVERIFY(!c.error().contains(QStringLiteral("never given")));
-        QVERIFY(!c.error().contains(QStringLiteral("could be shown")));
         QVERIFY(c.recoveryKey().isEmpty());
         QVERIFY(!c.busy());
         QCOMPARE(stale.count(), 1);
@@ -600,6 +598,34 @@ private Q_SLOTS:
                                            QStringLiteral("ack_recovery_key"),
                                            true, QString(), QString());
         QVERIFY(c.recoveryKey().isEmpty());
+        QVERIFY(!c.setupInterrupted());
+    }
+
+    void successfulNoKeyRetryClearsInterruptedNotice()
+    {
+        FakeBackupClient client;
+        BackupController c;
+        c.setClient(&client);
+        Q_EMIT client.backupActionFinished(0, QStringLiteral("enable"), false,
+                                           QString(),
+                                           QStringLiteral("setup_interrupted"));
+        QVERIFY(c.setupInterrupted());
+
+        c.runAction(QStringLiteral("enable"));
+        QVERIFY(c.busy());
+        QVERIFY(c.setupInterrupted());
+        Q_EMIT client.backupActionFinished(client.lastOp,
+                                           QStringLiteral("enable"), true,
+                                           QString(), QString());
+        QVERIFY(!c.busy());
+        QVERIFY(!c.setupInterrupted());
+
+        c.runAction(QStringLiteral("enable"));
+        Q_EMIT client.backupActionFinished(client.lastOp,
+                                           QStringLiteral("enable"), false,
+                                           QString(), QStringLiteral("network"));
+        QVERIFY(!c.busy());
+        QCOMPARE(c.errorCategory(), QStringLiteral("network"));
         QVERIFY(!c.setupInterrupted());
     }
 

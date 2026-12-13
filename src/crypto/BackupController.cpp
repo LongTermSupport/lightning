@@ -190,6 +190,8 @@ void BackupController::setClient(MatrixClient *client)
             m_reconciliationInNotice = false;
             m_recoveryKey = recoveryKey;
             m_recoveryKeyId = keyId;
+            if (recoveryKey.isEmpty())
+                setSetupInterrupted(false);
             if (!recoveryKey.isEmpty()) {
                 m_reconciliation = QStringLiteral("key_not_acknowledged");
                 m_pendingReconciliation.clear();

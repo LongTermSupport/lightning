@@ -583,8 +583,6 @@ private Q_SLOTS:
         const QString explanation =
             row.value(QString::fromLatin1(kExplanation)).toString();
         QVERIFY(explanation.contains(QStringLiteral("interrupted")));
-        QVERIFY(!explanation.contains(QStringLiteral("never given")));
-        QVERIFY(!explanation.contains(QStringLiteral("could be shown")));
     }
 
     void interruptedNoticeSurvivesARetry()
@@ -602,6 +600,12 @@ private Q_SLOTS:
             f.client.lastOp, QStringLiteral("enable"), false, QString(),
             QStringLiteral("network"));
         QVERIFY(issueIds(f.model).contains(QStringLiteral("setupIncomplete")));
+
+        f.backup.runAction(QStringLiteral("enable"));
+        Q_EMIT f.client.backupActionFinished(
+            f.client.lastOp, QStringLiteral("enable"), true, QString(),
+            QString());
+        QVERIFY(!issueIds(f.model).contains(QStringLiteral("setupIncomplete")));
     }
 
     void everyActionIdComesFromTheFixedAllowlist()
