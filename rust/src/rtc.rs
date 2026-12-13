@@ -920,12 +920,12 @@ pub(crate) fn parse_session_membership(
         foci: parse_transport_list(object.get("foci_preferred")),
         focus_selection,
         kind: MembershipKind::Session,
-        member_id,
+        member_id: member_id.clone(),
         display_name: String::new(),
         avatar_mxc: String::new(),
         event_id: String::new(),
         protocol: RtcProtocol::Legacy3401,
-        member_instance: member_id.clone(),
+        member_instance: member_id,
         authenticated_device: None,
     })
 }
