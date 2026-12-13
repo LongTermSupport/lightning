@@ -2712,7 +2712,7 @@ mod tests {
         client: &matrix_sdk::Client,
         room_id: &RoomId,
     ) -> Room {
-        use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, serde::Raw};
+        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, serde::Raw};
 
         let own = client.user_id().expect("mock user").to_string();
         let mut response = v5::Response::new("permitted-pos".to_owned());
@@ -2836,7 +2836,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn document_events_cached_unseen_redaction_tombstones_before_late_decrypt() {
         use matrix_sdk::{
-            ruma::{api::client::sync::sync_events::msc4186 as v5, serde::Raw},
+            ruma::{api::client::sync::sync_events::v5, serde::Raw},
             test_utils::mocks::MatrixMockServer,
         };
         use std::time::Duration;
@@ -2844,6 +2844,7 @@ mod tests {
         let server = MatrixMockServer::new().await;
         server.mock_room_state_encryption().plain().mount().await;
         let client = server.client_builder().build().await;
+        client.event_cache().subscribe().unwrap();
         let room_id = RoomId::parse(ROOM).unwrap();
         let room = server.sync_joined_room(&client, &room_id).await;
         assert!(!room.latest_encryption_state().await.unwrap().is_encrypted());
@@ -2887,7 +2888,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
+        let (cache, _handles) = room.event_cache().await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while cache.find_event(&change_id).await.unwrap().is_none() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -2925,7 +2926,7 @@ mod tests {
     #[tokio::test]
     async fn document_events_activation_seeds_and_scans_permission() {
         use matrix_sdk::{
-            ruma::{api::client::sync::sync_events::msc4186 as v5, serde::Raw},
+            ruma::{api::client::sync::sync_events::v5, serde::Raw},
             test_utils::mocks::MatrixMockServer,
         };
 
@@ -2940,7 +2941,7 @@ mod tests {
             let room_id = RoomId::parse(ROOM).unwrap();
             if !joined {
                 let room = server.sync_joined_room(&client, &room_id).await;
-                server.mock_room_leave().ok(&*room_id).mount().await;
+                server.mock_room_leave().ok(&room_id).mount().await;
                 room.leave().await.unwrap();
                 let room = client.get_room(&room_id).expect("left room");
                 assert_ne!(room.state(), matrix_sdk::RoomState::Joined);
