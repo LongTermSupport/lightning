@@ -179,11 +179,11 @@ private Q_SLOTS:
         QAccessibleInterface *activeIface = QAccessible::queryAccessibleInterface(active);
         QAccessibleInterface *idleIface = QAccessible::queryAccessibleInterface(idle);
         QVERIFY(activeIface && idleIface);
-        QCOMPARE(int(activeIface->role()), int(Accessible::PageTab));
-        QCOMPARE(int(idleIface->role()), int(Accessible::PageTab));
+        QCOMPARE(int(activeIface->role()), int(QAccessible::Role::PageTab));
+        QCOMPARE(int(idleIface->role()), int(QAccessible::Role::PageTab));
         QVERIFY(activeIface->state().selected);
         QVERIFY(!idleIface->state().selected);
-        const QString name = activeIface->name();
+        const QString name = activeIface->text(QAccessible::Name);
         QVERIFY2(!name.isEmpty(), "the active tab has no accessible name");
         QVERIFY(m_windowObject->findChild<QQuickItem *>(QStringLiteral("roomTabAvatar_1")));
     }
@@ -205,8 +205,8 @@ private Q_SLOTS:
             tab(1) && tab(1) != before && tab(1)->hasActiveFocus(), 5000);
         QAccessibleInterface *iface = QAccessible::queryAccessibleInterface(tab(1));
         QVERIFY(iface);
-        QVERIFY2(iface->name().contains(QStringLiteral("Renamed Devs")),
-                 qPrintable(iface->name()));
+        QVERIFY2(iface->text(QAccessible::Name).contains(QStringLiteral("Renamed Devs")),
+                 qPrintable(iface->text(QAccessible::Name)));
     }
 };
 
