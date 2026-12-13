@@ -1,30 +1,121 @@
 # MatrixRTC (modern Matrix calling)
 
-Status: **the legacy lane — phase 1 (observation and discovery) and phase 2
-(SFU signalling, legacy membership publishing, media transport and call
-E2EE) — is implemented, and calls carry audio, camera and screen share in
-both directions against Element** — live-confirmed on Linux 2026-08-24/25,
-and from a packaged **Windows** build 2026-08-27. **Stable MatrixRTC is not
-implemented:** MSC4143, MSC4195, MSC4196 and MSC4354 are accepted, but
-Lightning publishes the obsolete MSC3401 membership and parses only the
-unstable MSC4143 aliases (matrix-sdk 0.18 has no sticky-event support), so
-stable support stays incomplete until the SDK seam, writer and live
-compatibility gates finish. This document records the exact wire Lightning
-speaks, what a homeserver has to provide, what is deliberately absent, and
-what has and has not been validated.
+Status at `28ad6d93` (the PJ-RTC-10 qualification tree): **the legacy
+MSC3401 lane is implemented and live-qualified; stable MatrixRTC publication
+is not enabled.** Lightning publishes and joins on
+`org.matrix.msc3401.call.member` only. Stable pieces exist and are tested —
+typed membership parser for both `m.rtc.member` and its unstable alias,
+bounded sticky store, per-lane slot reads, stable slot creation in
+Lightning-created rooms, capability-aware discovery, the homeserver-mediated
+token client, protocol-scoped media-key policy and mixed-lane projection —
+but at this SHA stable publication is refused
+(`STABLE_LANE_SUPPORTED = false`, `rust/src/rtc.rs:41`;
+`protocol_supports_publication` admits the legacy protocol only), the
+production sender is pinned to the legacy key policy
+(`kMediaKeyProtocol = Legacy`), media-key bindings are stamped with the
+legacy lane, and no production subscription feeds the sticky store from the
+SDK (the session read passes no sticky view and no device authentication), so
+an encrypted stable lane stays closed. Matrix-sdk is 0.20.0 (patched) with
+`unstable-msc4354` on matrix-sdk-ui: the SDK exposes sticky events; the
+missing piece is Lightning's wiring, not an SDK 0.18 gap.
 
-**Every "Validation" block below is a SNAPSHOT of the round that wrote it,
-kept because the refuted theories in it are expensive to re-derive.** The two
-phase-2 blocks still open with "no call has ever been completed between two
-clients", which was true when they were written and has not been true since
+**Every "Validation" block below is a dated SNAPSHOT of the round that wrote
+it, kept because the refuted theories in it are expensive to re-derive.** The
+matrix immediately below governs where a snapshot disagrees with it; two
+phase-2 snapshots still open with "no call has ever been completed between
+two clients", which was true when written and has not been true since
 2026-08-25; each carries a superseding note. The current repair position is
-this status line and the "Call-key repair: the boundary" section; validation
-blocks below are snapshots, and older claims are historical unless explicitly
-superseded.
+this status line and the "Call-key repair: the boundary" section; older
+claims are historical unless explicitly superseded.
 No in-call call-key repair exists; any future repair would require a fresh
 membership. See "Call-key repair: the boundary".
 
-Read the validation sections before believing any of it works end to end.
+## Implemented matrix, and the evidence for each cell
+
+Evidence is named by the SHA it was executed at. A claim with no executed
+evidence is marked NOT TESTED, not inferred.
+
+### Modes
+
+| Mode | Publish | Observe / join | Media keys we send |
+|---|---|---|---|
+| Legacy MSC3401 (`org.matrix.msc3401.call.member`, slot `m.call#ROOM`) | Yes | Yes | 16 raw bytes, indices 0–15 (`CallFrameCryptor::MediaKeyProtocol::Legacy`) |
+| Stable MSC4143/4195/4196 (`m.rtc.member` sticky, slot `m.call#room`) | **No** — refused as `unsupported_protocol` | State-alias rows are projected (stable and unstable event types); sticky-store rows only from tests | Policy defined (32 bytes, indices 0–255) but the production sender never selects it |
+| Legacy 1:1 `m.call.*` (MSC2746) | Separate lane, `docs/voice-calls.md` | — | Not an SFU lane |
+
+### Peers and servers (legacy lane)
+
+| Peer / server | Result | Evidence |
+|---|---|---|
+| Lightning ↔ Lightning, encrypted and plain rooms, private Continuwuity + LiveKit + JWT rig, Linux headless | PASS | `28ad6d93` tree: builds `32d38205` (pipeline 3187405610) and room-leave fix `57b11fdc` (3188174337), 2026-12-11; tone measured both ways, key rotation past index 15, crash and token-denial faults (`docs/live-validation.md`, 2026-12-11) |
+| Lightning + legacy churn driver (test driver, 16-byte keys) | PASS | Same run: 3 participants, keys to 2 targets, driver leave emptied its membership server-side |
+| Element (legacy lane), Linux | PASS (historical) | 2026-08-24/25 interop round below; not re-run in the 2026-12-11 qualification |
+| Element Call (stable lane) | NOT TESTED | No stable session exists at this SHA to join |
+| Packaged Windows build (legacy lane) | PASS (historical) | 2026-08-27, pipeline 135, artifact from `9f829a3`; no package was built from the `28ad6d93` tree |
+| macOS | NOT TESTED | No call has ever been placed from a macOS package |
+| Packages on this tree (flatpak/appimage/deb/…) | NOT TESTED | Flatpak lane pipeline 3187288533 failed before the app: matrix-sdk 0.20 requires rustc 1.96 against the pinned 1.93 toolchain |
+
+### Stable-lane pieces: implemented and tested, not live
+
+| Piece | State at `28ad6d93` | Evidence |
+|---|---|---|
+| Stable membership parser (both `m.rtc.member` and `org.matrix.msc4143.rtc.member`; `sticky_key` must equal `member.id`; slot exactly `m.call#room`; intent `m.audio`/`m.video`) | Implemented, fixture-tested | `rust/src/rtc.rs` `rtc::tests` (parses/refusals/bounds), PJ-RTC-02 lineage in this tree |
+| Bounded sticky store (128 members / 512 candidates per room, redactions, TTL from server relative duration, room generations) | Implemented as a pure store; **not fed in production** | `rust/src/sticky.rs` tests; production session read passes `None` for the sticky view |
+| Slot reads per lane (legacy key `m.call#ROOM` vs stable `m.call#room`, never aliased; encrypted stable rooms require `m.per_member` and authenticated members; incomplete membership read is not authoritative) | Implemented; the session's open/closed decision is the legacy lane's while stable publication is gated | `rtc::tests` slot cases; `rtc-session` suite |
+| Slot creation | Lightning-created private and DM rooms only, and only when the server advertises `org.matrix.msc4143.stable` (preferred) or `org.matrix.msc4143`; never public rooms or spaces; an ordinary join writes no slot to another's room | Live: server state `org.matrix.msc4143.rtc.slot` with state key `m.call#room` at `32d38205` (2026-12-11); cargo `slot` 52 passed at `d60af7c6` (pipeline 3184629501) incl. mock create-room/join-writes-nothing |
+| Transport discovery (stable endpoint → unstable only on an unsupported answer → well-known; a valid empty answer stops the endpoint walk; other failures are terminal) | Implemented, mock-tested; not live-tested against a server implementing the stable endpoint | PJ-RTC-05 focused green at `cb799cc7` (pipeline 3132250149); loopback mock cases in `transports_endpoint` tests |
+| Homeserver-mediated LiveKit token (`POST /_matrix/client/v1/rtc/livekit/get_token` when the server advertises MSC4195 stable, the unstable alias otherwise, falling back stable→unstable only on an unsupported answer; bearer only to the homeserver; redirects refused) | Client implemented and mock-tested, but **unreachable in production**: it refuses with `stable_context_missing` until a published stable membership tuple is recorded, and stable publication is gated off | PJ-RTC-06 focused greens at `a3698bcf` (pipelines 3133684885, 3133837299); `sfu::tests::cs_livekit_*` |
+| Media-key length/index policy | Legacy: send 16 B / indices 0–15, receive {16, 32} B. Stable: send 32 B / indices 0–255, receive 32–64 B. The cryptor ring retains the union {16} \| [32, 64] (sparse, ≤32 keys); HKDF runs over the whole raw key. Production sending is legacy-only (above) | `call-frame-cryptor`, `rtc-bridge-payload` and `sfu-share-declaration` suites; PJ-RTC-13/14/16 focused greens (`83773957` pipeline 3133245527; `cf2f61a6` pipeline 3178657521; `b8e3ad4f` pipeline 3184819020) |
+| Mixed legacy+stable projection (stable rows keyed by member instance, never by an empty device; unresolved trust gates the join) | Implemented and fixture-tested; no live stable peer exercised it | `rtc::tests` projection cases (pipeline 3178627333, 228 passed at `e883b4c2`); `rtc-session`/`call-ui-contract` (pipeline 3184955980 at `82fe7169`) |
+
+### Precise unsupported cases at this SHA
+
+* **Stable publication** in any room: refused `unsupported_protocol`; no
+  `m.rtc.member` sticky event is ever sent by this build.
+* **Encrypted stable lane:** closed. State-carried stable rows carry no
+  SDK-authenticated device (the production read authenticates none), and an
+  encrypted stable lane requires authenticated members, so such a session
+  is not joinable and the UI gates the join as unresolved trust rather than
+  admitting it. Plain-room stable state rows are projected as distinct
+  participants, but they affect neither the legacy slot decision nor the
+  stable key lane (Rust stamps every media-key binding legacy).
+* **`m.livekit` transports:** an endpoint entry with only a `url` (no legacy
+  `livekit_service_url`) cannot configure a call in discovery; a stable
+  membership's `m.livekit` transport is parsed but is never selected as a
+  focus, and the token flow above refuses for want of a stable tuple.
+  Unknown transport types are skipped; a malformed known type invalidates
+  the membership that carries it.
+* **Delayed leave (legacy lane):** armed per publish where the server
+  supports MSC4140. A permanent or unadvertised refusal latches per
+  homeserver for the process and later publishes use a 5-minute expiry with
+  no delayed retraction; `rate_limited` does not latch. The 2026-12-11 rig
+  server advertised no delayed events, so the 5-minute fallback
+  (`expires=300000`) is the live-exercised path; the armed path's live
+  evidence is the historical rounds below.
+* **Membership reads at the caps** (512 raw events / 128 members): the
+  session is marked incomplete and is not authoritative; an encrypted
+  stable lane additionally requires a complete read.
+* **Servers and clients other than the rows above** — any other
+  homeserver's transports endpoint, Sable or other MatrixRTC clients,
+  federation mixes, stable interop with Element Call — are NOT TESTED.
+  Nothing here is a claim about all clients or all servers.
+
+### SDK and transport limits
+
+* matrix-sdk 0.20.0 patched (`rust/patched/`), matrix-sdk-ui with
+  `unstable-msc4354`; ruma via the SDK. The PJ-RTC-04 seam record
+  (`docs/matrixrtc-sdk-adapter.md`) required SDK ≥ 0.20 for sticky events;
+  that version requirement is met, but the production subscription and the
+  stable writer are not in this tree.
+* Discovery: ≤8 transports, 64 KiB body, 15 s timeout, no redirects on the
+  authenticated endpoint; well-known follows ≤5 HTTPS redirects, no token.
+* Focus hosts must resolve publicly, except a focus the account's own
+  homeserver advertises (see "Focus addresses are checked" below).
+* Membership content is bounded (≤255-byte wire strings, ≤16 KiB stable
+  content); legacy expiry is clamped to 24 h past the envelope timestamp.
+
+Read the validation snapshots below for how the legacy lane was built and
+measured; do not read them as live evidence for the stable lane.
 
 For the *legacy* 1:1 `m.call.*` lane (MSC2746, GStreamer `webrtcbin`, real
 audio), see `docs/voice-calls.md`. The two lanes coexist by design; §"Two
@@ -44,12 +135,14 @@ closed as obsolete.
 The accepted stable names are `m.rtc.member`, `m.rtc.slot`,
 `m.rtc.encryption_key`, `m.per_member`, `m.livekit`,
 `GET /_matrix/client/v1/rtc/transports` and
-`POST /_matrix/client/v1/rtc/livekit/get_token`. For membership, slots and
-transport, Lightning does not publish or read those names. It publishes, and
-parses, the deployed legacy `org.matrix.msc3401.call.member` state event; its
-MSC4143 parser accepts only the unstable `org.matrix.msc4143.*` aliases. That
-is a recorded SDK and implementation gap, never evidence of live
-compatibility with the stable protocol.
+`POST /_matrix/client/v1/rtc/livekit/get_token`. Lightning publishes only the
+deployed legacy `org.matrix.msc3401.call.member` state event. It reads the
+stable names for slots (`m.rtc.slot` and its unstable alias, state key
+`m.call#room`) and for membership (both `m.rtc.member` and
+`org.matrix.msc4143.rtc.member`, via state reads and via the tested sticky
+store), and it requests the transports endpoint above. None of that is live
+evidence of stable-protocol compatibility: stable publication is gated off
+and no live stable peer has been exercised at this SHA.
 
 The deployed legacy wire was read out of the reference implementation:
 
@@ -64,9 +157,9 @@ stable-protocol support from behaviour observed here.
 | Purpose | Event type | Direction |
 |---|---|---|
 | Membership (deployed form) | `org.matrix.msc3401.call.member` (state) | read and publish |
-| Membership (accepted form) | `m.rtc.member` (sticky; Lightning parses only the unstable alias `org.matrix.msc4143.rtc.member`) | parsed, not observable |
-| Session slot (unstable form) | `org.matrix.msc4143.rtc.slot` (state) | read |
-| Session slot (accepted form) | `m.rtc.slot` (state) | not implemented |
+| Membership (accepted form) | `m.rtc.member` (sticky; unstable alias `org.matrix.msc4143.rtc.member`) | parsed (both types); read via state events in production, via the sticky store in tests; never sent |
+| Session slot (unstable form) | `org.matrix.msc4143.rtc.slot` (state) | read; written once into Lightning-created rooms when the server advertises only the unstable form |
+| Session slot (accepted form) | `m.rtc.slot` (state) | read; written once into Lightning-created rooms when the server advertises the stable form |
 | Ring / announce | `org.matrix.msc4075.rtc.notification` | read (and the stable `m.rtc.notification`); sent on starting a call: `ring` in a 1:1 DM, `notification` elsewhere |
 | Decline | `m.rtc.decline` (MSC4310 is obsolete; ruma types the stable form) | send (existing lane) |
 
@@ -84,7 +177,7 @@ and observes that. The stable ruma handler is kept as well, so a client that
 sends the stable type still rings. Pinned by
 `the_notification_event_type_is_the_one_element_sends`.
 
-### Membership: two formats, one of them reachable
+### Membership: two formats, one published
 
 The deployed form is a **state event** whose content is
 `SessionMembershipData`. The state key Element writes is
@@ -114,11 +207,14 @@ Two normalisations are load-bearing:
   directly; the hash always includes the envelope sender.
 
 The sticky (MSC4354) form — `m.rtc.member` in the accepted text, wire alias
-`org.matrix.msc4143.rtc.member` — is **parsed and tested but not
-observable**: matrix-sdk 0.18 has no sticky-event support at all, and this
-parser accepts only the unstable alias. That is a recorded SDK gap, not a
-defect — the parser exists so the format cannot rot, and its dead code is
-marked with the reason. The stable form therefore has no live evidence.
+`org.matrix.msc4143.rtc.member` — is parsed for both spellings and its
+bounded store is tested (duplicate deliveries, late decryption redactions
+and expiry; caps and incomplete marking). At this SHA no production
+subscription feeds that store from the SDK: the session read passes no
+sticky view and authenticates no stable sender device, so stable rows in
+production come from state reads with the device unresolved. The store is
+therefore evidence for the parser and the liveness rules only, not for a
+live stable session; the stable form has no live evidence.
 
 ### Expiry is what stops phantom participants
 
@@ -195,10 +291,12 @@ first-match lookups then bound that participant's SFU sid to the impostor's
 key ring (every frame they published failed its tag), addressed our media key
 to the impostor's device, and drew their tile with the impostor's name.
 
-Dedup is per **`(user_id, device_id)`**, keeping the newest `created_ts`. The
-same person on a laptop and a phone is two real participants; collapsing by
-user would hide one. Facepiles dedup again, per *person*, because one human
-should show one face.
+Dedup is per **`(user_id, device_id)`** for legacy rows, keeping the newest
+`created_ts`; stable rows are keyed by their member instance instead, and a
+row with no proven device is keyed by its instance/event, never by a shared
+empty device. The same person on a laptop and a phone is two real
+participants; collapsing by user would hide one. Facepiles dedup again, per
+*person*, because one human should show one face.
 
 ## Transport discovery — a server capability, never assumed
 
@@ -212,9 +310,14 @@ this order:
    the unstable `/_matrix/client/unstable/org.matrix.msc4143/rtc/transports`,
    whose reference implementation answers with `rtc_transports`). The
    request carries the access token and follows no redirect. An answer with
-   a usable transport wins over every later step; an empty answer, or one
-   whose only entries are `m.livekit` without a LiveKit JWT service URL,
-   falls back exactly as an absent endpoint does.
+   a usable transport wins over every later step. An unsupported answer
+   (404/405, or 400 `M_UNRECOGNIZED`) falls through to the next advertised
+   path and then to the well-known. A valid but empty answer — including one
+   whose only entries are `m.livekit` without a legacy `livekit_service_url`,
+   which discovery cannot use — stops the endpoint walk: the well-known is
+   still tried, and if it fails the empty answer stands as the definitive
+   "no transport". Every other failure (401, 403, 429, malformed, oversized,
+   network) is terminal and tries nothing further.
 2. Otherwise the account's own server's `.well-known/matrix/client`
    `org.matrix.msc4143.rtc_foci` (or `m.rtc_foci`), fetched without a token
    (`transports_endpoint` in `rust/src/rtc.rs`).
@@ -228,18 +331,26 @@ MSC4143 defines the authenticated, guest-accessible transport endpoint;
 MSC4195 defines the homeserver-mediated token endpoint
 `POST /_matrix/client/v1/rtc/livekit/get_token` and its federation twin.
 Whether a homeserver implements either is a **capability question answered
-by that server**, not a universal absence. Lightning uses the endpoint for
-transport discovery, but keeps the legacy `livekit_service_url` + `/sfu/get`
-OpenID flow for authorization; the stable token endpoint is not implemented.
+by that server**, not a universal absence. Authorization stays on the legacy
+`livekit_service_url` + `/sfu/get` OpenID flow. The MSC4195 token client is
+implemented (stable path when the server advertises it stable, the
+unstable alias otherwise, and stable→unstable only on an unsupported
+answer; the bearer goes only to the homeserver; redirects are refused)
+but it is fail-closed in production: it requires the published stable
+membership tuple (`slot`, `member`) for the current call generation, which
+stable publication — gated off — never records. Live evidence covers
+neither endpoint against a real server implementing it; the mock-server
+cases in `rust/src/sfu.rs` (`cs_livekit_*`) are the evidence for the client.
 
-`ruma-client-api` 0.24.0 does ship `rtc::transports` behind its
-`unstable-msc4143` feature (and `LiveKitRtcTransport` behind
-`unstable-msc4195`). Lightning reads the endpoint's JSON itself rather than
-using that typed call, so the capability gate and fallback stay explicit.
+Lightning reads the endpoint's JSON itself rather than using a typed ruma
+call, so the capability gate and fallback stay explicit.
 
-Only `type: "livekit"` transports are understood, and a transport URL must be
-**`https:`** with a host; an `http:` SFU would downgrade the channel that
-carries call authorization. Unknown transport types are skipped rather than
+Discovery understands only `type: "livekit"` entries carrying a legacy
+`livekit_service_url`; that URL must be **`https:`** with a host, since an
+`http:` SFU would downgrade the channel that carries call authorization.
+`m.livekit` entries are parsed inside stable memberships (wss `url`,
+optional `server_name`) but are never selected as a focus and never
+configured from discovery. Unknown transport types are skipped rather than
 guessed at, and an endpoint entry with no usable JWT service cannot configure
 a call.
 
@@ -275,37 +386,37 @@ Two rules that diverged from the reference during review and were corrected:
   `undefined` in that case, and walking would put Lightning on a different
   SFU than Element in exactly the situation the oldest-membership rule
   exists to prevent.
-* **The slot state key must match `m.call#ROOM` exactly, and the session is
-  open only if `status == "open"` AND `application.type == "m.call"`.** An
-  earlier revision matched an EMPTY state key as the room call's slot and
-  closed only on the literal string `"closed"`, which meant anyone able to
-  send that state type could suppress a room's entire call display, and a
-  slot for a different application read as an open `m.call` one.
+* **Slot keys are per lane and never aliased:** the legacy slot is read only
+  under `m.call#ROOM` on the unstable slot type, the stable slot only under
+  `m.call#room` on the stable or unstable slot type, and a slot is open only
+  if `status == "open"` AND `application.type == "m.call"` (the stable
+  lane additionally requires the sender to be joined, `encryption.type ==
+  "m.per_member"` in an encrypted room, and no encryption block in a plain
+  one). An earlier
+  revision matched an EMPTY state key as the room call's slot and closed
+  only on the literal string `"closed"`, which meant anyone able to send
+  that state type could suppress a room's entire call display, and a slot
+  for a different application read as an open `m.call` one. While stable
+  publication is gated, the session's open/closed decision follows the
+  legacy slot; the stable slot's own decision is reported separately and a
+  closed stable slot closes only the stable lane.
 
-Absence of a slot is still deliberately **not** "closed": almost no
+Absence of a legacy slot is still deliberately **not** "closed": almost no
 deployment publishes one, so treating a missing slot as closed would hide
 every real call.
 
 ## What is deliberately absent, and why
 
-**Phase 1 does not publish membership.** Advertising a joinable session
-without a media transport tells every other client in the room to open an SFU
-connection that can never complete — a lie on the wire, not a stub, and the
-same reason the legacy lane refuses to invite without an engine. There was no
-join/publish pipe in the FFI at all then, so it could not be reached by
-accident. Phase 2 adds the legacy state-event publisher below; this section
-records why phase 1 refused to fake one.
+**Stable publication does not happen.** Advertising a joinable stable
+session without the writer, the sticky subscription and the token tuple
+behind it would tell every other client to open an SFU connection this
+build refuses to complete — a lie on the wire, not a stub. The legacy
+publisher below is the only membership this build sends.
 
-Consequently absent in phase 1: media of any kind over an SFU, media
-E2EE (`io.element.call.encryption_keys` key distribution), screen sharing,
-video, raise hand, call reactions, per-participant volume, and PiP. Phase 2
-adds them over the legacy membership lane.
-
-The **notification send pipe is now wired to its phase-2 caller**
+The **notification send pipe is wired to its caller**
 (`rtc::send_notification` → `mx_rust_rtc_notify` → `MatrixClient::rtcNotify`
-→ `rtcSendFinished`, called by `SfuCallController` when it publishes
-membership). Phase 1 kept it unwired because a ring announces a session a
-peer is expected to join, and phase 1 published no membership to join.
+→ `rtcSendFinished`, called by `SfuCallController` when it publishes legacy
+membership).
 
 ## Two lanes, one ring
 
@@ -501,24 +612,33 @@ For the legacy lane to report that calling is available, a homeserver needs:
   `org.matrix.msc4143.rtc_foci`. In practice this means a **LiveKit SFU**
   plus a token service reachable over HTTPS, advertised as a
   `type: "livekit"` transport with a `livekit_service_url`; an `m.livekit`
-  entry with only a `url` cannot be used until the homeserver-mediated token
-  flow exists.
+  entry with only a `url` cannot configure a call (see the matrix at the
+  top of this document).
 * The legacy token flow authorizes the SFU with a **Matrix OpenID token**
   (`POST {livekit_service_url}/sfu/get` with `{room, openid_token,
   device_id}` answering `{url, jwt}`), so the user's Matrix **access token
   never leaves Lightning**. The accepted MSC4195 flow is different: the
   client asks its homeserver (`POST
   /_matrix/client/v1/rtc/livekit/get_token`, federating to the SFU's server
-  when needed). Lightning uses the legacy flow; the stable one is not
-  implemented.
+  when needed). That client exists here but is fail-closed until stable
+  publication records the tuple it must name; authorization in production
+  is the legacy flow.
+* **Slot creation:** only a room Lightning creates, only a private or DM
+  room, and only when the server advertises `org.matrix.msc4143.stable` or
+  `org.matrix.msc4143`. Public rooms and spaces never get a slot, a server
+  advertising neither gets none, and joining a room never writes one.
 * Federation: the legacy token service must be able to resolve the calling
   user's homeserver to validate the OpenID token, so cross-server calls need
   the usual federation reachability.
 * Media: LiveKit needs its WebRTC UDP range reachable (plus TCP/TLS fallback
   if deployed), and `wss://` for its signalling.
 * MSC4140 delayed events (merged 2026-09-08) are how the legacy membership is
-  cleaned up if Lightning dies: the publisher schedules the delayed leave and
-  falls back to `expires` when the server refuses the delayed call.
+  cleaned up if Lightning dies: the publisher arms a delayed retraction at
+  publish (4-hour membership expiry behind it). A permanent or unadvertised
+  refusal latches per homeserver for the process — later publishes carry a
+  5-minute expiry and arm nothing — while a `rate_limited` refusal does not
+  latch. The 2026-12-11 qualification rig's server had no MSC4140, so the
+  5-minute fallback is the path that run exercised live.
 
 Nothing here is specific to any one deployment, and no vendor's server is a
 default.
@@ -620,12 +740,12 @@ client offers on PUBLISHER (its own tracks); the server offers on SUBSCRIBER
 and an unrecognised target degrades to *subscriber* — never to publisher,
 which would attach a remote description to our own outgoing connection.
 
-## Membership: the format Element reads
+## Membership: the legacy format Lightning publishes
 
 Published as the **legacy session state event**
-(`org.matrix.msc3401.call.member`), because that is what every deployed
-server and every current Element understands; matrix-sdk 0.18 cannot send a
-sticky event at all.
+(`org.matrix.msc3401.call.member`) — the only membership this build sends.
+Stable sticky publication is gated off in the Rust protocol gate (see the
+matrix at the top), whatever the SDK exposes.
 
 * State key `_{user}_{device}_m.call`, dropping the leading underscore only
   on `org.matrix.msc3757`/`msc3779` room versions. Wrong here means either
@@ -635,10 +755,12 @@ sticky event at all.
   focus selection, so resetting it would reshuffle everyone's chosen SFU
   every few minutes.
 * Cleanup is an **MSC4140 delayed retraction**, armed at publish and
-  restarted while we live. If Lightning dies, the server retracts our
-  membership for us. A server without MSC4140 refuses that call and cleanup
-  falls back to `expires` — reported as `delayed_category`, never as a
-  failure of the call itself.
+  restarted while we live, behind a 4-hour membership expiry. If Lightning
+  dies, the server retracts our membership for us. A server without MSC4140
+  — or one whose refusal is permanent or unadvertised — latches for the
+  process: later publishes carry a 5-minute expiry and arm nothing
+  (`rate_limited` does not latch). Either way the outcome is reported as
+  `delayed_category`, never as a failure of the call itself.
 * Leaving retracts explicitly *and* cancels the pending delayed event, in
   that order: a redundant no-op retraction is harmless, a window with
   neither is not.
@@ -693,15 +815,21 @@ UI says it is fine, and no media is usable.
   The binding makes the two names one shared ring rather than a redirection,
   because a redirection strands whichever ring was created first.
 
-* **A media key is 16 OR 32 raw bytes.** element-call mints **16**
-  (`new Uint8Array(16)` in matrix-js-sdk's `RTCEncryptionManager`);
-  livekit-client's own `createE2EEKey()` mints 32. HKDF accepts either and
-  derives the same 16-byte AES-128 key. Requiring 32 meant every key an
-  Element peer sent was rejected for its LENGTH — the key arrived, was
-  discarded, and every frame from that participant dropped for want of a key,
-  so an Element user could never be heard or seen while our own media reached
-  them normally. Still a closed set: a length nobody uses must not derive
-  cleanly and light up `encryptionActive()` under material no peer can have.
+* **Key length follows the lane, never a blanket rule.** Legacy: we send
+  16 raw bytes at indices 0–15 and receive {16, 32}. Stable (policy and
+  fixtures only — the production sender never selects it): send 32 bytes at
+  indices 0–255, receive 32–64. The receiving ring retains the union
+  {16} \| [32, 64] sparsely (≤32 keys); HKDF runs over the whole raw key
+  either way and derives the same 16-byte AES-128 key. The legacy set is
+  why this lane works against Element at all: element-call mints **16**
+  (`new Uint8Array(16)` in matrix-js-sdk's `RTCEncryptionManager`), and
+  requiring 32 rejected every key an Element peer sent for its LENGTH — the
+  key arrived, was discarded, and every frame from that participant dropped
+  for want of a key. Still a closed set per lane: a length the lane does
+  not use must not derive cleanly and light up `encryptionActive()` under
+  material no peer can have. Send indices wrap at the lane bound (15
+  legacy, 255 stable in the policy), and receivers address the whole trailer
+  byte either way.
 * **`rtpvp8pay` cannot payload an encrypted frame, so Lightning ships its
   own.** GStreamer's payloader READS the VP8 bitstream to build its descriptor
   — partition0's size from the frame tag, a keyframe's `0x9d 0x01 0x2a` start
@@ -1135,8 +1263,8 @@ The `member` block in the content is still a claim: its `claimed_device_id`
 must equal the Olm-vouched sending device or the key is dropped.
 
 This needs matrix-sdk's `experimental-send-custom-to-device` feature: it
-gates the only public API for sending a custom event type Olm-encrypted per
-device, and there is no stable equivalent in 0.18.
+gates the public API for sending a custom event type Olm-encrypted per
+device.
 
 ## Call-key repair: the boundary
 

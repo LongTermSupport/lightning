@@ -8444,6 +8444,11 @@ void AppController::closeCurrentRoomNoLongerIn(const QString &roomId)
     if (m_voicePlayback && m_voicePlayback->active()
         && m_voicePlayback->roomId() == roomId)
         m_voicePlayback->stop();
+    if (m_groupCall && m_groupCall->active()
+        && m_groupCall->roomId() == roomId)
+        m_groupCall->leave();
+    if (m_calls && m_calls->activeRoomId() == roomId)
+        m_calls->hangup();
     if (m_panes && m_panes->paneForRoom(roomId)) {
         m_panes->refreshAvailability();
     } else if (m_currentRoomId == roomId) {

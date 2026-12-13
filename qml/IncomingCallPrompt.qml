@@ -94,6 +94,8 @@ Rectangle {
             // media to the SFU.
             return qsTr("This room is encrypted, and encrypted calls aren't "
                         + "available in this build.");
+        case "unresolved_trust":
+            return qsTr("Joining is paused until the identities here are verified.");
         default:
             return qsTr("Joining isn't available.");
         }
