@@ -969,6 +969,34 @@ private Q_SLOTS:
         QCOMPARE(f.model.generation(), generation);
     }
 
+    void interruptedNoticeSurvivesARetry()
+    {
+        Fixture f;
+        f.client.enterSession(QStringLiteral("alice:example.org"));
+        f.model.setAccountUserId(QStringLiteral("alice:example.org"));
+        QVariantMap snapshot = readySnapshot();
+        snapshot.insert(QStringLiteral("recovery_state"),
+                        QStringLiteral("disabled"));
+        f.apply(snapshot);
+        Q_EMIT f.client.backupActionFinished(
+            0, QStringLiteral("enable"), false, QString(),
+            QStringLiteral("setup_interrupted"));
+        QVERIFY(issueIds(f.model).contains(QStringLiteral("setupIncomplete")));
+
+        f.backup.runAction(QStringLiteral("enable"));
+        QVERIFY(issueIds(f.model).contains(QStringLiteral("setupIncomplete")));
+        Q_EMIT f.client.backupActionFinished(
+            f.client.lastOp, QStringLiteral("enable"), false, QString(),
+            QStringLiteral("network"));
+        QVERIFY(issueIds(f.model).contains(QStringLiteral("setupIncomplete")));
+
+        f.backup.runAction(QStringLiteral("enable"));
+        Q_EMIT f.client.backupActionFinished(
+            f.client.lastOp, QStringLiteral("enable"), true, QString(),
+            QString());
+        QVERIFY(!issueIds(f.model).contains(QStringLiteral("setupIncomplete")));
+    }
+
     void everyActionIdComesFromTheFixedAllowlist()
     {
         const QStringList allowed = {

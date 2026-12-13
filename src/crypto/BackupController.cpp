@@ -195,13 +195,14 @@ void BackupController::setClient(MatrixClient *client)
             }
             return;
         }
-        setSetupInterrupted(false);
         if (ok) {
             m_errorCategory.clear();
             m_error.clear();
             m_reconciliationInNotice = false;
             m_recoveryKey = recoveryKey;
             m_recoveryKeyId = keyId;
+            if (recoveryKey.isEmpty())
+                setSetupInterrupted(false);
             if (!recoveryKey.isEmpty()) {
                 m_reconciliation = QStringLiteral("key_not_acknowledged");
                 m_pendingReconciliation.clear();
@@ -243,7 +244,6 @@ void BackupController::setClient(MatrixClient *client)
                 m_error = why + QLatin1Char(' ') + m_error;
             }
         }
-        setSetupInterrupted(false);
         Q_EMIT stateChanged();
         requestProgress();
         Q_EMIT cryptoHealthStale();

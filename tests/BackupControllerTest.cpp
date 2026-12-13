@@ -723,6 +723,73 @@ private Q_SLOTS:
         QCOMPARE(client.acknowledged, 0);
     }
 
+    void interruptedNoticeSurvivesRetryUntilSavedKeyAcknowledged()
+    {
+        FakeBackupClient client;
+        BackupController c;
+        c.setClient(&client);
+        Q_EMIT client.backupActionFinished(0, QStringLiteral("enable"), false,
+                                           QString(),
+                                           QStringLiteral("setup_interrupted"));
+        QVERIFY(c.setupInterrupted());
+
+        c.runAction(QStringLiteral("enable"));
+        QVERIFY(c.busy());
+        QVERIFY(c.setupInterrupted());
+        Q_EMIT client.backupActionFinished(client.lastOp,
+                                           QStringLiteral("enable"), false,
+                                           QString(), QStringLiteral("network"));
+        QVERIFY(!c.busy());
+        QCOMPARE(c.errorCategory(), QStringLiteral("network"));
+        QVERIFY(c.setupInterrupted());
+
+        c.runAction(QStringLiteral("enable"));
+        QVERIFY(showRecoveryKeyWithId(client, client.lastOp,
+                                      QStringLiteral("enable"),
+                                      QStringLiteral("NEW-RECOVERY-KEY"),
+                                      QStringLiteral("key-id-1")));
+        QVERIFY(!c.busy());
+        QCOMPARE(c.recoveryKey(), QStringLiteral("NEW-RECOVERY-KEY"));
+        QVERIFY(c.setupInterrupted());
+
+        c.acknowledgeSavedRecoveryKey();
+        QCOMPARE(client.ackCalls, 1);
+        QCOMPARE(client.ackedKeyId, QStringLiteral("key-id-1"));
+        Q_EMIT client.backupActionFinished(client.lastOp,
+                                           QStringLiteral("ack_recovery_key"),
+                                           true, QString(), QString());
+        QVERIFY(c.recoveryKey().isEmpty());
+        QVERIFY(!c.setupInterrupted());
+    }
+
+    void successfulNoKeyRetryClearsInterruptedNotice()
+    {
+        FakeBackupClient client;
+        BackupController c;
+        c.setClient(&client);
+        Q_EMIT client.backupActionFinished(0, QStringLiteral("enable"), false,
+                                           QString(),
+                                           QStringLiteral("setup_interrupted"));
+        QVERIFY(c.setupInterrupted());
+
+        c.runAction(QStringLiteral("enable"));
+        QVERIFY(c.busy());
+        QVERIFY(c.setupInterrupted());
+        Q_EMIT client.backupActionFinished(client.lastOp,
+                                           QStringLiteral("enable"), true,
+                                           QString(), QString());
+        QVERIFY(!c.busy());
+        QVERIFY(!c.setupInterrupted());
+
+        c.runAction(QStringLiteral("enable"));
+        Q_EMIT client.backupActionFinished(client.lastOp,
+                                           QStringLiteral("enable"), false,
+                                           QString(), QStringLiteral("network"));
+        QVERIFY(!c.busy());
+        QCOMPARE(c.errorCategory(), QStringLiteral("network"));
+        QVERIFY(!c.setupInterrupted());
+    }
+
     void aQueuedInterruptedSetupLostToSignOutIsNotAcknowledged()
     {
         FakeBackupClient client;

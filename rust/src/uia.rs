@@ -1376,8 +1376,17 @@ pub(crate) async fn run_cross_signing_pass(
     };
     match drive {
         Drive::Done(key) => {
+            let no_key_minted = key.is_none();
             let (delivered, recording) = match job.attempt.take() {
-                Some(mut attempt) if key.is_none() || post_key_id.is_some() => {
+                Some(attempt) if no_key_minted => {
+                    if timelines.lifecycle_current(lifecycle) && attempt.is_current() {
+                        attempt.finish();
+                        (timelines.lifecycle_current(lifecycle), None)
+                    } else {
+                        (false, None)
+                    }
+                }
+                Some(mut attempt) if post_key_id.is_some() => {
                     let (delivered, recorded) = settle_attempt(
                         &mut attempt,
                         std::future::ready(post_key_id),
@@ -2356,7 +2365,7 @@ mod cross_signing_server_tests {
     }
 
     #[test]
-    fn a_completed_setup_records_its_result_and_clears_the_attempt() {
+    fn a_completed_setup_without_a_key_clears_its_attempt() {
         let dir = test_store("setup-success");
         let bridge = RustClient::new(dir.clone()).expect("bridge");
         let (server, owner) = bridge.runtime.block_on(async {
@@ -2392,27 +2401,19 @@ mod cross_signing_server_tests {
             .collect();
         assert_eq!(results.len(), 1, "exactly one result: {results:?}");
         assert_eq!(results[0]["ok"], true, "{results:?}");
-        let record = attempt_record(&store);
-        assert_eq!(record["action"], "enable");
-        assert_eq!(record["phase"], "result_known");
-        let attempt = record["attempt"].as_u64().expect("attempt id");
+        assert_eq!(results[0]["recovery_key"], "", "{results:?}");
+        assert!(
+            !store.join(ATTEMPT_FILE).exists(),
+            "a completed setup that minted no key clears its attempt on delivery"
+        );
         assert!(
             !crate::recovery::interrupted_setup_to_report(
                 &store,
                 crate::recovery::next_bridge_id(),
                 lifecycle + 1,
             ),
-            "a completed result is not an interrupted attempt"
+            "no key was minted, so nothing remains to acknowledge"
         );
-        crate::recovery::acknowledge_interrupted_setup(&store);
-        assert!(
-            store.join(ATTEMPT_FILE).exists(),
-            "a displayed prompt never acknowledges a completed key"
-        );
-        assert!(!crate::recovery::acknowledge_reconciled_attempt(&store, attempt + 1));
-        assert!(store.join(ATTEMPT_FILE).exists(), "a non-matching attempt stays");
-        assert!(crate::recovery::acknowledge_reconciled_attempt(&store, attempt));
-        assert!(!store.join(ATTEMPT_FILE).exists(), "a matching reconciliation clears it");
         assert!(bridge.runtime.block_on(signing_uploads(&server)) >= 1);
         bridge.runtime.block_on(async move { drop(server) });
         let _ = std::fs::remove_dir_all(dir);
