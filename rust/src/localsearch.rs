@@ -1606,7 +1606,7 @@ const MAX_TRACKED_UNDECRYPTABLE: usize = 10_000;
 /// subscriber drops. Returns how many events the chunk held.
 async fn shrink_guard(
     room_cache: &matrix_sdk::event_cache::RoomEventCache,
-) -> (usize, Option<matrix_sdk::event_cache::RoomEventCacheSubscriber>) {
+) -> (usize, Option<matrix_sdk::event_cache::Subscriber<matrix_sdk::event_cache::RoomEventCacheUpdate>>) {
     match room_cache.subscribe().await {
         Ok((events, subscriber)) => (events.len(), Some(subscriber)),
         Err(_) => (0, None),
@@ -1687,8 +1687,7 @@ async fn walk_pages<G: PageGate>(
     outcome: &mut DeepOutcome,
     receipt: Option<(&crate::indexall::Control, u64)>,
 ) -> Result<(), DeepError> {
-    let (room_cache, _drop_handles) = room
-        .event_cache()
+    let (room_cache, _drop_handles) = crate::sdk_room_cache(&room)
         .await
         .map_err(|e| DeepError::plain(format!("no event cache for the room: {e}")))?;
     let (_, _shrink_on_drop) = shrink_guard(&room_cache).await;
@@ -1895,7 +1894,7 @@ async fn sweep_room(
     held: &mut usize,
 ) -> Option<usize> {
     let room_id = room.room_id().as_str();
-    let Ok((room_cache, _drop_handles)) = room.event_cache().await else {
+    let Ok((room_cache, _drop_handles)) = crate::sdk_room_cache(&room).await else {
         return Some(0);
     };
     let (in_memory, _shrink_on_drop) = shrink_guard(&room_cache).await;
@@ -2515,7 +2514,7 @@ async fn reindex_from_cache(
     original: &str,
 ) {
     let Ok(event_id) = matrix_sdk::ruma::EventId::parse(original) else { return };
-    let Ok((room_cache, _drop_handles)) = room.event_cache().await else { return };
+    let Ok((room_cache, _drop_handles)) = crate::sdk_room_cache(&room).await else { return };
     let Ok(Some((event, edits))) = room_cache
         .find_event_with_relations(
             &event_id,
@@ -4040,7 +4039,7 @@ mod sqlcipher_spike {
         let sqlite: String = conn
             .query_row("SELECT sqlite_version()", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(sqlite, "3.46.1");
+        assert_eq!(sqlite, "3.53.4");
         let fts5: i64 = conn
             .query_row("SELECT sqlite_compileoption_used('ENABLE_FTS5')", [], |r| r.get(0))
             .unwrap();

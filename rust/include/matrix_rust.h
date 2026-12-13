@@ -2541,6 +2541,16 @@ char *mx_rust_rtc_set_hand(void *client,
 char *mx_rust_rtc_read_hands(void *client,
                              const char *room_id,
                              unsigned long long op_id);
+/* mx_rust_rtc_sticky_view -> rtc_sticky_view {op_id, room_id, incomplete,
+ * members[], redacted_event_ids[]}. A member carries event_id, sender,
+ * member_id, slot_id, intent, ttl_ms (remaining server lifetime),
+ * expires_at_ms and authenticated (user_id/device_id from SDK decryption
+ * metadata, or null). redacted_event_ids are redactions the bounded store
+ * still remembers for the room. An empty answer string means the payload was
+ * queued; a non-empty one is an error for the caller. */
+char *mx_rust_rtc_sticky_view(void *client,
+                              const char *room_id,
+                              unsigned long long op_id);
 /* MatrixRTC phase 2 — publishing our own membership. Publish arms an
  * MSC4140 DELAYED retraction that the client restarts periodically, so a
  * crash removes the membership instead of leaving a phantom participant

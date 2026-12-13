@@ -690,7 +690,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_background_change_in_sync_reaches_cpp_with_its_room() {
-        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id, serde::Raw};
+        use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id, serde::Raw};
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use matrix_sdk_base::RequestedRequiredStates;
         use std::collections::VecDeque;
@@ -775,7 +775,7 @@ mod tests {
         room: &matrix_sdk::ruma::RoomId,
         stored: Option<Value>,
     ) -> matrix_sdk::Client {
-        use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+        use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
         use matrix_sdk::ruma::serde::Raw;
         use matrix_sdk_base::RequestedRequiredStates;
 

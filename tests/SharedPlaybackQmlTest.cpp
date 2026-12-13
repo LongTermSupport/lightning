@@ -96,9 +96,10 @@ struct Harness {
         player.setAccount(ALICE, 1);
         player.setAudibility(&audibility);
         player.setSharedPlayback(&controller);
+        resolvedUrl = QUrl::fromLocalFile(wav).toString();
         player.setPlayableOpsForTest(
-            { [wav](const QString &) {
-                  return QUrl::fromLocalFile(wav).toString();
+            { [this](const QString &) {
+                  return resolveReady ? resolvedUrl : QString();
               },
               [this](const QString &) { ++pins; },
               [this](const QString &) { ++unpins; },
@@ -108,6 +109,8 @@ struct Harness {
     SharedPlaybackController controller;
     MediaPlaybackController audibility;
     SharedPlaybackPlayer player;
+    QString resolvedUrl;
+    bool resolveReady = true;
     qint64 now = 1'000;
     int pins = 0;
     int unpins = 0;
@@ -141,12 +144,18 @@ ApplicationWindow {
         property string lastEvent: ""
         property string lastOperation: ""
         property bool lastSeekable: false
+        property var sourceVerdict: ({})
         function recordSharedPlaybackSeekability(eventId, operationId, seekable) {
             recorded++
             lastEvent = eventId
             lastOperation = operationId
             lastSeekable = seekable
             return true
+        }
+        function sharedPlaybackSource(accountId, roomId, eventId, spoilerRevealed) {
+            if (!spoilerRevealed && sourceVerdict.spoiler === true)
+                return ({ category: "not_ready", reason: "spoiler" })
+            return sourceVerdict
         }
     }
 
@@ -565,6 +574,198 @@ private Q_SLOTS:
             QStringLiteral("could not be played")));
     }
 
+
+
+
+
+
+    void cardLeavesSeekabilityPendingOnFetchFailure()
+    {
+        Harness h(m_wav);
+        h.resolvedUrl = QStringLiteral("https://example.invalid/clip.wav");
+        Scene scene;
+        QVERIFY(makeScene(h, eligibleSource(QStringLiteral("audio")), scene));
+        auto *stub = scene.timelineStub;
+        QVERIFY(stub);
+
+        QCOMPARE(callBool(scene.card, "join"), true);
+        QTRY_COMPARE(h.player.fetchState(), QStringLiteral("failed"));
+        QCOMPARE(h.player.failureCategory(), QStringLiteral("unsupported"));
+        QVERIFY(!h.player.loaded());
+        QCOMPARE(h.controller.state(), SharedPlaybackController::State::Error);
+        QCOMPARE(stub->property("recorded").toInt(), 0);
+
+        h.resolvedUrl = QUrl::fromLocalFile(m_wav).toString();
+        QVERIFY(h.player.load(h.controller.sessionGeneration(),
+                              MEDIA_KEY) != 0);
+        QTRY_VERIFY(h.player.loaded());
+        QTRY_VERIFY(stub->property("recorded").toInt() > 0);
+        QVERIFY(stub->property("lastSeekable").toBool());
+    }
+
+    void cardKeepsRecordedSeekabilityAfterLaterFailure()
+    {
+        Harness h(m_wav);
+        Scene scene;
+        QVERIFY(makeScene(h, eligibleSource(QStringLiteral("audio")), scene));
+        auto *stub = scene.timelineStub;
+        QVERIFY(stub);
+
+        QCOMPARE(callBool(scene.card, "join"), true);
+        QTRY_VERIFY(h.player.loaded());
+        QTRY_VERIFY(stub->property("recorded").toInt() > 0);
+        QVERIFY(stub->property("lastSeekable").toBool());
+        const int recorded = stub->property("recorded").toInt();
+
+        h.player.unload();
+        h.resolvedUrl = QStringLiteral("https://example.invalid/clip.wav");
+        QVERIFY(h.player.load(h.controller.sessionGeneration(),
+                              MEDIA_KEY) != 0);
+        QTRY_COMPARE(h.player.fetchState(), QStringLiteral("failed"));
+        QCOMPARE(stub->property("recorded").toInt(), recorded);
+        QVERIFY(stub->property("lastSeekable").toBool());
+
+        h.player.failLoadForTest(QStringLiteral("nonseekable"));
+        QCOMPARE(stub->property("recorded").toInt(), recorded);
+        QVERIFY(stub->property("lastSeekable").toBool());
+    }
+
+    void cardRefreshAppliesLaterAvailabilityAndRefusal()
+    {
+        Harness h(m_wav);
+        Scene scene;
+        QVariantMap pending = eligibleSource(QStringLiteral("audio"));
+        pending.insert(QStringLiteral("eligible"), false);
+        pending.insert(QStringLiteral("category"),
+                       QStringLiteral("not_ready"));
+        pending.insert(QStringLiteral("reason"),
+                       QStringLiteral("seekability_pending"));
+        QVERIFY(makeScene(h, pending, scene));
+        auto *stub = scene.timelineStub;
+        QVERIFY(stub);
+        QVERIFY(!scene.card->property("eligible").toBool());
+
+        stub->setProperty("sourceVerdict",
+                          eligibleSource(QStringLiteral("audio")));
+        QVERIFY(QMetaObject::invokeMethod(scene.card, "refreshSource"));
+        QTRY_VERIFY(scene.card->property("eligible").toBool());
+
+        stub->setProperty(
+            "sourceVerdict",
+            QVariantMap{
+                { QStringLiteral("category"),
+                  QStringLiteral("unsupported") },
+                { QStringLiteral("reason"),
+                  QStringLiteral("nonseekable") },
+            });
+        QVERIFY(QMetaObject::invokeMethod(scene.card, "refreshSource"));
+        QVERIFY(!scene.card->property("eligible").toBool());
+        QCOMPARE(propBool(scene.card, "canJoin"), false);
+        QCOMPARE(scene.card->property("source")
+                     .toMap()
+                     .value(QStringLiteral("reason"))
+                     .toString(),
+                 QStringLiteral("nonseekable"));
+    }
+
+    void cardRecordsNonseekableForNonseekableTerminalFailure()
+    {
+        Harness h(m_wav);
+        h.resolveReady = false;
+        Scene scene;
+        QVERIFY(makeScene(h, eligibleSource(QStringLiteral("audio")), scene));
+        auto *stub = scene.timelineStub;
+        QVERIFY(stub);
+
+        QCOMPARE(callBool(scene.card, "join"), true);
+        QVERIFY(!h.player.loaded());
+        QCOMPARE(stub->property("recorded").toInt(), 0);
+
+        h.player.failLoadForTest(QStringLiteral("nonseekable"));
+        QTRY_COMPARE(h.player.fetchState(), QStringLiteral("failed"));
+        QCOMPARE(h.player.failureCategory(),
+                 QStringLiteral("nonseekable"));
+        QTRY_COMPARE(stub->property("recorded").toInt(), 1);
+        QCOMPARE(stub->property("lastSeekable").toBool(), false);
+
+        h.player.failLoadForTest(QStringLiteral("nonseekable"));
+        QCOMPARE(stub->property("recorded").toInt(), 1);
+    }
+
+    void cardRefreshKeepsSpoilerSourceAfterRecording()
+    {
+        Harness h(m_wav);
+        Scene scene;
+        QVariantMap spoilerSource = eligibleSource(QStringLiteral("audio"));
+        spoilerSource.insert(QStringLiteral("spoiler"), true);
+        QVERIFY(makeScene(h, spoilerSource, scene));
+        auto *stub = scene.timelineStub;
+        QVERIFY(stub);
+        stub->setProperty("sourceVerdict", spoilerSource);
+
+        QCOMPARE(callBool(scene.card, "join"), true);
+        QTRY_VERIFY(h.player.loaded());
+        QTRY_VERIFY(stub->property("recorded").toInt() > 0);
+        QVERIFY(stub->property("lastSeekable").toBool());
+        const QVariantMap source = scene.card->property("source").toMap();
+        QCOMPARE(source.value(QStringLiteral("eventId")).toString(),
+                 SOURCE);
+        QVERIFY(source.value(QStringLiteral("reason")).toString()
+                    != QStringLiteral("spoiler"));
+    }
+
+    void cardExpiresAfterReceiptWithoutFurtherEmissions()
+    {
+        Harness h(m_wav);
+        Scene scene;
+        QVERIFY(makeScene(h, eligibleSource(QStringLiteral("audio")), scene));
+
+        scene.card->setProperty(
+            "invitationAgeMs",
+            static_cast<qint64>(4 * 60 * 60 * 1000 - 1500));
+        QTRY_VERIFY_WITH_TIMEOUT(scene.card->property("expired").toBool(),
+                                 5000);
+    }
+
+    void cardRefreshRecoversEligibilityAfterRefusal()
+    {
+        Harness h(m_wav);
+        Scene scene;
+        QVERIFY(makeScene(h, eligibleSource(QStringLiteral("audio")), scene));
+        auto *stub = scene.timelineStub;
+        QVERIFY(stub);
+
+        stub->setProperty(
+            "sourceVerdict",
+            QVariantMap{
+                { QStringLiteral("category"),
+                  QStringLiteral("unsupported") },
+                { QStringLiteral("reason"),
+                  QStringLiteral("nonseekable") },
+            });
+        QVERIFY(QMetaObject::invokeMethod(scene.card, "refreshSource"));
+        QVERIFY(!scene.card->property("eligible").toBool());
+        QCOMPARE(propBool(scene.card, "canJoin"), false);
+        QCOMPARE(scene.card->property("source")
+                     .toMap()
+                     .value(QStringLiteral("eventId"))
+                     .toString(),
+                 SOURCE);
+
+        stub->setProperty("sourceVerdict",
+                          eligibleSource(QStringLiteral("audio")));
+        QVERIFY(QMetaObject::invokeMethod(scene.card, "refreshSource"));
+        QTRY_VERIFY(scene.card->property("eligible").toBool());
+        QCOMPARE(scene.card->property("source")
+                     .toMap()
+                     .value(QStringLiteral("eventId"))
+                     .toString(),
+                 SOURCE);
+    }
+
+
+
+
     void messageDelegateOffersTheDescriptorDrivenMenu()
     {
         QFile file(QStringLiteral(QML_DIR "/MessageDelegate.qml"));
@@ -576,6 +777,9 @@ private Q_SLOTS:
         QVERIFY(delegate.contains(QStringLiteral("sharedPlaybackSource(")));
         QVERIFY(delegate.contains(QStringLiteral("startSharedPlayback(")));
         QVERIFY(delegate.contains(QStringLiteral("sharedPlaybackInvitation")));
+        QVERIFY(delegate.contains(
+            QStringLiteral("!root.spoilerHidden\n"
+                           "                                && invitation.sourceEventId")));
     }
 
 private:

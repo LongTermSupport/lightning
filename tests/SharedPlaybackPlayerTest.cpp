@@ -996,6 +996,28 @@ private Q_SLOTS:
         QCOMPARE(h.player.playerStartsForTest(), 1);
     }
 
+    void terminalCategoryRequiresEstablishedNonseekableMedia()
+    {
+        QCOMPARE(SharedPlaybackPlayer::terminalCategoryFor(
+                     true, true, 1000, false),
+                 QStringLiteral("nonseekable"));
+        QCOMPARE(SharedPlaybackPlayer::terminalCategoryFor(
+                     true, true, 1000, true),
+                 QStringLiteral("decode"));
+        QCOMPARE(SharedPlaybackPlayer::terminalCategoryFor(
+                     true, true, 0, false),
+                 QStringLiteral("decode"));
+        QCOMPARE(SharedPlaybackPlayer::terminalCategoryFor(
+                     false, true, 1000, false),
+                 QStringLiteral("decode"));
+        QCOMPARE(SharedPlaybackPlayer::terminalCategoryFor(
+                     true, false, 1000, false),
+                 QStringLiteral("decode"));
+        QCOMPARE(SharedPlaybackPlayer::terminalCategoryFor(
+                     false, false, 0, false),
+                 QStringLiteral("decode"));
+    }
+
 private:
     QTemporaryDir m_dir;
     QString m_wav;

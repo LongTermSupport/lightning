@@ -464,7 +464,7 @@ mod tests {
     static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     async fn synced_client(push_rules: bool) -> (matrix_sdk::test_utils::mocks::MatrixMockServer, Client) {
-        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, serde::Raw};
+        use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, serde::Raw};
         use matrix_sdk_base::RequestedRequiredStates;
         let server = matrix_sdk::test_utils::mocks::MatrixMockServer::new().await;
         let client = server.client_builder().build().await;

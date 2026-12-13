@@ -776,6 +776,8 @@ const CLASSES: &[(&str, EventClass)] = {
         ("rtc_send_result", UiOnly),
         ("rtc_session", UiOnly),
         ("rtc_session_changed", UiOnly),
+        ("rtc_sticky_support", UiOnly),
+        ("rtc_sticky_view", UiOnly),
         ("rtc_transports", UiOnly),
         ("scheduled_send_result", UiOnly),
         ("scheduled_media_prepared", UiOnly),

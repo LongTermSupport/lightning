@@ -713,8 +713,36 @@ public:
     // Widgets. Serves whatever `mockWidgets` holds, so the list, consent sheet
     // and refusal rows are reachable without a homeserver.
     bool supportsWidgets() const override { return true; }
-    // No SDK send path here, so typed product events stay unavailable.
-    bool supportsProductEvents() const override { return false; }
+    // No SDK send path here, so typed product events stay unavailable
+    // unless a test opts in and records subscriptions instead of sending.
+    bool mockSupportsProductEvents = false;
+    struct MockProductSubscription {
+        QString roomId;
+        QString documentId;
+        QString sessionId;
+        quint64 generation = 0;
+    };
+    QList<MockProductSubscription> mockProductSubscriptions;
+    QList<quint64> mockProductUnsubscribes;
+    bool supportsProductEvents() const override
+    {
+        return mockSupportsProductEvents;
+    }
+    quint64 subscribeProductEvents(const QString &roomId,
+                                   const QString &documentEventId,
+                                   const QString &sessionEventId) override
+    {
+        if (!mockSupportsProductEvents)
+            return 0;
+        const quint64 generation = ++m_mockProductGeneration;
+        mockProductSubscriptions.append(
+            { roomId, documentEventId, sessionEventId, generation });
+        return generation;
+    }
+    void unsubscribeProductEvents(quint64 viewGeneration) override
+    {
+        mockProductUnsubscribes.append(viewGeneration);
+    }
     bool supportsNameColors() const override { return true; }
     void fetchNameColor(const QString &userId, quint64 opId) override;
     void setNameColor(const QString &value, quint64 opId) override;
@@ -735,6 +763,7 @@ public:
     quint64 writeRoomWidget(const QString &roomId, const QString &widgetId,
                             const QString &contentJson) override;
     quint64 m_mockWidgetWriteOp = 0;
+    quint64 m_mockProductGeneration = 0;
     QString lastWidgetTheme;
     QString lastWidgetLanguage;
 

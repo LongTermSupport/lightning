@@ -162,7 +162,6 @@ fn opening_a_second_view_keeps_the_first_open_and_current() {
     let (_server, client, _room_a, _room_b) = runtime.block_on(async {
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
-        client.event_cache().subscribe().unwrap();
         let a = server
             .sync_joined_room(&client, room_id!("!a:localhost"))
             .await;
@@ -656,7 +655,6 @@ fn a_key_import_retries_every_open_view_and_skips_closed_ones() {
     let (server, client) = runtime.block_on(async {
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
-        client.event_cache().subscribe().unwrap();
         server
             .sync_joined_room(&client, room_id!("!a:localhost"))
             .await;
@@ -729,7 +727,6 @@ fn identity_ownership_follows_visible_views_and_reload_at_live() {
     let (_server, client, _room_a, _room_b) = runtime.block_on(async {
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
-        client.event_cache().subscribe().unwrap();
         let a = server
             .sync_joined_room(&client, room_id!("!a:localhost"))
             .await;

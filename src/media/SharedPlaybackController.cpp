@@ -161,6 +161,12 @@ QString SharedPlaybackController::pendingNonce() const
     return m_outstanding ? m_outstanding->nonce : QString();
 }
 
+QString SharedPlaybackController::controllerUserId() const
+{
+    const Control *winner = winningControl();
+    return winner ? winner->stamp.sender : QString();
+}
+
 qint64 SharedPlaybackController::now() const
 {
     return m_clock ? m_clock() : steadyNowMs();
@@ -265,8 +271,11 @@ void SharedPlaybackController::clearLease()
 
 void SharedPlaybackController::clearSession()
 {
-    if (!m_sessionId.isEmpty() && m_viewGeneration != 0)
-        Q_EMIT subscriptionReleased(m_viewGeneration);
+    const quint64 releasedGeneration =
+        (!m_sessionId.isEmpty() && m_viewGeneration != 0)
+            ? m_viewGeneration
+            : 0;
+    const bool hadController = winningControl() != nullptr;
     m_roomId.clear();
     m_sessionId.clear();
     m_sourceEventId.clear();
@@ -309,6 +318,10 @@ void SharedPlaybackController::clearSession()
     m_syncClock = SharedPlaybackClock();
     if (m_timer)
         m_timer->stop();
+    if (hadController)
+        Q_EMIT controllerChanged();
+    if (releasedGeneration != 0)
+        Q_EMIT subscriptionReleased(releasedGeneration);
 }
 
 quint64 SharedPlaybackController::join(const QString &roomId,

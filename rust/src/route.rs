@@ -545,11 +545,11 @@ mod tests {
         set(25, &routed_dir, None);
         let target_url = url.clone();
         let control = rt.block_on(async {
-            direct.http_client().get(&target_url).send().await
+            direct.http_client().raw().get(target_url.as_str()).send().await
         });
         assert!(control.is_ok(), "the control: the target answers directly");
         let via_proxy = rt.block_on(async {
-            routed.http_client().get(&url).timeout(Duration::from_secs(5)).send().await
+            routed.http_client().raw().get(url.as_str()).timeout(Duration::from_secs(5)).send().await
         });
         assert!(
             via_proxy.is_err(),

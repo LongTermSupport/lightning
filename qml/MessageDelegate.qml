@@ -1532,6 +1532,7 @@ Item {
             return false
         var kind = model.errorKind || ""
         return kind !== "membership"
+               && kind !== "malformed"
                && kind !== "sender_unverified_device"
                && kind !== "sender_identity_changed"
                && kind !== "withheld"
@@ -2730,6 +2731,7 @@ Item {
                             return app.sharedPlaybackInvitation
                         }
                         active: root.mediaMsgtype !== ""
+                                && !root.spoilerHidden
                                 && invitation.sourceEventId ===
                                    (model.eventId || "")
                         visible: active
@@ -2753,6 +2755,14 @@ Item {
                                            .invitation.sessionId || ""
                                 roomId: sharedPlaybackInvitationLoader
                                         .invitation.roomId || ""
+                                invitationAgeMs:
+                                    typeof sharedPlaybackInvitationLoader
+                                        .invitation.ageMs !== "undefined"
+                                        ? sharedPlaybackInvitationLoader
+                                              .invitation.ageMs : -1
+                                maxDurationMs:
+                                    sharedPlaybackInvitationLoader
+                                        .invitation.maxDurationMs || 14400000
                                 inviterName: sharedPlaybackInvitationLoader
                                              .invitation.senderDisplayName || ""
                             }
@@ -3182,6 +3192,8 @@ Item {
                                         return qsTr("This session can't unlock "
                                                     + "encrypted messages")
                                     var kind = model.errorKind || ""
+                                    if (kind === "malformed")
+                                        return qsTr("Unable to decrypt this message")
                                     if (kind === "membership")
                                         return qsTr("Sent before you joined")
                                     if (kind === "sender_unverified_device")
@@ -3199,6 +3211,7 @@ Item {
                                 font.italic: true
                             }
                             Label {
+                                visible: model.errorKind !== "malformed"
                                 text: qsTr("Retry decryption")
                                 color: root.inlineLinkInk
                                 font.pixelSize: AppTheme.textMeta

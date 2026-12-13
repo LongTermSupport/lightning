@@ -8,6 +8,7 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -1184,9 +1185,10 @@ public:
     }
     // Scopes incoming product events to one account view. Empty document or
     // session selects that family for the view; the returned generation must
-    // be passed back to unsubscribe and rejects late events after it changes.
-    // A product_event producer stamps this value as view_generation; the bridge
-    // drops events whose stamp does not match the active subscription.
+    // be passed back to unsubscribe. Producers may stamp view_generation:
+    // stamped events whose stamp does not match the active subscription are
+    // dropped as late; unstamped events are accepted for the active view
+    // and filtered by room/document/session.
     virtual quint64 subscribeProductEvents(const QString &roomId,
                                            const QString &documentEventId,
                                            const QString &sessionEventId)
@@ -1493,6 +1495,8 @@ public:
     virtual quint64 rtcSession(const QString &roomId, bool preferServer = false)
     { Q_UNUSED(roomId); Q_UNUSED(preferServer); return 0; }
     virtual quint64 rtcTransports(const QString &roomId)
+    { Q_UNUSED(roomId); return 0; }
+    virtual quint64 rtcStickyView(const QString &roomId)
     { Q_UNUSED(roomId); return 0; }
     /// protocol is "legacy3401" (empty means legacy) or "stable4143"; the
     /// stable writer is not implemented and is refused. freshSession asks for
@@ -2408,6 +2412,9 @@ Q_SIGNALS:
     // The accepted read ended without a session payload; release its interest.
     void rtcSessionReadFinished(quint64 opId, bool ok, const QString &category);
     void rtcSessionChanged(const QString &roomId);
+    void rtcStickyViewReceived(quint64 opId, const QString &roomId,
+                               const QJsonObject &view);
+    void rtcStickySupport(const QString &roomId, bool supported);
     void rtcTransportsReceived(quint64 opId, bool serverAnswered,
                                const QString &category,
                                const QStringList &serverServiceUrls,

@@ -1,5 +1,6 @@
 [synchronous]
 app:accountSwitchingChanged()
+app:sharedPlaybackInvitationChanged()
 app:currentRoomIdChanged()
 app:callGateRevisionChanged()
 client:loggedOut()

@@ -1,9 +1,5 @@
-`matrix-sdk-0.18.0-lightning/` is the crates.io `matrix-sdk` 0.18.0 package with
-upstream commit 83e14bf13 ("The EventCache receives RoomUpdates from the sync
-flow") backported: sync hands room updates to the event cache directly, so a
-lagging listener can no longer clear every room's cached history.
-
-Three local changes, not upstream. First ("known page after its gap"): in
+`matrix-sdk-0.20.0-lightning/` is the crates.io `matrix-sdk` 0.20.0 package with
+local changes, not upstream. First ("known page after its gap"): in
 `event_cache/caches/room/pagination.rs` a back-paginated page is dropped, and
 its gap resolved, when every event in it is already stored after the gap being
 filled, whoever sent them. Upstream keeps such a page when all of it is our
@@ -20,8 +16,12 @@ request or aborted an in-flight one; the sending task emits
 `CancelledLocalEvent` once the dropped future settles, or `SentEvent` if
 the response arrived first.
 
-`matrix-sdk-crypto-0.18.0-lightning/` is the crates.io `matrix-sdk-crypto`
-0.18.0 package with one local change: when a MatrixRTC call media key is refused
+The 0.18 package also carried upstream commit 83e14bf13 ("The EventCache
+receives RoomUpdates from the sync flow"); 0.19 and later include it, so it is
+no longer patched.
+
+`matrix-sdk-crypto-0.20.0-lightning/` is the crates.io `matrix-sdk-crypto`
+0.20.0 package with one local change: when a MatrixRTC call media key is refused
 because its sender device does not meet the trust requirement, the crypto layer
 reports the authenticated room, sender and device to a receipt hook the app
 registers, without exposing the key. Upstream drops the event before any handler
@@ -29,10 +29,32 @@ can see its type or room. `rust/src/rtc.rs` turns a receipt for the live call
 registration into that call's media-block warning and never installs a refused
 key. No cryptography changes.
 
-Remove the local changes and both `[patch.crates-io]` entries in
-`rust/Cargo.toml` when a matrix-sdk release includes the commit, the pagination
-change, the event-send abort and the call-key receipt hook.
+Against the published crypto crate, `src/call_key_receipts.rs` is a new file,
+`src/lib.rs` line 23 declares the new receipt module and lines 90–93 export it.
+`src/error.rs` after line 95 adds the internal refusal variant.
+`src/olm/account.rs` line 1551 classifies the refused event after the existing
+trust check, and `src/machine/mod.rs` line 1734 scopes the receipt and lines
+1752–1756 consume it while dropping the refused event.
 
-MSC4354 sticky events / the MSC4480 sliding-sync extension are NOT patched
-here. The 0.18 path has no receive or send seam; the supported implementation
-first ships in matrix-sdk 0.20.0. See `docs/matrixrtc-sdk-adapter.md`.
+Remove the local changes and the `[patch.crates-io]` entries in
+`rust/Cargo.toml` when a matrix-sdk release includes the pagination change,
+the event-send abort and the call-key receipt hook.
+
+Another local change adds `EventCache::clear_room`: it empties one room's
+events and reloads its caches without dropping the cache or its subscribers,
+the per-room equivalent of `clear_all_rooms`. `forget_room` removes the caches,
+which cannot be recreated afterwards.
+
+`send_queue/mod.rs` retains `SendHandle::abort_if_unsent` so cancelling an
+unsent queue item never schedules a redaction after the send has started.
+`test_utils/mocks/mod.rs` retains the account-data and Matrix 404 fixtures.
+
+`matrix-sdk-sqlite-0.20.0-lightning/` carries the SQLCipher connection-key and
+plaintext-copy patches from main. Each connection receives its key before
+the 0.20 runtime pragmas, including when a store reopens its pool. The SDK's
+value cipher remains independent. See the crate's `PROVENANCE.md`.
+
+MSC4354 sticky events are not patched here. matrix-sdk 0.20 provides the seam
+behind the `unstable-msc4354` feature, enabled through matrix-sdk-ui:
+`Room::sticky_events()`, `StickyEvents`, `Room::send_raw(..).with_sticky_duration`
+and `Client::supports_sticky_events()`. See `docs/matrixrtc-sdk-adapter.md`.

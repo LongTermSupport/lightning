@@ -4185,6 +4185,7 @@ bool TimelineModel::recordSharedPlaybackSeekability(const QString &eventId,
         m_sharedSeekability.clear();
     m_sharedSeekability.insert(eventId,
                                QPair<QString, bool>(revision, seekable));
+    Q_EMIT sharedPlaybackSeekabilityRecorded(eventId);
     return true;
 }
 

@@ -16,7 +16,7 @@ use matrix_sdk::{
     deserialized_responses::TimelineEvent,
     event_cache::{
         EventCacheDropHandles, EventsOrigin, RoomEventCache,
-        RoomEventCacheSubscriber, RoomEventCacheUpdate, TimelineVectorDiffs,
+        RoomEventCacheUpdate, Subscriber, TimelineVectorDiffs,
     },
     room::{IncludeRelations, RelationsOptions},
     ruma::{
@@ -204,7 +204,7 @@ impl<'r> RelationSource for RoomRelations<'r> {
 struct Live {
     _handles: std::sync::Arc<EventCacheDropHandles>,
     cache: RoomEventCache,
-    subscriber: RoomEventCacheSubscriber,
+    subscriber: Subscriber<RoomEventCacheUpdate>,
     initial: Vec<TimelineEvent>,
 }
 
@@ -252,8 +252,7 @@ fn root_error(err: &matrix_sdk::Error) -> Stop {
 }
 
 async fn subscribe_live(room: &Room) -> Option<Live> {
-    let _ = room.client().event_cache().subscribe();
-    let (cache, handles) = room.event_cache().await.ok()?;
+    let (cache, handles) = crate::sdk_room_cache(room).await.ok()?;
     let (initial, subscriber) = cache.subscribe().await.ok()?;
     Some(Live {
         _handles: handles,
@@ -1381,7 +1380,7 @@ mod tests {
             });
             Box::pin(async move {
                 if let Some((client, room_id, event)) = inject {
-                    use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+                    use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
                     use matrix_sdk_base::RequestedRequiredStates;
                     let mut response = v5::Response::new("history-live".to_owned());
                     let mut entry = v5::response::Room::default();
@@ -2424,12 +2423,8 @@ mod tests {
             .room(room_id)
             .match_event_id()
             .ok(root_event)
-            .mock_once()
             .mount()
             .await;
-        room.client().event_cache().subscribe().unwrap();
-        let root_id = EventId::parse(ROOT_ID).unwrap();
-        room.load_or_fetch_event(&root_id, None).await.unwrap();
         server
             .mock_room_relations()
             .error_unrecognized()
@@ -2458,12 +2453,8 @@ mod tests {
             .room(room_id)
             .match_event_id()
             .ok(root_event)
-            .mock_once()
             .mount()
             .await;
-        room.client().event_cache().subscribe().unwrap();
-        let root_id = EventId::parse(ROOT_ID).unwrap();
-        room.load_or_fetch_event(&root_id, None).await.unwrap();
         server.mock_room_relations().error500().mount().await;
         let scopes = DocumentEvents::default();
         let input = scopes.activate(&room, EventId::parse(ROOT_ID).unwrap(), 31, FakeSink::default());
