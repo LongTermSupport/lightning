@@ -4059,9 +4059,9 @@ void SfuCallController::onMediaKeyReceived(const QString &roomId,
         return;
     }
     if (roomId == m_roomId) {
-        m_pendingTrustRefusals.remove(sender + QChar(0x1f) + claimedDeviceId);
+        m_pendingTrustRefusals.remove(sender + QChar(0x1f) + senderDeviceId);
         const QString identity =
-            mediaKeyPeerIdentity(sender, claimedDeviceId);
+            mediaKeyPeerIdentity(sender, senderDeviceId);
         if (!identity.isEmpty() && m_trustRefusedPeers.remove(identity) > 0) {
             Q_EMIT remoteMediaBlockedChanged();
             Q_EMIT participantsChanged();
