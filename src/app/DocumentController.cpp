@@ -38,13 +38,6 @@ void DocumentController::setClient(MatrixClient *client)
                                    viewGeneration, ok, shared, stage, eventId,
                                    category);
         });
-    connect(m_client, &MatrixClient::roomMembershipLost, this,
-            [this](const QString &roomId, const QString &loss,
-                   const QString &) {
-                if (!m_roomId.isEmpty() && roomId == m_roomId)
-                    setBlocked(loss.isEmpty() ? QStringLiteral("not_joined")
-                                              : loss);
-            });
     connect(m_client, &MatrixClient::productEventReceived, this,
             [this](int kind, const QString &roomId, const QString &documentId,
                    const QString &, const QString &eventId,
@@ -343,8 +336,9 @@ void DocumentController::flush()
 
 bool DocumentController::saveVersion(const QString &label)
 {
-    if (!m_client || !m_client->supportsProductEvents()
+    if (!m_client || !m_client->supportsProductEvents() || m_blocked
         || m_documentId.isEmpty() || m_rootOp != 0
+        || m_status == QLatin1String("blocked")
         || m_status == QLatin1String("loading")
         || m_status == QLatin1String("creating")
         || m_status == QLatin1String("failed")
@@ -611,9 +605,6 @@ bool DocumentController::confirmRestore(const QString &checkpointLabel)
 void DocumentController::cancelRestore()
 {
     clearRestorePreview();
-    m_pendingRestoreCheckpoint.clear();
-    m_pendingRestoreText.clear();
-    m_pendingRestoreHeads.clear();
 }
 
 void DocumentController::clearRestorePreview()

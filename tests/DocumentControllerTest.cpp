@@ -1556,7 +1556,7 @@ private Q_SLOTS:
         QCOMPARE(client.sendCalls, 1);
     }
 
-    void membershipLossBlocksAndPreservesPendingWork()
+    void membershipLossRetiresScopeAndDropsBufferedWork()
     {
         FakeDocumentClient client;
         DocumentController controller;
@@ -1568,16 +1568,21 @@ private Q_SLOTS:
         QVERIFY(controller.appendEdits({ change("one") }));
 
         client.loseMembership(kRoom);
-        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        controller.handleRoomLeft();
+        QCOMPARE(controller.status(), QStringLiteral("unavailable"));
+        QCOMPARE(controller.error(), QStringLiteral("left_room"));
+        QVERIFY(controller.documentId().isEmpty());
+        QVERIFY(controller.roomId().isEmpty());
+        QVERIFY(controller.text().isEmpty());
         QVERIFY(!controller.canEdit());
         QVERIFY(!controller.appendEdits({ change("two") }));
         controller.flush();
         QCOMPARE(client.sendCalls, 0);
-        QCOMPARE(controller.pendingBatches(), 1);
-        QCOMPARE(controller.m_buffer, QStringList{ change("one") });
+        QCOMPARE(controller.pendingBatches(), 0);
+        QVERIFY(controller.m_buffer.isEmpty());
     }
 
-    void membershipLossKeepsQueuedBatchRepresented()
+    void membershipLossRetiresScopeAndDropsQueuedBatch()
     {
         FakeDocumentClient client;
         DocumentController controller;
@@ -1594,12 +1599,16 @@ private Q_SLOTS:
         QCOMPARE(controller.status(), QStringLiteral("saved_locally"));
 
         client.loseMembership(kRoom);
-        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        controller.handleRoomLeft();
+        QCOMPARE(controller.status(), QStringLiteral("unavailable"));
+        QCOMPARE(controller.error(), QStringLiteral("left_room"));
+        QVERIFY(controller.documentId().isEmpty());
         QVERIFY(!controller.canEdit());
-        QCOMPARE(controller.pendingBatches(), 1);
+        QCOMPARE(controller.pendingBatches(), 0);
+        QVERIFY(controller.m_buffer.isEmpty());
         controller.flush();
         QCOMPARE(client.sendCalls, 1);
-        QCOMPARE(controller.pendingBatches(), 1);
+        QCOMPARE(controller.pendingBatches(), 0);
     }
 
     void oversizedEditIsRefusedAndBufferUnchanged()
@@ -1643,6 +1652,32 @@ private Q_SLOTS:
         QCOMPARE(controller.m_buffer, QStringList{ change("one") });
         QVERIFY(!controller.appendEdits({ change("two") }));
         QCOMPARE(client.sendCalls, 1);
+    }
+
+    void saveVersionWhileBlockedIsRefused()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                  change("init"));
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+        QVERIFY(controller.applyRemotePatch(
+            QStringLiteral("current"), { head64(QLatin1Char('a')) },
+            controller.viewGeneration()));
+        QVERIFY(controller.appendEdits({ change("one") }));
+        QTRY_COMPARE_WITH_TIMEOUT(client.sendCalls, 1, 2000);
+
+        client.finish(client.sendOp,
+                      MatrixClient::ProductEventKind::DocumentChange, false,
+                      false, QStringLiteral("refused"), QString(),
+                      QStringLiteral("forbidden"));
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+
+        QVERIFY(!controller.saveVersion(QStringLiteral("V")));
+        QCOMPARE(client.versionCalls, 0);
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
     }
 
     void restartForgetsRamOnlyBufferedEdit()
@@ -2004,7 +2039,7 @@ private Q_SLOTS:
         QVERIFY(!controller.hasRestorePreview());
     }
 
-    void cancelledRestoreCheckpointIsNeverSavedOnNextPatch()
+    void cancelledRestoreDoesNotDisarmConfirmedCheckpointOnEcho()
     {
         FakeDocumentClient client;
         DocumentController controller;
@@ -2016,10 +2051,13 @@ private Q_SLOTS:
         QCOMPARE(client.versionCalls, 0);
 
         controller.cancelRestore();
+        const QStringList newHeads{ head64(QLatin1Char('c')) };
         QVERIFY(controller.applyRemotePatch(
-            QStringLiteral("old text"), { head64(QLatin1Char('c')) },
+            QStringLiteral("old text"), newHeads,
             controller.viewGeneration()));
-        QCOMPARE(client.versionCalls, 0);
+        QCOMPARE(client.versionCalls, 1);
+        QCOMPARE(client.lastVersionLabel, QStringLiteral("Checkpoint"));
+        QCOMPARE(client.lastVersionHeads, newHeads);
         QCOMPARE(controller.versions()->rowCount(), 1);
     }
 

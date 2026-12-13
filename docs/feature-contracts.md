@@ -5076,7 +5076,12 @@ runtime process.
   TESTED by this card: any live GUI/server journey — real-room
   create/edit/converge/reconnect, permission loss and redaction against a
   server, Element fallback rendering, and the Windows/macOS helper lanes
-  above. No live claim may be made from the suites above.
+  above. No live claim may be made from the suites above. This landing is
+  code and automated evidence only: the PJ-DOC-20 encrypted three-client
+  live matrix (concurrent/offline edits, delayed keys, version
+  read/restore, permission removal, redaction, restart recovery, plain-room
+  admission repeat) is deferred until the production wiring below lands,
+  and remains NOT TESTED until a live run records it.
 - Production wiring limit, until the pane wiring lands: `TimelinePane`
   passes no init change to `createDocument` (which refuses an empty one as
   unsupported), binds no document list to `DocumentsSheet` and no version
