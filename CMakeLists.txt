@@ -2106,6 +2106,7 @@ endfunction()
 # `cmake -B build` never requires the Rust toolchain.
 # ---------------------------------------------------------------------------
 include(cmake/LightningDocumentWorker.cmake)
+find_package(Python3 COMPONENTS Interpreter)
 if(ENABLE_RUST_SDK_BACKEND)
     # No find_package(SQLite3): the Rust staticlib bundles SQLite (matrix-sdk
     # `bundled-sqlite`), and linking the system library too would put two
@@ -2137,6 +2138,18 @@ if(ENABLE_RUST_SDK_BACKEND)
     # CONFIGURE_DEPENDS picks up added or removed files.
     file(GLOB_RECURSE _rust_sources CONFIGURE_DEPENDS "${_rust_dir}/src/*.rs")
 
+    set(_patch_gnu_stack_cmd "")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        if(NOT Python3_Interpreter_FOUND)
+            message(FATAL_ERROR
+                "Python3 interpreter is required to align the document helper GNU stack on Linux.")
+        endif()
+        set(_patch_gnu_stack_cmd
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/cmake/PatchGnuStackAlign.py"
+                "${_rust_document_worker}")
+    endif()
+
     add_custom_command(
         OUTPUT ${_rust_staticlib} "${_rust_document_worker}"
         COMMAND ${CMAKE_COMMAND} -E env
@@ -2145,7 +2158,10 @@ if(ENABLE_RUST_SDK_BACKEND)
                 --offline --locked
                 ${LIGHTNING_CARGO_FEATURE_ARGS}
                 --manifest-path ${_rust_dir}/Cargo.toml
+        ${_patch_gnu_stack_cmd}
         DEPENDS ${_rust_sources}
+                "${CMAKE_SOURCE_DIR}/cmake/PatchGnuStackAlign.py"
+                ${_rust_dir}/build.rs
                 ${_rust_dir}/include/matrix_rust.h
                 ${_rust_dir}/Cargo.toml
                 ${_rust_dir}/Cargo.lock
@@ -2261,7 +2277,6 @@ endif()
 if(BUILD_TESTING)
     # Stdlib-only source contracts need no Qt test target. Run each file
     # separately so CTest reports a missing or failing contract by name.
-    find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
         foreach(_py_contract IN ITEMS
                 camera-fixed-modes
@@ -6305,6 +6320,7 @@ if(BUILD_TESTING)
         src/calls/RtcController.cpp
         src/calls/SfuCallController.h
         src/calls/SfuCallController.cpp
+        src/calls/CallHandoff.cpp
         src/crypto/E2eeDiagnostics.h
         src/crypto/E2eeDiagnostics.cpp
         # SfuCallController.h calls wincap::available() inline, so every target
@@ -6370,6 +6386,58 @@ if(BUILD_TESTING)
     target_include_directories(call-handoff-test PRIVATE src)
     target_link_libraries(call-handoff-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME call-handoff COMMAND call-handoff-test)
+
+    # Two real SfuCallControllers through a lossy/reordering transport fake:
+    # independent clocks and account generations, exact publisher frames.
+    qt_add_executable(call-handoff-integration-test
+        tests/CallHandoffIntegrationTest.cpp
+        src/calls/CallController.h
+        src/calls/CallController.cpp
+        src/matrix/RtcSession.h
+        src/calls/RtcController.h
+        src/calls/RtcController.cpp
+        src/calls/SfuCallController.h
+        src/calls/SfuCallController.cpp
+        src/calls/CallHandoff.cpp
+        src/crypto/E2eeDiagnostics.h
+        src/crypto/E2eeDiagnostics.cpp
+        src/calls/WindowCaptureSrc.h
+        src/calls/WindowCaptureSrc.cpp
+        src/calls/CallParticipantModel.h
+        src/calls/CallParticipantModel.cpp
+        src/calls/CallShareModel.h
+        src/calls/CallShareModel.cpp
+        src/calls/CallStageState.h
+        src/calls/CallStageState.cpp
+        src/calls/CameraPortal.h
+        src/calls/CameraPortal.cpp
+        src/calls/ScreenCastPortal.h
+        src/calls/ScreenCastPortal.cpp
+        src/calls/CallMediaBackend.h
+        src/calls/SdpStore.h
+        src/matrix/CallSignal.h
+        src/matrix/MatrixClient.h
+        src/matrix/MatrixClient.cpp
+        src/matrix/MockMatrixClient.h
+        src/matrix/MockMatrixClient.cpp
+        src/matrix/MediaHelpers.h
+        src/matrix/MediaHelpers.cpp
+        src/app/SettingsManager.cpp
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.cpp
+        src/storage/SecretStore.h
+    )
+    target_include_directories(call-handoff-integration-test PRIVATE src)
+    target_link_libraries(call-handoff-integration-test PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
+    if(UNIX AND NOT APPLE AND TARGET Qt6::GuiPrivate)
+        target_link_libraries(call-handoff-integration-test PRIVATE Qt6::GuiPrivate)
+        target_compile_definitions(call-handoff-integration-test PRIVATE
+            LIGHTNING_HAVE_QPA_SCREEN=1)
+    endif()
+    add_test(NAME call-handoff-integration COMMAND call-handoff-integration-test)
+    set_tests_properties(call-handoff-integration PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Ring policy on a full AppController: ignore/mute/backlog gates,
     # ringForCalls, missed classification, notification-decline routing.

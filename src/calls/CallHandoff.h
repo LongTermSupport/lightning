@@ -205,6 +205,7 @@ public:
     CallHandoffSource &operator=(CallHandoffSource &&) = delete;
 
     State state() const { return m_state; }
+    bool tombstoned() const { return m_tombstoned; }
     bool readyMayHaveBeenSent() const { return m_readyMayHaveBeenSent; }
     HandoffIntent localIntent() const { return m_localIntent; }
     QString activeHandoffId() const;

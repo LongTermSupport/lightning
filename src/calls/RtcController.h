@@ -94,6 +94,10 @@ public:
     Q_INVOKABLE QVariantList ownOtherDeviceCandidates(
         const QString &roomId) const;
 
+    /// This device's own live membership instance in the room (protocol,
+    /// memberId, joinedAtMs, deviceId), or an empty map when none is known.
+    QVariantMap ownMembership(const QString &roomId) const;
+
     QString mediaKeyTargetsJson(const QString &roomId) const;
 
     QString sessionFocusFor(const QString &roomId) const;
@@ -155,6 +159,10 @@ public:
     /// Cross-signing eligibility for one of this account's devices. Unset or
     /// negative lists the candidate but never marks it Move-eligible.
     void setDeviceTrustResolver(DeviceTrustResolver resolver);
+
+    /// Re-asks candidate trust for the current room after the eligible set
+    /// changed, without any participant change.
+    void notifyDeviceTrustChanged();
 
     /// Whether this room's media must be encrypted. Unknown fails closed to
     /// true, so the failure mode is a refused call, never a cleartext one.

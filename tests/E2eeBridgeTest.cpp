@@ -405,6 +405,35 @@ private Q_SLOTS:
                  "B's failure must settle the current request");
     }
 
+    void aTrustChangeSlotCannotDoubleIssueTheFollowUpRequest()
+    {
+        CryptoManager crypto;
+        QVERIFY(crypto.noteOwnDeviceTrustListRequest());
+        QVERIFY(!crypto.noteOwnDeviceTrustListRequest());
+        bool slotNoted = true;
+        const QMetaObject::Connection connection =
+            connect(&crypto, &CryptoManager::ownDeviceTrustChanged, &crypto,
+                    [&crypto, &slotNoted] {
+                        slotNoted =
+                            crypto.noteOwnDeviceTrustListRequest();
+                    });
+        const bool followUp = crypto.applyOwnDeviceTrustList(true, {
+            trustRow(QStringLiteral("CROSS"), false, true, false, true, false),
+        });
+        QVERIFY2(followUp, "the queued follow-up request must be issued once");
+        QVERIFY2(!slotNoted,
+                 "a slot re-noting during the signal must queue behind the "
+                 "follow-up, not claim a second outstanding request");
+        QVERIFY(crypto.isOwnDeviceHandoffEligible(QStringLiteral("CROSS")));
+        disconnect(connection);
+        QVERIFY2(crypto.applyOwnDeviceTrustList(true, QVariantList{}),
+                 "the slot-queued request is released exactly once");
+        QVERIFY2(!crypto.applyOwnDeviceTrustList(false, QVariantList{}),
+                 "nothing remains queued after it");
+        QVERIFY2(crypto.noteOwnDeviceTrustListRequest(),
+                 "all requests settled; a fresh one may be issued");
+    }
+
     void anUnrequestedListGrantsNothing()
     {
         CryptoManager crypto;

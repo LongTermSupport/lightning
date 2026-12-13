@@ -1020,7 +1020,32 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 });
     }
     m_rtc          = std::make_unique<RtcController>(this);
+    m_rtc->setDeviceTrustResolver(
+        [this](const QString &, const QString &device) {
+            return m_crypto->isOwnDeviceHandoffEligible(device);
+        });
     m_groupCall    = std::make_unique<SfuCallController>(this);
+    m_groupCall->setHandoffTrustResolver(
+        [this](const QString &device) {
+            return m_crypto->isOwnDeviceHandoffEligible(device);
+        });
+    connect(m_crypto.get(), &CryptoManager::ownDeviceTrustChanged, this,
+            [this] {
+                if (!m_currentRoomId.isEmpty()) {
+                    bool anyTrusted = false;
+                    for (const QVariant &value :
+                         m_rtc->ownOtherDeviceCandidates(m_currentRoomId)) {
+                        if (value.toMap().value(QStringLiteral("trusted"))
+                                .toBool()) {
+                            anyTrusted = true;
+                            break;
+                        }
+                    }
+                    if (!anyTrusted)
+                        m_handoffTrustFetchKey.clear();
+                }
+                m_rtc->notifyDeviceTrustChanged();
+            });
     m_callDevices  = std::make_unique<CallDeviceController>(this);
     m_soundRegistry = std::make_unique<SoundRegistry>(m_settings.get(), this);
     m_callSounds   = std::make_unique<CallSoundController>(this);
@@ -2525,6 +2550,16 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_rtc->setClient(m_client.get());
     m_groupCall->setClient(m_client.get());
     m_groupCall->setRtcController(m_rtc.get());
+    m_rtc->setDeviceTrustResolver(
+        [this](const QString &, const QString &deviceId) {
+            return m_crypto
+                && m_crypto->isOwnDeviceHandoffEligible(deviceId);
+        });
+    m_groupCall->setHandoffTrustResolver(
+        [this](const QString &deviceId) {
+            return m_crypto
+                && m_crypto->isOwnDeviceHandoffEligible(deviceId);
+        });
     // SfuCallController reads the microphone gain and per-participant volumes
     // through the settings; without this every volume control is inert.
     m_groupCall->setSettings(m_settings.get());
@@ -3915,6 +3950,31 @@ true, ringSeconds, acceptOffered,
                 ++m_callGateRevision;
                 Q_EMIT callGateRevisionChanged();
             });
+    connect(m_rtc.get(), &RtcController::sessionChanged, this,
+            [this](const QString &roomId) {
+                if (roomId.isEmpty() || roomId != m_currentRoomId)
+                    return;
+                QStringList untrusted;
+                for (const QVariant &value :
+                     m_rtc->ownOtherDeviceCandidates(roomId)) {
+                    const QVariantMap row = value.toMap();
+                    if (!row.value(QStringLiteral("trusted")).toBool()) {
+                        untrusted.append(
+                            row.value(QStringLiteral("deviceId")).toString());
+                    }
+                }
+                if (untrusted.isEmpty()) {
+                    m_handoffTrustFetchKey.clear();
+                    return;
+                }
+                untrusted.sort();
+                const QString key = roomId + QLatin1Char('|')
+                    + untrusted.join(QLatin1Char(','));
+                if (key == m_handoffTrustFetchKey)
+                    return;
+                m_handoffTrustFetchKey = key;
+                refreshSessionDevices();
+            });
     m_rtc->setEncryptionResolver([this](const QString &roomId) {
         if (roomId.isEmpty() || !m_client)
             return RtcController::RoomEncryption::Unknown;
@@ -4160,6 +4220,7 @@ true, ringSeconds, acceptOffered,
             // Start a fresh crypto epoch for the new session, then capture it
             // at dispatch so a logout before the answer arrives rejects it.
             m_crypto->retireOwnDeviceTrust();
+            m_handoffTrustFetchKey.clear();
             m_cryptoHealth->resetForNewGeneration();
             m_cryptoQueryGeneration = m_cryptoHealth->generation();
             if (m_recoveryCenter) {
@@ -4177,6 +4238,7 @@ true, ringSeconds, acceptOffered,
                 return;
             rust->refreshOwnDeviceStatus();
             requestOwnDeviceKeyCheck();
+            refreshSessionDevices();
             m_cryptoQueryGeneration = m_cryptoHealth->generation();
             rust->queryCryptoHealth();
         });
@@ -4320,6 +4382,7 @@ true, ringSeconds, acceptOffered,
             m_ownIdentityAvailable = false;
             m_crossSigningAvailable = false;
             m_crypto->retireOwnDeviceTrust();
+            m_handoffTrustFetchKey.clear();
             m_ownDeviceKeyTimer.stop();
             const bool wasBroken = m_ownDeviceKeyWatch.broken();
             m_ownDeviceKeyWatch.reset();
@@ -10478,19 +10541,23 @@ void AppController::renameSessionDevice(const QString &deviceId,
 
 void AppController::refreshSessionDevices()
 {
+    if (!m_client)
+        return;
+    if (!m_crypto->noteOwnDeviceTrustListRequest())
+        return;
+    m_sessionDevicesLoading = true;
+    m_sessionDevicesFailed = false;
+    Q_EMIT sessionDevicesChanged();
 #ifdef ENABLE_RUST_SDK_BACKEND
-    if (m_backend == RustBackend && m_client) {
+    if (m_backend == RustBackend) {
         if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get())) {
-            if (!m_crypto->noteOwnDeviceTrustListRequest())
-                return;
-            m_sessionDevicesLoading = true;
-            m_sessionDevicesFailed = false;
-            Q_EMIT sessionDevicesChanged();
             rust->requestDeviceList();
             return;
         }
     }
 #endif
+    m_sessionDevicesLoading = false;
+    Q_EMIT sessionDevicesChanged();
 }
 
 void AppController::refreshCryptoHealth()
@@ -11705,6 +11772,7 @@ void AppController::clearCrossAccountCaches()
     m_sessionDevicesFailed = false;
     Q_EMIT sessionDevicesChanged();
     m_crypto->retireOwnDeviceTrust();
+    m_handoffTrustFetchKey.clear();
     retireOwnDisplayNameWrite();
     retireOwnAvatarWrite();
 #ifdef ENABLE_RUST_SDK_BACKEND

@@ -23,12 +23,15 @@
 // Included, not forward-declared: these are Q_PROPERTY types, and
 // moc_SfuCallController.cpp sees only this header, so they must be complete.
 #include "calls/AudioLevelMeter.h"
+#include "calls/CallHandoff.h"
 #include "calls/CallParticipantModel.h"
 #include "calls/CallShareModel.h"
 #include "calls/CallStageState.h"
 #include "calls/WindowCaptureSrc.h"
 
 class MatrixClient;
+struct CallHandoffControl;
+struct CallHandoffOutcome;
 class QScreen;
 class RtcController;
 struct RoomInfo;
@@ -126,6 +129,12 @@ class SfuCallController : public QObject
                    CONSTANT)
     Q_PROPERTY(CallShareModel *shareModel READ shareModel CONSTANT)
     Q_PROPERTY(CallStageState *stageState READ stageState CONSTANT)
+    Q_PROPERTY(QString handoffState READ handoffState NOTIFY handoffStateChanged)
+    Q_PROPERTY(QString handoffReason READ handoffReason NOTIFY handoffStateChanged)
+    Q_PROPERTY(QString handoffRole READ handoffRole NOTIFY handoffStateChanged)
+    Q_PROPERTY(bool handoffJoinAnywayAvailable READ handoffJoinAnywayAvailable
+                   NOTIFY handoffStateChanged)
+    Q_PROPERTY(QString handoffRoom READ handoffRoom NOTIFY handoffStateChanged)
 
 public:
     enum class State {
@@ -355,7 +364,42 @@ public:
     /// no engine start or device callback can publish first.
     Q_INVOKABLE bool joinForHandoff(const QString &roomId, bool microphone,
                                    bool camera);
+    /// Finite handoff UI state: idle, joining, waiting, moving, moved,
+    /// paused or failed. "moved" is reached only after the target's
+    /// publishing was confirmed; never from a send acknowledgement alone.
+    QString handoffState() const { return m_handoffUiState; }
+    QString handoffReason() const { return m_handoffUiReason; }
+    QString handoffRole() const { return m_handoffUiRole; }
+    bool handoffJoinAnywayAvailable() const { return m_handoffUiJoinAnyway; }
+    /// Room of the failed target move this state refers to, so a surface
+    /// can tell its own failure from another room's. Empty when none.
+    QString handoffRoom() const { return m_handoffJoinAnywayRoom; }
+    /// Begin moving this room's call from the named own device to this
+    /// device. The microphone/camera booleans are this device's explicit
+    /// local choices, intersected with the source's previous intent only
+    /// after a valid ready. Returns false without joining when no trusted
+    /// candidate or operation is available.
+    Q_INVOKABLE bool moveCallHere(const QString &roomId,
+                                  const QString &sourceDevice,
+                                  bool microphone, bool camera);
+    /// Cancel a pending target move. The temporary membership is left and
+    /// this device stays muted; the source is never auto-resumed here.
+    Q_INVOKABLE void cancelHandoff();
+    /// Explicitly join the failed move's room as an ordinary second
+    /// participant, muted and camera-off. Only offered after a target
+    /// failure; it is not a successful handoff.
+    Q_INVOKABLE void joinHereAnyway();
+    /// Reverse handoff from the paused source state: this device becomes
+    /// the target of a new move whose source is the device it paused for.
+    Q_INVOKABLE bool moveCallBackHere(bool microphone, bool camera);
     Q_INVOKABLE void leave();
+    /// Clear the failed notice (and its join-anyway offer). A paused source
+    /// keeps its notice until Leave or a reverse move, so publishing can
+    /// never look resumed by dismissal.
+    Q_INVOKABLE void dismissHandoff();
+    /// Owner-cross-signing check for handoff endpoints. Unset fails closed.
+    void setHandoffTrustResolver(
+        std::function<bool(const QString &deviceId)> resolver);
     bool membershipWritesPending() const;
     void abandonOutstandingMembershipWrites();
 
@@ -739,6 +783,21 @@ public:
     {
         m_handoffQuiesceHookForTest = std::move(hook);
     }
+    void setHandoffClockForTest(std::function<qint64()> clock)
+    {
+        m_handoffClockForTest = std::move(clock);
+    }
+    /// Replaces the real join in the target's JoinTemporaryMembership step.
+    void setHandoffJoinHookForTest(
+        std::function<bool(const QString &roomId, bool microphone,
+                           bool camera)> hook)
+    {
+        m_handoffJoinForTest = std::move(hook);
+    }
+    void setHandoffOwnMemberForTest(const QVariantMap &member)
+    {
+        m_handoffOwnMemberForTest = member;
+    }
     bool confirmHandoffQuiescedForTest(quint64 generation)
     {
         return acceptHandoffQuiesced(generation);
@@ -769,6 +828,7 @@ Q_SIGNALS:
     void screenShareSourcesAvailable();
     void sourceQuiesced();
     void handoffTargetCancelRequested(quint64 token);
+    void handoffStateChanged();
     void callFailed(const QString &message);
     void callKeyRepairChanged();
 
@@ -895,6 +955,21 @@ private:
     };
     bool acceptHandoffQuiesced(quint64 generation);
     void clearHandoffFence();
+    void onHandoffControl(const CallHandoffControl &control);
+    void onHandoffOutcome(const CallHandoffOutcome &outcome);
+    void pumpHandoffCommands();
+    void executeHandoffCommand(const lightning::calls::HandoffCommand &command,
+                               bool targetRole);
+    void sendHandoffCommand(const lightning::calls::HandoffCommand &command,
+                            bool targetRole);
+    void tickHandoff();
+    void refreshHandoffUiState();
+    void resetHandoffStateMachines();
+    void maybeConfirmHandoffPublishing();
+    void restoreHandoffPausedFence();
+    bool feedHandoffMembershipJoined();
+    bool handoffTrusted(const QString &deviceId) const;
+    bool ensureHandoffSource(const CallHandoffControl &control);
     bool joinRoom(const QString &roomId, bool withVideo, bool forHandoffTarget,
                   bool targetMicrophone = false, bool targetCamera = false);
     void stopLocalPublishingForHandoff();
@@ -942,6 +1017,45 @@ private:
     bool m_targetStopped = false;
     bool m_targetTransportReady = false;
     std::function<quint64()> m_handoffQuiesceHookForTest;
+    std::optional<lightning::calls::CallHandoffSource> m_handoffSource;
+    std::optional<lightning::calls::CallHandoffTarget> m_handoffTarget;
+    QTimer m_handoffTickTimer;
+    std::function<bool(const QString &deviceId)> m_handoffTrustResolver;
+    std::function<qint64()> m_handoffClockForTest;
+    std::function<bool(const QString &roomId, bool microphone, bool camera)>
+        m_handoffJoinForTest;
+    QVariantMap m_handoffOwnMemberForTest;
+    QString m_handoffUiState = QStringLiteral("idle");
+    QString m_handoffUiReason;
+    QString m_handoffUiRole;
+    QString m_handoffUiRoom;
+    bool m_handoffUiFailed = false;
+    QString m_handoffFailedReason;
+    bool m_handoffUiJoinAnyway = false;
+    QString m_handoffJoinAnywayRoom;
+    QString m_handoffTargetRoomId;
+    QString m_handoffSourcePeerDevice;
+    lightning::calls::HandoffMember m_handoffSourcePeerMember;
+    lightning::calls::HandoffMember m_handoffOwnMember;
+    bool m_handoffLocalMicrophone = false;
+    bool m_handoffLocalCamera = false;
+    bool m_handoffReverseJoin = false;
+    bool m_handoffReverseOperation = false;
+    bool m_handoffDraining = false;
+    bool m_handoffPreserveForJoin = false;
+    QString m_handoffBoundId;
+    QString m_handoffTargetPeerDevice;
+    QSet<QString> m_handoffSourceDoneIds;
+    quint64 m_handoffSourceAccountGen = 0;
+    quint64 m_handoffSourceCallGen = 0;
+    quint64 m_handoffTargetAccountGen = 0;
+    quint64 m_handoffTargetCallGen = 0;
+    struct HandoffSendRecord {
+        QString handoffId;
+        int op = 0;
+        bool targetRole = false;
+    };
+    QHash<quint64, HandoffSendRecord> m_handoffSends;
     void startRetraction(const QString &roomId, const QString &delayId,
                          qint64 acceptedAtMs, bool longExpiry = false);
     void dispatchRetraction();
