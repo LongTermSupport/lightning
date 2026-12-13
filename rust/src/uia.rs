@@ -1155,12 +1155,13 @@ fn mark_mutation_started(job: &mut CrossSigningJob) -> Result<(), &'static str> 
 const LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The attempt still owns its record and the account lifecycle is current
-/// after the lookup; otherwise no result is written or delivered.
+/// after the lookup; otherwise no result is written or delivered. Returns
+/// (delivered, recorded): the post-lookup key identity was durably written.
 async fn settle_attempt<F>(
     attempt: &mut SetupMarker,
     lookup: F,
     lifecycle_current: impl Fn() -> bool,
-) -> bool
+) -> (bool, bool)
 where
     F: std::future::Future<Output = Option<SsssKeyId>>,
 {
@@ -1169,10 +1170,10 @@ where
         .ok()
         .flatten();
     if !lifecycle_current() || !attempt.is_current() {
-        return false;
+        return (false, false);
     }
-    let _ = attempt.result_known_if_owned(post);
-    true
+    let recorded = matches!(attempt.result_known_if_owned(post), Ok(true));
+    (true, recorded)
 }
 
 async fn drive_cross_signing(
@@ -1362,6 +1363,7 @@ pub(crate) async fn run_cross_signing_pass(
         }
         _ => 0,
     };
+    let action_for_recording_failure = action.clone();
     let result = move |ok: bool, key: Option<String>, category: &str| {
         json!({
             "type": "backup_action_result", "op_id": op_id,
@@ -1374,20 +1376,32 @@ pub(crate) async fn run_cross_signing_pass(
     };
     match drive {
         Drive::Done(key) => {
-            let delivered = match job.attempt.take() {
+            let (delivered, recording) = match job.attempt.take() {
                 Some(mut attempt) if key.is_none() || post_key_id.is_some() => {
-                    settle_attempt(
+                    let (delivered, recorded) = settle_attempt(
                         &mut attempt,
                         std::future::ready(post_key_id),
                         || timelines.lifecycle_current(lifecycle),
                     )
-                    .await
+                    .await;
+                    (delivered, Some(recorded))
                 }
-                Some(attempt) => attempt.is_current(),
-                None => timelines.lifecycle_current(lifecycle),
+                Some(attempt) => (attempt.is_current(), None),
+                None => (timelines.lifecycle_current(lifecycle), None),
             };
             if delivered && timelines.lifecycle_current(lifecycle) {
-                enqueue(&events, result(true, key, ""));
+                if recording == Some(false) {
+                    enqueue(&events, json!({
+                        "type": "backup_action_result", "op_id": op_id,
+                        "lifecycle": lifecycle, "action": action_for_recording_failure, "ok": true,
+                        "recovery_key": key.unwrap_or_default(),
+                        "key_id": serde_json::Value::Null,
+                        "saved_key_attempt": 0,
+                        "category": "",
+                    }));
+                } else {
+                    enqueue(&events, result(true, key, ""));
+                }
                 settle_typed(&mut job);
             } else {
                 settle_failure(&mut job);
@@ -2405,6 +2419,22 @@ mod cross_signing_server_tests {
     }
 
     #[tokio::test]
+    async fn a_failed_result_known_write_records_no_pending_recovery_key() {
+        let store = test_store("settle-write-failure");
+        let mut attempt =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        attempt.mutation_started().unwrap();
+        crate::recovery::fail_result_known_write(&store);
+        let settled =
+            settle_attempt(&mut attempt, async { SsssKeyId::public("settle-key") }, || true)
+                .await;
+        assert_eq!(settled, (true, false));
+        assert_eq!(crate::recovery::pending_saved_recovery_key(&store), 0);
+        drop(attempt);
+        let _ = std::fs::remove_dir_all(store);
+    }
+
+    #[tokio::test]
     async fn a_held_lookup_cannot_overwrite_a_second_attempt() {
         let store = test_store("held-second-attempt");
         let mut first =
@@ -2429,8 +2459,9 @@ mod cross_signing_server_tests {
         let second_attempt = second.attempt();
         std::fs::rename(other_store.join(ATTEMPT_FILE), store.join(ATTEMPT_FILE)).unwrap();
         release.send(()).unwrap();
-        assert!(
-            !task.await.unwrap(),
+        assert_eq!(
+            task.await.unwrap(),
+            (false, false),
             "a stale lookup must not report a live attempt"
         );
         match crate::recovery::read_marker(&store) {
@@ -2667,7 +2698,11 @@ mod cross_signing_server_tests {
         started_rx.await.expect("the lookup must start");
         live.store(false, Ordering::SeqCst);
         release.send(()).unwrap();
-        assert!(!task.await.unwrap(), "a retired lifecycle receives no result");
+        assert_eq!(
+            task.await.unwrap(),
+            (false, false),
+            "a retired lifecycle receives no result"
+        );
         match crate::recovery::read_marker(&store) {
             crate::recovery::MarkerState::Recorded(record) => {
                 assert_eq!(record.attempt, attempt_id);
@@ -2727,12 +2762,15 @@ mod cross_signing_server_tests {
                 }
                 if step >= 2 {
                     let attempt = job.attempt.as_mut().expect("attempt");
-                    assert!(settle_attempt(
-                        attempt,
-                        async { SsssKeyId::public("public-key") },
-                        || true,
-                    )
-                    .await);
+                    assert_eq!(
+                        settle_attempt(
+                            attempt,
+                            async { SsssKeyId::public("public-key") },
+                            || true,
+                        )
+                        .await,
+                        (true, true)
+                    );
                 }
                 drop(job);
                 let record = attempt_record(&store);

@@ -389,8 +389,8 @@ char *mx_rust_recover_from_backup(void *client,
 
 /*
  * The user has been shown a `setup_interrupted` backup_action_result (op 0).
- * Only a legacy notification marker may be removed by this call; a typed
- * recovery attempt still needs reconciliation or explicit saved-key confirmation.
+ * A ResultKnown marker (a returned key) is preserved; any other marker may
+ * be removed by this call.
  */
 void mx_rust_acknowledge_interrupted_setup(void *client);
 
