@@ -2053,6 +2053,24 @@ mod tests {
     }
 
     #[test]
+    fn an_aborted_attempt_with_no_previous_marker_stays_reportable() {
+        let store = test_store("saved-key-absent-previous");
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        let attempt = marker.attempt();
+        marker.finish_before_change();
+        match read_marker(&store) {
+            MarkerState::Recorded(record) => {
+                assert_eq!(record.attempt, attempt);
+                assert_eq!(record.phase, SetupPhase::Prepared);
+            }
+            other => panic!("expected the prepared attempt record, got {other:?}"),
+        }
+        assert!(interrupted_setup_to_report(&store, next_bridge_id(), 1));
+        let _ = fs::remove_dir_all(store);
+    }
+
+    #[test]
     fn a_failed_setup_keeps_the_marker_and_a_successful_one_clears_it() {
         let dir = std::env::temp_dir().join(format!(
             "lightning-recovery-marker-outcome-{}",
