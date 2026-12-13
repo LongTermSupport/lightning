@@ -974,9 +974,6 @@ void DocumentController::onProductEventFinished(
         return;
     if (m_viewGeneration != 0 && viewGeneration != m_viewGeneration)
         return;
-    if (!documentId.isEmpty() && documentId != m_documentId
-        && documentId != m_docUuid)
-        return;
     auto it = m_batches.find(opId);
     if (it == m_batches.end())
         return;
