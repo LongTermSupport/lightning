@@ -845,6 +845,7 @@ impl SetupMarker {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn finish(self) {
         let Some(path) = marker_path(&self.store) else {
             return;
@@ -904,6 +905,41 @@ pub(crate) fn interrupted_setup_to_report(store: &Path, bridge: u64, lifecycle: 
         return false;
     }
     reported.insert(store.to_path_buf(), (bridge, lifecycle, attempt));
+    true
+}
+
+fn is_returned_key(record: &SetupRecord) -> bool {
+    record.phase == SetupPhase::ResultKnown
+        && matches!(record.action, SetupAction::Enable | SetupAction::ResetKey)
+}
+
+pub(crate) fn pending_saved_recovery_key(store: &Path) -> u64 {
+    let _guard = marker_io();
+    pending_saved_recovery_key_locked(store)
+}
+
+fn pending_saved_recovery_key_locked(store: &Path) -> u64 {
+    match read_marker(store) {
+        MarkerState::Recorded(record) if is_returned_key(&record) => record.attempt,
+        _ => 0,
+    }
+}
+
+pub(crate) fn acknowledge_saved_recovery_key(store: &Path, attempt: u64) -> bool {
+    let _guard = marker_io();
+    if attempt == 0 || setup_in_flight(store)
+        || pending_saved_recovery_key_locked(store) != attempt
+    {
+        return false;
+    }
+    let Some(path) = marker_path(store) else { return false };
+    if fs::remove_file(&path).is_err() {
+        return false;
+    }
+    sync_parent(&path);
+    if let Ok(mut reported) = SETUP_REPORTED.lock() {
+        reported.remove(store);
+    }
     true
 }
 
