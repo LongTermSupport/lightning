@@ -4950,6 +4950,83 @@ LIVE: NOT TESTED.
   platform lanes). No unchecked helper runs on those platforms; the document
   feature must not be advertised there until a guard lane qualifies it.
 
+### Collaborative documents: native editor contract and verified scope
+
+- Scope: plain text only, explicit creation only. Entry is the room overflow
+  (`Documents…`, `New document…`); there is no permanent rail or toolbar entry.
+  A document belongs to one room; its identity is the server event ID of its
+  creation event. Creation needs a server acknowledgement before editing
+  (`creating` until the root event ID arrives); a title is at most 120 scalar
+  values and is immutable in v1. Offline, no shared document is claimed to
+  exist.
+- Status is queue truth, not local optimism: `Saving…`, `Saved on this
+  device` (SDK queue accepted, not yet server-shared), `Shared` (only on the
+  SDK sent confirmation), `Offline` (device queue states while the app is
+  disconnected), `Incomplete` for a failed batch, and `Unavailable` for
+  blocked/unsupported/loading-root states. Failed queue writes leave edits
+  visibly unsaved in memory and never re-queue silently. Closing with
+  memory-only edits requires an explicit Keep editing / Save and close /
+  Discard changes choice; there is no hidden plaintext rescue file, settings
+  entry or clipboard write. Typing and paste enter as one UTF-16 span; local
+  batches flush after 300 ms idle or 2 s maximum.
+- Remote patches never echo as local edits and preserve the user's selection
+  and focus; during IME composition remote updates are buffered and rebased,
+  and ending composition after permission loss inserts nothing. Undo is
+  disabled for shared mutations (Ctrl+Z/Ctrl+Shift+Z/Ctrl+Y are swallowed, and
+  the editor says so): there is no granular undo of another user's edit.
+  Recovery is a named version restore instead.
+- Versions: a label is at most 80 scalar values, heads at most 256 and must
+  resolve in this document; sender and server timestamp are provenance.
+  Viewing a version never mutates the current text. Restore is a new edit
+  behind a preview showing current and saved text; if heads change while the
+  preview is open it goes stale, refreshes, and must be confirmed again.
+  Cancel changes nothing. Restore never rewinds or replaces CRDT history.
+- Permissions are room-level only (no per-document access list): current
+  membership and send power decide editing, re-checked before queue
+  admission, with server denial authoritative. Losing permission blocks new
+  submissions and makes the editor read-only without dropping or rerouting
+  pending work through another account; leaving the room clears the captured
+  scope. Helper missing, unsupported or unadmitted renders the editor
+  read-only `Unavailable` with the build-availability explanation. No helper
+  process is spawned before the first document exchange, and no document text
+  work runs while no document is open.
+- Redaction: a redacted root removes the document entry and clears its
+  text/version views; a redacted required change makes history incomplete
+  and read-only rather than reconstructing from a cached snapshot. Neither
+  case can erase copies already read or exported by other devices — no
+  erasure guarantee is made or implied.
+- Privacy: this feature adds no plaintext document file, settings value,
+  search index or clipboard write and logs no document text (fixed category
+  strings only). The SDK send queue/event cache remain the persistence
+  owner. Screenshots for evidence use synthetic editor content only.
+- Verified scope (automated, this card): `document-editor-qml` (create
+  gating and signal, typing spans, remote patch without echo, selection and
+  focus preservation, IME commit/cancel/permission-loss, undo blocked,
+  version list/save, restore preview/stale-refresh/cancel/confirm, helper
+  missing, permission loss on overflow and sheet, unsaved-close choices,
+  save-and-close flush failure, narrow/large-text/RTL bounds),
+  `document-controller` (creating→shared gating, queued=saved-locally vs
+  sent=shared, queue-write and send failures, blocked/preserved pending
+  work, version/restore gates, stale-generation rejection),
+  `document-worker-admission`, `document-worker-layout`,
+  `document-worker-linux-limits` and `product-event-bridge`, plus the Rust
+  `document` tests (redacted root/change/version, history-incomplete
+  coverage). NOT TESTED by this card: any live GUI/server journey —
+  real-room create/edit/converge/reconnect, permission loss and redaction
+  against a server, Element fallback rendering, and the Windows/macOS
+  helper lanes. No live claim may be made from the suites above.
+- Production wiring limit, until the pane wiring lands: `TimelinePane`
+  passes no init change to `createDocument` (which refuses an empty one as
+  unsupported), binds no document list to `DocumentsSheet` and no version
+  snapshot to `DocumentEditor`, and has no handler for its
+  `saveVersionRequested`; no production caller feeds
+  `DocumentController::applyRemotePatch`/`appendEdits` (its
+  `localEditRequested` has no listener) and the Rust reducer activation
+  (`open_document_events`) has no caller. The real-window journey therefore
+  stops at the empty sheet / `Unavailable` editor today; the components are
+  proven only at the automated level above and must not be described as
+  live-proven.
+
 ### Reporting
 
 A report goes only to the administrators of the reporter's own homeserver
@@ -5020,3 +5097,119 @@ settings, caches or the search index, and logs carry scope kind, counts,
 durations and error category only. Model choice lives in Settings -> Labs ->
 Local AI; summaries make no network request, inference runs in the separate
 runtime process.
+
+### Collaborative documents: replay limits and measured bounds
+
+- Budgets (pinned by `document_default_limits_match_the_reviewed_budgets`):
+  64 KiB rendered UTF-8, 4 MiB total accepted encoded changes, 20,000 changes,
+  512 actors, 256 heads, 256 unresolved changes and 1 MiB unresolved bytes;
+  helper frames are capped at 16 KiB headers and 64 KiB payloads. Exceeding a
+  budget is a finite `limit_*` refusal with the prior state unchanged, never
+  truncation labelled complete. Limits are never inferred from input byte
+  size alone.
+- Measured on the Linux CI runner (GitLab `saas-linux-2xlarge-amd64`, Rust
+  backend tree, 2026-12-11): a 64 KiB rendered change and the full
+  512-actor budget (init actor plus 511 ingested) each completed within the
+  asserted 10 s bound; 12 repeated
+  helper admit/exchange/terminate cycles (echo, over-memory and hanging
+  fixtures) left no helper process alive and parent `VmRSS` growth within
+  16 MiB of the post-warmup baseline; a hanging helper exchange returned at
+  its 800 ms deadline while the parent event loop kept ticking. Gates:
+  `document-worker` (`frameCapsAcceptAtTheCapAndRefuseOneByteOver`,
+  `repeatedCyclesLeaveNoHelperAndNoParentGrowth`,
+  `hangingHelperKeepsParentEventLoopResponsive`), the Rust tests
+  `document_rendered_text_at_cap_accepted_over_cap_rejected_unchanged`,
+  `document_actors_at_cap_accepted_next_actor_rejected_unchanged`,
+  `document_heads_at_cap_accepted_next_head_rejected_unchanged`,
+  `document_pending_at_cap_accepted_next_unresolved_rejected_then_drains`,
+  `document_pending_bytes_rejected_before_the_count_cap`,
+  `document_change_count_at_reduced_cap_accepted_next_rejected_unchanged`,
+  `document_total_change_bytes_at_cap_accepted_next_change_rejected_unchanged`,
+  `document_hostile_garbage_changes_are_rejected_without_state_change` and
+  `document_dependency_heavy_change_waits_for_every_head`. The 20,000-change
+  and 4 MiB totals are exercised exactly at reduced caps through the same
+  checks; their default values are pinned, not re-ingested at full size.
+- Windows and macOS helper guards: NOT RUN (pj-doc-22/23 parked for the
+  platform lanes). No unchecked helper runs on those platforms; the document
+  feature must not be advertised there until a guard lane qualifies it.
+
+### Collaborative documents: native editor contract and verified scope
+
+- Scope: plain text only, explicit creation only. Entry is the room overflow
+  (`Documents…`, `New document…`); there is no permanent rail or toolbar entry.
+  A document belongs to one room; its identity is the server event ID of its
+  creation event. Creation needs a server acknowledgement before editing
+  (`creating` until the root event ID arrives); a title is at most 120 scalar
+  values and is immutable in v1. Offline, no shared document is claimed to
+  exist.
+- Status is queue truth, not local optimism: `Saving…`, `Saved on this
+  device` (SDK queue accepted, not yet server-shared), `Shared` (only on the
+  SDK sent confirmation), `Offline` (device queue states while the app is
+  disconnected), `Incomplete` for a failed batch, and `Unavailable` for
+  blocked/unsupported/loading-root states. Failed queue writes leave edits
+  visibly unsaved in memory and never re-queue silently. Closing with
+  memory-only edits requires an explicit Keep editing / Save and close /
+  Discard changes choice; there is no hidden plaintext rescue file, settings
+  entry or clipboard write. Typing and paste enter as one UTF-16 span; local
+  batches flush after 300 ms idle or 2 s maximum.
+- Remote patches never echo as local edits and preserve the user's selection
+  and focus; during IME composition remote updates are buffered and rebased,
+  and ending composition after permission loss inserts nothing. Undo is
+  disabled for shared mutations (Ctrl+Z/Ctrl+Shift+Z/Ctrl+Y are swallowed, and
+  the editor says so): there is no granular undo of another user's edit.
+  Recovery is a named version restore instead.
+- Versions: a label is at most 80 scalar values, heads at most 256 and must
+  resolve in this document; sender and server timestamp are provenance.
+  Viewing a version never mutates the current text. Restore is a new edit
+  behind a preview showing current and saved text; if heads change while the
+  preview is open it goes stale, refreshes, and must be confirmed again.
+  Cancel changes nothing. Restore never rewinds or replaces CRDT history.
+- Permissions are room-level only (no per-document access list): current
+  membership and send power decide editing, re-checked before queue
+  admission, with server denial authoritative. Losing permission blocks new
+  submissions and makes the editor read-only without dropping or rerouting
+  pending work through another account; leaving the room clears the captured
+  scope. Helper missing, unsupported or unadmitted renders the editor
+  read-only `Unavailable` with the build-availability explanation. No helper
+  process is spawned before the first document exchange, and no document text
+  work runs while no document is open.
+- Redaction: a redacted root removes the document entry and clears its
+  text/version views; a redacted required change makes history incomplete
+  and read-only rather than reconstructing from a cached snapshot. Neither
+  case can erase copies already read or exported by other devices — no
+  erasure guarantee is made or implied.
+- Privacy: this feature adds no plaintext document file, settings value,
+  search index or clipboard write and logs no document text (fixed category
+  strings only). The SDK send queue/event cache remain the persistence
+  owner. Screenshots for evidence use synthetic editor content only.
+- Verified scope (automated, this card): `document-editor-qml` (create
+  gating and signal, typing spans, remote patch without echo, selection and
+  focus preservation, IME commit/cancel/permission-loss, undo blocked,
+  version list/save, restore preview/stale-refresh/cancel/confirm, helper
+  missing, permission loss on overflow and sheet, unsaved-close choices,
+  save-and-close flush failure, narrow/large-text/RTL bounds),
+  `document-controller` (creating→shared gating, queued=saved-locally vs
+  sent=shared, queue-write and send failures, blocked/preserved pending
+  work, version/restore gates, stale-generation rejection),
+  `document-worker*` and `product-event-bridge`, plus the Rust `document`
+  tests (redacted root/change/version, history-incomplete coverage). NOT
+  TESTED by this card: any live GUI/server journey — real-room
+  create/edit/converge/reconnect, permission loss and redaction against a
+  server, Element fallback rendering, and the Windows/macOS helper lanes
+  above. No live claim may be made from the suites above. This landing is
+  code and automated evidence only: the PJ-DOC-20 encrypted three-client
+  live matrix (concurrent/offline edits, delayed keys, version
+  read/restore, permission removal, redaction, restart recovery, plain-room
+  admission repeat) is deferred until the production wiring below lands,
+  and remains NOT TESTED until a live run records it.
+- Production wiring limit, until the pane wiring lands: `TimelinePane`
+  passes no init change to `createDocument` (which refuses an empty one as
+  unsupported), binds no document list to `DocumentsSheet` and no version
+  snapshot to `DocumentEditor`, and has no handler for its
+  `saveVersionRequested`; no production caller feeds
+  `DocumentController::applyRemotePatch`/`appendEdits` (its
+  `localEditRequested` has no listener) and the Rust reducer activation
+  (`open_document_events`) has no caller. The real-window journey therefore
+  stops at the empty sheet / `Unavailable` editor today; the components are
+  proven only at the automated level above and must not be described as
+  live-proven.

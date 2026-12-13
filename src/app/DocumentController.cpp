@@ -399,8 +399,9 @@ void DocumentController::flush()
 
 bool DocumentController::saveVersion(const QString &label)
 {
-    if (!m_client || !m_client->supportsProductEvents()
+    if (!m_client || !m_client->supportsProductEvents() || m_blocked
         || m_documentId.isEmpty() || m_rootOp != 0
+        || m_status == QLatin1String("blocked")
         || m_status == QLatin1String("loading")
         || m_status == QLatin1String("creating")
         || m_status == QLatin1String("failed")
@@ -883,6 +884,7 @@ void DocumentController::clearScope()
     m_applyingRemote = false;
     m_status = QStringLiteral("unavailable");
     m_error.clear();
+    m_blocked = false;
     ++m_versionSelection;
     clearVersionView();
     m_versionError.clear();
@@ -1122,11 +1124,7 @@ void DocumentController::onProductEventFinished(
         || category == QLatin1String("not_joined");
     const bool preAdmission =
         !it->admitted
-        && ((stage == QLatin1String("refused")
-             && (denied || it->kind != BatchKind::Change
-                 || category == QLatin1String("unavailable")
-                 || category == QLatin1String("rejected")
-                 || category == QLatin1String("queue_unavailable")))
+        && (stage == QLatin1String("refused")
             || (it->kind == BatchKind::Change
                 && stage == QLatin1String("failed")
                 && (category == QLatin1String("rejected")
@@ -1143,12 +1141,13 @@ void DocumentController::onProductEventFinished(
                 m_restoredPending = true;
             m_buffer = restored + m_buffer;
         }
-        m_bufferFailed = true;
-        if (denied)
+        if (denied) {
             setBlocked(category);
-        else
-            setStatus(QStringLiteral("failed"),
-                      category.isEmpty() ? stage : category);
+            return;
+        }
+        m_bufferFailed = true;
+        setStatus(QStringLiteral("failed"),
+                  category.isEmpty() ? stage : category);
         return;
     }
     it->state = BatchState::Failed;
