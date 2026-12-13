@@ -580,8 +580,28 @@ private Q_SLOTS:
             rowFor(f.model, QStringLiteral("setupIncomplete"));
         QCOMPARE(row.value(QString::fromLatin1(kActionId)).toString(),
                  QStringLiteral("openBackupSetup"));
-        QVERIFY(row.value(QString::fromLatin1(kExplanation)).toString()
-                    .contains(QStringLiteral("interrupted")));
+        const QString explanation =
+            row.value(QString::fromLatin1(kExplanation)).toString();
+        QVERIFY(explanation.contains(QStringLiteral("interrupted")));
+        QVERIFY(!explanation.contains(QStringLiteral("never given")));
+        QVERIFY(!explanation.contains(QStringLiteral("could be shown")));
+    }
+
+    void interruptedNoticeSurvivesARetry()
+    {
+        Fixture f;
+        f.apply(readySnapshot());
+        Q_EMIT f.client.backupActionFinished(
+            0, QStringLiteral("enable"), false, QString(),
+            QStringLiteral("setup_interrupted"));
+        QVERIFY(issueIds(f.model).contains(QStringLiteral("setupIncomplete")));
+
+        f.backup.runAction(QStringLiteral("enable"));
+        QVERIFY(issueIds(f.model).contains(QStringLiteral("setupIncomplete")));
+        Q_EMIT f.client.backupActionFinished(
+            f.client.lastOp, QStringLiteral("enable"), false, QString(),
+            QStringLiteral("network"));
+        QVERIFY(issueIds(f.model).contains(QStringLiteral("setupIncomplete")));
     }
 
     void everyActionIdComesFromTheFixedAllowlist()
