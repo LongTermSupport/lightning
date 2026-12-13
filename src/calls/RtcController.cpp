@@ -578,6 +578,7 @@ void RtcController::onSessionReceived(quint64 opId,
         || previous.slotClosed != session.slotClosed
         || previous.slotPresent != session.slotPresent
         || previous.focusServiceUrl != session.focusServiceUrl
+        || previous.incompleteMembership != session.incompleteMembership
         || !std::equal(previous.participants.cbegin(),
                        previous.participants.cend(),
                        session.participants.cbegin(),
@@ -592,6 +593,9 @@ void RtcController::onSessionReceived(quint64 opId,
                                && a.intent == b.intent
                                && a.displayName == b.displayName
                                && a.avatarMxc == b.avatarMxc
+                               && a.protocol == b.protocol
+                               && a.memberInstance == b.memberInstance
+                               && a.authenticatedDevice == b.authenticatedDevice
                                && a.joinedAtMs == b.joinedAtMs
                                && a.authenticated == b.authenticated
                                && a.encrypted == b.encrypted;
@@ -707,7 +711,16 @@ int RtcController::authoritativeParticipantCount(const QString &roomId) const
         && it->source != QLatin1String("server")
         && it->source != QLatin1String("server-none"))
         return -1;
+    if (it->rawMembershipCapped || it->incompleteMembership)
+        return -1;
     return it->slotClosed ? 0 : int(it->participants.size());
+}
+
+bool RtcController::membershipIncomplete(const QString &roomId) const
+{
+    const auto it = m_sessions.constFind(roomId);
+    return it != m_sessions.cend()
+        && (it->incompleteMembership || it->rawMembershipCapped);
 }
 
 bool RtcController::membershipViewComplete(const QString &roomId) const
@@ -724,6 +737,7 @@ bool RtcController::membershipViewComplete(const QString &roomId) const
     // Rust truncates the read and the aggregated member list at these caps;
     // at either cap a missing member cannot be told apart from truncation.
     return !it->rawMembershipCapped
+        && !it->incompleteMembership
         && it->rawMembershipEvents < kMembershipRawEventCap
         && it->participants.size() < kMembershipMemberCap;
 }
@@ -883,7 +897,6 @@ QVariantMap RtcController::participantForIdentity(
         noteUnresolvedIdentity(identity, QStringLiteral("no live session"));
         return out;
     }
-    const RtcParticipant *matched = nullptr;
     int plainTried = 0;
     int sessionHashTried = 0;
     int stickyHashTried = 0;
@@ -894,17 +907,52 @@ QVariantMap RtcController::participantForIdentity(
             ++plainTried;
         if (!participant.hashedRtcIdentity.isEmpty())
             ++sessionHashTried;
-        if (participant.rtcIdentity != identity
-            && participant.hashedRtcIdentity != identity)
-            continue;
+    }
+
+    // A salted hash is bound to the sender, so it outranks an event-content
+    // rtcIdentity/memberInstance claim. Within the winning class a row with
+    // SDK-proven device identity cannot be made ambiguous by an unproven one.
+    const auto proven = [](const RtcParticipant &participant) {
+        return !participant.authenticatedDevice.isEmpty();
+    };
+    const auto consider = [&proven](const RtcParticipant *&matched,
+                                    const RtcParticipant &candidate) {
+        if (!matched) {
+            matched = &candidate;
+            return true;
+        }
+        if (proven(*matched) != proven(candidate)) {
+            if (!proven(*matched))
+                matched = &candidate;
+            return true;
+        }
         // A duplicate member id under two devices can produce the same hash.
         // Do not bind a key ring to whichever membership happened to sort first.
-        if (matched && (matched->userId != participant.userId
-                        || matched->deviceId != participant.deviceId)) {
-            noteUnresolvedIdentity(identity, QStringLiteral("ambiguous membership match"));
-            return {};
+        return matched->userId == candidate.userId
+            && matched->deviceId == candidate.deviceId;
+    };
+    const auto ambiguous = [&]() {
+        noteUnresolvedIdentity(identity,
+                               QStringLiteral("ambiguous membership match"));
+        return QVariantMap{};
+    };
+
+    const RtcParticipant *matched = nullptr;
+    for (const RtcParticipant &participant : it->participants) {
+        if (participant.hashedRtcIdentity != identity)
+            continue;
+        if (!consider(matched, participant))
+            return ambiguous();
+    }
+    if (!matched) {
+        for (const RtcParticipant &participant : it->participants) {
+            if (participant.rtcIdentity != identity
+                && (participant.memberInstance.isEmpty()
+                    || participant.memberInstance != identity))
+                continue;
+            if (!consider(matched, participant))
+                return ambiguous();
         }
-        matched = &participant;
     }
     if (matched) {
         out.insert(QStringLiteral("userId"), matched->userId);
@@ -916,6 +964,8 @@ QVariantMap RtcController::participantForIdentity(
         out.insert(QStringLiteral("focusServiceUrl"), matched->focusServiceUrl);
         out.insert(QStringLiteral("joinedAtMs"), matched->joinedAtMs);
         out.insert(QStringLiteral("wireFormat"), matched->wireFormat);
+        out.insert(QStringLiteral("protocol"), matched->protocol);
+        out.insert(QStringLiteral("memberInstance"), matched->memberInstance);
         out.insert(QStringLiteral("rtcIdentity"), matched->rtcIdentity);
         out.insert(QStringLiteral("hashedRtcIdentity"),
                    matched->hashedRtcIdentity);
