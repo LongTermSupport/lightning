@@ -2628,8 +2628,9 @@ mod tests {
         );
         assert_eq!(input.with_scope(|s| s.reducer.sink().applies), Some(0));
         assert_eq!(
-            input.with_scope(|s| current_text(&s.reducer)).flatten().as_deref(),
-            Some("")
+            input
+                .with_scope(|s| s.reducer.sink().engine.as_ref().unwrap().current_text().unwrap()),
+            Some(String::new())
         );
 
         let version_id = "$unseen-version:localhost";
@@ -3018,6 +3019,7 @@ mod tests {
                 ),
                 Delivery::Accepted(Accepted::Root)
             );
+            input.with_scope(|scope| scope.reducer.history = super::history::Coverage::Complete);
             if !joined {
                 assert_eq!(
                     input.with_scope(|s| s.reducer.can_send()),

@@ -985,6 +985,16 @@ mod tests {
                     "event_id": "$me", "origin_server_ts": 1_700_000_000_000u64,
                     "content": { "membership": "join" },
                 })),
+                raw(json!({
+                    "type": "m.room.power_levels", "state_key": "", "sender": me,
+                    "event_id": "$levels", "origin_server_ts": 1_700_000_000_001u64,
+                    "content": {
+                        "users": { &me: 100 }, "users_default": 0,
+                        "events": {}, "events_default": 0, "state_default": 50,
+                        "ban": 50, "kick": 50, "redact": 50, "invite": 0,
+                        "notifications": { "room": 50 },
+                    },
+                })),
             ];
             response.rooms.insert(room.to_owned(), entry);
             client

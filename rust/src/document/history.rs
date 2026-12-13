@@ -1504,7 +1504,7 @@ mod tests {
             None,
         )]);
         let report = run(&input, &room, &root_event, &mut source, None, fast()).await;
-        assert_eq!(report.coverage, Coverage::Incomplete(Stop::Unavailable));
+        assert_eq!(report.coverage, Coverage::Incomplete(Stop::Redacted));
         assert_eq!(report.redacted, 1);
         assert_eq!(
             input.with_scope(|scope| scope.reducer.root_state(ROOT_ID)),
@@ -2303,7 +2303,31 @@ mod tests {
 
     #[tokio::test]
     async fn document_history_watch_room_catch_up_applies_once_after_settle() {
+        use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+
         let (server, room_id, room) = plain_room().await;
+        let own = room.own_user_id().to_string();
+        let mut response = v5::Response::new("permitted-pos".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.required_state = vec![Raw::from_json_string(json!({
+            "type": "m.room.power_levels", "state_key": "",
+            "event_id": "$levels:localhost", "sender": own.clone(),
+            "origin_server_ts": 3,
+            "content": {
+                "users": { own.clone(): 100 }, "users_default": 0,
+                "events": {}, "events_default": 0, "state_default": 50,
+                "ban": 50, "kick": 50, "redact": 50, "invite": 0,
+                "notifications": { "room": 50 },
+            },
+        }).to_string()).unwrap()];
+        response.rooms.insert(room_id.clone(), entry);
+        room.client()
+            .process_sliding_sync_test_helper(
+                &response,
+                &matrix_sdk_base::RequestedRequiredStates::default(),
+            )
+            .await
+            .unwrap();
         let (root_content, creator, init) = root_payload();
         let root_event = sdk_event(ROOT_ID, DOCUMENT, ALICE, &root_content);
         let changes = chained_changes(&init, &creator, &["a", "b", "c"]);
