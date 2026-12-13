@@ -1642,9 +1642,9 @@ private Q_SLOTS:
         client.finish(refusedOp,
                       MatrixClient::ProductEventKind::DocumentChange, false,
                       false, QStringLiteral("refused"), QString(),
-                      QStringLiteral("malformed"));
+                      QStringLiteral("rejected"));
         QCOMPARE(controller.status(), QStringLiteral("failed"));
-        QCOMPARE(controller.error(), QStringLiteral("malformed"));
+        QCOMPARE(controller.error(), QStringLiteral("rejected"));
         QVERIFY(!controller.canEdit());
         QCOMPARE(controller.pendingBatches(), 1);
         QCOMPARE(controller.m_buffer, QStringList{ change("one") });
