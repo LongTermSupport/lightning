@@ -225,6 +225,7 @@ fn acknowledgement_path(store: &Path) -> Option<PathBuf> {
 }
 
 /// The key-minting routes a marker can describe.
+/// `Unknown` denotes a legacy attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SetupAction {
@@ -407,8 +408,10 @@ pub(crate) fn read_marker(store: &Path) -> MarkerState {
     let Some(path) = marker_path(store) else {
         return MarkerState::Absent;
     };
-    let Ok(meta) = fs::metadata(&path) else {
-        return MarkerState::Absent;
+    let meta = match fs::metadata(&path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return MarkerState::Absent,
+        Err(_) => return MarkerState::Unknown,
     };
     if !meta.is_file() || meta.len() > MAX_MARKER_BYTES {
         return MarkerState::Unknown;
@@ -428,14 +431,16 @@ fn decode_record(text: &str) -> Option<SetupRecord> {
     (record.v == MARKER_VERSION && facts_consistent).then_some(record)
 }
 
-fn next_attempt(store: &Path) -> u64 {
+fn next_attempt(store: &Path) -> io::Result<u64> {
     let previous = match read_marker(store) {
         MarkerState::Recorded(record) => record.attempt,
         MarkerState::Absent | MarkerState::Unknown => 0,
     };
-    NEXT_ATTEMPT
-        .fetch_add(1, Ordering::Relaxed)
-        .max(previous.saturating_add(1))
+    let exhausted = || io::Error::other("setup attempt counter exhausted");
+    let next = NEXT_ATTEMPT.load(Ordering::Relaxed)
+        .max(previous.checked_add(1).ok_or_else(exhausted)?);
+    NEXT_ATTEMPT.store(next.checked_add(1).ok_or_else(exhausted)?, Ordering::Relaxed);
+    Ok(next)
 }
 
 fn now_ms() -> u64 {
@@ -445,6 +450,7 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+// Callers hold MARKER_IO across the attempt check and write.
 fn write_record(path: &Path, record: &SetupRecord) -> io::Result<()> {
     write_json_atomic(path, record)
 }
@@ -643,6 +649,7 @@ pub(crate) enum ClaimError {
 pub(crate) struct SetupMarker {
     store: PathBuf,
     record: SetupRecord,
+    previous: MarkerState,
 }
 
 impl SetupMarker {
@@ -687,7 +694,7 @@ impl SetupMarker {
             v: MARKER_VERSION,
             action,
             phase: SetupPhase::Prepared,
-            attempt: next_attempt(store),
+            attempt: next_attempt(store).map_err(ClaimError::Io)?,
             pre,
             post_key_id: None,
             started_ms: now_ms(),
@@ -696,8 +703,9 @@ impl SetupMarker {
         if let Ok(mut running) = SETUP_IN_FLIGHT.lock() {
             running.insert(store.to_path_buf());
         }
-        Ok(Self { store: store.to_path_buf(), record })
+        Ok(Self { store: store.to_path_buf(), record, previous: expected.clone() })
     }
+
 
     /// Durably record that the SDK call which can create or rotate secrets is
     /// about to start. `Err` means the caller must not perform it.
@@ -728,6 +736,38 @@ impl SetupMarker {
         }
         self.advance(SetupPhase::ResultKnown, post_key_id)?;
         Ok(true)
+    }
+
+
+
+    pub(crate) fn finish_before_change(self) {
+        let Some(path) = marker_path(&self.store) else { return };
+        let _guard = marker_io();
+        if !self.is_current_attempt() {
+            return;
+        }
+        match &self.previous {
+            MarkerState::Absent => {
+                if fs::remove_file(&path).is_ok() {
+                    sync_parent(&path);
+                }
+            }
+            MarkerState::Recorded(previous) => {
+                let _ = write_record(&path, previous);
+            }
+            // The unreadable previous bytes were already replaced by begin;
+            // dropping our own record leaves no pending marker behind.
+            MarkerState::Unknown => {
+                if fs::remove_file(&path).is_ok() {
+                    sync_parent(&path);
+                }
+            }
+        }
+    }
+
+    fn is_current_attempt(&self) -> bool {
+        matches!(read_marker(&self.store), MarkerState::Recorded(current)
+            if current.attempt == self.record.attempt)
     }
 
     pub(crate) fn attempt(&self) -> u64 {
@@ -810,17 +850,11 @@ pub(crate) fn next_bridge_id() -> u64 {
 }
 
 pub(crate) fn interrupted_setup_to_report(store: &Path, bridge: u64, lifecycle: u64) -> bool {
-    let Some(path) = marker_path(store) else {
-        return false;
-    };
-    if SETUP_IN_FLIGHT
-        .lock()
-        .map(|running| running.contains(store))
-        .unwrap_or(false)
-    {
+    if marker_path(store).is_none() {
         return false;
     }
-    if !path.exists() {
+    let _guard = marker_io();
+    if setup_in_flight(store) {
         return false;
     }
     if matches!(
@@ -828,6 +862,9 @@ pub(crate) fn interrupted_setup_to_report(store: &Path, bridge: u64, lifecycle: 
         MarkerState::Recorded(record)
             if record.phase == SetupPhase::ResultKnown && record.post_key_id.is_none()
     ) {
+        return false;
+    }
+    if matches!(read_marker(store), MarkerState::Absent) {
         return false;
     }
     let Ok(mut reported) = SETUP_REPORTED.lock() else {
@@ -840,9 +877,59 @@ pub(crate) fn interrupted_setup_to_report(store: &Path, bridge: u64, lifecycle: 
     true
 }
 
+fn is_returned_key(record: &SetupRecord) -> bool {
+    record.phase == SetupPhase::ResultKnown
+        && record.post_key_id.is_some()
+        && matches!(record.action, SetupAction::Enable | SetupAction::ResetKey)
+}
+
+pub(crate) fn pending_saved_recovery_key(store: &Path) -> u64 {
+    let _guard = marker_io();
+    pending_saved_recovery_key_locked(store)
+}
+
+fn pending_saved_recovery_key_locked(store: &Path) -> u64 {
+    match read_marker(store) {
+        MarkerState::Recorded(record) if is_returned_key(&record) => record.attempt,
+        _ => 0,
+    }
+}
+
+pub(crate) fn pending_saved_recovery_key_id(
+    store: &Path,
+    attempt: u64,
+) -> Option<SsssKeyId> {
+    match read_marker(store) {
+        MarkerState::Recorded(record)
+            if is_returned_key(&record) && record.attempt == attempt =>
+        {
+            record.post_key_id
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn acknowledge_saved_recovery_key(
+    store: &Path,
+    attempt: u64,
+    current: Option<&SsssKeyId>,
+) -> bool {
+    let expected = {
+        let _guard = marker_io();
+        if attempt == 0 || setup_in_flight(store) {
+            return false;
+        }
+        pending_saved_recovery_key_id(store, attempt)
+    };
+    let Some(expected) = expected else { return false };
+    record_key_acknowledgement(store, &expected, current, Some(attempt)).recorded()
+}
+
 pub(crate) fn acknowledge_interrupted_setup(store: &Path) {
     let _guard = marker_io();
-    // Displaying an interruption prompt is not acknowledgement of a key.
+    if setup_in_flight(store) {
+        return;
+    }
     if matches!(
         read_marker(store),
         MarkerState::Recorded(record) if record.phase == SetupPhase::ResultKnown
@@ -850,7 +937,7 @@ pub(crate) fn acknowledge_interrupted_setup(store: &Path) {
         return;
     }
     if let Some(path) = marker_path(store) {
-        let _ = std::fs::remove_file(path);
+        let _ = fs::remove_file(path);
     }
     if let Ok(mut reported) = SETUP_REPORTED.lock() {
         reported.remove(store);
@@ -1875,6 +1962,97 @@ mod tests {
         assert_eq!(recover_outcome(true, false), "ok");
         assert_eq!(recover_outcome(false, true), "ok_no_backup");
         assert_eq!(recover_outcome(false, false), "nothing_restored");
+    }
+
+    #[test]
+    fn saved_key_acknowledgement_is_durable_and_attempt_scoped() {
+        let store = test_store("saved-key-ack");
+        let other = test_store("saved-key-other-account");
+        let key = SsssKeyId::public("saved-key-id-a").unwrap();
+        let changed = SsssKeyId::public("saved-key-id-b").unwrap();
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        marker.mutation_started().unwrap();
+        let attempt = marker.attempt();
+        marker.result_known(Some(key.clone())).unwrap();
+        drop(marker);
+        assert_ne!(attempt, 0);
+        assert_eq!(pending_saved_recovery_key(&store), attempt);
+        assert_eq!(pending_saved_recovery_key(&other), 0);
+        assert!(interrupted_setup_to_report(&store, next_bridge_id(), 1));
+        acknowledge_interrupted_setup(&store);
+        assert_eq!(pending_saved_recovery_key(&store), attempt);
+        assert!(!acknowledge_saved_recovery_key(&other, attempt, Some(&key)));
+        assert!(!acknowledge_saved_recovery_key(&store, attempt + 1, Some(&key)));
+        assert!(!acknowledge_saved_recovery_key(&store, attempt, Some(&changed)));
+        assert_eq!(acknowledged_key(&store), None);
+        assert_eq!(pending_saved_recovery_key(&store), attempt);
+        assert!(!acknowledge_saved_recovery_key(&store, attempt, None));
+        assert_eq!(acknowledged_key(&store), None);
+        assert_eq!(pending_saved_recovery_key(&store), attempt);
+
+        let mut newer =
+            SetupMarker::begin(&store, SetupAction::ResetKey, RecoveryFacts::unknown()).unwrap();
+        newer.mutation_started().unwrap();
+        let newer_attempt = newer.attempt();
+        newer.result_known(Some(changed.clone())).unwrap();
+        drop(newer);
+        assert_ne!(newer_attempt, attempt);
+        assert!(!acknowledge_saved_recovery_key(&store, attempt, Some(&changed)));
+        assert_eq!(pending_saved_recovery_key(&store), newer_attempt);
+        assert!(acknowledge_saved_recovery_key(&store, newer_attempt, Some(&changed)));
+        assert_eq!(acknowledged_key(&store), Some(changed.clone()));
+        assert_eq!(pending_saved_recovery_key(&store), 0);
+        assert_eq!(read_marker(&store), MarkerState::Absent);
+        assert!(!acknowledge_saved_recovery_key(&store, newer_attempt, Some(&changed)));
+        let _ = fs::remove_dir_all(store);
+        let _ = fs::remove_dir_all(other);
+    }
+
+    #[test]
+    fn saved_key_acknowledgement_survives_an_enable_that_changed_nothing() {
+        let store = test_store("saved-key-no-change");
+        let key = SsssKeyId::public("saved-key-id-a").unwrap();
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        marker.mutation_started().unwrap();
+        let attempt = marker.attempt();
+        marker.result_known(Some(key.clone())).unwrap();
+        drop(marker);
+
+        let mut retry =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        retry.mutation_started().unwrap();
+        retry.finish_before_change();
+        assert_eq!(pending_saved_recovery_key(&store), attempt);
+        assert!(acknowledge_saved_recovery_key(&store, attempt, Some(&key)));
+        assert_eq!(read_marker(&store), MarkerState::Absent);
+        let _ = fs::remove_dir_all(store);
+    }
+
+    #[test]
+    fn a_result_known_marker_without_a_key_id_is_not_pending() {
+        let store = test_store("saved-key-no-key-id");
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        marker.mutation_started().unwrap();
+        marker.result_known(None).unwrap();
+        drop(marker);
+        assert_eq!(pending_saved_recovery_key(&store), 0);
+        let _ = fs::remove_dir_all(store);
+    }
+
+    #[test]
+    fn an_unreadable_previous_marker_is_dropped_by_an_aborted_attempt() {
+        let store = test_store("saved-key-unknown-previous");
+        std::fs::write(store.join(SETUP_MARKER), b"not a marker").unwrap();
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        marker.mutation_started().unwrap();
+        marker.finish_before_change();
+        assert_eq!(read_marker(&store), MarkerState::Absent);
+        assert_eq!(pending_saved_recovery_key(&store), 0);
+        let _ = fs::remove_dir_all(store);
     }
 
     #[test]
