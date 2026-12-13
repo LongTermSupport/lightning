@@ -82,7 +82,7 @@ Popup {
         commandMode = false
         commandScope = "actions"
         switcher._pendingNewTab = false
-        replacePaneId = 
+        replacePaneId = ""
         if (switcher._labsRowsHeld)
             switcher.refreshLabsAccountRows()
         // A filtered-away opener may no longer be focusable. Wait until Qt
