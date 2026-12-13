@@ -535,6 +535,8 @@ void BackupController::showReconciliation(const QString &category)
     }
     Q_EMIT stateChanged();
     Q_EMIT cryptoHealthStale();
+    if (m_client)
+        m_client->acknowledgeInterruptedSetup();
 }
 
 QString BackupController::recoveryFailureText(const QString &category,
