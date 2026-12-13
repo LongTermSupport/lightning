@@ -4907,6 +4907,7 @@ LIVE: NOT TESTED.
   target setting (`localAi/translation/target`) is device-local: the Labs
   choice is "Interface language" or an installed target language, and with
   no model installed the card says so instead of offering a choice.
+
 ### Collaborative documents: native editor contract and verified scope
 
 - Scope: plain text only, explicit creation only. Entry is the room overflow
