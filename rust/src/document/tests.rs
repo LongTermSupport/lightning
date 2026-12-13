@@ -984,7 +984,8 @@ mod crash {
     use matrix_sdk::{
         cross_process_lock::CrossProcessLockConfig,
         ruma::{
-            api::client::sync::sync_events::v5, event_id, events::AnyMessageLikeEventContent,
+            api::client::sync::sync_events::msc4186 as v5, event_id,
+            events::AnyMessageLikeEventContent,
             room_id, serde::Raw, EventId, RoomId,
         },
         send_queue::{LocalEcho, LocalEchoContent, RoomSendQueueUpdate},
@@ -1071,7 +1072,6 @@ mod crash {
 
     async fn seed(server: &MatrixMockServer, server_url: &str, store: &Path, rid: &RoomId) {
         let client = open(server_url, store).await;
-        client.event_cache().subscribe().unwrap();
         server.sync_joined_room(&client, rid).await;
         let mut response = v5::Response::new("1".to_owned());
         let mut room_entry = v5::response::Room::default();
@@ -1093,7 +1093,7 @@ mod crash {
             .unwrap();
         let room = client.get_room(rid).expect("the seeded room");
         assert_eq!(room.state(), RoomState::Joined);
-        let (cache, _handles) = room.event_cache().await.expect("event cache");
+        let (cache, _handles) = crate::sdk_room_cache(&room).await.expect("event cache");
         let seeded_id = EventId::parse("$seeded15").expect("seeded event id");
         let deadline = StdInstant::now() + StdDuration::from_secs(20);
         loop {
@@ -1207,8 +1207,7 @@ mod crash {
     }
 
     async fn fetch_cached_changes(room: &Room, event_id_str: &str) -> Vec<Vec<u8>> {
-        let _ = room.client().event_cache().subscribe();
-        let (cache, _handles) = room.event_cache().await.expect("event cache");
+        let (cache, _handles) = crate::sdk_room_cache(room).await.expect("event cache");
         let id = EventId::parse(event_id_str).expect("event id");
         let deadline = StdInstant::now() + StdDuration::from_secs(20);
         let event = loop {
@@ -1294,7 +1293,6 @@ mod crash {
         let client = open(&url, &store).await;
         client.send_queue().set_enabled(false).await;
         let room = client.get_room(&rid).expect("the seeded room is loaded");
-        client.event_cache().subscribe().unwrap();
         let (_init, _creator, _alice, change) = crash_document();
         let encoded = base64::engine::general_purpose::STANDARD.encode(&change);
         match mode {
@@ -1510,7 +1508,8 @@ mod crash {
         seed(&server, &server.uri(), &fixture.store, rid).await;
         let delay = server
             .mock_room_send()
-            .ok_with_delay(event_id!("$inflightdoc15"), StdDuration::from_secs(30))
+            .with_delay(StdDuration::from_secs(30))
+            .ok(event_id!("$inflightdoc15"))
             .mount_as_scoped()
             .await;
         let marker = fixture.marker();
