@@ -494,6 +494,8 @@ private Q_SLOTS:
         QVERIFY(QMetaObject::invokeMethod(f.editor(), "openEditor"));
         auto *status = f.item(QStringLiteral("documentStatusLabel"));
         QVERIFY(status);
+        auto *detail = f.item(QStringLiteral("documentDetailLabel"));
+        QVERIFY(detail);
 
         f.setController("saving", "", true, QStringLiteral("draft"));
         QTRY_COMPARE(status->property("text").toString(),
@@ -518,6 +520,20 @@ private Q_SLOTS:
                         QStringLiteral("draft"));
         QTRY_COMPARE(status->property("text").toString(),
                      QStringLiteral("Incomplete"));
+
+        f.setController("blocked", "forbidden", false,
+                        QStringLiteral("draft"));
+        QTRY_COMPARE(status->property("text").toString(),
+                     QStringLiteral("Read-only"));
+        QTRY_COMPARE(detail->property("text").toString(),
+                     QStringLiteral("You do not have permission to edit this document, so it is read-only."));
+
+        f.setController("blocked", "left", false,
+                        QStringLiteral("draft"));
+        QTRY_COMPARE(status->property("text").toString(),
+                     QStringLiteral("Read-only"));
+        QTRY_COMPARE(detail->property("text").toString(),
+                     QStringLiteral("You are no longer a member of this room, so this document is read-only."));
 
         f.setController("loading", "", false);
         QTRY_COMPARE(status->property("text").toString(),

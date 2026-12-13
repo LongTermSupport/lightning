@@ -84,6 +84,8 @@ Dialog {
                                 : qsTr("Saved on this device")
         case "creating":
             return qsTr("Creating…")
+        case "blocked":
+            return qsTr("Read-only")
         case "loading":
             return qsTr("Loading…")
         case "failed":
@@ -103,7 +105,11 @@ Dialog {
         case "unsupported":
             return qsTr("Documents are not available in this build.")
         case "left_room":
+        case "left":
+        case "not_joined":
             return qsTr("You are no longer a member of this room, so this document is read-only.")
+        case "forbidden":
+            return qsTr("You do not have permission to edit this document, so it is read-only.")
         case "account_retired":
             return qsTr("This document belonged to another account session.")
         case "account_mismatch":
