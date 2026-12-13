@@ -1503,7 +1503,7 @@ mod tests {
             ],
             None,
         )]);
-        let report = run(&input, &room, &root_event, &mut source, empty_live(), fast()).await;
+        let report = run(&input, &room, &root_event, &mut source, None, fast()).await;
         assert_eq!(report.coverage, Coverage::Incomplete(Stop::Unavailable));
         assert_eq!(report.redacted, 1);
         assert_eq!(
