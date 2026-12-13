@@ -296,7 +296,8 @@ void RecoveryCenterModel::onHealthChanged()
 
 void RecoveryCenterModel::bindBackupContext()
 {
-    if (m_backup && m_backup->sessionGeneration() != m_backupGeneration
+    if (m_backup && m_backup->accountUserId() == m_accountUserId
+        && m_backup->sessionGeneration() != m_backupGeneration
         && (!m_health || m_generation != m_backupHealthGeneration)) {
         m_backupGeneration = m_backup->sessionGeneration();
         m_backupHealthGeneration = m_generation;
@@ -306,8 +307,16 @@ void RecoveryCenterModel::bindBackupContext()
 bool RecoveryCenterModel::backupContextCurrent() const
 {
     return !m_backup || !m_health || !m_health->cryptoSupported()
-        || (m_backup->sessionGeneration() == m_backupGeneration
+        || ((m_backup->accountUserId().isEmpty()
+             || m_backup->accountUserId() == m_accountUserId)
+            && m_backup->sessionGeneration() == m_backupGeneration
             && m_backupHealthGeneration == m_generation);
+}
+
+bool RecoveryCenterModel::backupGenerationStale() const
+{
+    return m_backup && m_health && m_health->cryptoSupported()
+        && m_backupHealthGeneration != m_generation;
 }
 
 void RecoveryCenterModel::onBackupChanged()
@@ -324,7 +333,7 @@ void RecoveryCenterModel::onBackupChanged()
 
 void RecoveryCenterModel::onProgressChanged()
 {
-    if (!backupContextCurrent())
+    if (backupGenerationStale())
         return;
     const bool answered = m_backup && m_backup->progressAnswered();
     bool captured = false;
@@ -363,14 +372,18 @@ void RecoveryCenterModel::onProgressChanged()
 
 void RecoveryCenterModel::refresh()
 {
-    if (m_refreshing || !backupContextCurrent())
+    if (m_refreshing || backupGenerationStale()
+        || (m_backup && !m_backup->accountUserId().isEmpty()
+            && m_backup->accountUserId() != m_accountUserId
+            && (m_backup->hasDisplayedRecoveryKey()
+                || m_backup->savedRecoveryKeyPending())))
         return;
     if (m_health) {
         if (m_health->generation() != m_generation) {
             m_generation = m_health->generation();
             bindBackupContext();
             Q_EMIT generationChanged();
-            if (!backupContextCurrent())
+            if (backupGenerationStale())
                 return;
         }
         m_pendingGeneration = m_generation;
@@ -463,7 +476,11 @@ void RecoveryCenterModel::appendSetupRows(QVector<Row> &rows,
 
 void RecoveryCenterModel::rebuild()
 {
-    if (!backupContextCurrent())
+    if (backupGenerationStale()
+        || (m_backup && !m_backup->accountUserId().isEmpty()
+            && m_backup->accountUserId() != m_accountUserId
+            && (m_backup->hasDisplayedRecoveryKey()
+                || m_backup->savedRecoveryKeyPending())))
         return;
     m_readiness = buildReadiness();
     QVector<Row> rows;
@@ -641,7 +658,8 @@ void RecoveryCenterModel::rebuild()
         }
     }
 
-    appendSetupRows(rows, healthObserved, progressObserved);
+    if (backupContextCurrent())
+        appendSetupRows(rows, healthObserved, progressObserved);
 
     if (m_credentialsUnavailable) {
         rows.append(row(

@@ -115,6 +115,7 @@ private:
     void onBackupChanged();
     void bindBackupContext();
     bool backupContextCurrent() const;
+    bool backupGenerationStale() const;
     QDateTime now() const;
 
     CryptoHealthModel *m_health = nullptr;
