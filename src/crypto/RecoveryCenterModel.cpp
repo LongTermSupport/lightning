@@ -193,7 +193,6 @@ void RecoveryCenterModel::setSources(CryptoHealthModel *health,
     m_backup = backup;
     m_generation = m_health ? m_health->generation() : 0;
     m_backupGeneration = m_backup ? m_backup->sessionGeneration() : 0;
-    m_backupHealthGeneration = m_generation;
     if (m_health) {
         connect(m_health, &CryptoHealthModel::healthChanged, this,
                 &RecoveryCenterModel::onHealthChanged);
@@ -232,7 +231,7 @@ void RecoveryCenterModel::resetForAccount(const QString &userId)
     }
     m_pendingAccountUserId.clear();
     m_pendingGeneration = 0;
-    bindBackupContext(true);
+    bindBackupContext();
     publish({});
 }
 
@@ -286,7 +285,7 @@ void RecoveryCenterModel::onHealthChanged()
         m_devicesLoaded = false;
         m_devicesObservedAt = QDateTime{};
         m_generation = m_health->generation();
-        bindBackupContext(false);
+        bindBackupContext();
         Q_EMIT generationChanged();
         publish({});
         return;
@@ -294,26 +293,13 @@ void RecoveryCenterModel::onHealthChanged()
     rebuild();
 }
 
-void RecoveryCenterModel::bindBackupContext(bool explicitAccountSwitch)
+void RecoveryCenterModel::bindBackupContext()
 {
     if (!m_backup)
         return;
     const QString backupAccount = m_backup->accountUserId();
-    if (!backupAccount.isEmpty() && backupAccount != m_accountUserId)
-        return;
-    const bool backupChanged =
-        m_backup->sessionGeneration() != m_backupGeneration;
-    const bool healthChanged =
-        !m_health || m_generation != m_backupHealthGeneration;
-    if ((!backupChanged && !healthChanged)
-        || (!explicitAccountSwitch && healthChanged && !backupChanged)
-        || (!explicitAccountSwitch && backupChanged && !healthChanged
-            && !backupAccount.isEmpty())) {
-        // Only an explicit account switch rebinds a concrete new session.
-        return;
-    }
-    m_backupGeneration = m_backup->sessionGeneration();
-    m_backupHealthGeneration = m_generation;
+    if (backupAccount.isEmpty() || backupAccount == m_accountUserId)
+        m_backupGeneration = m_backup->sessionGeneration();
 }
 
 bool RecoveryCenterModel::backupContextCurrent() const
@@ -321,13 +307,12 @@ bool RecoveryCenterModel::backupContextCurrent() const
     return !m_backup || !m_health || !m_health->cryptoSupported()
         || ((m_backup->accountUserId().isEmpty()
              || m_backup->accountUserId() == m_accountUserId)
-            && m_backup->sessionGeneration() == m_backupGeneration
-            && m_backupHealthGeneration == m_generation);
+            && m_backup->sessionGeneration() == m_backupGeneration);
 }
 
 void RecoveryCenterModel::onBackupChanged()
 {
-    bindBackupContext(false);
+    bindBackupContext();
     if (backupContextCurrent()) {
         rebuild();
     } else {
@@ -383,7 +368,7 @@ void RecoveryCenterModel::refresh()
     if (m_health) {
         if (m_health->generation() != m_generation) {
             m_generation = m_health->generation();
-            bindBackupContext(false);
+            bindBackupContext();
             Q_EMIT generationChanged();
             if (!backupContextCurrent())
                 return;

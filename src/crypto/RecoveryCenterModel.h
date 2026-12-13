@@ -113,7 +113,7 @@ private:
     void onHealthChanged();
     void onProgressChanged();
     void onBackupChanged();
-    void bindBackupContext(bool explicitAccountSwitch);
+    void bindBackupContext();
     bool backupContextCurrent() const;
     QDateTime now() const;
 
@@ -136,7 +136,6 @@ private:
     QString m_accountUserId;
     quint64 m_generation = 0;
     quint64 m_backupGeneration = 0;
-    quint64 m_backupHealthGeneration = 0;
     int m_revision = 0;
     bool m_refreshing = false;
     bool m_progressOutstanding = false;

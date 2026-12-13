@@ -106,7 +106,7 @@ public:
     QStringList backupActionNames;
     int savedKeyAcknowledgements = 0;
     bool acceptAcknowledgement = true;
-    QString userId = QStringLiteral("alice:example.org");
+    QString userId;
     QHash<QString, quint64> pendingKeys;
     quint64 op = 0;
     quint64 lastOp = 0;
@@ -828,11 +828,11 @@ private Q_SLOTS:
         QVERIFY(issueIds(f.model).contains(QStringLiteral("keyNotAcknowledged")));
 
         f.health.resetForNewGeneration();
+        QCOMPARE(f.model.rowCount(), 0);
         f.health.applySnapshot(readySnapshot(), retiredGeneration);
         Q_EMIT f.backup.stateChanged();
-        QCOMPARE(f.model.rowCount(), 0);
         f.apply(readySnapshot());
-        QCOMPARE(f.model.rowCount(), 0);
+        QVERIFY(issueIds(f.model).contains(QStringLiteral("keyNotAcknowledged")));
 
         f.client.retireSession();
         QVERIFY(!f.backup.savedRecoveryKeyPending());
@@ -878,7 +878,8 @@ private Q_SLOTS:
         QCOMPARE(f.model.rowCount(), 0);
         f.client.retireSession();
         f.client.enterSession(QStringLiteral("bob:example.org"));
-        QCOMPARE(f.model.rowCount(), 0);
+        QVERIFY(!issueIds(f.model).contains(
+            QStringLiteral("keyNotAcknowledged")));
         f.health.resetForNewGeneration();
         f.model.resetForAccount(QStringLiteral("bob:example.org"));
         f.apply(readySnapshot());

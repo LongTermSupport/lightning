@@ -1055,28 +1055,31 @@ private Q_SLOTS:
         const int storageAt = bridgeCode.indexOf(QStringLiteral("async fn storage_step("));
         QVERIFY(storageAt >= 0);
         const QString storage = bracedBody(bridgeCode, storageAt);
-        const int enableAt = storage.indexOf(QRegularExpression(QStringLiteral(
-            "Some\\s*\\(\\s*StoragePlan::EnableRecovery\\s*\\)\\s*=>\\s*\\{")));
-        QVERIFY(enableAt >= 0);
-        const QString enable = bracedBody(storage, enableAt);
-        const int markerAt = enable.indexOf(QRegularExpression(QStringLiteral(
-            "let\\s+marker\\s*=\\s*crate::recovery::SetupMarker::begin_key_minting"
-            "\\s*\\(\\s*&job\\.store_path\\s*,\\s*crate::recovery::SetupAction::Enable\\s*,?\\s*\\)"
-            "\\s*\\.map_err\\s*\\(\\s*\\|_\\|\\s*\"setup_marker_unavailable\"\\s*\\)\\s*\\?\\s*;")));
-        QVERIFY2(markerAt >= 0, "record the account's recovery attempt before changing recovery");
-        const int sdkAt = enable.indexOf(QRegularExpression(QStringLiteral(
-            "match\\s+recovery\\s*\\.\\s*enable\\s*\\(\\s*\\)\\s*\\.\\s*await\\s*\\{")));
-        QVERIFY2(sdkAt > markerAt, "the EnableRecovery arm must call the SDK after recording the attempt");
-        const QString result = bracedBody(enable, sdkAt);
-        const int successAt = result.indexOf(QRegularExpression(QStringLiteral(
-            "Ok\\s*\\(\\s*key\\s*\\)\\s*=>\\s*\\{")));
-        QVERIFY(successAt >= 0);
-        const QString success = bracedBody(result, successAt);
-        const int returnedAt = success.indexOf(QRegularExpression(QStringLiteral(
-            "job\\.saved_key_attempt\\s*=\\s*marker\\.key_returned\\s*\\(\\s*\\)\\s*;")));
-        QVERIFY(returnedAt >= 0);
-        QVERIFY(success.indexOf(QRegularExpression(QStringLiteral(
-            "Ok\\s*\\(\\s*Some\\s*\\(\\s*key\\s*\\)\\s*\\)"))) > returnedAt);
+        QVERIFY(storage.contains(QRegularExpression(QStringLiteral(
+            "Some\\s*\\(\\s*StoragePlan::EnableRecovery\\s*\\)\\s*=>\\s*recovery"
+            "\\s*\\.\\s*enable\\s*\\(\\s*\\)"))));
+        QVERIFY2(bridgeCode.contains(QRegularExpression(QStringLiteral(
+                     "SetupMarker::begin\\s*\\(\\s*&job\\.store_path\\s*,"
+                     "\\s*attempt_action\\(job\\.kind\\)")),
+                 "record the account's recovery attempt before changing recovery");
+        const int driveAt = bridgeCode.indexOf(
+            QStringLiteral("async fn drive_cross_signing("));
+        QVERIFY(driveAt >= 0);
+        const QString drive = bracedBody(bridgeCode, driveAt);
+        QVERIFY2(drive.indexOf(QStringLiteral("prepare_attempt(job)")) >= 0
+                     && drive.indexOf(QStringLiteral("prepare_attempt(job)"))
+                         < drive.indexOf(QStringLiteral("storage_step(client, job)")),
+                 "the attempt marker must be recorded before the SDK mints a key");
+        const int passAt = bridgeCode.indexOf(
+            QStringLiteral("async fn run_cross_signing_pass("));
+        QVERIFY(passAt >= 0);
+        const QString pass = bracedBody(bridgeCode, passAt);
+        const int attemptAt = pass.indexOf(QRegularExpression(QStringLiteral(
+            "job\\.attempt\\.as_ref\\(\\)\\.map_or\\(0,\\s*\\|a\\|\\s*a\\.attempt\\(\\)\\)")));
+        QVERIFY(attemptAt >= 0);
+        QVERIFY(pass.indexOf(QStringLiteral("\"saved_key_attempt\": saved_key_attempt"),
+                             attemptAt)
+                > attemptAt);
     }
 
     void unreadNavigationUsesSdkMarkerAndBottomThreshold()

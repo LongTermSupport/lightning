@@ -897,6 +897,9 @@ pub(crate) fn interrupted_setup_to_report(store: &Path, bridge: u64, lifecycle: 
     ) {
         return false;
     }
+    if matches!(read_marker(store), MarkerState::Absent) {
+        return false;
+    }
     let Ok(mut reported) = SETUP_REPORTED.lock() else {
         return true;
     };
