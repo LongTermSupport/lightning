@@ -7936,6 +7936,72 @@ mod tests {
     }
 
     #[test]
+    fn simultaneous_lanes_admit_only_their_authenticated_keys_in_any_order() {
+        let mut table = MediaKeyAdmissionTable::default();
+        let room = "!r:x";
+        assert!(matches!(
+            table.admit(
+                1,
+                stable_media_key(room, "member-1", 0),
+                olm_origin("@a:x", "STA", true),
+                1_000,
+            ),
+            MediaKeyAdmission::Quarantine
+        ));
+        let legacy_only = vec![bound_media_member(room, "@a:x", "LEG", Some("@a:x:LEG"))];
+        assert!(
+            table
+                .sync_members(1, room, legacy_only, true, 2_000)
+                .is_empty(),
+            "the legacy lane must not admit the quarantined stable key"
+        );
+        assert!(matches!(
+            table.admit(
+                1,
+                legacy_media_key(room, Some("@a:x:LEG"), "LEG", 17),
+                olm_origin("@a:x", "LEG", true),
+                3_000,
+            ),
+            MediaKeyAdmission::Install(_)
+        ));
+        let both = vec![
+            bound_media_member(room, "@a:x", "LEG", Some("@a:x:LEG")),
+            bound_stable_member(room, "@a:x", "STA", "member-1"),
+        ];
+        let admitted = table.sync_members(1, room, both, true, 4_000);
+        assert_eq!(admitted.len(), 1);
+        assert_eq!(admitted[0].device_id, "STA");
+        assert_eq!(admitted[0].envelope.index(), 0);
+        for index in 17u8..=40 {
+            assert!(
+                matches!(
+                    table.admit(
+                        1,
+                        stable_media_key(room, "member-1", index),
+                        olm_origin("@a:x", "STA", true),
+                        5_000,
+                    ),
+                    MediaKeyAdmission::Install(_)
+                ),
+                "stable rotation {index} was not admitted"
+            );
+        }
+        table.leave_member(1, room, "@a:x", "STA", MediaKeyLane::Stable, 6_000);
+        assert_eq!(
+            match table.admit(
+                1,
+                stable_media_key(room, "member-1", 41),
+                olm_origin("@a:x", "STA", true),
+                7_000,
+            ) {
+                MediaKeyAdmission::Reject(reason) => reason,
+                other => panic!("expected rejection, got {other:?}"),
+            },
+            "member has left"
+        );
+    }
+
+    #[test]
     fn a_member_arriving_after_the_grace_cannot_admit_an_expired_key() {
         let mut table = MediaKeyAdmissionTable::default();
         let room = "!r:x";

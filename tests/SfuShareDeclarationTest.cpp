@@ -451,6 +451,18 @@ struct KeyedCall
             Q_ARG(QString, QString::fromLatin1(
                                QByteArray(16, char('a' + index)).toBase64()))));
     }
+    void stableKey(const QString &user, const QString &device,
+                   const QString &memberInstance, int index,
+                   const QByteArray &raw)
+    {
+        QVERIFY(QMetaObject::invokeMethod(
+            &call, "onMediaKeyReceived", Qt::DirectConnection,
+            Q_ARG(QString, room), Q_ARG(QString, user), Q_ARG(QString, device),
+            Q_ARG(int, index),
+            Q_ARG(QString, QString::fromLatin1(raw.toBase64())),
+            Q_ARG(QString, QStringLiteral("stable4143")),
+            Q_ARG(QString, memberInstance)));
+    }
 };
 }
 
@@ -491,6 +503,210 @@ private slots:
             QSKIP(qPrintable(whyNot));
     }
     void cleanup() { useHardware(false); }
+
+    void aStableKeyReachesItsProtocolScopedEngineRing()
+    {
+        KeyedCall f;
+        RtcParticipant member;
+        member.userId = QStringLiteral("@stable:x");
+        member.deviceId = QStringLiteral("SDEV");
+        member.wireFormat = QStringLiteral("session");
+        member.protocol = QStringLiteral("stable4143");
+        member.memberInstance = QStringLiteral("member-1");
+        member.rtcIdentity = QStringLiteral("member-1");
+        member.authenticatedDevice = QStringLiteral("SDEV");
+        member.authenticated = true;
+        member.intent = QStringLiteral("audio");
+        member.membershipEventId = QStringLiteral("$stable-member");
+        RtcSessionData session;
+        session.roomId = f.room;
+        session.source = QStringLiteral("server");
+        session.participants = {member};
+        f.deliverSession(session);
+
+        const QByteArray raw(32, 's');
+        f.stableKey(member.userId, member.deviceId, member.memberInstance,
+                    0, raw);
+        const QString ring = member.userId + QChar(0x1f) + member.deviceId
+            + QChar(0x1f) + QStringLiteral("stable") + QChar(0x1f)
+            + QStringLiteral("m.call#room") + QChar(0x1f)
+            + member.memberInstance;
+        QVERIFY2(f.call.inboundRingNamesForTest().contains(ring),
+                 qPrintable(f.call.inboundRingNamesForTest().join(
+                     QLatin1Char(','))));
+        const auto cryptor = f.engine.recvCryptorFor(ring);
+        QVERIFY2(cryptor->hasKey(0), "the stable key missed the engine ring");
+        CallFrameCryptor sender;
+        QVERIFY(sender.setKeyForProtocol(
+            0, raw, CallFrameCryptor::MediaKeyProtocol::Stable));
+        sender.setCurrentKeyIndex(0);
+        const QByteArray payload = QByteArrayLiteral("\x01stable-payload");
+        const QByteArray wire = sender.encryptFrame(
+            payload, CallFrameCryptor::FrameKind::Audio, 9, 1000);
+        QCOMPARE(cryptor->decryptFrame(wire,
+                                       CallFrameCryptor::FrameKind::Audio),
+                  payload);
+    }
+
+    void aStableKeyFromTheWrongSenderDeviceNeverReachesTheEngineRing()
+    {
+        KeyedCall f;
+        RtcParticipant member;
+        member.userId = QStringLiteral("@stable:x");
+        member.deviceId = QStringLiteral("SDEV");
+        member.wireFormat = QStringLiteral("session");
+        member.protocol = QStringLiteral("stable4143");
+        member.memberInstance = QStringLiteral("member-1");
+        member.rtcIdentity = QStringLiteral("member-1");
+        member.authenticatedDevice = QStringLiteral("SDEV");
+        member.authenticated = true;
+        member.intent = QStringLiteral("audio");
+        member.membershipEventId = QStringLiteral("$stable-member");
+        RtcSessionData session;
+        session.roomId = f.room;
+        session.source = QStringLiteral("server");
+        session.participants = {member};
+        f.rtc.refresh(f.room);
+        f.deliverSession(session);
+
+        const QByteArray raw(32, 's');
+        f.stableKey(member.userId, QStringLiteral("WRONGDEV"),
+                    member.memberInstance, 0, raw);
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 0);
+        QCOMPARE(f.call.inboundRingCountForTest(), 0);
+        const QString ring = member.userId + QChar(0x1f) + member.deviceId
+            + QChar(0x1f) + QStringLiteral("stable") + QChar(0x1f)
+            + QStringLiteral("m.call#room") + QChar(0x1f)
+            + member.memberInstance;
+        const auto cryptor = f.engine.recvCryptorFor(ring);
+        QVERIFY(!cryptor->hasKey(0));
+        CallFrameCryptor sender;
+        QVERIFY(sender.setKeyForProtocol(
+            0, raw, CallFrameCryptor::MediaKeyProtocol::Stable));
+        sender.setCurrentKeyIndex(0);
+        const QByteArray payload = QByteArrayLiteral("\x01stable-payload");
+        const QByteArray wire = sender.encryptFrame(
+            payload, CallFrameCryptor::FrameKind::Audio, 9, 1000);
+        QVERIFY(!wire.isEmpty());
+        QVERIFY2(cryptor->decryptFrame(wire,
+                                       CallFrameCryptor::FrameKind::Audio)
+                         .isEmpty(),
+                 "a key whose sender device does not match the member "
+                 "decrypted media");
+
+        f.stableKey(member.userId, member.deviceId, member.memberInstance,
+                    0, raw);
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 1);
+        QVERIFY(cryptor->hasKey(0));
+        QCOMPARE(cryptor->decryptFrame(wire,
+                                       CallFrameCryptor::FrameKind::Audio),
+                 payload);
+    }
+
+    void stableRotationsPastSixteenKeepDecryptingAtTheNewIndex()
+    {
+        KeyedCall f;
+        RtcParticipant member;
+        member.userId = QStringLiteral("@stable:x");
+        member.deviceId = QStringLiteral("SDEV");
+        member.wireFormat = QStringLiteral("session");
+        member.protocol = QStringLiteral("stable4143");
+        member.memberInstance = QStringLiteral("member-1");
+        member.rtcIdentity = QStringLiteral("member-1");
+        member.authenticatedDevice = QStringLiteral("SDEV");
+        member.authenticated = true;
+        member.intent = QStringLiteral("audio");
+        member.membershipEventId = QStringLiteral("$stable-member");
+        RtcSessionData session;
+        session.roomId = f.room;
+        session.source = QStringLiteral("server");
+        session.participants = {member};
+        f.rtc.refresh(f.room);
+        f.deliverSession(session);
+
+        for (int index = 0; index <= 20; ++index) {
+            f.stableKey(member.userId, member.deviceId,
+                        member.memberInstance, index,
+                        QByteArray(32, char('a' + index)));
+        }
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 21);
+        QCOMPARE(f.call.inboundRingCountForTest(), 1);
+        const QString ring = member.userId + QChar(0x1f) + member.deviceId
+            + QChar(0x1f) + QStringLiteral("stable") + QChar(0x1f)
+            + QStringLiteral("m.call#room") + QChar(0x1f)
+            + member.memberInstance;
+        const auto cryptor = f.engine.recvCryptorFor(ring);
+        const auto decryptsAt = [&cryptor](int index, const QByteArray &raw) {
+            CallFrameCryptor sender;
+            if (!sender.setKeyForProtocol(
+                    index, raw, CallFrameCryptor::MediaKeyProtocol::Stable))
+                return false;
+            sender.setCurrentKeyIndex(index);
+            const QByteArray payload = QByteArrayLiteral("\x01rotated");
+            const QByteArray wire = sender.encryptFrame(
+                payload, CallFrameCryptor::FrameKind::Audio, 9, 1000 + index);
+            return !wire.isEmpty()
+                && cryptor->decryptFrame(wire,
+                                         CallFrameCryptor::FrameKind::Audio)
+                    == payload;
+        };
+        QVERIFY2(cryptor->hasKey(20),
+                 "key index 20 was not retained past sixteen rotations");
+        QVERIFY2(decryptsAt(20, QByteArray(32, char('a' + 20))),
+                 "media at key index 20 did not decrypt");
+        f.stableKey(member.userId, member.deviceId, member.memberInstance,
+                    255, QByteArray(32, 'z'));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 22);
+        QVERIFY2(cryptor->hasKey(255),
+                 "key index 255 was not retained at the top of the ring");
+        QVERIFY2(decryptsAt(255, QByteArray(32, 'z')),
+                 "media at key index 255 did not decrypt");
+    }
+
+    void losingStableAuthenticationRefusesNewKeys()
+    {
+        KeyedCall f;
+        RtcParticipant member;
+        member.userId = QStringLiteral("@stable:x");
+        member.deviceId = QStringLiteral("SDEV");
+        member.wireFormat = QStringLiteral("session");
+        member.protocol = QStringLiteral("stable4143");
+        member.memberInstance = QStringLiteral("member-1");
+        member.rtcIdentity = QStringLiteral("member-1");
+        member.authenticatedDevice = QStringLiteral("SDEV");
+        member.authenticated = true;
+        member.intent = QStringLiteral("audio");
+        member.membershipEventId = QStringLiteral("$stable-member");
+        RtcSessionData session;
+        session.roomId = f.room;
+        session.source = QStringLiteral("server");
+        session.participants = {member};
+        f.rtc.refresh(f.room);
+        f.deliverSession(session);
+        f.stableKey(member.userId, member.deviceId, member.memberInstance, 0,
+                    QByteArray(32, 's'));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 1);
+
+        RtcParticipant unresolved = member;
+        unresolved.deviceId.clear();
+        unresolved.authenticatedDevice.clear();
+        unresolved.authenticated = false;
+        RtcSessionData lost;
+        lost.roomId = f.room;
+        lost.source = QStringLiteral("server");
+        lost.participants = {unresolved};
+        f.rtc.refresh(f.room);
+        f.deliverSession(lost);
+        f.stableKey(member.userId, member.deviceId, member.memberInstance, 1,
+                    QByteArray(32, 't'));
+        QCOMPARE(f.call.inboundKeyInstallsForTest(), 1);
+        const QString ring = member.userId + QChar(0x1f) + member.deviceId
+            + QChar(0x1f) + QStringLiteral("stable") + QChar(0x1f)
+            + QStringLiteral("m.call#room") + QChar(0x1f)
+            + member.memberInstance;
+        QVERIFY2(!f.engine.recvCryptorFor(ring)->hasKey(1),
+                 "a key arrived after the member lost authentication");
+    }
 
     void aSoftwareShareDeclaresAPlainTrackBeforeItsOffer()
     {

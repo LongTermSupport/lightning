@@ -203,6 +203,7 @@ private Q_SLOTS:
     void candidatesAreOnlyReturnedForTheCurrentRoom();
     void anUnknownCurrentDeviceIdHasNoCandidates();
     void oneFacePerPersonAcrossDevices();
+    void legacyAndStableMembersCoexistWithoutSharingAnIdentity();
     void stableAliasResolvesThroughItsMemberInstance();
     void aLegacyMembershipInstanceResolvesByItsId();
     void aSaltedHashMatchWinsOverAnUnresolvedContentClaim();
@@ -2047,6 +2048,60 @@ void RtcSessionTest::aSessionReadFailureReleasesTheRoomForARetry()
     controller.refresh(kRoom);
     QCOMPARE(client.sessionReads.count(), 2);
     QCOMPARE(client.sessionReads.last(), kRoom);
+}
+
+void RtcSessionTest::legacyAndStableMembersCoexistWithoutSharingAnIdentity()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+    controller.refresh(kRoom);
+
+    RtcParticipant legacy = person(QStringLiteral("@a:example.org"),
+                                   QStringLiteral("D1"));
+    RtcParticipant stable = person(QStringLiteral("@a:example.org"),
+                                   QStringLiteral("D2"));
+    stable.protocol = QStringLiteral("stable4143");
+    stable.memberInstance = QStringLiteral("member-stable");
+    stable.authenticatedDevice = QStringLiteral("D2");
+    stable.wireFormat = QStringLiteral("rtc");
+    stable.rtcIdentity = QStringLiteral("member-stable");
+    stable.authenticated = true;
+    stable.encrypted = true;
+    RtcParticipant unresolved =
+        person(QStringLiteral("@a:example.org"), QString());
+    unresolved.protocol = QStringLiteral("stable4143");
+    unresolved.memberInstance = QStringLiteral("member-unresolved");
+    unresolved.wireFormat = QStringLiteral("rtc");
+    unresolved.rtcIdentity = QStringLiteral("member-unresolved");
+    Q_EMIT client.rtcSessionReceived(
+        client.lastSessionOp, sessionFor(kRoom, {legacy, stable, unresolved}));
+
+    QCOMPARE(controller.participantCount(kRoom), 3);
+    QCOMPARE(controller.participantUserIds(kRoom).count(), 1);
+    QCOMPARE(controller.participantFaces(kRoom).count(), 1);
+    QCOMPARE(controller.participantForIdentity(
+                 kRoom, QStringLiteral("member-stable"))
+                 .value(QStringLiteral("deviceId"))
+                 .toString(),
+             QStringLiteral("D2"));
+    QCOMPARE(controller.participantForIdentity(
+                 kRoom, QStringLiteral("@a:example.org:D1"))
+                 .value(QStringLiteral("deviceId"))
+                 .toString(),
+             QStringLiteral("D1"));
+    const QJsonArray targets = QJsonDocument::fromJson(
+                                   controller.mediaKeyTargetsJson(kRoom).toUtf8())
+                                   .array();
+    QCOMPARE(targets.size(), 2);
+    QSet<QString> pairs;
+    for (const QJsonValue &value : targets) {
+        pairs.insert(value.toObject().value(QStringLiteral("user_id")).toString()
+                     + QLatin1Char('/')
+                     + value.toObject().value(QStringLiteral("device_id")).toString());
+    }
+    QVERIFY(pairs.contains(QStringLiteral("@a:example.org/D1")));
+    QVERIFY(pairs.contains(QStringLiteral("@a:example.org/D2")));
 }
 
 QTEST_MAIN(RtcSessionTest)
