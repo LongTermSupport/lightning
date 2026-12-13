@@ -451,6 +451,18 @@ struct KeyedCall
             Q_ARG(QString, QString::fromLatin1(
                                QByteArray(16, char('a' + index)).toBase64()))));
     }
+    void stableKey(const QString &user, const QString &device,
+                   const QString &memberInstance, int index,
+                   const QByteArray &raw)
+    {
+        QVERIFY(QMetaObject::invokeMethod(
+            &call, "onMediaKeyReceived", Qt::DirectConnection,
+            Q_ARG(QString, room), Q_ARG(QString, user), Q_ARG(QString, device),
+            Q_ARG(int, index),
+            Q_ARG(QString, QString::fromLatin1(raw.toBase64())),
+            Q_ARG(QString, QStringLiteral("stable4143")),
+            Q_ARG(QString, memberInstance)));
+    }
 };
 }
 
