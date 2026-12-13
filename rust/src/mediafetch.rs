@@ -1,10 +1,11 @@
 //! Bounded media downloads.
 //!
-//! `matrix_sdk::media::Media::get_media_content` starts from
-//! `Client::request_config()` and overrides only the timeout (to
-//! `Duration::MAX`, matrix-sdk 0.18.0 `media.rs:440-442`). The default
-//! `RequestConfig` has `retry_limit: None` (`config/request.rs:78`, "By default
-//! requests are retried indefinitely"), and `http_client/native.rs:67-76` then
+//! `matrix_sdk::media::Media::get_media_content` delegates to the client's
+//! `DefaultMediaFetcher`, which starts from `Client::request_config()` and
+//! overrides only the timeout (to `Duration::MAX`, matrix-sdk 0.20.0
+//! `media.rs:824-830`). The default `RequestConfig` has `retry_limit: None`
+//! (`config/request.rs:30`, "By default requests are retried indefinitely"),
+//! and `http_client/native.rs:68-74` then
 //! retries a transient answer, which includes every HTTP 5xx and 429, with an
 //! exponential backoff for up to 15 minutes. So a homeserver that answers a
 //! media request with a prompt HTTP 500 is asked again and again, and the
@@ -20,7 +21,9 @@
 //! cache read, the authenticated-media endpoint choice, the decrypt of an
 //! encrypted source and the cache write are the SDK's, step for step.
 
+use std::borrow::Cow;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use matrix_sdk::{
@@ -33,6 +36,7 @@ use matrix_sdk::{
             Metadata,
         },
         events::room::MediaSource,
+        OwnedMxcUri,
     },
     Client,
 };
@@ -41,7 +45,7 @@ use matrix_sdk_base::media::store::IgnoreMediaRetentionPolicy;
 use crate::mediahealth;
 
 /// Attempts per HTTP request. matrix-sdk counts `retry_limit` as attempts
-/// (`native.rs:73-79`: `with_max_times(limit - 1)`), so 1 is a single request
+/// (`native.rs:68-74`: `with_max_times(limit - 1)`), so 1 is a single request
 /// and no retry. A failed media fetch is retried later by MediaBridge's
 /// transient failure mark; retrying here would hold one of its eight slots,
 /// and a 429's `retry_after` can be minutes.
@@ -241,10 +245,25 @@ fn coalesce_key(
     timeout: Duration,
 ) -> String {
     use matrix_sdk_base::media::UniqueKey;
-    use sha2::{Digest, Sha256};
-    use std::sync::atomic::{AtomicU64, Ordering};
+    let source = source_identity(&request.source);
+    format!(
+        "{account}\u{1f}{source}\u{1f}{}\u{1f}{use_cache}\u{1f}{}",
+        request.format.unique_key(),
+        timeout.as_millis()
+    )
+}
+
+fn unshared_source_id() -> u64 {
     static UNSHARED: AtomicU64 = AtomicU64::new(0);
-    let source = match &request.source {
+    UNSHARED.fetch_add(1, Ordering::Relaxed)
+}
+
+/// What decides an encrypted source's plaintext, as one string. `Plain` keeps
+/// its URL; an encrypted source is its file object (url, key, iv, hashes,
+/// version), because its URL alone is the same string `Plain` gives.
+fn source_identity(source: &MediaSource) -> String {
+    use sha2::{Digest, Sha256};
+    match source {
         MediaSource::Plain(uri) => format!("plain:{uri}"),
         MediaSource::Encrypted(file) => match serde_json::to_vec(file.as_ref()) {
             Ok(json) => {
@@ -253,14 +272,29 @@ fn coalesce_key(
                 format!("enc:{hex}")
             }
             // Cannot say what decides the plaintext: never share it.
-            Err(_) => format!("enc-unshared:{}", UNSHARED.fetch_add(1, Ordering::Relaxed)),
+            Err(_) => format!("enc-unshared:{}", unshared_source_id()),
         },
-    };
-    format!(
-        "{account}\u{1f}{source}\u{1f}{}\u{1f}{use_cache}\u{1f}{}",
-        request.format.unique_key(),
-        timeout.as_millis()
-    )
+    }
+}
+
+/// The SDK media store keys a row on `MediaRequestParameters::unique_key()`,
+/// whose `Encrypted` variant drops the key/iv/hashes and equals the plain URL.
+/// An encrypted entry therefore needs a synthetic URL carrying its source
+/// identity, or a plain request for the same URL would be served the decrypted
+/// bytes, and a re-keyed source would be served another key's plaintext.
+fn cache_request(request: &MediaRequestParameters) -> Cow<'_, MediaRequestParameters> {
+    match &request.source {
+        MediaSource::Plain(_) => Cow::Borrowed(request),
+        MediaSource::Encrypted(_) => {
+            let key = source_identity(&request.source).replace(':', "-");
+            Cow::Owned(MediaRequestParameters {
+                source: MediaSource::Plain(OwnedMxcUri::from(format!(
+                    "mxc://lightning-media-cache.invalid/{key}"
+                ))),
+                format: request.format.clone(),
+            })
+        }
+    }
 }
 
 pub(crate) async fn get_media_content_shared(
@@ -288,7 +322,8 @@ async fn cache_get(
     client: &Client,
     request: &MediaRequestParameters,
 ) -> matrix_sdk::Result<Option<Vec<u8>>> {
-    Ok(client.media_store().lock().await?.get_media_content(request).await?)
+    let request = cache_request(request);
+    Ok(client.media_store().lock().await?.get_media_content(&request).await?)
 }
 
 async fn cache_put(
@@ -299,11 +334,12 @@ async fn cache_put(
     if !fits_store(content.len()) {
         return Ok(());
     }
+    let request = cache_request(request);
     client
         .media_store()
         .lock()
         .await?
-        .add_media_content(request, content, IgnoreMediaRetentionPolicy::No)
+        .add_media_content(&request, content, IgnoreMediaRetentionPolicy::No)
         .await?;
     Ok(())
 }
@@ -1043,6 +1079,35 @@ mod tests {
         .expect("bounded");
         assert_eq!(p.expect("plain op"), b"binaryjpegfullimagedata", "the plain op got its own bytes");
         assert!(e.is_err(), "the mock's bytes are not a valid ciphertext for the encrypted op");
+    }
+
+    #[test]
+    fn the_store_key_keeps_an_encrypted_source_apart_from_its_url() {
+        use matrix_sdk_base::media::UniqueKey;
+        let plain = file_request("Shared");
+        let enc = encrypted_request("mxc://remote.example/Shared", K1);
+        let rekeyed = encrypted_request("mxc://remote.example/Shared", K2);
+        assert_eq!(cache_request(&plain).unique_key(), plain.unique_key(), "plain keeps the SDK key");
+        assert_ne!(cache_request(&enc).unique_key(), plain.unique_key());
+        assert_ne!(cache_request(&enc).unique_key(), cache_request(&rekeyed).unique_key());
+        assert!(!cache_request(&enc).unique_key().contains("Shared"));
+    }
+
+    #[tokio::test]
+    async fn a_plain_cache_entry_never_answers_an_encrypted_request_on_its_url() {
+        let (server, client) = authed_server().await;
+        server.mock_authed_media_download().ok_image().expect(2).named("file").mount().await;
+        let plain = file_request("SharedCache");
+        let enc = encrypted_request("mxc://remote.example/SharedCache", K1);
+        let plain_bytes = get_media_content_bounded(&client, &plain, true, BOUND)
+            .await
+            .expect("the plain download");
+        assert_eq!(plain_bytes, b"binaryjpegfullimagedata");
+        let encrypted = get_media_content_bounded(&client, &enc, true, BOUND).await;
+        assert!(
+            encrypted.is_err(),
+            "the plaintext cache entry must not answer an encrypted source on the same URL"
+        );
     }
 
     #[tokio::test]

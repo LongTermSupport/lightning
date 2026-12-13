@@ -20,15 +20,15 @@ path = "src/bin/lightning-doc-worker.rs"
 test = false
 
 [dependencies]
-# testing: matrix-sdk 0.18 gates the only public OlmMachine accessor
+# testing: matrix-sdk gates the only public OlmMachine accessor
 #   (`Client::olm_machine_for_testing`) behind it, and the E2EE recovery
 #   coordinator needs `OlmMachine::query_missing_secrets_from_other_sessions`
 #   to re-issue m.secret.request. Every `testing`-gated site in
-#   matrix-sdk/-base 0.18.0 was audited as additive only.
+#   matrix-sdk/-base 0.20.0 was audited as additive only.
 # experimental-send-custom-to-device: gates
 #   `Encryption::encrypt_and_send_raw_to_device`, the only way to send
 #   MatrixRTC media keys (io.element.call.encryption_keys) Olm-encrypted per
-#   device in 0.18.
+#   device.
 # qrcode: SDK QR verification (QrVerification, generate_qr_code,
 #   QrCodeShowV1/ReciprocateV1).
 # bundled-sqlite: the local message index needs FTS5, a compile-time SQLite
@@ -45,12 +45,14 @@ test = false
 #   Decided 2026-10-13, see CLAUDE.md §9 and docs/feature-contracts.md.
 # rust/src/mediafetch.rs copies Media::get_media_content (media.rs) to bound its
 # retries; on ANY bump of matrix-sdk, re-diff it against the new media.rs.
-matrix-sdk = { version = "0.18", default-features = false, features = ["e2e-encryption", "sqlite", "bundled-sqlite", "markdown", "testing", "qrcode", "experimental-send-custom-to-device", "automatic-room-key-forwarding"] }
+matrix-sdk = { version = "0.20", default-features = false, features = ["e2e-encryption", "sqlite", "bundled-sqlite", "markdown", "testing", "qrcode", "experimental-send-custom-to-device", "automatic-room-key-forwarding"] }
 # The SDK Timeline (VectorDiff subscription, retry decryption, pagination,
 # local echoes) used by the timeline registry.
-matrix-sdk-ui = { version = "=0.18.0", default-features = false }
+matrix-sdk-ui = { version = "=0.20.0", default-features = false, features = ["unstable-msc4354"] }
 # Direct dependency for UtdCause; same version matrix-sdk already pulls in.
-matrix-sdk-base = { version = "=0.18.0", default-features = false, features = ["e2e-encryption"] }
+matrix-sdk-base = { version = "=0.20.0", default-features = false, features = ["e2e-encryption"] }
+# Direct access to the patched SQLite connection key and copy adapter.
+matrix-sdk-sqlite = { version = "=0.20.0", default-features = false, features = ["state-store", "crypto-store", "event-cache-store", "media-store"] }
 futures-util = { version = "0.3", default-features = false }
 # gzip/deflate: without them reqwest sends no Accept-Encoding and cannot
 # decode compressed responses, which breaks some link previews (CDN/WAF
@@ -59,7 +61,7 @@ futures-util = { version = "0.3", default-features = false }
 reqwest = { version = "0.13.4", default-features = false, features = ["rustls", "stream", "gzip", "deflate", "socks"] }
 url = "2"
 # The local message index. Already in Cargo.lock via matrix-sdk-sqlite.
-rusqlite = { version = "0.37", default-features = false }
+rusqlite = { version = "0.41", default-features = false }
 base64 = "0.22"
 html5ever = "0.39.0"
 tendril = "0.5"
@@ -73,6 +75,9 @@ sha2 = "=0.10.9"
 # release, default features off: no ssh, plugin, armor, async or CLI helpers.
 # Re-review the crate hashes in cargo-sources.json before any bump.
 age = { version = "=0.12.1", default-features = false }
+# Offline archive container (PJ-BAK-13): strict generated-entry tar subset
+# inside the age envelope. Already vendored transitively via matrix-sdk.
+tar = "=0.4.46"
 # LiveKit SFU signalling: protocol types and a WebSocket only, no media stack
 # (media stays on the GStreamer engine). The full `livekit` crate pulls
 # webrtc-sys, which downloads libwebrtc at build time and breaks
@@ -89,8 +94,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
 # Source for the committed emoji catalogue (generate_emoji_catalog); already
-# pinned transitively by matrix-sdk-ui 0.18.0.
-emojis = "=0.8.2"
+# pinned transitively by matrix-sdk-ui 0.20.0.
+emojis = "=0.9.1"
 # Collaborative documents (D19): UTF-16 indices match Qt's QTextDocument
 # offsets; pinned here and vendored for Flatpak.
 automerge = { version = "=0.12.0", default-features = false, features = ["utf16-indexing"] }
@@ -110,16 +115,18 @@ deep_filter = { path = "../third_party/deepfilternet/libDF", default-features = 
 # The gzip/deflate consumers' flate2 under the feature graph automerge creates;
 # see rust/tests/flate2_contract.rs.
 flate2 = "=1.1.9"
+# Endpoint mocks for the SDK's MatrixMockServer state reads.
+wiremock = "=0.6.5"
 
 [features]
-# `deepfilternet` is on by default; CMake passes --no-default-features when
-# configured with -DLIGHTNING_ENABLE_DEEPFILTERNET=OFF, and every mx_df_* entry
-# point then reports the backend as unavailable.
+# `deepfilternet` is on by default; CMake passes
+# `--no-default-features --features sqlcipher` when configured with
+# -DLIGHTNING_ENABLE_DEEPFILTERNET=OFF, and every mx_df_* entry point then
+# reports the backend as unavailable.
 default = ["deepfilternet", "sqlcipher"]
 deepfilternet = ["dep:deep_filter"]
-# SQLCipher 4.6.1 on SQLite 3.46.1 (libsqlite3-sys 0.35.0) with a vendored
-# OpenSSL. The feature swaps the bundled amalgamation the SDK already selects;
-# it does not add a second SQLite. Off keeps the plain bundled build.
+# SQLCipher 4.19.0 on SQLite 3.53.4 via libsqlite3-sys, with vendored OpenSSL.
+# This selects the single bundled amalgamation shared by Lightning and the SDK.
 sqlcipher = ["rusqlite/bundled-sqlcipher-vendored-openssl"]
 test-loopback-foci = ["dep:rustls-native-certs", "tokio-tungstenite/rustls-tls-native-roots"]
 
@@ -173,7 +180,8 @@ lto = true
 codegen-units = 1
 strip = "symbols"
 
-# matrix-sdk 0.18.0 plus local changes; see rust/patched/README.md.
+# Matrix SDK 0.20.0 patches are documented in rust/patched/README.md.
 [patch.crates-io]
-matrix-sdk = { path = "patched/matrix-sdk-0.18.0-lightning" }
-matrix-sdk-crypto = { path = "patched/matrix-sdk-crypto-0.18.0-lightning" }
+matrix-sdk = { path = "patched/matrix-sdk-0.20.0-lightning" }
+matrix-sdk-crypto = { path = "patched/matrix-sdk-crypto-0.20.0-lightning" }
+matrix-sdk-sqlite = { path = "patched/matrix-sdk-sqlite-0.20.0-lightning" }

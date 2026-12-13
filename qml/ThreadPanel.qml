@@ -59,8 +59,97 @@ Rectangle {
     readonly property bool vimNormal: panel.vimEnabled
                                       && pane.composer.threadVim.normal
     onVimEnabledChanged: if (!panel.vimEnabled) pane.composer.threadVim.enterInsert()
-    readonly property bool vimEscapeIsOurs: panel.vimEnabled
-        && (!panel.vimNormal || pane.composer.threadVim.pending.length > 0)
+    property bool vimLeaderArmed: false
+    property int vimLeaderStart: 0
+    property int vimLeaderLength: 0
+    Timer {
+        id: vimLeaderTimer
+        interval: 500
+        onTriggered: {
+            panel.vimLeaderArmed = false
+            panel.vimLeaderLength = 0
+        }
+    }
+    function vimInsertEscape(event, editor) {
+        if (!panel.vimEnabled || panel.vimNormal)
+            return false
+        var step = VimEditing.entryStep(app, "composer.vimInsertEscape", event,
+                                        panel.vimLeaderArmed, panel.vimLeaderStart,
+                                        editor.cursorPosition)
+        if (step.matched) {
+            var start = panel.vimLeaderStart
+            var remove = panel.vimLeaderLength
+            if (panel.vimLeaderArmed
+                    && editor.cursorPosition !== start + remove) {
+                vimLeaderTimer.stop()
+                panel.vimLeaderArmed = false
+                panel.vimLeaderLength = 0
+                return false
+            }
+            vimLeaderTimer.stop()
+            panel.vimLeaderArmed = false
+            panel.vimLeaderLength = 0
+            if (remove > 0)
+                editor.remove(start, start + remove)
+            VimEditing.enterNormal(pane.composer.threadVim, editor)
+            event.accepted = true
+            return true
+        }
+        if (step.armed) {
+            var inserted = (event.modifiers
+                            & (Qt.ControlModifier | Qt.AltModifier
+                               | Qt.MetaModifier)) === 0
+                           ? event.text.length : 0
+            if (!panel.vimLeaderArmed) {
+                panel.vimLeaderArmed = true
+                panel.vimLeaderStart = step.start
+                panel.vimLeaderLength = inserted
+            } else {
+                panel.vimLeaderLength += inserted
+            }
+            vimLeaderTimer.restart()
+            return false
+        }
+        vimLeaderTimer.stop()
+        panel.vimLeaderArmed = false
+        panel.vimLeaderLength = 0
+        return false
+    }
+    function vimNormalEscape(event) {
+        if (!panel.vimEnabled || !panel.vimNormal
+                || !VimEditing.actionMatches(app, "composer.vimNormalEscape",
+                                             event))
+            return false
+        if (pane.thread.inReply)
+            pane.thread.cancelReply()
+        else
+            panel.closeRequested()
+        event.accepted = true
+        return true
+    }
+    function vimClaimsKey(event) {
+        if (event.key === Qt.Key_Escape && event.modifiers === Qt.NoModifier
+                && (pane.thread.inReply || threadMentionPopup.visible
+                    || threadEmojiPopup.visible))
+            return true
+        var pressed = VimEditing.pressedSequence(app, event)
+        if (!panel.vimEnabled || pressed.length === 0)
+            return false
+        if (!panel.vimNormal) {
+            var chords = VimEditing.actionChords(app, "composer.vimInsertEscape")
+            if (chords.length === 1 && pressed === chords[0])
+                return true
+            if (chords.length > 1) {
+                var chord = event.modifiers & (Qt.ControlModifier | Qt.AltModifier
+                                               | Qt.MetaModifier)
+                if ((panel.vimLeaderArmed && pressed === chords[1])
+                        || (pressed === chords[0] && chord !== 0))
+                    return true
+            }
+        }
+        return panel.vimNormal
+            && VimEditing.actionMatches(app, "composer.vimNormalEscape", event)
+    }
     function vimKey(event, editor) {
         if (!panel.vimNormal)
             return false
@@ -320,7 +409,7 @@ Rectangle {
                 replyList.noteNewestReply()
                 panel.restoreThreadScrollPosition()
                 Qt.callLater(function() {
-                    if (pane.thread.active)
+                    if (pane.thread.active && panel.pane === app.focusedPane)
                         panel.activeThreadEditor().forceActiveFocus()
                 })
             }
@@ -403,6 +492,7 @@ Rectangle {
         // profile resolution arrive as in-place changes with no row-count
         // change, so the controller signals them explicitly.
         function onRootInfoChanged() { panel.refreshRoot() }
+        function onQuoteInsertRequested(text) { panel.insertQuoteText(text) }
     }
     Connections {
         target: pane.thread
@@ -441,8 +531,7 @@ Rectangle {
             closeLabel: qsTr("Close thread")
             closeButton.objectName: "threadCloseButton"
             onCloseClicked: panel.closeRequested()
-            readonly property bool canOpenInNewPane: pane.thread.active
-                                                    && app.workspaces.canOpenPane
+            readonly property bool canOpenInNewPane: pane.thread.active && app.workspaces.canOpenPane
             // Every visible part at its own width, the room name at none.
             readonly property real inlineWidth: leadingInset
                 + AppTheme.headerActionGutter + AppTheme.headerActionSize
@@ -453,6 +542,8 @@ Rectangle {
                 + (canOpenInNewPane ? openInNewPaneButton.implicitWidth + AppTheme.headerActionSpacing : 0)
                 + (pane.thread.followSupported ? followButton.implicitWidth + AppTheme.headerActionSpacing : 0)
                 + 2 * (AppTheme.headerActionSize + AppTheme.headerActionSpacing)
+                + (app.summaries && app.summaries.available
+                   ? AppTheme.headerActionSize + AppTheme.headerActionSpacing : 0)
             readonly property bool foldActions: pane.thread.active
                                                 && panel.width < inlineWidth
             IconButton {
@@ -563,6 +654,8 @@ Rectangle {
                 id: overflowButton
                 objectName: "threadHeaderOverflowButton"
                 visible: threadHeader.foldActions
+                         || (pane.thread.active && !!app.summaries
+                             && app.summaries.available)
                 iconName: "more_vert"
                 active: overflowMenu.opened
                 Accessible.name: qsTr("More actions")
@@ -577,19 +670,32 @@ Rectangle {
                     objectName: "threadHeaderOverflowMenu"
                     AppMenuItem {
                         objectName: "threadFollowButtonItem"
-                        visible: pane.thread.followSupported
+                        visible: threadHeader.foldActions
+                                 && pane.thread.followSupported
                         enabled: !pane.thread.followBusy
                         text: followButton.text
                         onTriggered: pane.thread.setFollowed(!pane.thread.followed)
                     }
                     AppMenuItem {
                         objectName: "threadMarkReadButtonItem"
+                        visible: threadHeader.foldActions
                         iconName: "done_all"
                         text: qsTr("Mark this thread read")
                         onTriggered: pane.thread.markReadNow()
                     }
                     AppMenuItem {
+                        objectName: "summarizeThreadMenuItem"
+                        iconName: "description"
+                        text: qsTr("Summarize thread… (experimental)")
+                        visible: !!app.summaries && app.summaries.available
+                                 && pane.thread.active
+                        enabled: visible
+                        onTriggered: app.summaries.summarizeThread(
+                                         pane.thread.roomId, pane.thread.rootEventId)
+                    }
+                    AppMenuItem {
                         objectName: "threadPlacementButtonItem"
+                        visible: threadHeader.foldActions
                         iconName: placementButton.iconName
                         text: placementButton.Accessible.name
                         onTriggered: app.settings.threadPlacement =
@@ -597,7 +703,8 @@ Rectangle {
                     }
                     AppMenuItem {
                         objectName: "threadOpenInNewPaneItem"
-                        visible: app.workspaces.canOpenPane
+                        visible: threadHeader.foldActions
+                                 && app.workspaces.canOpenPane
                         iconName: "open_in_full"
                         text: qsTr("Open in new pane")
                         onTriggered: panel.openThreadInNewPane()
@@ -606,6 +713,30 @@ Rectangle {
             }
         }
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: AppTheme.headerDivider }
+
+        Loader {
+            id: threadSummaryCardLoader
+            objectName: "threadSummaryCardLoader"
+            Layout.fillWidth: true
+            Layout.preferredHeight: active && item ? item.implicitHeight : 0
+            active: {
+                if (!app.summaries)
+                    return false
+                var revision = app.summaries.revision
+                return app.summaries.available && app.summaries.state !== "idle"
+                    && pane.thread.active
+                    && app.summaries.result.roomId === pane.thread.roomId
+                    && (app.summaries.result.threadRootId || "")
+                       === (pane.thread.rootEventId || "")
+                    && (pane.thread.rootEventId || "") !== ""
+            }
+            visible: active
+            sourceComponent: SummaryCard {
+                maximumHeight: panel.height * 0.45
+                viewThreadRootId: panel.pane.thread.rootEventId || ""
+                pane: panel.pane
+            }
+        }
 
         Item {
             Layout.fillWidth: true
@@ -1818,6 +1949,7 @@ Rectangle {
                     case "timeline.reactToMessage":
                     case "timeline.copyMessageText":
                     case "timeline.copyMessageLink":
+                    case "timeline.quoteMessage":
                     case "timeline.copyMessages":
                         if (action === "timeline.forwardMessage" && messageRangeIds.length > 1) {
                             panel.forwardRangeRequested(messageRangeIds)
@@ -1839,6 +1971,7 @@ Rectangle {
                     // With nothing selected, Ctrl+C is not this view's copy
                     // key: leave it for a window shortcut such as thread.close.
                     if ((action !== ""
+                            && action !== "thread.targetSelectedMessage"
                             && !(action === "timeline.copyMessageText"
                                  && selectedEventId === ""))
                             || (threadDragSelection.active
@@ -2547,6 +2680,26 @@ Rectangle {
                                     onClicked: threadImageEditor.openFor(pane.thread.attachments, index)
                                 }
                                 IconButton {
+                                    id: threadSizeButton
+                                    objectName: "threadSizeVariantButton"
+                                    visible: model.isImage && model.state === "queued"
+                                             && (model.mime || "").indexOf("image/") === 0
+                                             && (model.mime || "") !== "image/gif"
+                                             && (model.mime || "") !== "image/svg+xml"
+                                    implicitWidth: 20; implicitHeight: 20
+                                    radius: AppTheme.radiusSm
+                                    iconName: "fit_screen"
+                                    iconSize: 14
+                                    Accessible.name:
+                                        qsTr("Choose a send size for %1").arg(model.fileName)
+                                    ToolTip.text: Accessible.name
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 500
+                                    onClicked: threadSizeVariantMenu.openFor(
+                                                   index, model.previewSource,
+                                                   threadSizeButton)
+                                }
+                                IconButton {
                                     objectName: "threadSpoilerToggle"
                                     visible: model.spoilerAllowed === true
                                              && model.state !== "dispatching"
@@ -2617,6 +2770,7 @@ Rectangle {
                         objectName: "threadVimMode"
                         labelObjectName: "threadVimModeLabel"
                         visible: panel.vimEnabled
+                                 && (!app.settings || app.settings.vimShowModeBadge)
                         anchors.top: parent.top
                         anchors.left: parent.left
                         anchors.topMargin: AppTheme.spacing8
@@ -2776,18 +2930,20 @@ Rectangle {
                                 Loader {
                                     id: threadRichInputCaret
                                     active: panel.vimEnabled
-                                    sourceComponent: IdleCaret { block: panel.vimNormal; field: threadRichInput }
+                                    sourceComponent: IdleCaret {
+                                        objectName: "threadRichIdleCaret"
+                                        block: panel.vimNormal
+                                        accent: panel.vimNormal && !!app.settings
+                                                && !app.settings.vimShowModeBadge
+                                        field: threadRichInput
+                                    }
                                 }
                                 Keys.forwardTo: [threadEmojiPopup.dialogKeyTarget]
                                 Keys.onShortcutOverride: (event) => {
                                     if (VimEditing.shortcutOverride(panel.vimNormal, event)
                                             || threadEmojiPopup.claimsShortcut(event))
                                         event.accepted = true
-                                    if (event.key === Qt.Key_Escape
-                                            && event.modifiers === Qt.NoModifier
-                                            && (pane.thread.inReply || panel.vimEscapeIsOurs
-                                                || threadMentionPopup.visible
-                                                || threadEmojiPopup.visible))
+                                    if (panel.vimClaimsKey(event))
                                         event.accepted = true
                                     if (app.shortcuts.editorOverrideFor(
                                             event.key, event.modifiers,
@@ -2803,6 +2959,9 @@ Rectangle {
                                         event.accepted = true
                                         return
                                     }
+                                    if (event.key !== Qt.Key_Escape
+                                            && panel.vimInsertEscape(event, threadRichInput))
+                                        return
                                     if (panel.vimKey(event, threadRichInput))
                                         return
                                     if (threadRichInput.preeditText !== "")
@@ -2873,10 +3032,13 @@ Rectangle {
                                         && panel.returnShouldSend(event.modifiers)) {
                                         panel.sendComposerText()
                                         event.accepted = true
-                                    } else if (event.key === Qt.Key_Escape) {
-                                        if (panel.vimEnabled && !panel.vimNormal)
-                                            VimEditing.enterNormal(pane.composer.threadVim, threadRichInput)
-                                        else if (pane.thread.inReply)
+                                    } else if ((event.key === Qt.Key_Escape
+                                                && panel.vimInsertEscape(event, threadRichInput))
+                                               || panel.vimNormalEscape(event)) {
+                                    } else if (event.key === Qt.Key_Escape
+                                               && (!panel.vimEnabled
+                                                   || panel.vimNormal)) {
+                                        if (pane.thread.inReply)
                                             pane.thread.cancelReply()
                                         else
                                             panel.closeRequested()
@@ -3078,7 +3240,13 @@ Rectangle {
                             Loader {
                                 id: threadComposerInputCaret
                                 active: panel.vimEnabled
-                                sourceComponent: IdleCaret { block: panel.vimNormal; field: threadComposerInput }
+                                sourceComponent: IdleCaret {
+                                    objectName: "threadIdleCaret"
+                                    block: panel.vimNormal
+                                    accent: panel.vimNormal && !!app.settings
+                                            && !app.settings.vimShowModeBadge
+                                    field: threadComposerInput
+                                }
                             }
                             // Accept ShortcutOverride only for keys this box
                             // handles, so the key arrives here as a plain
@@ -3088,11 +3256,7 @@ Rectangle {
                                 if (VimEditing.shortcutOverride(panel.vimNormal, event)
                                         || threadEmojiPopup.claimsShortcut(event))
                                     event.accepted = true
-                                if (event.key === Qt.Key_Escape
-                                        && event.modifiers === Qt.NoModifier
-                                        && (pane.thread.inReply || panel.vimEscapeIsOurs
-                                            || threadMentionPopup.visible
-                                            || threadEmojiPopup.visible))
+                                if (panel.vimClaimsKey(event))
                                     event.accepted = true
                                 if (app.shortcuts.editorOverrideFor(
                                         event.key, event.modifiers,
@@ -3108,6 +3272,9 @@ Rectangle {
                                     event.accepted = true
                                     return
                                 }
+                                if (event.key !== Qt.Key_Escape
+                                        && panel.vimInsertEscape(event, threadComposerInput))
+                                    return
                                 if (panel.vimKey(event, threadComposerInput))
                                     return
                                 if (event.matches(StandardKey.Copy)
@@ -3191,10 +3358,13 @@ Rectangle {
                                     && panel.returnShouldSend(event.modifiers)) {
                                     panel.sendComposerText()
                                     event.accepted = true
-                                } else if (event.key === Qt.Key_Escape) {
-                                    if (panel.vimEnabled && !panel.vimNormal)
-                                        VimEditing.enterNormal(pane.composer.threadVim, threadComposerInput)
-                                    else if (pane.thread.inReply)
+                                } else if ((event.key === Qt.Key_Escape
+                                            && panel.vimInsertEscape(event, threadComposerInput))
+                                           || panel.vimNormalEscape(event)) {
+                                } else if (event.key === Qt.Key_Escape
+                                           && (!panel.vimEnabled
+                                               || panel.vimNormal)) {
+                                    if (pane.thread.inReply)
                                         pane.thread.cancelReply()
                                     else
                                         panel.closeRequested()
@@ -3359,6 +3529,7 @@ Rectangle {
                                              ? 1.0 : 0.35 + 0.65 * threadVoiceDot.t
                                     SequentialAnimation on t {
                                         running: panel.voiceActive
+                                                 && !MotionPolicy.suspended
                                                  && !AppTheme.reducedMotion
                                         loops: Animation.Infinite
                                         NumberAnimation { from: 0; to: 1; duration: 700 }
@@ -3535,6 +3706,12 @@ Rectangle {
     }
 
     property string attachmentNotice: ""
+    property int sizeVariantRequest: 0
+    property int sizeVariantApplyRequest: 0
+    property var sizeVariantAttachmentId: 0
+    property string sizeVariantRendition: ""
+    property var sizeVariantCounts: ({})
+    property int sizeVariantPreviewRequest: 0
     property string paneId: pane ? pane.paneId : ""
     readonly property var dictation: (typeof app !== "undefined" && app
                                       && app.ai) ? app.ai.dictation : null
@@ -3591,6 +3768,185 @@ Rectangle {
             threadNoticeTimer.restart()
         }
     }
+    AppMenu {
+        id: threadSizeVariantMenu
+        objectName: "threadSizeVariantMenu"
+        property int row: -1
+        property string previewSource: ""
+        property var counts: ({})
+        property string previewVariant: "original"
+        function openFor(index, source, button) {
+            sizeVariantRequest = 0
+            sizeVariantPreviewRequest = 0
+            row = index
+            previewSource = source || ""
+            counts = ({})
+            previewVariant = "original"
+            previewImage.source = ""
+            previewLabel.text = ""
+            var v = pane.thread.attachments.sizeVariants(index)
+            sizeVariantAttachmentId = v.attachmentId || 0
+            sizeVariantRendition = v.rendition || ""
+            if (v.pending === true) {
+                sizeVariantRequest = v.request
+                panel.attachmentNotice = qsTr("Preparing the size choices…")
+                threadNoticeTimer.restart()
+                return
+            }
+            showCounts(v, button)
+        }
+        function sizeText(name, label, width, height) {
+            if (width > 0 && height > 0)
+                return qsTr("%1 (%2, %3×%4)")
+                    .arg(name).arg(label || "").arg(width).arg(height)
+            return qsTr("%1 (%2)").arg(name).arg(label || "")
+        }
+        function showCounts(v, button) {
+            panel.attachmentNotice = ""
+            if (!v || v.available !== true) {
+                if (v && v.error && v.error.length > 0) {
+                    panel.attachmentNotice = v.error
+                    threadNoticeTimer.restart()
+                }
+                return
+            }
+            counts = v
+            originalItem.text = sizeText(qsTr("Original"), v.originalLabel,
+                                         v.originalWidth, v.originalHeight)
+            balancedItem.visible = !!v.balanced
+            balancedItem.text = v.balanced
+                ? sizeText(qsTr("Balanced"), v.balanced.label,
+                           v.balanced.width, v.balanced.height) : ""
+            balancedItem.enabled = !!v.balanced && v.balanced.over !== true
+            smallerItem.visible = !!v.smaller
+            smallerItem.text = v.smaller
+                ? sizeText(qsTr("Smaller"), v.smaller.label,
+                           v.smaller.width, v.smaller.height) : ""
+            smallerItem.enabled = !!v.smaller && v.smaller.over !== true
+            previewChoice("original")
+            if (button)
+                popup(button, 0, button.height + AppTheme.spacing4)
+            else
+                popup()
+        }
+        function previewChoice(variant) {
+            previewVariant = variant
+            previewImage.source = ""
+            previewLabel.text = ""
+            if (!counts || counts.available !== true)
+                return
+            var r = pane.thread.attachments.previewSizeVariant(row, variant)
+            if (r.pending === true) {
+                sizeVariantPreviewRequest = r.request
+                previewLabel.text = qsTr("Preparing the preview…")
+                return
+            }
+            showPreview(r)
+        }
+        function showPreview(r) {
+            if (!r || !r.image || r.error)
+                return
+            if ((r.attachmentId || 0) !== sizeVariantAttachmentId
+                || (r.rendition || "") !== sizeVariantRendition
+                || (r.variant || "") !== previewVariant)
+                return
+            previewImage.source = r.image
+            previewLabel.text = qsTr("Preview %1 × %2").arg(r.width).arg(r.height)
+        }
+        function applyChoice(variant) {
+            var result =
+                pane.thread.attachments.applySizeVariantById(
+                    sizeVariantAttachmentId, variant, sizeVariantRendition)
+            if (result.pending === true) {
+                sizeVariantApplyRequest = result.request
+                panel.attachmentNotice = qsTr("Preparing the new copy…")
+                threadNoticeTimer.restart()
+                return
+            }
+            if (result.error && result.error.length > 0) {
+                panel.attachmentNotice = result.error
+                threadNoticeTimer.restart()
+            }
+        }
+        MenuItem {
+            objectName: "threadSizePreview"
+            enabled: false
+            implicitHeight: AppTheme.scaled(48)
+            contentItem: RowLayout {
+                spacing: AppTheme.spacing8
+                Image {
+                    id: previewImage
+                    objectName: "threadSizePreviewImage"
+                    Layout.preferredWidth: AppTheme.scaled(40)
+                    Layout.preferredHeight: AppTheme.scaled(40)
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    cache: false
+                    sourceSize.width: AppTheme.scaled(40)
+                    sourceSize.height: AppTheme.scaled(40)
+                }
+                Label {
+                    id: previewLabel
+                    objectName: "threadSizePreviewLabel"
+                    Layout.fillWidth: true
+                    color: AppTheme.stormTextMuted
+                    font.pixelSize: AppTheme.textMeta
+                    elide: Label.ElideRight
+                }
+            }
+        }
+        AppMenuItem {
+            id: originalItem
+            objectName: "threadSizeOriginalItem"
+            iconName: "image"
+            onHoveredChanged: if (hovered) threadSizeVariantMenu.previewChoice("original")
+            onTriggered: threadSizeVariantMenu.applyChoice("original")
+        }
+        AppMenuItem {
+            id: balancedItem
+            objectName: "threadSizeBalancedItem"
+            iconName: "fit_screen"
+            onHoveredChanged: if (hovered) threadSizeVariantMenu.previewChoice("balanced")
+            onTriggered: threadSizeVariantMenu.applyChoice("balanced")
+        }
+        AppMenuItem {
+            id: smallerItem
+            objectName: "threadSizeSmallerItem"
+            iconName: "fit_screen"
+            onHoveredChanged: if (hovered) threadSizeVariantMenu.previewChoice("smaller")
+            onTriggered: threadSizeVariantMenu.applyChoice("smaller")
+        }
+    }
+    Connections {
+        target: pane.thread.attachments
+        function onSizeVariantsReady(request, variants) {
+            if (request === 0 || request !== panel.sizeVariantRequest)
+                return
+            if ((variants.attachmentId || 0) !== panel.sizeVariantAttachmentId
+                || (variants.rendition || "") !== panel.sizeVariantRendition)
+                return
+            panel.sizeVariantRequest = 0
+            panel.sizeVariantCounts = variants
+            threadSizeVariantMenu.showCounts(variants, null)
+        }
+        function onSizeVariantPreviewReady(request, preview) {
+            if (request === 0 || request !== panel.sizeVariantPreviewRequest)
+                return
+            panel.sizeVariantPreviewRequest = 0
+            threadSizeVariantMenu.showPreview(preview)
+        }
+        function onSizeVariantApplied(request, error) {
+            if (request !== panel.sizeVariantApplyRequest)
+                return
+            panel.sizeVariantApplyRequest = 0
+            if (error && error.length > 0) {
+                panel.attachmentNotice = error
+                threadNoticeTimer.restart()
+            } else {
+                panel.attachmentNotice = ""
+            }
+        }
+    }
 
     readonly property bool voiceActive: app.voiceOwner === "thread"
     Connections {
@@ -3616,17 +3972,24 @@ Rectangle {
     Connections {
         target: panel.voiceActive ? app.voiceRecorder : null
         function onReady(filePath, mime, durationMs, waveform) {
+            var capped = app.voiceRecorder.endedByCap === true
             app.endVoiceRecording()
             if (panel.threadPostBlocked) {
                 app.discardPreparedVoice(filePath)
                 return
             }
-            if (panel.voiceWantsPreview) {
+            if (panel.voiceWantsPreview || capped) {
                 panel.voiceWantsPreview = false
                 panel.discardPendingVoice()
                 panel.pendingVoice = { filePath: filePath, mime: mime,
                                        durationMs: durationMs,
                                        waveform: waveform }
+                if (capped) {
+                    panel.attachmentNotice =
+                        qsTr("The recording reached the maximum length. "
+                             + "Listen to it, then send or discard it.")
+                    threadNoticeTimer.restart()
+                }
                 return
             }
             pane.thread.sendVoiceMessage(filePath, mime, durationMs, waveform)
@@ -3794,6 +4157,7 @@ Rectangle {
     property int threadMentionTokenStart: -1
     MentionPopup {
         id: threadMentionPopup
+        objectName: "threadMentionPopup"
         suggestions: pane.mentionSuggestions
         onChosen: (userId, displayName) =>
             panel.insertThreadMention(userId, displayName)
@@ -3908,6 +4272,25 @@ Rectangle {
 
     function activeThreadEditor() {
         return panel.richMode ? threadRichInput : threadComposerInput
+    }
+    function insertQuoteText(text) {
+        if (!pane.thread.active)
+            return false
+        if (panel.richMode) {
+            var current = pane.richComposer.toMarkdown(threadRichInput.textDocument)
+            var separator = current === "" || current.endsWith("\n") ? "" : "\n"
+            pane.thread.text = current + separator + text
+            panel.activeThreadEditor().forceActiveFocus()
+            return true
+        }
+        var editor = panel.activeThreadEditor()
+        if (!editor)
+            return false
+        if (editor.selectionStart !== editor.selectionEnd)
+            editor.remove(editor.selectionStart, editor.selectionEnd)
+        editor.insert(editor.cursorPosition, text)
+        editor.forceActiveFocus()
+        return true
     }
     function captureThreadDictationCursor() {
         var editor = panel.activeThreadEditor()
@@ -4312,7 +4695,8 @@ Rectangle {
     function onThreadStickerPicked(image) {
         if (panel.threadPostBlocked) return
         app.stickers.sendToThread(pane.thread.roomId, pane.thread.rootEventId,
-                                  image)
+                                  image, pane.thread.replyToEventId)
+        pane.thread.cancelReply()
     }
 
     function applyThreadFormat(format) {
@@ -4502,10 +4886,15 @@ Rectangle {
         var name = displayName && displayName.length > 0
                    ? displayName : String(userId).substring(1)
         threadRichInput.remove(start, end)
-        threadRichInput.insert(start, "<a href=\"https://matrix.to/#/"
-                               + encodeURIComponent(userId) + "\">@"
-                               + panel.escapeHtmlText(name) + "</a> ")
-        threadRichInput.cursorPosition = start + name.length + 2
+        if (userId === "@room") {
+            threadRichInput.insert(start, "@room ")
+            threadRichInput.cursorPosition = start + 6
+        } else {
+            threadRichInput.insert(start, "<a href=\"https://matrix.to/#/"
+                                   + encodeURIComponent(userId) + "\">@"
+                                   + panel.escapeHtmlText(name) + "</a> ")
+            threadRichInput.cursorPosition = start + name.length + 2
+        }
         threadMentionPopup.close()
         threadRichInput.forceActiveFocus()
     }

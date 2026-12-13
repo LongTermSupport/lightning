@@ -1,5 +1,5 @@
 use super::*;
-use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id, serde::Raw, RoomId};
+use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id, serde::Raw, RoomId};
 use matrix_sdk::test_utils::mocks::MatrixMockServer;
 use matrix_sdk_base::crypto::{olm::EncryptionSettings, OlmMachine};
 use matrix_sdk_base::RequestedRequiredStates;
@@ -45,7 +45,7 @@ async fn sync(client: &Client, events: Vec<serde_json::Value>, pos: &str) {
 }
 
 async fn cached(client: &Client, id: &str) -> matrix_sdk::deserialized_responses::TimelineEvent {
-    let (cache, _handles) = client.get_room(room()).unwrap().event_cache().await.unwrap();
+    let (cache, _handles) = crate::sdk_room_cache(&client.get_room(room()).unwrap()).await.unwrap();
     let id = EventId::parse(id).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -68,6 +68,7 @@ fn install(client: &Client) -> Queue {
         Arc::new(Mutex::new(None)),
         Arc::new(Mutex::new(None)),
         Arc::new(Mutex::new(None)),
+        Arc::new(crate::VerificationStartGate::default()),
         Arc::new(syncnotify::SyncNotify::default()),
     );
     events
@@ -112,7 +113,6 @@ async fn encrypted_room(server: &MatrixMockServer) -> (Client, OlmMachine) {
     use matrix_sdk::ruma::{device_id, user_id};
     let client = server.client_builder().build().await;
     client.encryption().wait_for_e2ee_initialization_tasks().await;
-    client.event_cache().subscribe().unwrap();
     let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("FIRST")).await;
     alice.share_room_key(room(), std::iter::empty(), EncryptionSettings::default()).await.unwrap();
     let keys = alice.store().export_room_keys(|_| true).await.unwrap();
@@ -125,7 +125,6 @@ async fn encrypted_room(server: &MatrixMockServer) -> (Client, OlmMachine) {
 
 async fn plain_room(server: &MatrixMockServer) -> Client {
     let client = server.client_builder().build().await;
-    client.event_cache().subscribe().unwrap();
     client
 }
 
@@ -305,7 +304,7 @@ async fn the_unread_fetch_pages_past_thirty_events_to_a_mention() {
     server.mock_room_messages().match_from("p1").ok(messages_page(&newest_first[30..])).mount().await;
 
     let room = client.get_room(room()).unwrap();
-    let tail = unread_gap_events(&room, 0).await;
+    let tail = unread_gap_events(&room, 0, &|| true).await;
     let ids: Vec<String> = tail.iter().map(|e| e.event_id().unwrap().to_string()).collect();
     assert_eq!(ids.len(), 36, "{ids:?}");
     assert_eq!((ids[0].as_str(), ids[35].as_str()), ("$g0", "$g35"));
@@ -314,7 +313,8 @@ async fn the_unread_fetch_pages_past_thirty_events_to_a_mention() {
     assert_eq!((mention["event_id"].as_str(), mention["mentions_me"].as_bool()), (Some("$g2"), Some(true)));
     assert_eq!(mention["is_decrypted"], true);
 
-    let recent = unread_gap_events(&room, 2020 + syncnotify::TIMESTAMP_ALLOWANCE_MS).await;
+    let recent = unread_gap_events(&room, 2020 + syncnotify::TIMESTAMP_ALLOWANCE_MS,
+                                   &|| true).await;
     assert_eq!(recent.len(), 16);
     assert_eq!(recent[0].event_id().unwrap().as_str(), "$g20");
 }

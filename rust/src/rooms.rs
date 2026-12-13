@@ -23,7 +23,7 @@ use matrix_sdk::{
         },
         room::{JoinRule, RoomType},
         serde::Raw,
-        EventId, OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId, UInt, UserId,
+        EventId, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId, UInt, UserId,
     },
     RoomMemberships, RoomState,
 };
@@ -32,7 +32,10 @@ use matrix_sdk_ui::timeline::AttachmentSource;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{enqueue, enqueue_terminal_routed, opoutcome, RustClient};
+use crate::{
+    enqueue, enqueue_terminal_routed, enqueue_terminal_routed_checked,
+    lock_invite_outcomes, opoutcome, InviteOutcomeLease, RustClient,
+};
 
 const MEMBER_SNAPSHOT_CAP: usize = 500;
 
@@ -56,6 +59,23 @@ pub(crate) fn joined_room(
         .and_then(|id| client.get_room(&id))
         .filter(|room| room.state() == RoomState::Joined)
         .ok_or_else(|| "unknown or not-joined room".to_owned())
+}
+
+/// The same `notifications.room` check the mention popup uses.
+pub(crate) fn member_can_notify_room(
+    member: &matrix_sdk::room::RoomMember,
+) -> bool {
+    member.can_do(PowerLevelAction::TriggerNotification(
+        NotificationPowerLevelType::Room,
+    ))
+}
+
+pub(crate) async fn can_notify_room(room: &matrix_sdk::Room) -> bool {
+    room.get_member_no_sync(room.own_user_id())
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|member| member_can_notify_room(&member))
 }
 
 pub(crate) fn classify_room_error(message: &str) -> &'static str {
@@ -402,6 +422,8 @@ const MAX_IMAGE_PIXELS: u64 = 25_000_000;
 const MAX_REDIRECTS: usize = 4;
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
+// The SDK client default retries indefinitely, so a preview must be bounded itself.
+const SERVER_PREVIEW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 const PREVIEW_HEAD_BYTES: usize = 64 * 1024;
 
 pub(crate) fn public_ip(ip: std::net::IpAddr) -> bool {
@@ -614,6 +636,14 @@ fn html_fields(input: &str) -> (std::collections::HashMap<String,String>, String
 fn pick(fields: &std::collections::HashMap<String,String>, keys: &[&str]) -> String {
     keys.iter().find_map(|k| fields.get(*k).cloned()).unwrap_or_default()
 }
+fn has_preview_metadata(fields: &std::collections::HashMap<String,String>) -> bool {
+    !pick(fields, &["og:title", "twitter:title"]).is_empty()
+        || !pick(fields, &["og:description", "twitter:description", "description"]).is_empty()
+        || !pick(fields, &["og:image", "twitter:image"]).is_empty()
+}
+fn is_youtube_consent(page: &url::Url) -> bool {
+    page.host_str().is_some_and(|h| h.eq_ignore_ascii_case("consent.youtube.com"))
+}
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PreviewFailure {
     pub category: &'static str,
@@ -753,6 +783,9 @@ async fn preview(page: url::Url) -> Result<serde_json::Value, PreviewFailure> {
         status: Some(status.as_u16()),
         redirects,
     };
+    if is_youtube_consent(&final_page) {
+        return Err(fail("no_metadata"));
+    }
     let declared = response_mime(&response);
     let declared_len = response.content_length();
     let mut bytes = read_head(&mut response, PREVIEW_HEAD_BYTES).await.map_err(fail)?;
@@ -799,11 +832,7 @@ async fn preview(page: url::Url) -> Result<serde_json::Value, PreviewFailure> {
             } else {
                 final_page.join(&image_url).ok()
             };
-            if title.is_empty()
-                && html_title.is_empty()
-                && description.is_empty()
-                && image.is_none()
-            {
+            if !has_preview_metadata(&metadata) {
                 return Err(fail("no_metadata"));
             }
             let mut fields = json!({
@@ -879,13 +908,23 @@ pub(crate) fn image_dimensions(mime: &str, b: &[u8]) -> Option<(u32,u32)> {
     }} None
 }
 
+pub(crate) fn server_preview_request_config() -> matrix_sdk::config::RequestConfig {
+    matrix_sdk::config::RequestConfig::new()
+        .disable_retry()
+        .timeout(SERVER_PREVIEW_TIMEOUT)
+}
+
 async fn server_preview(
     client: &matrix_sdk::Client,
     page: &url::Url,
 ) -> Option<serde_json::Value> {
     use matrix_sdk::ruma::api::client::authenticated_media::get_media_preview;
     let request = get_media_preview::v1::Request::new(page.to_string());
-    let response = client.send(request).await.ok()?;
+    let response = client
+        .send(request)
+        .with_request_config(server_preview_request_config())
+        .await
+        .ok()?;
     let raw = response.data?;
     let data: serde_json::Value = serde_json::from_str(raw.get()).ok()?;
     server_preview_fields(&data)
@@ -1204,11 +1243,12 @@ pub(crate) fn create_dm(bridge: &RustClient, user_id: String, op_id: u64) -> Res
         return Err("cannot start a direct message with yourself".to_owned());
     }
     let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let registry = Arc::clone(&bridge.dm_creates);
     let lifecycle = timelines.lifecycle();
     let attempt = matrix_sdk::ruma::TransactionId::new().to_string();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let before: std::collections::HashSet<OwnedRoomId> =
             client.rooms().iter().map(|r| r.room_id().to_owned()).collect();
         let started_ms = now_ms();
@@ -1251,7 +1291,7 @@ pub(crate) fn create_dm(bridge: &RustClient, user_id: String, op_id: u64) -> Res
         }
         match result {
             Ok(room_id) => {
-                enqueue(&events, json!({
+                enqueue_terminal_routed(&terminal, None, None, json!({
                     "type": "dm_create_result",
                     "op_id": op_id,
                     "lifecycle": lifecycle,
@@ -1269,7 +1309,7 @@ pub(crate) fn create_dm(bridge: &RustClient, user_id: String, op_id: u64) -> Res
             }
             Err(err) => {
                 let category = classify_room_error(&err.to_string());
-                enqueue(&events, json!({
+                enqueue_terminal_routed(&terminal, None, None, json!({
                     "type": "dm_create_result",
                     "op_id": op_id,
                     "lifecycle": lifecycle,
@@ -1285,7 +1325,11 @@ pub(crate) fn create_dm(bridge: &RustClient, user_id: String, op_id: u64) -> Res
                 }
             }
         }
-    });
+    };
+    if !bridge.spawn_correlated_action_emitting(
+        opoutcome::Family::Rooms, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -1535,9 +1579,10 @@ pub(crate) fn create_room(
     let mut request = build_create_room_request(&opts)?;
     let is_space = opts.is_space;
     let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         if !is_space {
             let creator_power = default_room_version_privileges_creators(&client).await;
             request = with_call_override(request, creator_power);
@@ -1559,7 +1604,7 @@ pub(crate) fn create_room(
                         warning = "space_add_failed".to_owned();
                     }
                 }
-                enqueue(&events, json!({
+                enqueue_terminal_routed(&terminal, None, None, json!({
                     "type": "room_create_result",
                     "op_id": op_id,
                     "lifecycle": lifecycle,
@@ -1577,7 +1622,7 @@ pub(crate) fn create_room(
                 }
             }
             Err(category) => {
-                enqueue(&events, json!({
+                enqueue_terminal_routed(&terminal, None, None, json!({
                     "type": "room_create_result",
                     "op_id": op_id,
                     "lifecycle": lifecycle,
@@ -1586,7 +1631,11 @@ pub(crate) fn create_room(
                 }));
             }
         }
-    });
+    };
+    if !bridge.spawn_correlated_action_emitting(
+        opoutcome::Family::Rooms, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -1861,6 +1910,10 @@ pub(crate) fn set_space_child_suggested(
 
 const INVITE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(40);
 
+#[cfg(test)]
+pub(crate) static INVITE_PANIC_ON_OP: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
 pub(crate) fn invite_users(
     bridge: &RustClient,
     room_id: String,
@@ -1871,21 +1924,29 @@ pub(crate) fn invite_users(
     let room = joined_room(&client, &room_id)?;
     let users: Vec<String> =
         serde_json::from_str(&users_json).map_err(|_| "invalid invite list".to_owned())?;
-    if users.is_empty() {
+    let mut unique = Vec::with_capacity(users.len());
+    for user in users {
+        if !unique.contains(&user) {
+            unique.push(user);
+        }
+    }
+    if unique.is_empty() {
         return Err("no users to invite".to_owned());
     }
-    let events = Arc::clone(&bridge.events);
+    // Every per-user result is reserved before the first invite can reach the
+    // server; a batch that cannot be delivered is refused instead.
+    if !lock_invite_outcomes(&bridge.invite_outcomes).reserve(op_id, unique.len()) {
+        return Err("the operation queue is busy".to_owned());
+    }
+    let lease = InviteOutcomeLease::new(Arc::clone(&bridge.invite_outcomes), op_id);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
+        let mut lease = lease;
         let mut ok_count = 0u32;
         let mut fail_count = 0u32;
-        let mut seen: Vec<String> = Vec::new();
-        for user in users {
-            if seen.contains(&user) {
-                continue;
-            }
-            seen.push(user.clone());
+        for user in unique {
             let outcome = match UserId::parse(&user) {
                 Err(_) => Err("invalid_user".to_owned()),
                 Ok(uid) => match tokio::time::timeout(
@@ -1910,13 +1971,14 @@ pub(crate) fn invite_users(
                 },
             };
             if !timelines.lifecycle_current(lifecycle) {
+                lease.abandon();
                 return;
             }
             match outcome {
                 Ok(()) => ok_count += 1,
                 Err(_) => fail_count += 1,
             }
-            enqueue(&events, json!({
+            if !lease.push(json!({
                 "type": "room_invite_result",
                 "op_id": op_id,
                 "lifecycle": lifecycle,
@@ -1924,17 +1986,31 @@ pub(crate) fn invite_users(
                 "user_id": user,
                 "ok": outcome.is_ok(),
                 "category": outcome.err().unwrap_or_default(),
-            }));
+            })) {
+                panic!("invite outcome reservation lost");
+            }
+            #[cfg(test)]
+            if op_id == INVITE_PANIC_ON_OP.load(Ordering::Relaxed) {
+                panic!("deliberate invite panic");
+            }
         }
-        enqueue(&events, json!({
+        if enqueue_terminal_routed_checked(&terminal, None, None, json!({
             "type": "room_invite_done",
             "op_id": op_id,
             "lifecycle": lifecycle,
             "room_id": room_id,
             "ok_count": ok_count,
             "fail_count": fail_count,
-        }));
-    });
+        })) {
+            lease.finish();
+        } else {
+            lease.abandon();
+        }
+    };
+    if !bridge.spawn_correlated_action_emitting(
+        opoutcome::Family::Rooms, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -2195,7 +2271,7 @@ async fn scan_member_events(
     room: &matrix_sdk::Room,
     since: Option<&EventId>,
 ) -> MemberScan {
-    let Ok((cache, _drop_handles)) = room.event_cache().await else {
+    let Ok((cache, _drop_handles)) = crate::sdk_room_cache(&room).await else {
         return MemberScan::default();
     };
     let mut newest: Option<matrix_sdk::ruma::OwnedEventId> = None;
@@ -2217,7 +2293,7 @@ async fn scan_member_events(
             if !is_member {
                 return None;
             }
-            let id = event.event_id();
+            let id: Option<OwnedEventId> = event.event_id().map(Into::into);
             if id.is_some() && id.as_deref() == since {
                 return Some(());
             }
@@ -2961,6 +3037,64 @@ fn member_content_active(content: &str) -> Option<bool> {
     Some(membership == "join" || membership == "invite")
 }
 
+/// Ordered `?via=` servers for a room-id link: the room's own server first,
+/// then the servers with the most joined members. ACL-denied and IP-literal
+/// servers are dropped, and the list is capped at three.
+fn permalink_via_from_servers<'a>(
+    room_server: Option<&matrix_sdk::ruma::ServerName>,
+    joined_servers: impl Iterator<Item = &'a matrix_sdk::ruma::ServerName>,
+    acl: Option<&matrix_sdk::ruma::events::room::server_acl::RoomServerAclEventContent>,
+) -> Vec<String> {
+    let allowed = |server: &matrix_sdk::ruma::ServerName| {
+        !server.is_ip_literal() && acl.map_or(true, |acl| acl.is_allowed(server))
+    };
+    let mut counts = std::collections::BTreeMap::<String, u32>::new();
+    for server in joined_servers {
+        if allowed(server) {
+            *counts.entry(server.to_string()).or_default() += 1;
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(server) = room_server.filter(|server| allowed(*server)) {
+        out.push(server.to_string());
+        counts.remove(&server.to_string());
+    }
+    let mut ranked: Vec<(String, u32)> = counts.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (server, _) in ranked {
+        if out.len() >= 3 {
+            break;
+        }
+        out.push(server);
+    }
+    out.truncate(3);
+    out
+}
+
+async fn permalink_via_servers(
+    room: &matrix_sdk::Room,
+    members: &[matrix_sdk::room::RoomMember],
+) -> Vec<String> {
+    use matrix_sdk::ruma::events::room::member::MembershipState;
+    use matrix_sdk::ruma::events::room::server_acl::RoomServerAclEventContent;
+    let acl_ev = room
+        .get_state_event_static::<RoomServerAclEventContent>()
+        .await
+        .ok()
+        .flatten()
+        .and_then(|ev| ev.deserialize().ok());
+    let acl = acl_ev.as_ref().and_then(|ev| match ev {
+        SyncOrStrippedState::Sync(ev) => ev.as_original().map(|ev| &ev.content),
+        SyncOrStrippedState::Stripped(ev) => Some(&ev.content),
+    });
+    let joined: Vec<_> = members
+        .iter()
+        .filter(|member| *member.membership() == MembershipState::Join)
+        .map(|member| member.user_id().server_name())
+        .collect();
+    permalink_via_from_servers(room.room_id().server_name(), joined.into_iter(), acl)
+}
+
 async fn members_snapshot_json(
     room: &matrix_sdk::Room,
     members: &[matrix_sdk::room::RoomMember],
@@ -3045,11 +3179,8 @@ async fn members_snapshot_json(
         let can_edit_avatar = own_member
             .as_ref()
             .is_some_and(|m| m.can_send_state(StateEventType::RoomAvatar));
-        let can_notify_room = own_member.as_ref().is_some_and(|m| {
-            m.can_do(PowerLevelAction::TriggerNotification(
-                NotificationPowerLevelType::Room,
-            ))
-        });
+        let can_notify_room =
+            own_member.as_ref().is_some_and(member_can_notify_room);
         let can_kick = own_member.as_ref().is_some_and(|m| m.can_kick());
         let can_ban = own_member.as_ref().is_some_and(|m| m.can_ban());
         let can_unban = own_member
@@ -3168,6 +3299,7 @@ async fn members_snapshot_json(
             "own_can_change_history_visibility": can_change_history_visibility,
             "own_can_change_guest_access": can_change_guest_access,
         });
+        let via = permalink_via_servers(room, members).await;
 
         json!({
             "type": "room_members",
@@ -3207,6 +3339,7 @@ async fn members_snapshot_json(
             "canonical_space_parent": canonical_space_parent,
             "access": access_json,
             "members": rows,
+            "via": via,
         })
     }
 }
@@ -4771,18 +4904,22 @@ pub(crate) fn event_at_timestamp(
             return;
         }
         match answer {
-            Ok(response) => enqueue_terminal_routed(&terminal, None, None, json!({
-                "type": "timestamp_event", "lifecycle": lifecycle,
-                "op_id": op_id, "room_id": room_id, "ok": true,
-                "event_id": response.event_id.to_string(),
-                "timestamp_ms": u64::from(response.origin_server_ts.0),
-            })),
-            Err(error) => enqueue_terminal_routed(&terminal, None, None, json!({
-                "type": "timestamp_event", "lifecycle": lifecycle,
-                "op_id": op_id, "room_id": room_id, "ok": false,
-                "event_id": "",
-                "category": classify_room_error(&error.to_string()),
-            })),
+            Ok(response) => {
+                enqueue_terminal_routed(&terminal, None, None, json!({
+                    "type": "timestamp_event", "lifecycle": lifecycle,
+                    "op_id": op_id, "room_id": room_id, "ok": true,
+                    "event_id": response.event_id.to_string(),
+                    "timestamp_ms": u64::from(response.origin_server_ts.0),
+                }));
+            }
+            Err(error) => {
+                enqueue_terminal_routed(&terminal, None, None, json!({
+                    "type": "timestamp_event", "lifecycle": lifecycle,
+                    "op_id": op_id, "room_id": room_id, "ok": false,
+                    "event_id": "",
+                    "category": classify_room_error(&error.to_string()),
+                }));
+            }
         }
     };
     if !bridge.spawn_correlated_action_emitting(
@@ -5057,7 +5194,7 @@ pub(crate) fn schedule_content(
             refuse(&events, "encrypted_unsupported");
             return;
         }
-        let request = delayed_message_event::unstable::Request::new_raw(
+        let request = delayed_message_event::msc4140::Request::new_raw(
             room.room_id().to_owned(),
             TransactionId::new(),
             MessageLikeEventType::RoomMessage,
@@ -5335,9 +5472,9 @@ pub(crate) fn update_scheduled(
     use matrix_sdk::ruma::api::client::delayed_events::update_delayed_event;
     let client = require_client(bridge)?;
     let update = match action.as_str() {
-        "cancel" => update_delayed_event::unstable::UpdateAction::Cancel,
-        "send" => update_delayed_event::unstable::UpdateAction::Send,
-        "restart" => update_delayed_event::unstable::UpdateAction::Restart,
+        "cancel" => update_delayed_event::UpdateAction::Cancel,
+        "send" => update_delayed_event::UpdateAction::Send,
+        "restart" => update_delayed_event::UpdateAction::Restart,
         _ => return Err("unknown scheduled-send action".to_owned()),
     };
     if delay_id.trim().is_empty() {
@@ -5347,7 +5484,7 @@ pub(crate) fn update_scheduled(
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
     bridge.spawn_room_action(async move {
-        let request = update_delayed_event::unstable::Request::new(delay_id.clone(), update);
+        let request = update_delayed_event::msc4140_v2::Request::new(delay_id.clone(), update);
         let answer = client.send(request).await;
         if !timelines.lifecycle_current(lifecycle) {
             return;
@@ -5587,9 +5724,10 @@ pub(crate) fn leave_room(
     let client = require_client(bridge)?;
     let room = leavable_room(&client, &room_id)?;
     let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
+    let action = async move {
         let result = crate::invites::leave_or_retire(&room, || {
             crate::invites::fetch_server_invites(&client)
         })
@@ -5597,7 +5735,7 @@ pub(crate) fn leave_room(
         if !timelines.lifecycle_current(lifecycle) {
             return;
         }
-        enqueue(&events, json!({
+        enqueue_terminal_routed(&terminal, None, None, json!({
             "type": "room_leave_result",
             "op_id": op_id,
             "lifecycle": lifecycle,
@@ -5609,7 +5747,11 @@ pub(crate) fn leave_room(
                 .unwrap_or(""),
         }));
         crate::enqueue_rooms(&events, &client).await;
-    });
+    };
+    if !bridge.spawn_correlated_action_emitting(
+        opoutcome::Family::Rooms, op_id, action) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -6147,9 +6289,11 @@ pub(crate) const MEDIA_STORE_ENCODED_MAX_BYTES: u64 =
 pub(crate) const MEDIA_STORE_MAX_CACHE_BYTES: u64 = 1024 * 1024 * 1024;
 
 pub(crate) fn media_retention_policy() -> matrix_sdk::media::MediaRetentionPolicy {
+    // Pinned: 0.20 defaults to daily cleanups; production cleans once at startup.
     matrix_sdk::media::MediaRetentionPolicy::new()
         .with_max_cache_size(Some(MEDIA_STORE_MAX_CACHE_BYTES))
         .with_max_file_size(Some(MEDIA_STORE_ENCODED_MAX_BYTES))
+        .with_cleanup_frequency(None)
 }
 
 static KEEP_MEDIA: AtomicBool = AtomicBool::new(true);
@@ -6268,13 +6412,13 @@ impl MediaCacheClear for matrix_sdk::Media {
     }
 }
 
-async fn clear_kept_files(store_path: &std::path::Path) -> (u64, u64, bool) {
+async fn clear_kept_files(store_path: &std::path::Path) -> (crate::mediafiles::ClearReport, bool) {
     let Some(dir) = crate::cachelayout::kept_files_dir(store_path) else {
-        return (0, 0, true);
+        return (crate::mediafiles::ClearReport::default(), true);
     };
-    match tokio::task::spawn_blocking(move || crate::mediafiles::clear(&dir)).await {
-        Ok(Ok(counts)) => (counts.0, counts.1, true),
-        _ => (0, 0, false),
+    match tokio::task::spawn_blocking(move || crate::mediafiles::clear_report(&dir)).await {
+        Ok(Ok(report)) => (report, true),
+        _ => (crate::mediafiles::ClearReport { failed: 1, ..Default::default() }, false),
     }
 }
 
@@ -6299,34 +6443,35 @@ pub(crate) async fn clear_kept_media(
         .await
         .unwrap_or(0) > 0
     };
-    let (files, bytes, kept_ok) = clear_kept_files(store_path).await;
-    clear_media(&client.media(), files, bytes, kept_ok, media_on_disk).await
+    let (counts, kept_ok) = clear_kept_files(store_path).await;
+    clear_media(&client.media(), counts, kept_ok, media_on_disk).await
 }
 
 async fn clear_media<M: MediaCacheClear>(
     media: &M,
-    files: u64,
-    bytes: u64,
+    counts: crate::mediafiles::ClearReport,
     kept_ok: bool,
     media_on_disk: bool,
 ) -> ClearReport {
-    let empty = matrix_sdk::media::MediaRetentionPolicy::new()
+    let empty = matrix_sdk::media::MediaRetentionPolicy::empty()
         .with_max_cache_size(Some(0))
         .with_max_file_size(Some(0));
     let clean_ok = media.set_retention_policy(empty).await && media.clean().await;
     let restored = media.set_retention_policy(media_retention_policy()).await;
-    let outcome = if !kept_ok || !clean_ok {
+    // A kept file the OS refuses to remove leaves a copy the user asked to
+    // clear; report the clear failed but keep the counts of what did go.
+    let outcome = if !kept_ok || !clean_ok || counts.failed > 0 {
         ClearOutcome::CleanFailed
     } else if !restored {
         ClearOutcome::PolicyRestoreFailed
-    } else if files > 0 {
+    } else if counts.removed > 0 {
         ClearOutcome::Cleaned
     } else if media_on_disk {
         ClearOutcome::CleanUnverified
     } else {
         ClearOutcome::NothingToClean
     };
-    ClearReport { outcome, files, bytes }
+    ClearReport { outcome, files: counts.removed, bytes: counts.bytes }
 }
 
 fn emit_media_failed(
@@ -6437,12 +6582,13 @@ pub(crate) fn media_fetch(
         };
         let request = MediaRequestParameters { source, format };
         let kept = match kept_file.clone() {
-            Some((dir, uri)) => tokio::task::spawn_blocking(move || {
-                crate::mediafiles::read(&dir, &uri, cap)
-            })
-            .await
-            .ok()
-            .flatten(),
+            // The cancellable owner must not detach a disk task that still
+            // holds file or payload state when its future is dropped.
+            Some((dir, uri)) => tokio::task::block_in_place(|| {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    crate::mediafiles::read(&dir, &uri, cap)
+                })).ok().flatten()
+            }),
             None => None,
         };
         let from_kept_file = kept.is_some();
@@ -6488,18 +6634,19 @@ pub(crate) fn media_fetch(
                     Some((dir, uri))
                         if !from_kept_file && size > MEDIA_STORE_MAX_FILE_BYTES =>
                     {
-                        let written = tokio::task::spawn_blocking(move || {
-                            if crate::mediafiles::write(&dir, &uri, &bytes).is_ok() {
-                                let _ = crate::mediafiles::trim(
-                                    &dir,
-                                    crate::mediafiles::MAX_TOTAL_BYTES,
-                                    crate::mediafiles::MAX_AGE,
-                                    std::time::SystemTime::now(),
-                                );
-                            }
-                            bytes
-                        })
-                        .await;
+                        let written = tokio::task::block_in_place(move || {
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                if crate::mediafiles::write(&dir, &uri, &bytes).is_ok() {
+                                    let _ = crate::mediafiles::trim(
+                                        &dir,
+                                        crate::mediafiles::MAX_TOTAL_BYTES,
+                                        crate::mediafiles::MAX_AGE,
+                                        std::time::SystemTime::now(),
+                                    );
+                                }
+                                bytes
+                            }))
+                        });
                         match written {
                             Ok(bytes) => bytes,
                             Err(_) => {
@@ -6684,6 +6831,63 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn permalink_via_puts_the_room_server_first_then_the_most_joined() {
+        use matrix_sdk::ruma::ServerName;
+        let server = |name: &str| ServerName::parse(name).unwrap().to_owned();
+        let room_server = server("example.org");
+        let joined = [
+            server("chat.example"),
+            server("chat.example"),
+            server("other.example"),
+            server("fourth.example"),
+            server("fourth.example"),
+            server("fifth.example"),
+        ];
+        let via = permalink_via_from_servers(
+            Some(&*room_server),
+            joined.iter().map(|server| &**server),
+            None,
+        );
+        assert_eq!(
+            via.iter().map(String::as_str).collect::<Vec<_>>(),
+            vec!["example.org", "chat.example", "fourth.example"]
+        );
+        let ip = ServerName::parse("[::1]").unwrap();
+        assert!(
+            permalink_via_from_servers(
+                None,
+                std::iter::once(&*ip),
+                None,
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn permalink_via_drops_servers_the_room_acl_denies() {
+        use matrix_sdk::ruma::events::room::server_acl::RoomServerAclEventContent;
+        use matrix_sdk::ruma::ServerName;
+        let server = |name: &str| ServerName::parse(name).unwrap().to_owned();
+        let acl: RoomServerAclEventContent = serde_json::from_value(json!({
+            "allow": ["example.org", "good.example"],
+            "deny": ["blocked.example"],
+            "allow_ip_literals": false,
+        }))
+        .expect("acl content");
+        let room_server = server("example.org");
+        let joined = [server("blocked.example"), server("good.example")];
+        let via = permalink_via_from_servers(
+            Some(&*room_server),
+            joined.iter().map(|server| &**server),
+            Some(&acl),
+        );
+        assert_eq!(
+            via.iter().map(String::as_str).collect::<Vec<_>>(),
+            vec!["example.org", "good.example"]
+        );
+    }
 
     fn original() -> serde_json::Value {
         json!({"type": "m.room.message", "event_id": "$o", "sender": "@a:x",
@@ -6985,6 +7189,7 @@ mod tests {
         assert!(MEDIA_STORE_ENCODED_MAX_BYTES > MEDIA_STORE_MAX_FILE_BYTES / 2 * 3);
         assert!(MEDIA_STORE_MAX_FILE_BYTES >= 100 * 1024 * 1024);
         assert_eq!(policy.max_cache_size, Some(MEDIA_STORE_MAX_CACHE_BYTES));
+        assert_eq!(policy.cleanup_frequency, None);
         assert_eq!(policy.computed_max_file_size(), Some(MEDIA_STORE_ENCODED_MAX_BYTES));
         let defaults = matrix_sdk::media::MediaRetentionPolicy::new();
         assert_eq!(policy.last_access_expiry, defaults.last_access_expiry);
@@ -7163,7 +7368,7 @@ mod tests {
 
     #[test]
     fn an_invitation_marked_is_direct_is_a_direct_message() {
-        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id};
+        use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id};
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use matrix_sdk_base::RequestedRequiredStates;
 
@@ -7212,7 +7417,7 @@ mod tests {
 
     #[test]
     fn leave_room_rejects_a_pending_invitation() {
-        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id};
+        use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id};
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use matrix_sdk_base::RequestedRequiredStates;
 
@@ -7252,7 +7457,7 @@ mod tests {
         leave_room(&bridge, room.to_string(), 41).expect("an invitation can be left");
         let started = std::time::Instant::now();
         let result = loop {
-            let found = bridge.events.lock().unwrap().iter().find_map(|raw| {
+            let found = bridge.command_events.lock().unwrap().iter().find_map(|raw| {
                 let value: serde_json::Value = serde_json::from_str(raw).ok()?;
                 (value["type"] == "room_leave_result").then_some(value)
             });
@@ -7359,6 +7564,35 @@ mod tests {
         }))
         .expect("usable");
         assert_eq!(site["preview_kind"], "metadata");
+    }
+
+    #[test]
+    fn consent_page_without_preview_metadata_is_no_preview() {
+        use super::{has_preview_metadata, html_fields, is_youtube_consent};
+        let consent_html = "<html><head><title>Before you continue</title></head>\
+            <body><form>consent</form></body></html>";
+        let (fields, html_title) = html_fields(consent_html);
+        assert_eq!(html_title, "Before you continue");
+        assert!(
+            !has_preview_metadata(&fields),
+            "a bare <title> is not preview metadata"
+        );
+        let consent =
+            url::Url::parse("https://consent.youtube.com/ml?continue=https://www.youtube.com/")
+                .unwrap();
+        assert!(is_youtube_consent(&consent));
+        let watch = url::Url::parse("https://www.youtube.com/watch?v=abc").unwrap();
+        assert!(!is_youtube_consent(&watch));
+        let (og, _) = html_fields(r#"<meta property="og:title" content="Video">"#);
+        assert!(has_preview_metadata(&og), "og:title is preview metadata");
+    }
+
+    #[test]
+    fn server_preview_request_is_bounded_and_not_retried() {
+        use super::server_preview_request_config;
+        let ours = format!("{:?}", server_preview_request_config());
+        assert!(ours.contains("retry_limit: 0"), "{ours}");
+        assert!(ours.contains("timeout: Some(15s)"), "{ours}");
     }
 
     #[test]
@@ -8485,7 +8719,7 @@ mod activity_seed_tests {
 #[cfg(test)]
 mod member_freshness_tests {
     use super::*;
-    use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id};
+    use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use matrix_sdk_base::RequestedRequiredStates;
 
@@ -8548,20 +8782,30 @@ mod member_freshness_tests {
 
     fn invite_outcomes(bridge: &crate::RustClient, op_id: u64) -> Vec<serde_json::Value> {
         let started = std::time::Instant::now();
+        let mut rows = Vec::new();
         loop {
-            let mut rows = Vec::new();
             let mut done = false;
-            for raw in bridge.events.lock().unwrap().iter() {
-                let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else { continue };
-                if value["op_id"] != json!(op_id) {
-                    continue;
-                }
-                match value["type"].as_str() {
-                    Some("room_invite_result") => rows.push(value),
-                    Some("room_invite_done") => done = true,
-                    _ => {}
+            let commands = bridge.command_events.lock().unwrap();
+            {
+                let mut progress = crate::lock_invite_outcomes(&bridge.invite_outcomes);
+                while let Some(raw) = progress.pop_front() {
+                    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else { continue };
+                    if value["op_id"] == json!(op_id)
+                        && value["type"] == "room_invite_result"
+                    {
+                        rows.push(value);
+                    }
                 }
             }
+            for raw in commands.iter() {
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else { continue };
+                if value["op_id"] == json!(op_id)
+                    && value["type"] == "room_invite_done"
+                {
+                    done = true;
+                }
+            }
+            drop(commands);
             if done {
                 return rows;
             }
@@ -8577,7 +8821,6 @@ mod member_freshness_tests {
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
             server.mock_invite_user_by_id().ok().mock_once().mount().await;
             let me = client.user_id().unwrap().to_string();
             let create = json!({
@@ -8614,7 +8857,6 @@ mod member_freshness_tests {
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
             let me = client.user_id().unwrap().to_string();
             let parent = |space: &RoomId, id: &str, content: serde_json::Value| json!({
                 "type": "m.space.parent", "state_key": space.as_str(), "sender": me,
@@ -8661,7 +8903,6 @@ mod member_freshness_tests {
         let (server, client, me) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
             let me = client.user_id().unwrap().to_string();
             server
                 .mock_get_members()
@@ -8709,6 +8950,7 @@ mod member_freshness_tests {
         assert_eq!(first["ok"], json!(true), "{first}");
         assert_eq!(first["current"], json!(true), "{first}");
         assert_eq!(first["joined_count"], json!(3), "{first}");
+        assert_eq!(first["via"], json!(["example.org", "localhost"]), "{first}");
 
         rt.block_on(async {
             let ban = json!({
@@ -9297,7 +9539,6 @@ mod member_freshness_tests {
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
             let me = client.user_id().unwrap().to_string();
             server
                 .mock_get_members()
@@ -9385,7 +9626,6 @@ mod member_freshness_tests {
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
             let me = client.user_id().unwrap().to_string();
             server
                 .mock_get_members()
@@ -9474,7 +9714,6 @@ mod member_freshness_tests {
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
             let me = client.user_id().unwrap().to_string();
             for (alice_name, times) in [("Alice", Some(1)), ("Alicia", Some(1)), ("Alix", None)] {
                 let mock = server.mock_get_members().ok(vec![
@@ -9574,7 +9813,6 @@ mod member_freshness_tests {
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
             let me = client.user_id().unwrap().to_string();
             for (alice_name, times) in [("Alice", Some(1)), ("Alicia", Some(1)), ("Alix", None)] {
                 let mock = server.mock_get_members().ok(vec![
@@ -9681,7 +9919,6 @@ mod member_freshness_tests {
         let (server, client) = rt.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
-            client.event_cache().subscribe().expect("event cache");
             let me = client.user_id().unwrap().to_string();
             server
                 .mock_get_members()
@@ -10120,6 +10357,14 @@ mod rel_s04 {
         serde_json::to_string(a).ok() == serde_json::to_string(b).ok()
     }
 
+    // ruma 0.34's MediaSource has no PartialEq; its URI is the identity.
+    fn media_url(source: &MediaSource) -> String {
+        match source {
+            MediaSource::Plain(uri) => uri.to_string(),
+            MediaSource::Encrypted(file) => file.url.to_string(),
+        }
+    }
+
     async fn queued_attachment(
         client: &matrix_sdk::Client,
         room: &RoomId,
@@ -10150,6 +10395,8 @@ mod rel_s04 {
         (echo.transaction_id.clone(), image.source.clone(), thumbnail)
     }
 
+    /// A real send-queue attachment (file plus thumbnail) is pinned by the SDK
+    /// and must survive the normal clear and a restart; an evictable row must not.
     #[tokio::test(flavor = "multi_thread")]
     async fn clear_kept_media_preserves_queued_attachment_and_thumbnail() {
         let store = Store::new("rel-s04-pin");
@@ -10238,6 +10485,10 @@ mod rel_s04 {
         assert_eq!(after_txn, transaction_id, "the send-queue transaction changed");
         assert!(same_source(&after_file, &file), "the attachment was re-keyed");
         assert!(same_source(&after_thumbnail, &thumbnail), "the thumbnail was re-keyed");
+        assert_eq!(media_url(&after_file), media_url(&file),
+                   "the attachment was re-keyed");
+        assert_eq!(media_url(&after_thumbnail), media_url(&thumbnail),
+                   "the thumbnail was re-keyed");
         assert_eq!(
             store_bytes(&client, &after_file).await.as_deref(),
             Some(&b"queued attachment bytes"[..]),
@@ -10316,7 +10567,7 @@ mod rel_s04 {
             restore_ok: true,
             sets: AtomicUsize::new(0),
         };
-        let report = clear_media(&unverified, 0, 0, true, true).await;
+        let report = clear_media(&unverified, Default::default(), true, true).await;
         assert_eq!(report.outcome, ClearOutcome::CleanUnverified);
         assert_ne!(report.outcome, ClearOutcome::Cleaned);
         assert_ne!(report.outcome, ClearOutcome::NothingToClean);
@@ -10326,7 +10577,7 @@ mod rel_s04 {
             restore_ok: true,
             sets: AtomicUsize::new(0),
         };
-        let report = clear_media(&clean_failed, 0, 0, true, false).await;
+        let report = clear_media(&clean_failed, Default::default(), true, false).await;
         assert_eq!(report.outcome, ClearOutcome::CleanFailed);
 
         let restore_failed = FakeMedia {
@@ -10334,15 +10585,23 @@ mod rel_s04 {
             restore_ok: false,
             sets: AtomicUsize::new(0),
         };
-        let report = clear_media(&restore_failed, 0, 0, true, false).await;
+        let report = clear_media(&restore_failed, Default::default(), true, false).await;
         assert_eq!(report.outcome, ClearOutcome::PolicyRestoreFailed);
+
+        let blocked = crate::mediafiles::ClearReport {
+            removed: 2, bytes: 5, failed: 1,
+        };
+        let report = clear_media(&unverified, blocked, true, true).await;
+        assert_eq!(report.outcome, ClearOutcome::CleanFailed);
+        assert_eq!((report.files, report.bytes), (2, 5));
+        assert!(!report.outcome.ok(), "a partial clear must ask for a retry");
     }
 }
 
 #[cfg(test)]
 mod product_event_send_tests {
     use super::*;
-    use matrix_sdk::ruma::{api::client::sync::sync_events::v5, device_id, event_id, room_id, user_id};
+    use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, device_id, event_id, room_id, user_id};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use matrix_sdk_base::RequestedRequiredStates;
     use std::time::{Duration, Instant};
@@ -10605,13 +10864,14 @@ mod product_event_send_tests {
             Default::default(),
             Default::default(),
             Default::default(),
+            Arc::new(crate::VerificationStartGate::default()),
             Arc::new(crate::syncnotify::SyncNotify::default()),
         );
         let me = client.user_id().unwrap().to_owned();
         rt.block_on(async {
             server
                 .mock_room_send()
-                .ok_with_delay(event_id!("$echo:localhost"), Duration::from_secs(1))
+                .with_delay(Duration::from_secs(1)).ok(event_id!("$echo:localhost"))
                 .mount()
                 .await;
         });

@@ -78,6 +78,8 @@ Popup {
     // False when opened outside a joined room (an invite's inviter): no
     // roster, role or moderation for whichever room happens to be current.
     property bool roomScoped: true
+    // Message context for an unsupported user report, when opened from a row.
+    property string sourceEventId: ""
     // MSC4278 invite_avatars off: a stranger's picture and banner stay unloaded.
     property bool withholdMedia: false
 
@@ -235,6 +237,7 @@ Popup {
         isOwn = member.isOwn === true
         roomScoped = member.roomScoped !== false
         withholdMedia = member.withholdMedia === true
+        sourceEventId = member.eventId || ""
         if (roomScoped)
             _fillFromRoster()
         _fillFromServer()
@@ -252,6 +255,7 @@ Popup {
         _refreshModeration()
         _refreshIgnored()
         _refreshMuted()
+        _requestTrust()
         place()
         open()
         place()
@@ -409,6 +413,65 @@ Popup {
         app.badges && root.userId !== ""
             ? app.badges.descriptionFor(root.userId) : ""
 
+    // Identity-level SDK facts, not a device flag or warning-stream absence.
+    readonly property var trustInfo: {
+        if (!root.opened || root.userId.length === 0 || root.isOwn
+                || typeof app === "undefined" || !app.about)
+            return ({})
+        var rev = app.about.userClientsRevision
+        return app.about.userClients(root.userId)
+    }
+    readonly property var trustIdentity: root.trustInfo.identity || ({})
+    readonly property bool trustKnown:
+        root.trustInfo.state === "ready" && root.trustIdentity.known === true
+    readonly property bool trustLoading:
+        root.trustInfo.state === "loading" || root.trustInfo.state === "idle"
+    readonly property bool trustVisible:
+        root.opened && root.userId.length > 0 && !root.isOwn
+    readonly property string trustState: {
+        if (!root.trustVisible)
+            return ""
+        if (!root.trustKnown)
+            return "unknown"
+        if (root.trustIdentity.verified === true)
+            return "verified"
+        if (root.trustIdentity.verification_violation === true
+                || root.trustIdentity.previously_verified === true)
+            return "changed"
+        return "unverified"
+    }
+    readonly property string trustLabel:
+        root.trustState === "verified" ? qsTr("Identity verified")
+        : root.trustState === "unverified" ? qsTr("Not verified")
+        : root.trustState === "changed" ? qsTr("Identity changed")
+        : qsTr("Unknown")
+    readonly property string trustDetail:
+        root.trustState === "verified"
+            ? qsTr("Their identity is verified on this device.")
+        : root.trustState === "unverified"
+            ? qsTr("Their identity is not verified on this device.")
+        : root.trustState === "changed"
+            ? qsTr("Their identity changed after it was verified. "
+                   + "Verify them again before trusting new messages.")
+        : root.trustLoading
+            ? qsTr("Checking their identity keys…")
+        : qsTr("Their identity is unknown to this device.")
+    readonly property string trustIcon:
+        root.trustState === "verified" ? "verified_user"
+        : root.trustState === "changed" ? "warning"
+        : root.trustState === "unverified" ? "lock" : "info"
+    readonly property color trustInk:
+        root.trustState === "verified" ? AppTheme.stormSuccess
+        : root.trustState === "changed" ? AppTheme.stormDanger
+        : AppTheme.stormTextMuted
+
+    function _requestTrust() {
+        if (root.userId.length === 0 || root.isOwn)
+            return
+        if (typeof app !== "undefined" && app.about)
+            app.about.requestUserClients(root.userId)
+    }
+
     function _copy(text, notice) {
         if (!text || text.length === 0)
             return
@@ -522,6 +585,7 @@ Popup {
             app.profileFields.request(userId)
         if (app.policy && app.policy.available && !isOwn)
             app.policy.check("user", userId)
+        _requestTrust()
     }
 
     contentItem: ColumnLayout {
@@ -1084,6 +1148,63 @@ Popup {
                 }
             }
 
+            ColumnLayout {
+                objectName: "profileTrustSection"
+                Layout.fillWidth: true
+                visible: root.trustVisible
+                spacing: AppTheme.spacing4
+                Accessible.role: Accessible.Grouping
+                Accessible.name: qsTr("Trust")
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: AppTheme.spacing6
+
+                    Icon {
+                        objectName: "profileTrustIcon"
+                        name: root.trustIcon
+                        size: AppTheme.textBody + 2
+                        color: root.trustInk
+                    }
+                    Label {
+                        objectName: "profileTrustState"
+                        text: root.trustLabel
+                        textFormat: Text.PlainText
+                        color: root.trustInk
+                        font.family: AppTheme.uiFont
+                        font.pixelSize: AppTheme.textBody
+                        font.weight: AppTheme.weightStrong
+                        Accessible.name: qsTr("Trust: %1").arg(root.trustLabel)
+                    }
+                    Item { Layout.fillWidth: true }
+                    AppButton {
+                        objectName: "profileTrustVerifyButton"
+                        storm: true
+                        kind: "secondary"
+                        text: root.trustState === "verified"
+                              ? qsTr("Verify again") : qsTr("Verify")
+                        Accessible.name: qsTr("Verify %1").arg(root.visibleName)
+                        onClicked: {
+                            root.close()
+                            app.beginUserVerification(root.userId,
+                                                      root.visibleName)
+                        }
+                    }
+                }
+                Label {
+                    objectName: "profileTrustDetail"
+                    Layout.fillWidth: true
+                    text: root.trustDetail
+                    textFormat: Text.PlainText
+                    color: root.trustState === "changed"
+                           ? AppTheme.stormDanger : AppTheme.stormTextMuted
+                    font.pixelSize: AppTheme.textMeta
+                    lineHeight: AppTheme.lineHeightBody
+                    lineHeightMode: Text.ProportionalHeight
+                    wrapMode: Text.Wrap
+                    Accessible.name: text
+                }
+            }
             UserClientsInfo {
                 userId: root.userId
             }
@@ -1290,6 +1411,25 @@ Popup {
                                     return
                                 }
                                 ignoreConfirm.open()
+                            }
+                        }
+                        AppMenuItem {
+                            objectName: "profileReportUserButton"
+                            visible: !root.isOwn
+                                     && app.moderation.userReportSupported
+                            enabled: !app.moderation.busy
+                            danger: true
+                            iconName: "flag"
+                            text: qsTr("Report user…")
+                            Accessible.description:
+                                qsTr("Report %1 to the administrators of your server")
+                                    .arg(root.visibleName)
+                            onTriggered: {
+                                const room = root.roomScoped ? root.pane.roomId : ""
+                                const event = root.roomScoped ? root.sourceEventId : ""
+                                root.close()
+                                app.moderation.beginUserReport(root.userId, room,
+                                                               event)
                             }
                         }
                         AppMenuItem {

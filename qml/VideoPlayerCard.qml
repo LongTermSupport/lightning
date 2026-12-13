@@ -71,7 +71,7 @@ FocusScope {
         case "server_error": case "rate_limited": case "request_failure":
         case "unrecognized":
             return "network"
-        case "not_found":
+        case "not_found": case "bad_request": // Synapse answers a missing mxc with 400, not 404
             return "unavailable"
         case "too_large":
             return "too_large"
@@ -303,6 +303,16 @@ FocusScope {
                 root.fetchingKey = ""
             }
         }
+        function onEventMediaInvalidated(roomId, eventId) {
+            if (eventId.length === 0 || root.mediaKey.length === 0)
+                return
+            var key = root.mediaKey
+            if (key === eventId
+                    || (key.length > eventId.length
+                        && key.indexOf(eventId + "#") === 0)
+                    || key.slice(-(6 + eventId.length)) === "#edit:" + eventId)
+                root.resetPlayback()
+        }
     }
     function focusControls() {
         controls.focusPlayButton()
@@ -490,7 +500,9 @@ FocusScope {
                     y: -2.5
                 }
                 RotationAnimator on rotation {
-                    running: cardSpinner.visible && !AppTheme.reducedMotion
+                    running: cardSpinner.visible
+                             && !MotionPolicy.suspended
+                             && !AppTheme.reducedMotion
                     from: 0
                     to: 360
                     duration: 900

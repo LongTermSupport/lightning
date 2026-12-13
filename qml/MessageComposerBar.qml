@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Layouts
+import QtQml.Models
 import QtMultimedia
 import MatrixClient
 import "ComposerBehavior.js" as ComposerBehavior
@@ -51,6 +52,10 @@ Item {
     }
 
     property bool toolbarExpanded: false
+    readonly property bool threadTargetAvailable: pane.roomId !== ""
+        && pane.timeline.threadRepliesInline && pane.thread.supported
+        && !pane.thread.active && pane.timeline.threadFilterRootId === ""
+        && !root.postBlocked
 
     readonly property bool compactInputRow: root.width > 0 && root.width < 460
 
@@ -108,6 +113,12 @@ Item {
     property int emojiCursorPosition: 0
 
     property var formatFlags: ({})
+    property int sizeVariantRequest: 0
+    property int sizeVariantApplyRequest: 0
+    property var sizeVariantAttachmentId: 0
+    property string sizeVariantRendition: ""
+    property var sizeVariantCounts: ({})
+    property int sizeVariantPreviewRequest: 0
     function startVoiceMessage() {
             if (!app.startVoiceRecording("room")) {
                 root.attachmentNotice =
@@ -142,6 +153,95 @@ Item {
     }
     function _vimOverride(event) {
         return VimEditing.shortcutOverride(root.vimNormal, event)
+            || (root.vimNormal
+                && VimEditing.actionMatches(app, "composer.vimNormalEscape",
+                                            event))
+            || root._vimInsertOverride(event)
+    }
+    property bool vimLeaderArmed: false
+    property int vimLeaderStart: 0
+    property int vimLeaderLength: 0
+    Timer {
+        id: vimLeaderTimer
+        interval: 500
+        onTriggered: {
+            root.vimLeaderArmed = false
+            root.vimLeaderLength = 0
+        }
+    }
+    function _vimEscapeAction(editor) {
+        if (pane.composer.isReplying || pane.composer.isEditing
+                || pane.composer.inThread)
+            pane.composer.cancelReplyOrEdit()
+        else
+            return false
+        return true
+    }
+    function _vimInsertEscape(event, editor) {
+        if (!root.vimEnabled || root.vimNormal)
+            return false
+        var step = VimEditing.entryStep(app, "composer.vimInsertEscape", event,
+                                        root.vimLeaderArmed, root.vimLeaderStart,
+                                        editor.cursorPosition)
+        if (step.matched) {
+            var start = root.vimLeaderStart
+            var remove = root.vimLeaderLength
+            if (root.vimLeaderArmed
+                    && editor.cursorPosition !== start + remove) {
+                vimLeaderTimer.stop()
+                root.vimLeaderArmed = false
+                root.vimLeaderLength = 0
+                return false
+            }
+            vimLeaderTimer.stop()
+            root.vimLeaderArmed = false
+            root.vimLeaderLength = 0
+            if (remove > 0)
+                editor.remove(start, start + remove)
+            root._vimEnterNormal(editor)
+            event.accepted = true
+            return true
+        }
+        if (step.armed) {
+            var inserted = (event.modifiers
+                            & (Qt.ControlModifier | Qt.AltModifier
+                               | Qt.MetaModifier)) === 0
+                           ? event.text.length : 0
+            if (!root.vimLeaderArmed) {
+                root.vimLeaderArmed = true
+                root.vimLeaderStart = step.start
+                root.vimLeaderLength = inserted
+            } else {
+                root.vimLeaderLength += inserted
+            }
+            vimLeaderTimer.restart()
+            return false
+        }
+        vimLeaderTimer.stop()
+        root.vimLeaderArmed = false
+        root.vimLeaderLength = 0
+        return false
+    }
+    function _vimNormalEscape(event) {
+        if (!root.vimEnabled || !root.vimNormal
+                || !VimEditing.actionMatches(app, "composer.vimNormalEscape",
+                                             event))
+            return false
+        return root._vimEscapeAction(root.activeEditor())
+    }
+    function _vimInsertOverride(event) {
+        if (!root.vimEnabled || root.vimNormal)
+            return false
+        var chords = VimEditing.actionChords(app, "composer.vimInsertEscape")
+        var pressed = VimEditing.pressedSequence(app, event)
+        if (pressed.length === 0 || chords.length === 0)
+            return false
+        if (chords.length === 1)
+            return pressed === chords[0]
+        var chord = event.modifiers & (Qt.ControlModifier | Qt.AltModifier
+                                       | Qt.MetaModifier)
+        return (root.vimLeaderArmed && pressed === chords[1])
+            || (pressed === chords[0] && chord !== 0)
     }
     function _vimKey(event, editor) {
         if (!root.vimNormal)
@@ -402,6 +502,7 @@ Item {
     Connections {
         target: pane.composer
         function onOwnMessageSent() { root.composerExpanded = false }
+        function onQuoteInsertRequested(text) { root.insertQuote(text) }
         function onTextChanged() {
             if (!root.richMode || root.richSyncing)
                 return
@@ -543,10 +644,15 @@ Item {
         var name = displayName && displayName.length > 0
                    ? displayName : String(userId).substring(1)
         richInput.remove(start, end)
-        richInput.insert(start, "<a href=\"https://matrix.to/#/"
-                         + encodeURIComponent(userId) + "\">@"
-                         + root.escapeHtmlText(name) + "</a> ")
-        richInput.cursorPosition = start + name.length + 2
+        if (userId === "@room") {
+            richInput.insert(start, "@room ")
+            richInput.cursorPosition = start + 6
+        } else {
+            richInput.insert(start, "<a href=\"https://matrix.to/#/"
+                             + encodeURIComponent(userId) + "\">@"
+                             + root.escapeHtmlText(name) + "</a> ")
+            richInput.cursorPosition = start + name.length + 2
+        }
         mentionPopup.close()
         richInput.forceActiveFocus()
     }
@@ -557,6 +663,19 @@ Item {
     function focusEditor() {
         root.editorEngaged()
         activeEditor().forceActiveFocus()
+    }
+    function chooseThreadTarget(id, fromMessage) {
+        if (richMirrorTimer.running)
+            root.mirrorRichText()
+        var selected = fromMessage ? pane.selectComposerThreadForMessage(id)
+                                   : pane.selectComposerThread(id)
+        if (selected) {
+            mentionPopup.tokenActive = false
+            mentionPopup.close()
+            commandPopup.close()
+            emojiPopup.close()
+        }
+        return selected
     }
     function _backspaceRemovesAttachment(editor, event) {
         return event.key === Qt.Key_Backspace
@@ -581,6 +700,51 @@ Item {
         editor.forceActiveFocus()
         return true
     }
+    // A launch restore hands the keyboard over only while the app is the
+    // active window, no dialog or menu owns it, and nobody is typing in
+    // another field (search, sign-in).
+    function focusFromLaunch(roomId) {
+        if (roomId !== pane.roomId || pane !== app.focusedPane)
+            return false
+        if (app.appLock.locked || app.currentScreen !== 1 || !app.loggedIn
+                || app.accountSwitching)
+            return false
+        if (root.Window.active !== true || app.hasOpenPopup(root))
+            return false
+        const focused = root.Window.activeFocusItem
+        if (focused && (focused instanceof TextInput || focused instanceof TextEdit))
+            return false
+        const editor = activeEditor()
+        if (!editor || !editor.visible || !editor.enabled || editor.readOnly
+                || pane.thread.active)
+            return false
+        editor.forceActiveFocus()
+        return editor.activeFocus
+    }
+    property string launchFocusRoom: ""
+    property int launchFocusAttempts: 0
+    function attemptLaunchFocus() {
+        const roomId = root.launchFocusRoom
+        if (roomId === "")
+            return
+        if (root.focusFromLaunch(roomId)) {
+            root.launchFocusRoom = ""
+            app.consumeStartupComposerFocus(roomId)
+            return
+        }
+        // The restored pane may not have been laid out yet on the first tick.
+        if (++root.launchFocusAttempts >= 20) {
+            root.launchFocusRoom = ""
+            app.consumeStartupComposerFocus(roomId)
+            return
+        }
+        launchFocusRetry.restart()
+    }
+    Timer {
+        id: launchFocusRetry
+        interval: 150
+        onTriggered: root.attemptLaunchFocus()
+    }
     function insertSnippetText(text) {
         if (!root.focusForTyping())
             return false
@@ -589,6 +753,18 @@ Item {
             editor.remove(editor.selectionStart, editor.selectionEnd)
         editor.insert(editor.cursorPosition, text)
         return true
+    }
+    function insertQuote(text) {
+        if (!root.focusForTyping())
+            return false
+        if (root.richMode) {
+            var current = pane.richComposer.toMarkdown(richInput.textDocument)
+            var separator = current === "" || current.endsWith("\n") ? "" : "\n"
+            pane.composer.text = current + separator + text
+            richInput.forceActiveFocus()
+            return true
+        }
+        return root.insertSnippetText(text)
     }
     function typeForward(text) {
         if (!root.focusForTyping())
@@ -615,6 +791,11 @@ Item {
             })
             composerFocusSettle.roomId = roomId
             composerFocusSettle.restart()
+        }
+        function onStartupComposerFocusRequested(roomId) {
+            root.launchFocusRoom = roomId
+            root.launchFocusAttempts = 0
+            Qt.callLater(root.attemptLaunchFocus)
         }
     }
     Timer {
@@ -1242,6 +1423,8 @@ Item {
     Connections {
         target: pane
         function onTargetChanged() {
+            if (composerThreadMenu)
+                composerThreadMenu.close()
             mentionPopup.tokenActive = false
             mentionPopup.close()
             var discarded = root.voiceActive || root.pendingVoice !== null
@@ -1261,13 +1444,20 @@ Item {
         function onReady(filePath, mime, durationMs, waveform) {
             // Release ownership first, so a re-entrant signal does not find us
             // armed.
+            var capped = app.voiceRecorder.endedByCap === true
             app.endVoiceRecording()
-            if (root.voiceWantsPreview) {
+            if (root.voiceWantsPreview || capped) {
                 root.voiceWantsPreview = false
                 root.discardPendingVoice()
                 root.pendingVoice = { filePath: filePath, mime: mime,
                                       durationMs: durationMs,
                                       waveform: waveform }
+                if (capped) {
+                    root.attachmentNotice =
+                        qsTr("The recording reached the maximum length. "
+                             + "Listen to it, then send or discard it.")
+                    noticeTimer.restart()
+                }
                 return
             }
             root.mediaSendRequested()
@@ -1398,10 +1588,16 @@ Item {
     function onStickerPicked(image) {
         root.mediaSendRequested()
         var threadRoot = pane.composer.sendThreadRootId || ""
-        if (threadRoot.length > 0)
-            app.stickers.sendToThread(pane.roomId, threadRoot, image)
-        else
-            app.stickers.sendToRoom(pane.roomId, image)
+        if (threadRoot.length > 0) {
+            var replyTo = pane.composer.replyingToEventId === threadRoot
+                    ? "" : pane.composer.replyingToEventId
+            app.stickers.sendToThread(pane.roomId, threadRoot, image,
+                                      replyTo)
+        } else {
+            app.stickers.sendToRoom(pane.roomId, image,
+                                    pane.composer.replyingToEventId)
+        }
+        pane.composer.clearReplyTarget()
     }
 
     function onGifPicked(result) {
@@ -1472,6 +1668,188 @@ Item {
         currentFolder: app.defaultFileDialogFolder()
         onAccepted: app.media.sendPickedFile(pane.roomId, selectedFile)
     }
+    AppMenu {
+        id: sizeVariantMenu
+        objectName: "composerSizeVariantMenu"
+        property int row: -1
+        property string previewSource: ""
+        property var counts: ({})
+        property string previewVariant: "original"
+        function openFor(index, source, button) {
+            // Every open invalidates an older count still on a worker, even
+            // when this one answers synchronously or is unavailable.
+            sizeVariantRequest = 0
+            sizeVariantPreviewRequest = 0
+            row = index
+            previewSource = source || ""
+            counts = ({})
+            previewVariant = "original"
+            sizePreviewImage.source = ""
+            sizePreviewLabel.text = ""
+            var v = pane.composer.attachments.sizeVariants(index)
+            sizeVariantAttachmentId = v.attachmentId || 0
+            sizeVariantRendition = v.rendition || ""
+            if (v.pending === true) {
+                sizeVariantRequest = v.request
+                root.attachmentNotice = qsTr("Preparing the size choices…")
+                noticeTimer.restart()
+                return
+            }
+            showCounts(v, button)
+        }
+        function sizeText(name, label, width, height) {
+            if (width > 0 && height > 0)
+                return qsTr("%1 (%2, %3×%4)")
+                    .arg(name).arg(label || "").arg(width).arg(height)
+            return qsTr("%1 (%2)").arg(name).arg(label || "")
+        }
+        function showCounts(v, button) {
+            root.attachmentNotice = ""
+            if (!v || v.available !== true) {
+                if (v && v.error && v.error.length > 0) {
+                    root.attachmentNotice = v.error
+                    noticeTimer.restart()
+                }
+                return
+            }
+            counts = v
+            originalItem.text = sizeText(qsTr("Original"), v.originalLabel,
+                                         v.originalWidth, v.originalHeight)
+            balancedItem.visible = !!v.balanced
+            balancedItem.text = v.balanced
+                ? sizeText(qsTr("Balanced"), v.balanced.label,
+                           v.balanced.width, v.balanced.height) : ""
+            balancedItem.enabled = !!v.balanced && v.balanced.over !== true
+            smallerItem.visible = !!v.smaller
+            smallerItem.text = v.smaller
+                ? sizeText(qsTr("Smaller"), v.smaller.label,
+                           v.smaller.width, v.smaller.height) : ""
+            smallerItem.enabled = !!v.smaller && v.smaller.over !== true
+            previewChoice("original")
+            if (button)
+                popup(button, 0, button.height + AppTheme.spacing4)
+            else
+                popup()
+        }
+        function previewChoice(variant) {
+            previewVariant = variant
+            sizePreviewImage.source = ""
+            sizePreviewLabel.text = ""
+            if (!counts || counts.available !== true)
+                return
+            var r = pane.composer.attachments.previewSizeVariant(row, variant)
+            if (r.pending === true) {
+                sizeVariantPreviewRequest = r.request
+                sizePreviewLabel.text = qsTr("Preparing the preview…")
+                return
+            }
+            showPreview(r)
+        }
+        function showPreview(r) {
+            if (!r || !r.image || r.error)
+                return
+            if ((r.attachmentId || 0) !== sizeVariantAttachmentId
+                || (r.rendition || "") !== sizeVariantRendition
+                || (r.variant || "") !== previewVariant)
+                return
+            sizePreviewImage.source = r.image
+            sizePreviewLabel.text = qsTr("Preview %1 × %2").arg(r.width).arg(r.height)
+        }
+        function applyChoice(variant) {
+            var result =
+                pane.composer.attachments.applySizeVariantById(
+                    sizeVariantAttachmentId, variant, sizeVariantRendition)
+            if (result.pending === true) {
+                sizeVariantApplyRequest = result.request
+                root.attachmentNotice = qsTr("Preparing the new copy…")
+                noticeTimer.restart()
+                return
+            }
+            if (result.error && result.error.length > 0) {
+                root.attachmentNotice = result.error
+                noticeTimer.restart()
+            }
+        }
+        MenuItem {
+            objectName: "composerSizePreview"
+            enabled: false
+            implicitHeight: AppTheme.scaled(48)
+            contentItem: RowLayout {
+                spacing: AppTheme.spacing8
+                Image {
+                    id: sizePreviewImage
+                    objectName: "composerSizePreviewImage"
+                    Layout.preferredWidth: AppTheme.scaled(40)
+                    Layout.preferredHeight: AppTheme.scaled(40)
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    cache: false
+                    sourceSize.width: AppTheme.scaled(40)
+                    sourceSize.height: AppTheme.scaled(40)
+                }
+                Label {
+                    id: sizePreviewLabel
+                    objectName: "composerSizePreviewLabel"
+                    Layout.fillWidth: true
+                    color: AppTheme.stormTextMuted
+                    font.pixelSize: AppTheme.textMeta
+                    elide: Label.ElideRight
+                }
+            }
+        }
+        AppMenuItem {
+            id: originalItem
+            objectName: "composerSizeOriginalItem"
+            iconName: "image"
+            onHoveredChanged: if (hovered) sizeVariantMenu.previewChoice("original")
+            onTriggered: sizeVariantMenu.applyChoice("original")
+        }
+        AppMenuItem {
+            id: balancedItem
+            objectName: "composerSizeBalancedItem"
+            iconName: "fit_screen"
+            onHoveredChanged: if (hovered) sizeVariantMenu.previewChoice("balanced")
+            onTriggered: sizeVariantMenu.applyChoice("balanced")
+        }
+        AppMenuItem {
+            id: smallerItem
+            objectName: "composerSizeSmallerItem"
+            iconName: "fit_screen"
+            onHoveredChanged: if (hovered) sizeVariantMenu.previewChoice("smaller")
+            onTriggered: sizeVariantMenu.applyChoice("smaller")
+        }
+    }
+    Connections {
+        target: pane.composer.attachments
+        function onSizeVariantsReady(request, variants) {
+            if (request === 0 || request !== root.sizeVariantRequest)
+                return
+            if ((variants.attachmentId || 0) !== root.sizeVariantAttachmentId
+                || (variants.rendition || "") !== root.sizeVariantRendition)
+                return
+            root.sizeVariantRequest = 0
+            root.sizeVariantCounts = variants
+            sizeVariantMenu.showCounts(variants, null)
+        }
+        function onSizeVariantPreviewReady(request, preview) {
+            if (request === 0 || request !== root.sizeVariantPreviewRequest)
+                return
+            root.sizeVariantPreviewRequest = 0
+            sizeVariantMenu.showPreview(preview)
+        }
+        function onSizeVariantApplied(request, error) {
+            if (request !== root.sizeVariantApplyRequest)
+                return
+            root.sizeVariantApplyRequest = 0
+            if (error && error.length > 0) {
+                root.attachmentNotice = error
+                noticeTimer.restart()
+            } else {
+                root.attachmentNotice = ""
+            }
+        }
+    }
+
     AppMenu {
         id: legacyAttachMenu
         parent: composerCard
@@ -1798,6 +2176,95 @@ Item {
         }
         spacing: AppTheme.spacing6
 
+        AbstractButton {
+            id: composerThreadChip
+            objectName: "composerThreadTargetChip"
+            visible: root.threadTargetAvailable
+            enabled: visible
+            focusPolicy: Qt.StrongFocus
+            hoverEnabled: true
+            text: pane.composer.sendThreadRootId === ""
+                  ? qsTr("Room")
+                  : qsTr("Thread: %1").arg(pane.composerThreadPreview
+                                         || pane.composer.sendThreadRootId)
+            Accessible.name: qsTr("Send to %1").arg(text)
+            Layout.maximumWidth: Math.min(280, composerCol.width)
+            padding: AppTheme.spacing6
+            implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
+            implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
+            background: Rectangle {
+                radius: AppTheme.radiusSm
+                color: composerThreadChip.hovered ? AppTheme.hover : AppTheme.cardElevated
+                border.color: composerThreadChip.activeFocus ? AppTheme.focusRing : AppTheme.border
+                border.width: 1
+            }
+            contentItem: RowLayout {
+                spacing: AppTheme.spacing6
+                Label {
+                    Layout.fillWidth: true
+                    text: composerThreadChip.text
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    font.pixelSize: AppTheme.textMeta
+                    color: AppTheme.text
+                }
+                Icon { name: "expand_more"; size: 14; color: AppTheme.text }
+            }
+            onClicked: composerThreadMenu.open()
+            onVisibleChanged: if (!visible && composerThreadMenu) composerThreadMenu.close()
+            Keys.onShortcutOverride: (event) => {
+                if (event.key === Qt.Key_Escape && event.modifiers === Qt.NoModifier)
+                    event.accepted = true
+            }
+            Keys.onEscapePressed: (event) => {
+                if (root.chooseThreadTarget("", false))
+                    root.focusEditor()
+                event.accepted = true
+            }
+
+            AppMenu {
+                id: composerThreadMenu
+                objectName: "composerThreadTargetMenu"
+                y: -height
+                onAboutToShow: pane.requestComposerThreadList()
+                AppMenuItem {
+                    objectName: "composerThreadTargetRoom"
+                    text: qsTr("Room")
+                    radio: true
+                    radioSelected: pane.composer.sendThreadRootId === ""
+                    onTriggered: {
+                        if (root.chooseThreadTarget("", false))
+                            Qt.callLater(root.focusEditor)
+                    }
+                }
+                Instantiator {
+                    model: pane.thread.threadList.slice(0, 10)
+                    delegate: AppMenuItem {
+                        required property var modelData
+                        readonly property string targetRootId: modelData.rootEventId
+                        objectName: "composerThreadTargetEntry"
+                        text: qsTr("Thread: %1").arg(modelData.rootPreview || targetRootId)
+                        radio: true
+                        radioSelected: pane.composer.sendThreadRootId === targetRootId
+                        onTriggered: {
+                            if (root.chooseThreadTarget(targetRootId, false))
+                                Qt.callLater(root.focusEditor)
+                        }
+                    }
+                    onObjectAdded: (index, object) => composerThreadMenu.insertItem(index + 1, object)
+                    onObjectRemoved: (index, object) => composerThreadMenu.removeItem(object)
+                }
+                AppMenuItem {
+                    visible: pane.thread.listLoading || pane.thread.listFailed
+                             || pane.thread.threadList.length === 0
+                    enabled: false
+                    text: pane.thread.listLoading ? qsTr("Loading threads…")
+                          : pane.thread.listFailed ? qsTr("Could not load threads.")
+                          : qsTr("No recent threads")
+                }
+            }
+        }
+
         RowLayout {
             objectName: "dictationStatus"
             visible: root.dictationActive || root.dictationProcessing
@@ -2058,6 +2525,24 @@ Item {
                             iconSize: 14
                             Accessible.name: qsTr("Edit image %1").arg(model.fileName)
                             onClicked: attachmentImageEditor.openFor(pane.composer.attachments, index)
+                        }
+                        IconButton {
+                            id: composerSizeButton
+                            objectName: "composerSizeVariantButton"
+                            visible: model.isImage && model.state === "queued"
+                                     && (model.mime || "").indexOf("image/") === 0
+                                     && (model.mime || "") !== "image/gif"
+                                     && (model.mime || "") !== "image/svg+xml"
+                            implicitWidth: 20; implicitHeight: 20
+                            radius: AppTheme.radiusSm
+                            iconName: "fit_screen"
+                            iconSize: 14
+                            Accessible.name: qsTr("Choose a send size for %1").arg(model.fileName)
+                            ToolTip.text: Accessible.name
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 500
+                            onClicked: sizeVariantMenu.openFor(index, model.previewSource,
+                                                   composerSizeButton)
                         }
                         IconButton {
                             objectName: "composerSpoilerToggle"
@@ -2654,6 +3139,7 @@ Item {
                         objectName: "composerVimMode"
                         labelObjectName: "composerVimModeLabel"
                         visible: root.vimEnabled
+                                 && (!app.settings || app.settings.vimShowModeBadge)
                         Layout.alignment: root.composerExpanded ? Qt.AlignBottom : Qt.AlignVCenter
                         normal: root.vimNormal
                         pending: pane.composer.vim.pending
@@ -2703,7 +3189,13 @@ Item {
                             }
                             readOnly: root.vimNormal
                             cursorDelegate: richIdleCaret.delegate
-                            IdleCaret { id: richIdleCaret; block: root.vimNormal; field: richInput }
+                            IdleCaret {
+                                id: richIdleCaret
+                                objectName: "composerRichIdleCaret"
+                                block: root.vimNormal
+                                accent: root.vimNormal && !!app.settings
+                                        && !app.settings.vimShowModeBadge
+                                field: richInput }
                             onWidthChanged: richSpellTimer.restart()
                             Timer {
                                 id: richSpellTimer
@@ -2874,12 +3366,12 @@ Item {
                                     root.emojiPopupDismissed = true
                                     emojiPopup.close()
                                     event.accepted = true
-                                } else if (root.vimEnabled && !root.vimNormal) {
-                                    root._vimEnterNormal(richInput)
-                                    event.accepted = true
-                                } else if (pane.composer.isReplying
-                                           || pane.composer.isEditing
-                                           || pane.composer.inThread) {
+                                } else if (root._vimInsertEscape(event, richInput)
+                                           || root._vimNormalEscape(event)) {
+                                } else if (!root.vimEnabled
+                                           && (pane.composer.isReplying
+                                               || pane.composer.isEditing
+                                               || pane.composer.inThread)) {
                                     pane.composer.cancelReplyOrEdit()
                                     event.accepted = true
                                 } else {
@@ -2894,7 +3386,11 @@ Item {
                                     event.accepted = true
                                     return
                                 }
+                                if (root._vimInsertEscape(event, richInput))
+                                    return
                                 if (root._vimKey(event, richInput))
+                                    return
+                                if (root._vimNormalEscape(event))
                                     return
                                 if (event.matches(StandardKey.Copy)
                                         || event.matches(StandardKey.Cut)) {
@@ -3005,7 +3501,13 @@ Item {
                         }
                         readOnly: root.vimNormal
                         cursorDelegate: idleCaret.delegate
-                        IdleCaret { id: idleCaret; block: root.vimNormal; field: input }
+                        IdleCaret {
+                            id: idleCaret
+                            objectName: "composerIdleCaret"
+                            block: root.vimNormal
+                            accent: root.vimNormal && !!app.settings
+                                    && !app.settings.vimShowModeBadge
+                            field: input }
                         placeholderText: {
                             if (pane.roomId === "")
                                 return qsTr("Select a room to start typing")
@@ -3148,12 +3650,12 @@ Item {
                                 root.emojiPopupDismissed = true
                                 emojiPopup.close()
                                 event.accepted = true
-                            } else if (root.vimEnabled && !root.vimNormal) {
-                                root._vimEnterNormal(input)
-                                event.accepted = true
-                            } else if (pane.composer.isReplying
-                                       || pane.composer.isEditing
-                                       || pane.composer.inThread) {
+                            } else if (root._vimInsertEscape(event, input)
+                                       || root._vimNormalEscape(event)) {
+                            } else if (!root.vimEnabled
+                                       && (pane.composer.isReplying
+                                           || pane.composer.isEditing
+                                           || pane.composer.inThread)) {
                                 pane.composer.cancelReplyOrEdit()
                                 event.accepted = true
                             } else {
@@ -3274,7 +3776,11 @@ Item {
                                 event.accepted = true
                                 return
                             }
+                            if (root._vimInsertEscape(event, input))
+                                return
                             if (root._vimKey(event, input))
+                                return
+                            if (root._vimNormalEscape(event))
                                 return
                             if (event.matches(StandardKey.Copy)
                                     || event.matches(StandardKey.Cut)) {
@@ -3531,6 +4037,7 @@ Item {
                                          ? 1.0 : 0.35 + 0.65 * voiceDot.t
                                 SequentialAnimation on t {
                                     running: root.voiceActive
+                                             && !MotionPolicy.suspended
                                              && !AppTheme.reducedMotion
                                     loops: Animation.Infinite
                                     NumberAnimation { from: 0; to: 1; duration: 700 }

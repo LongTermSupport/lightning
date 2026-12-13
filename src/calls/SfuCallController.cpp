@@ -79,6 +79,169 @@ QString diagnosticVideoCodec(const QString &codec)
     }
     return QStringLiteral("other");
 }
+
+lightning::calls::HandoffMember
+handoffMemberFromHandle(const RtcMembershipHandle &handle)
+{
+    lightning::calls::HandoffMember member;
+    member.protocol = handle.protocol;
+    member.memberId = handle.memberId;
+    member.joinedAtMs = handle.joinedAtMs;
+    return member;
+}
+
+RtcMembershipHandle
+handleFromHandoffMember(const lightning::calls::HandoffMember &member)
+{
+    RtcMembershipHandle handle;
+    handle.protocol = member.protocol;
+    handle.memberId = member.memberId;
+    handle.joinedAtMs = member.joinedAtMs;
+    return handle;
+}
+
+lightning::calls::HandoffMember
+handoffMemberFromVariant(const QVariantMap &row)
+{
+    RtcMembershipHandle handle;
+    handle.protocol = row.value(QStringLiteral("protocol")).toString();
+    handle.memberId = row.value(QStringLiteral("memberId")).toString();
+    handle.joinedAtMs = row.value(QStringLiteral("joinedAtMs")).toLongLong();
+    return handoffMemberFromHandle(handle);
+}
+
+QString handoffSlotForProtocol(const QString &protocol)
+{
+    return protocol == QLatin1String("legacy3401")
+        ? QStringLiteral("m.call#ROOM")
+        : QStringLiteral("m.call#room");
+}
+
+QString handoffReasonCategory(lightning::calls::HandoffReason reason)
+{
+    using lightning::calls::HandoffReason;
+    switch (reason) {
+    case HandoffReason::None:
+        return QStringLiteral("failed");
+    case HandoffReason::Busy:
+        return QStringLiteral("busy");
+    case HandoffReason::AlreadyMoved:
+        return QStringLiteral("already_moved");
+    case HandoffReason::Untrusted:
+        return QStringLiteral("untrusted");
+    case HandoffReason::InvalidEnvelope:
+        return QStringLiteral("invalid");
+    case HandoffReason::QuiescenceTimeout:
+        return QStringLiteral("quiescence_timeout");
+    case HandoffReason::ActivationTimeout:
+        return QStringLiteral("activation_timeout");
+    case HandoffReason::PublishFailed:
+        return QStringLiteral("publish_failed");
+    case HandoffReason::JoinFailed:
+        return QStringLiteral("join_failed");
+    case HandoffReason::TrustChanged:
+        return QStringLiteral("trust_changed");
+    case HandoffReason::Expired:
+        return QStringLiteral("expired");
+    case HandoffReason::Cancelled:
+        return QStringLiteral("cancelled");
+    case HandoffReason::Rejected:
+        return QStringLiteral("rejected");
+    }
+    return QStringLiteral("failed");
+}
+
+CallHandoffOp handoffClientOp(lightning::calls::HandoffOp op)
+{
+    using lightning::calls::HandoffOp;
+    switch (op) {
+    case HandoffOp::Request:
+        return CallHandoffOp::Request;
+    case HandoffOp::Ready:
+        return CallHandoffOp::Ready;
+    case HandoffOp::Complete:
+        return CallHandoffOp::Complete;
+    case HandoffOp::Cancel:
+        return CallHandoffOp::Cancel;
+    case HandoffOp::Reject:
+        return CallHandoffOp::Reject;
+    }
+    return CallHandoffOp::Request;
+}
+
+lightning::calls::HandoffOp handoffStateMachineOp(CallHandoffOp op)
+{
+    using lightning::calls::HandoffOp;
+    switch (op) {
+    case CallHandoffOp::Request:
+        return HandoffOp::Request;
+    case CallHandoffOp::Ready:
+        return HandoffOp::Ready;
+    case CallHandoffOp::Complete:
+        return HandoffOp::Complete;
+    case CallHandoffOp::Cancel:
+        return HandoffOp::Cancel;
+    case CallHandoffOp::Reject:
+        return HandoffOp::Reject;
+    }
+    return HandoffOp::Request;
+}
+
+CallHandoffReason handoffClientReason(lightning::calls::HandoffReason reason)
+{
+    using lightning::calls::HandoffReason;
+    switch (reason) {
+    case HandoffReason::None:
+        return CallHandoffReason::None;
+    case HandoffReason::Busy:
+    case HandoffReason::AlreadyMoved:
+        return CallHandoffReason::Busy;
+    case HandoffReason::Untrusted:
+    case HandoffReason::TrustChanged:
+        return CallHandoffReason::Untrusted;
+    case HandoffReason::InvalidEnvelope:
+        return CallHandoffReason::Failed;
+    case HandoffReason::QuiescenceTimeout:
+        return CallHandoffReason::Quiescence;
+    case HandoffReason::ActivationTimeout:
+    case HandoffReason::Expired:
+        return CallHandoffReason::Timeout;
+    case HandoffReason::PublishFailed:
+    case HandoffReason::JoinFailed:
+    case HandoffReason::Rejected:
+        return CallHandoffReason::Failed;
+    case HandoffReason::Cancelled:
+        return CallHandoffReason::Cancelled;
+    }
+    return CallHandoffReason::Failed;
+}
+
+lightning::calls::HandoffReason
+handoffStateMachineReason(CallHandoffReason reason)
+{
+    using lightning::calls::HandoffReason;
+    switch (reason) {
+    case CallHandoffReason::None:
+        return HandoffReason::None;
+    case CallHandoffReason::Timeout:
+        return HandoffReason::Expired;
+    case CallHandoffReason::Cancelled:
+        return HandoffReason::Cancelled;
+    case CallHandoffReason::Quiescence:
+        return HandoffReason::QuiescenceTimeout;
+    case CallHandoffReason::Untrusted:
+        return HandoffReason::Untrusted;
+    case CallHandoffReason::Busy:
+        return HandoffReason::Busy;
+    case CallHandoffReason::Failed:
+        return HandoffReason::Rejected;
+    case CallHandoffReason::Unsupported:
+        return HandoffReason::InvalidEnvelope;
+    case CallHandoffReason::Closed:
+        return HandoffReason::Cancelled;
+    }
+    return HandoffReason::Rejected;
+}
 }
 
 namespace {
@@ -219,6 +382,17 @@ SfuCallController::SfuCallController(QObject *parent) : QObject(parent)
     m_refreshTimer.setInterval(kRefreshIntervalMs);
     connect(&m_refreshTimer, &QTimer::timeout, this,
             &SfuCallController::refreshMembership);
+    m_handoffTickTimer.setInterval(250);
+    connect(&m_handoffTickTimer, &QTimer::timeout, this,
+            &SfuCallController::tickHandoff);
+    connect(this, &SfuCallController::sourceQuiesced, this, [this] {
+        if (m_handoffSource
+            && m_handoffSource->state()
+                == lightning::calls::CallHandoffSource::State::Quiescing) {
+            m_handoffSource->quiescenceConfirmed();
+            pumpHandoffCommands();
+        }
+    });
     m_shareAudioAppsTimer.setInterval(1500);
     connect(&m_shareAudioAppsTimer, &QTimer::timeout, this,
             &SfuCallController::refreshShareAudioApplications);
@@ -270,6 +444,14 @@ SfuCallController::SfuCallController(QObject *parent) : QObject(parent)
     m_maxReconnectEpisodes = kMaxReconnectEpisodes;
     m_reconnectEpisodeWindowMs = kReconnectEpisodeWindowMs;
     m_episodeClock.start();
+    m_keyRepairClock.start();
+    m_keyRepairTimeoutTimer.setSingleShot(true);
+    m_keyRepairTimeoutTimer.setInterval(kKeyRepairTimeoutMs);
+    connect(&m_keyRepairTimeoutTimer, &QTimer::timeout, this,
+            &SfuCallController::onKeyRepairTimeout);
+    m_keyRepairCooldownTimer.setSingleShot(true);
+    connect(&m_keyRepairCooldownTimer, &QTimer::timeout, this,
+            [this] { Q_EMIT callKeyRepairChanged(); });
     m_reconnectTimer.setSingleShot(true);
     connect(&m_reconnectTimer, &QTimer::timeout, this,
             &SfuCallController::launchReconnectAttempt);
@@ -319,6 +501,8 @@ void SfuCallController::setClient(MatrixClient *client)
         return;
     connect(m_client, &MatrixClient::rtcMembershipPublished, this,
             &SfuCallController::onMembershipPublished);
+    connect(m_client, &MatrixClient::rtcMembershipPublishOutcome, this,
+            &SfuCallController::onMembershipPublishOutcome);
     connect(m_client, &MatrixClient::rtcMembershipRetracted, this,
             &SfuCallController::onMembershipRetracted);
     connect(m_client, &MatrixClient::homeserverReachable, this,
@@ -375,6 +559,8 @@ void SfuCallController::setClient(MatrixClient *client)
             &SfuCallController::onHandChanged);
     connect(m_client, &MatrixClient::rtcHandsReceived, this,
             &SfuCallController::onHandsReceived);
+    connect(m_client, &MatrixClient::rtcHandsReadFailed, this,
+            &SfuCallController::onHandsReadFailed);
     connect(m_client, &MatrixClient::rtcCallReactionReceived, this,
             &SfuCallController::onCallReactionReceived);
     connect(m_client, &MatrixClient::rtcSendFinished, this,
@@ -385,6 +571,10 @@ void SfuCallController::setClient(MatrixClient *client)
             &SfuCallController::onMediaKeySent);
     connect(m_client, &MatrixClient::loggedOut, this,
             [this] { teardown(State::Ended); });
+    connect(m_client, &MatrixClient::callHandoffControl, this,
+            &SfuCallController::onHandoffControl, Qt::UniqueConnection);
+    connect(m_client, &MatrixClient::callHandoffSendOutcome, this,
+            &SfuCallController::onHandoffOutcome, Qt::UniqueConnection);
 }
 
 void SfuCallController::setRtcController(RtcController *rtc)
@@ -398,6 +588,9 @@ void SfuCallController::setRtcController(RtcController *rtc)
         return;
     connect(m_rtc, &RtcController::sessionChanged, this,
             [this](const QString &roomId) {
+                if (roomId == m_handoffTargetRoomId
+                    && feedHandoffMembershipJoined())
+                    pumpHandoffCommands();
                 if (!active() || roomId != m_roomId)
                     return;
                 noteParticipantIdentities();
@@ -427,17 +620,52 @@ void SfuCallController::setRtcController(RtcController *rtc)
                                        RtcController::sameFocusUrl))
                         beginReconnect(QStringLiteral("focus_plan_changed"));
                 }
+                Q_EMIT callKeyRepairChanged();
             });
 }
+
+void SfuCallController::setCaptionTap(std::shared_ptr<CaptionAudioMixer> mixer,
+                                      const CaptionStreamId &stream)
+{
+#ifdef HAVE_LIGHTNING_WEBRTC
+    m_captionMixer = std::move(mixer);
+    m_captionStream = stream;
+    applyCaptionTap(m_engine);
+    for (const auto &engine : std::as_const(m_subscriberEngines))
+        applyCaptionTap(engine);
+#else
+    Q_UNUSED(mixer);
+    Q_UNUSED(stream);
+#endif
+}
+
+#ifdef HAVE_LIGHTNING_WEBRTC
+void SfuCallController::applyCaptionTap(SfuMediaEngine *engine) const
+{
+    if (!engine)
+        return;
+    if (!m_captionMixer)
+        engine->setCaptionTapEnabled(false);
+    engine->setCaptionStreamId(m_captionStream);
+    engine->setCaptionMixer(m_captionMixer);
+    if (m_captionMixer)
+        engine->setCaptionTapEnabled(true);
+}
+#endif
 
 void SfuCallController::setMediaEngine(SfuMediaEngine *engine)
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
     // The assignment is inside the guard: assigning a QPointer<T> needs T
     // complete, and without WebRTC SfuMediaEngine is only forward-declared.
+    if (m_engine && m_engine != engine) {
+        m_engine->setCaptionTapEnabled(false);
+        m_engine->setCaptionMixer(nullptr);
+    }
     m_engine = engine;
     if (!m_engine)
         return;
+    applyCaptionTap(m_engine);
     m_engine->setVideoRouter(m_videoRouter);
     connect(m_engine, &SfuMediaEngine::localDescription, this,
             &SfuCallController::onEngineLocalDescription);
@@ -451,6 +679,10 @@ void SfuCallController::setMediaEngine(SfuMediaEngine *engine)
             &SfuCallController::onEngineFailed);
     connect(m_engine, &SfuMediaEngine::transportStateChanged, this,
             &SfuCallController::onEngineTransportState);
+    connect(m_engine, &SfuMediaEngine::handoffQuiesced, this,
+            [this](quint64 generation) {
+                acceptHandoffQuiesced(generation);
+            });
     // Not failed(): onEngineFailed ends the call, and one broken capture
     // device must not.
     connect(m_engine, &SfuMediaEngine::publishFailed, this,
@@ -475,9 +707,9 @@ void SfuCallController::setMediaEngine(SfuMediaEngine *engine)
     connect(m_engine, &SfuMediaEngine::remoteMediaBlocked, this,
             [this](const QString &streamId, const QString &reason,
                    quint64 generation, const QString &trackId,
-                   quint64 probeId) {
+                   quint64 probeId, bool authenticatedFrame) {
                 applyRemoteMediaBlock(streamId, trackId, reason, generation,
-                                      probeId);
+                                      probeId, authenticatedFrame);
             });
     connect(m_engine, &SfuMediaEngine::remotePlaybackFailed, this,
             &SfuCallController::onRemotePlaybackFailed);
@@ -1312,6 +1544,8 @@ void SfuCallController::setScreenShareSourcesForTest(const QVariantList &rows)
 void SfuCallController::requestScreenShare()
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
+    if (m_handoffFence != HandoffFence::None)
+        return;
     if (!active() || m_engine.isNull())
         return;
     if (m_state == State::Reconnecting) {
@@ -1841,6 +2075,19 @@ void SfuCallController::noteKeyDeliveryFailed(const QString &device)
 
 bool SfuCallController::join(const QString &roomId, bool withVideo)
 {
+    return joinRoom(roomId, withVideo, false);
+}
+
+bool SfuCallController::joinForHandoff(const QString &roomId, bool microphone,
+                                       bool camera)
+{
+    return joinRoom(roomId, false, true, microphone, camera);
+}
+
+bool SfuCallController::joinRoom(const QString &roomId, bool withVideo,
+                                 bool forHandoffTarget, bool targetMicrophone,
+                                 bool targetCamera)
+{
     if (roomId.isEmpty())
         return false;
     if (!m_client || !m_client->supportsSfu()) {
@@ -1872,8 +2119,53 @@ bool SfuCallController::join(const QString &roomId, bool withVideo)
         return false;
     }
 
+    // A handoff target fence armed before this join survives tearing down
+    // the call it replaces; an ordinary join abandons an armed target.
+    const bool restoreTarget = forHandoffTarget
+        && m_handoffFence == HandoffFence::Target && m_handoffTargetToken != 0;
+    const quint64 targetToken = m_handoffTargetToken;
+    const bool targetPending = m_targetReleasePending;
+    const bool targetPendingPriorMicrophone = m_targetPendingPriorMicrophone;
+    const bool targetPendingPriorCamera = m_targetPendingPriorCamera;
+    const bool targetPendingCameraPermitted = m_targetPendingCameraPermitted;
+    const bool targetStopped = m_targetStopped;
+    if (!forHandoffTarget) {
+        clearHandoffTargetJoin();
+        resetHandoffStateMachines();
+    }
+
     if (active())
         teardown(State::Ended);
+
+    if (restoreTarget) {
+        m_handoffFence = HandoffFence::Target;
+        m_handoffTargetToken = targetToken;
+        m_targetLocalIntent = {targetMicrophone, targetCamera, false};
+        m_targetTransportReady = false;
+        m_targetReleasePending = targetPending;
+        m_targetPendingPriorMicrophone = targetPendingPriorMicrophone;
+        m_targetPendingPriorCamera = targetPendingPriorCamera;
+        m_targetPendingCameraPermitted = targetPendingCameraPermitted;
+        m_targetPendingIntent = targetPending
+            ? effectiveHandoffTargetIntent(targetPendingPriorMicrophone,
+                                           targetPendingPriorCamera,
+                                           targetPendingCameraPermitted)
+            : HandoffIntentState{};
+        m_targetStopped = targetStopped;
+    } else if (forHandoffTarget) {
+        m_handoffTargetToken = ++m_handoffTargetSerial;
+        if (m_handoffTargetToken == 0)
+            m_handoffTargetToken = ++m_handoffTargetSerial;
+        m_targetLocalIntent = {targetMicrophone, targetCamera, false};
+        m_targetPendingIntent = {};
+        m_targetPendingPriorMicrophone = false;
+        m_targetPendingPriorCamera = false;
+        m_targetPendingCameraPermitted = false;
+        m_targetReleasePending = false;
+        m_targetStopped = false;
+        m_targetTransportReady = false;
+        m_handoffFence = HandoffFence::Target;
+    }
 
     m_rtc->forgetUnresolvedIdentityDiagnostics();
 
@@ -1883,6 +2175,7 @@ bool SfuCallController::join(const QString &roomId, bool withVideo)
                                       ? QStringLiteral("<none>")
                                       : QStringLiteral("<set>"));
     ++m_generation;
+    m_handsReadOp = 0;
     ++m_deviceFallbackToken;
     m_waitingPortalReleaseCid.clear();
     m_releasedPortalCid.clear();
@@ -1894,6 +2187,10 @@ bool SfuCallController::join(const QString &roomId, bool withVideo)
     m_roomId = roomId;
     m_withVideo = withVideo;
     m_cameraOn = withVideo;
+    if (m_handoffFence == HandoffFence::Target) {
+        m_micMuted = true;
+        m_cameraOn = false;
+    }
     m_cameraFellBack = false;
     m_cameraFellBackToPortal = false;
     m_screenSharing = false;
@@ -1958,6 +2255,7 @@ bool SfuCallController::join(const QString &roomId, bool withVideo)
     m_membershipAcceptedMs = 0;
     m_membershipLongExpiryUnguarded = false;
     m_refreshOp = 0;
+    resetKeyRepair();
     m_delayedRestartOp = 0;
     supersedeOwedRetractionFor(roomId);
 
@@ -2032,6 +2330,12 @@ void SfuCallController::onMembershipPublished(quint64 opId, bool ok,
     const MembershipSettleGuard settle(this);
     if (opId == 0)
         return;
+    const bool repairOp = opId == m_keyRepair.opId;
+    const bool staleRepairOp = opId == m_keyRepairStaleOp;
+    if (!repairOp && !staleRepairOp && opId != m_abandonedPublishOp
+        && opId != m_refreshOp && opId != m_publishOp) {
+        return;
+    }
     if (!delayId.isEmpty())
         m_delayedCategory.clear();
     else if (!delayedCategory.isEmpty())
@@ -2061,8 +2365,40 @@ void SfuCallController::onMembershipPublished(quint64 opId, bool ok,
                         !ok && delayId.isEmpty());
         return;
     }
+    if (repairOp || staleRepairOp) {
+        if (staleRepairOp)
+            m_keyRepairStaleOp = 0;
+        if (!active())
+            return;
+        if (ok) {
+            m_membershipPublished = true;
+            m_membershipAcceptedMs = QDateTime::currentMSecsSinceEpoch();
+            m_membershipLongExpiryUnguarded = false;
+            m_delayId = delayId;
+        } else if (!eventId.isEmpty() && delayId.isEmpty()) {
+            m_membershipAcceptedMs = QDateTime::currentMSecsSinceEpoch();
+            m_membershipLongExpiryUnguarded = true;
+            m_delayId.clear();
+        }
+        if (repairOp) {
+            m_keyRepairTimeoutTimer.stop();
+            m_keyRepair.opId = 0;
+            const bool accepted = ok || !eventId.isEmpty();
+            if (accepted || m_keyRepair.indeterminate)
+                consumeKeyRepairAttempt();
+            if (!accepted && m_keyRepair.state == KeyRepairStatus::Requested) {
+                m_keyRepair.state = m_keyRepair.indeterminate
+                    ? KeyRepairStatus::Indeterminate : KeyRepairStatus::Failed;
+            }
+            Q_EMIT callKeyRepairChanged();
+        }
+        qCInfo(lcSfuCall) << "fresh membership for call key repair published ok="
+                         << ok << "category=" << category;
+        return;
+    }
     if (m_refreshOp != 0 && opId == m_refreshOp) {
         m_refreshOp = 0;
+        Q_EMIT callKeyRepairChanged();
         if (!active())
             return;
         if (!ok) {
@@ -2138,7 +2474,7 @@ void SfuCallController::onMembershipPublished(quint64 opId, bool ok,
     m_refreshTimer.start();
 
     if (m_client && !m_roomId.isEmpty())
-        m_client->rtcReadRaisedHands(m_roomId);
+        m_handsReadOp = m_client->rtcReadRaisedHands(m_roomId);
 
     if (m_focusUrl.isEmpty()) {
         teardown(State::Failed,
@@ -2276,6 +2612,7 @@ quint64 SfuCallController::connectFocusPlan()
         m_subscriberEngines.insert(id, engine);
         engine->setVideoRouter(m_videoRouter);
         engine->setReceiveNamespace(QStringLiteral("c%1:").arg(id));
+        applyCaptionTap(engine);
         engine->setEncryptionRequired(m_roomEncrypted);
         if (!m_engine.isNull()) {
             engine->setPreferredDevices(m_engine->cameraChoice(),
@@ -2721,6 +3058,8 @@ void SfuCallController::finishReconnect()
                       << "elapsedMs=" << m_reconnectClock.elapsed();
     stopReconnect();
     setState(State::Connected);
+    if (m_handoffFence == HandoffFence::Target && m_targetReleasePending)
+        applyHandoffTargetRelease(m_targetPendingIntent);
 }
 
 void SfuCallController::giveUpReconnect(const QString &error)
@@ -2908,25 +3247,42 @@ void SfuCallController::onSfuJoined(const QString &identity,
         m_engine->setServerInjectedTrailer(sifTrailer);
         m_engine->setIceServers(iceServers);
         applyAudioState();
-        publishTracks();
-        if (rejoin && m_screenSharing && m_shareSourceReusable) {
-            const bool wasPaused = m_screenSharePaused;
-            m_screenSharing = false;
-            if (!startScreenShareWithTarget(m_shareNodeId, -1,
-                                            m_shareWindowHandle,
-                                            m_shareCaptureRect, std::nullopt,
-                                            false, wasPaused)) {
-                qCWarning(lcSfuCall)
-                    << "screen share could not be resumed after the "
-                       "reconnect";
-                clearScreenSharePaused();
-                Q_EMIT mediaStateChanged();
+        if (m_handoffFence == HandoffFence::Target) {
+            // Receive only: a pending ready release applies below, once.
+        } else if (handoffPauseActive()) {
+            // A committed pause re-engages the engine fence silently: the
+            // target must not see a second readiness acknowledgment.
+            m_handoffQuiesced = m_handoffReadyMayHaveBeenSent;
+            m_handoffEngineGeneration = m_engine->beginHandoffQuiesce();
+        } else {
+            publishTracks();
+            if (rejoin && m_screenSharing && m_shareSourceReusable) {
+                const bool wasPaused = m_screenSharePaused;
+                m_screenSharing = false;
+                if (!startScreenShareWithTarget(m_shareNodeId, -1,
+                                                m_shareWindowHandle,
+                                                m_shareCaptureRect,
+                                                std::nullopt, false,
+                                                wasPaused)) {
+                    qCWarning(lcSfuCall)
+                        << "screen share could not be resumed after the "
+                           "reconnect";
+                    clearScreenSharePaused();
+                    Q_EMIT mediaStateChanged();
+                }
             }
         }
     }
 #else
     Q_UNUSED(iceServers); Q_UNUSED(sifTrailer);
 #endif
+    if (m_handoffFence == HandoffFence::Target) {
+        m_targetTransportReady = true;
+        if (m_targetReleasePending)
+            applyHandoffTargetRelease(m_targetPendingIntent);
+    }
+    maybeConfirmHandoffPublishing();
+    pumpHandoffCommands();
     if (!rejoin)
         setState(State::Connecting);
     else
@@ -2938,6 +3294,10 @@ void SfuCallController::onSfuJoined(const QString &identity,
 void SfuCallController::publishTracks()
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
+    if (handoffPauseActive()) {
+        qCInfo(lcSfuCall) << "publishTracks blocked by the handoff fence";
+        return;
+    }
     if (m_engine.isNull() || !m_client) {
         qCWarning(lcSfuCall) << "publishTracks skipped: engine or client gone";
         return;
@@ -3461,6 +3821,11 @@ void SfuCallController::onEnginePublishFailed(const QString &cid,
                          << "screen=" << (cid == m_screenCid);
     if (!active() || cid.isEmpty())
         return;
+    const quint64 targetToken = m_handoffTargetToken;
+    if (targetToken != 0 && cid == m_audioCid && !m_micMuted) {
+        failHandoffTargetJoin(targetToken);
+        return;
+    }
     const bool camera = cid == m_cameraCid;
     if (camera && m_cameraSwitchPending) {
         finishCameraSwitch(cameraSwitchFailure(category));
@@ -3541,7 +3906,12 @@ void SfuCallController::onEnginePublishFailed(const QString &cid,
     applyVideoState();
     Q_EMIT mediaStateChanged();
     if (camera) {
-        announceCameraNotice(noticeCategory, cid);
+        const bool targetFail = targetToken != 0
+            && m_handoffTargetToken == targetToken && !m_cameraOn;
+        if (!targetFail)
+            announceCameraNotice(noticeCategory, cid);
+        if (targetFail)
+            failHandoffTargetJoin(targetToken);
         return;
     }
     m_shareNotice = userFacingError(category);
@@ -3791,6 +4161,12 @@ bool SfuCallController::applyTrustRefusal(const QString &identity,
     if (m_trustRefusedPeers.value(identity) == generation)
         return false;
     m_trustRefusedPeers.insert(identity, generation);
+    if (m_keyRepair.identity == identity
+        && (m_keyRepair.state == KeyRepairStatus::Requested
+            || m_keyRepair.state == KeyRepairStatus::Indeterminate)) {
+        m_keyRepair.state = KeyRepairStatus::Failed;
+        Q_EMIT callKeyRepairChanged();
+    }
     return true;
 }
 
@@ -4002,6 +4378,7 @@ void SfuCallController::attachSubscriberEngineForTest(int connectionId,
 #ifdef HAVE_LIGHTNING_WEBRTC
     m_subscriberEngines.insert(connectionId, engine);
     engine->setReceiveNamespace(QStringLiteral("c%1:").arg(connectionId));
+    applyCaptionTap(engine);
     replayInboundKeys(engine);
 #else
     Q_UNUSED(connectionId);
@@ -4201,7 +4578,8 @@ void SfuCallController::applyRemoteMediaBlock(const QString &streamId,
                                               const QString &trackId,
                                               const QString &reason,
                                               quint64 generation,
-                                              quint64 probeId)
+                                              quint64 probeId,
+                                              bool authenticatedFrame)
 {
     if (!sfuSessionLive() || streamId.isEmpty()
         || !mediaBlockGenerationIsCurrent(generation)) {
@@ -4217,8 +4595,15 @@ void SfuCallController::applyRemoteMediaBlock(const QString &streamId,
         : trackId.isEmpty() ? streamId
                             : streamId + QChar(0x1f) + trackId;
     bool stateChanged = false;
+    QString clearedIdentity;
     if (reason.isEmpty()) {
+        const auto existing = m_blockedMediaTracks.constFind(key);
+        if (existing != m_blockedMediaTracks.cend()
+            && !existing->identity.isEmpty())
+            clearedIdentity = existing->identity;
         stateChanged = m_blockedMediaTracks.remove(key) > 0;
+        if (stateChanged && clearedIdentity.isEmpty())
+            clearedIdentity = identityForStreamId(streamId);
     } else {
         QString identity = identityForStreamId(streamId);
         const auto existing = m_blockedMediaTracks.constFind(key);
@@ -4244,6 +4629,8 @@ void SfuCallController::applyRemoteMediaBlock(const QString &streamId,
     Q_EMIT remoteMediaBlockedChanged();
     Q_EMIT participantsChanged();
     rebuildModels();
+    if (authenticatedFrame && !clearedIdentity.isEmpty())
+        noteKeyRepairMediaResumed(clearedIdentity);
 }
 
 bool SfuCallController::mediaBlockGenerationIsCurrent(
@@ -4283,6 +4670,9 @@ void SfuCallController::noteParticipantStreamOwners()
         }
     }
     applyPendingTrustRefusals(trustChanged);
+    if (!m_keyRepair.identity.isEmpty()
+        && !identities.contains(m_keyRepair.identity))
+        dropKeyRepairForIdentity(m_keyRepair.identity);
     if (trustChanged)
         Q_EMIT remoteMediaBlockedChanged();
     for (auto it = m_streamOwners.cbegin(); it != m_streamOwners.cend();
@@ -5213,7 +5603,7 @@ void SfuCallController::refreshMembership()
 
 void SfuCallController::republishMembership()
 {
-    if (!active() || !m_client || m_roomId.isEmpty())
+    if (!active() || !m_client || m_roomId.isEmpty() || m_keyRepair.opId != 0)
         return;
     m_lastPublishMs = QDateTime::currentMSecsSinceEpoch();
     m_refreshOp = m_client->rtcPublishMembership(
@@ -5226,7 +5616,166 @@ void SfuCallController::republishMembership()
         qCWarning(lcSfuCall)
             << "membership refresh could not be dispatched — this device may "
                "expire out of the call while still connected";
+    } else {
+        Q_EMIT callKeyRepairChanged();
     }
+}
+
+qint64 SfuCallController::keyRepairNowMs() const
+{
+    return (m_keyRepairClock.isValid() ? m_keyRepairClock.elapsed() : 0)
+        + m_keyRepairClockOffsetForTest;
+}
+
+bool SfuCallController::keyRepairWouldMoveFocus() const
+{
+    return m_rtc && !m_rtc->legacyFocusAllowsFreshMembership(m_roomId);
+}
+
+QString SfuCallController::callKeyRepairBlockReason(
+    const QString &identity) const
+{
+    if (!active() || !m_client || m_roomId.isEmpty() || identity.isEmpty())
+        return QStringLiteral("unavailable");
+    if (mediaBlockReasonFor(identity) != QLatin1String("missing_key"))
+        return QStringLiteral("unavailable");
+    if (m_keyRepair.opId != 0 || m_publishOp != 0 || m_refreshOp != 0)
+        return QStringLiteral("pending");
+    if (m_keyRepairAttempts >= kKeyRepairMaxAttempts)
+        return QStringLiteral("limit");
+    if (m_keyRepairLastAttemptMs >= 0
+        && keyRepairNowMs() - m_keyRepairLastAttemptMs < kKeyRepairCooldownMs)
+        return QStringLiteral("cooldown");
+    if (keyRepairWouldMoveFocus())
+        return QStringLiteral("focus");
+    return {};
+}
+
+bool SfuCallController::callKeyRepairCanRequest(const QString &identity) const
+{
+    return callKeyRepairBlockReason(identity).isEmpty();
+}
+
+QString SfuCallController::callKeyRepairState(const QString &identity) const
+{
+    if (identity.isEmpty() || m_keyRepair.identity != identity)
+        return {};
+    switch (m_keyRepair.state) {
+    case KeyRepairStatus::Requested:
+        return QStringLiteral("requested");
+    case KeyRepairStatus::Recovered:
+        return QStringLiteral("recovered");
+    case KeyRepairStatus::Failed:
+        return QStringLiteral("failed");
+    case KeyRepairStatus::Indeterminate:
+        return QStringLiteral("indeterminate");
+    case KeyRepairStatus::None:
+        return {};
+    }
+    return {};
+}
+
+bool SfuCallController::requestCallKeyRepair(const QString &identity)
+{
+    if (!callKeyRepairCanRequest(identity)) {
+        if (callKeyRepairBlockReason(identity) == QLatin1String("focus")) {
+            m_keyRepair = {identity, m_callGeneration, 0, KeyRepairStatus::Failed};
+            Q_EMIT callKeyRepairChanged();
+        }
+        return false;
+    }
+    const quint64 op = m_client->rtcPublishMembership(
+        m_roomId, m_focusUrl,
+        m_withVideo ? QStringLiteral("video") : QStringLiteral("audio"),
+        m_rtc && !m_rtc->ownFocusUrlFor().isEmpty()
+            && RtcController::sameFocusUrl(m_focusUrl, m_rtc->ownFocusUrlFor())
+            && (!m_rtc->usesLegacyFocusFor(m_roomId) || m_publishFallbackTried),
+        true);
+    if (op == 0) {
+        m_keyRepair = {identity, m_callGeneration, 0, KeyRepairStatus::Failed};
+        qCWarning(lcSfuCall) << "call key repair could not be dispatched";
+        Q_EMIT callKeyRepairChanged();
+        return false;
+    }
+    m_keyRepair = {identity, m_callGeneration, op, KeyRepairStatus::Requested};
+    m_keyRepairStaleOp = 0;
+    m_keyRepairTimeoutTimer.start();
+    qCInfo(lcSfuCall) << "call key repair dispatched a fresh membership op=" << op;
+    Q_EMIT callKeyRepairChanged();
+    return true;
+}
+
+void SfuCallController::consumeKeyRepairAttempt()
+{
+    ++m_keyRepairAttempts;
+    m_keyRepairLastAttemptMs = keyRepairNowMs();
+    if (m_keyRepairClockOffsetForTest == 0) {
+        m_keyRepairCooldownTimer.setInterval(kKeyRepairCooldownMs);
+        m_keyRepairCooldownTimer.start();
+    }
+}
+
+void SfuCallController::onMembershipPublishOutcome(quint64 opId,
+                                                   quint64, bool,
+                                                   bool indeterminate,
+                                                   const QString &)
+{
+    if (opId != 0 && opId == m_keyRepair.opId
+        && m_keyRepair.generation == m_callGeneration && active()) {
+        m_keyRepair.indeterminate = indeterminate;
+    }
+}
+
+void SfuCallController::onKeyRepairTimeout()
+{
+    if (m_keyRepair.opId == 0
+        || m_keyRepair.generation != m_callGeneration || !active())
+        return;
+    m_keyRepairStaleOp = m_keyRepair.opId;
+    m_keyRepair.opId = 0;
+    consumeKeyRepairAttempt();
+    if (m_keyRepair.state == KeyRepairStatus::Requested)
+        m_keyRepair.state = KeyRepairStatus::Indeterminate;
+    qCWarning(lcSfuCall)
+        << "call key repair publish timed out; outcome is indeterminate and "
+           "will not be retried automatically";
+    Q_EMIT callKeyRepairChanged();
+}
+
+void SfuCallController::noteKeyRepairMediaResumed(const QString &identity)
+{
+    if (identity.isEmpty() || m_keyRepair.identity != identity
+        || m_keyRepair.generation != m_callGeneration
+        || (m_keyRepair.state != KeyRepairStatus::Requested
+            && m_keyRepair.state != KeyRepairStatus::Indeterminate)
+        || !mediaBlockReasonFor(identity).isEmpty())
+        return;
+    m_keyRepair.state = KeyRepairStatus::Recovered;
+    Q_EMIT callKeyRepairChanged();
+}
+
+void SfuCallController::dropKeyRepairForIdentity(const QString &identity)
+{
+    if (identity.isEmpty() || m_keyRepair.identity != identity)
+        return;
+    m_keyRepair.identity.clear();
+    m_keyRepair.state = KeyRepairStatus::None;
+    Q_EMIT callKeyRepairChanged();
+}
+
+void SfuCallController::resetKeyRepair()
+{
+    const bool had = m_keyRepair.state != KeyRepairStatus::None
+        || m_keyRepair.opId != 0 || !m_keyRepair.identity.isEmpty();
+    m_keyRepairTimeoutTimer.stop();
+    m_keyRepairCooldownTimer.stop();
+    m_keyRepair = {};
+    m_keyRepairStaleOp = 0;
+    m_keyRepairAttempts = 0;
+    m_keyRepairLastAttemptMs = -1;
+    m_keyRepairClockOffsetForTest = 0;
+    if (had)
+        Q_EMIT callKeyRepairChanged();
 }
 
 void SfuCallController::abandonOutstandingMembershipWrites()
@@ -5457,6 +6006,22 @@ void SfuCallController::clearOwedRetraction()
 
 void SfuCallController::leave()
 {
+    // A pending target sends its cancel before the membership is retracted;
+    // a paused source sends nothing (its teardown is the departure).
+    if (m_handoffTarget && !m_handoffDraining) {
+        using TargetState = lightning::calls::CallHandoffTarget::State;
+        const TargetState state = m_handoffTarget->state();
+        if (state == TargetState::JoiningMuted
+            || state == TargetState::WaitingForReady
+            || state == TargetState::Activating) {
+            m_handoffTarget->userCancel();
+            for (const auto &command : m_handoffTarget->takeCommands()) {
+                if (command.type
+                    == lightning::calls::HandoffCommandType::SendCancel)
+                    sendHandoffCommand(command, true);
+            }
+        }
+    }
     teardown(State::Ended);
 }
 
@@ -5465,7 +6030,10 @@ void SfuCallController::teardown(State finalState, const QString &error)
     qCInfo(lcSfuCall) << "teardown state=" << static_cast<int>(finalState)
                       << "error=" << (error.isEmpty()
                                       ? QStringLiteral("<none>") : error);
+    clearHandoffFence();
+    resetHandoffStateMachines();
     ++m_generation;
+    m_handsReadOp = 0;
     ++m_deviceFallbackToken;
     m_waitingPortalReleaseCid.clear();
     m_releasedPortalCid.clear();
@@ -5480,12 +6048,15 @@ void SfuCallController::teardown(State finalState, const QString &error)
     // onMembershipPublished() retracts it when the answer lands. The join's
     // publish and a heartbeat re-publish write the same state key, so one
     // slot holding the newest op is enough.
-    if (m_publishOp != 0 || m_refreshOp != 0) {
-        m_abandonedPublishOp = m_publishOp != 0 ? m_publishOp : m_refreshOp;
+    const quint64 latestPublish = qMax(qMax(m_publishOp, m_refreshOp),
+                                      qMax(m_keyRepair.opId, m_keyRepairStaleOp));
+    if (latestPublish != 0) {
+        m_abandonedPublishOp = latestPublish;
         m_abandonedPublishRoomId = m_roomId;
     }
     m_publishOp = 0;
     m_refreshOp = 0;
+    resetKeyRepair();
     m_delayedRestartOp = 0;
     m_lastPublishMs = 0;
     m_announceOp = 0;
@@ -5676,7 +6247,7 @@ void SfuCallController::applyAudioState()
 #ifdef HAVE_LIGHTNING_WEBRTC
     if (m_engine.isNull())
         return;
-    m_engine->setMicrophoneMuted(m_micMuted);
+    m_engine->setMicrophoneMuted(m_micMuted || handoffPauseActive());
     m_engine->setOutputMuted(m_deafened);
     for (const auto &receiver : std::as_const(m_subscriberEngines)) {
         if (!receiver.isNull())
@@ -5699,6 +6270,8 @@ void SfuCallController::applyAudioState()
 
 void SfuCallController::setMicrophoneMuted(bool muted)
 {
+    if (m_handoffFence != HandoffFence::None && !muted)
+        return;
     if (m_micMuted == muted)
         return;
     m_micMuted = muted;
@@ -5725,6 +6298,8 @@ void SfuCallController::setDeafened(bool deafened)
         m_deafened = false;
         m_micMuted = m_micMutedBeforeDeafen;
     }
+    if (m_handoffFence != HandoffFence::None)
+        m_micMuted = true;
     applyAudioState();
     Q_EMIT mediaStateChanged();
 }
@@ -5733,6 +6308,8 @@ void SfuCallController::toggleDeafened() { setDeafened(!m_deafened); }
 
 void SfuCallController::startCameraCapture()
 {
+    if (m_handoffFence == HandoffFence::Target)
+        return;
     if (!cameraEngineReady() || !m_client)
         return;
 
@@ -5793,6 +6370,10 @@ void SfuCallController::startCameraCapture()
 
 void SfuCallController::publishCameraTrack(int pipewireFd)
 {
+    if (m_handoffFence == HandoffFence::Target) {
+        closePortalFd(pipewireFd);
+        return;
+    }
     if (m_cameraPublisherForTest && m_client) {
         bool engine = false;
 #ifdef HAVE_LIGHTNING_WEBRTC
@@ -5862,8 +6443,10 @@ void SfuCallController::onCameraChoiceChanged()
 
 void SfuCallController::beginCameraSwitch(const QString &requestedId)
 {
-    if (!active() || !m_cameraOn || !cameraEngineReady() || !m_client)
+    if (m_handoffFence != HandoffFence::None || !active() || !m_cameraOn
+        || !cameraEngineReady() || !m_client) {
         return;
+    }
     const quint64 generation = m_callGeneration;
     const quint64 serial = m_cameraSwitchReporter.started
         ? m_cameraSwitchReporter.started(generation, requestedId)
@@ -6084,6 +6667,8 @@ void SfuCallController::armCameraReopenDeadline()
 
 void SfuCallController::setCameraOn(bool on)
 {
+    if (m_handoffFence != HandoffFence::None)
+        return;
     if (m_cameraOn == on || !active() || !cameraEngineReady() || !m_client)
         return;
     if (m_state == State::Reconnecting) {
@@ -6132,8 +6717,10 @@ void SfuCallController::setCameraOn(bool on)
 
 bool SfuCallController::retryCameraSwitch(const QString &requestedId)
 {
-    if (m_cameraSwitchPending || !active() || !cameraEngineReady() || !m_client)
+    if (m_handoffFence != HandoffFence::None || m_cameraSwitchPending
+        || !active() || !cameraEngineReady() || !m_client) {
         return false;
+    }
     const bool wasOn = m_cameraOn;
     if (!wasOn) {
         m_cameraOn = true;
@@ -6165,6 +6752,8 @@ bool SfuCallController::startScreenShareWithTarget(int pipewireNodeId, int pipew
                                                    bool paused)
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
+    if (m_handoffFence != HandoffFence::None)
+        return false;
     if (!active() || m_engine.isNull() || !m_client)
         return false;
     if (!sfuSessionLive())
@@ -6825,6 +7414,1119 @@ void SfuCallController::toggleScreenSharePaused()
     setScreenSharePaused(!m_screenSharePaused);
 }
 
+void SfuCallController::stopLocalPublishingForHandoff()
+{
+    endCameraSwitchForCall();
+    m_cameraAwaitingPortal = false;
+    if (!m_cameraPortal.isNull())
+        m_cameraPortal->cancel();
+    retireCameraCapture();
+#ifdef HAVE_LIGHTNING_WEBRTC
+    clearLocalVideoSurface(SfuMediaEngine::localCameraStreamId());
+    clearLocalVideoSurface(SfuMediaEngine::localScreenStreamId());
+#endif
+
+    unpublishTrack(m_screenCid);
+    if (!m_shareAudioCid.isEmpty()) {
+        unpublishTrack(m_shareAudioCid);
+        m_shareAudioCid.clear();
+    }
+    m_screenSharing = false;
+    m_screenShareSourceLabel.clear();
+    clearScreenSharePaused();
+    shareAudioShareEnded();
+    if (m_portal)
+        m_portal->cancel();
+    m_audioCid.clear();
+    m_cameraCid.clear();
+    m_screenCid.clear();
+    m_publishedTrackIds.clear();
+
+    applyAudioState();
+    applyVideoState();
+}
+
+bool SfuCallController::pauseForHandoff()
+{
+    if (!active())
+        return false;
+    if (m_handoffFence == HandoffFence::Target)
+        return false;
+    if (m_handoffFence != HandoffFence::None)
+        return true;
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if (!m_handoffQuiesceHookForTest
+        && (m_engine.isNull() || !m_engine->active()))
+        return false;
+#else
+    if (!m_handoffQuiesceHookForTest)
+        return false;
+#endif
+    m_handoffIntent.microphone = !m_micMuted;
+    m_handoffIntent.camera = m_cameraOn;
+    m_handoffIntent.screenShare = m_screenSharing;
+    m_handoffReadyMayHaveBeenSent = false;
+    m_handoffQuiesced = false;
+    m_handoffFence = HandoffFence::Quiescing;
+
+    m_micMuted = true;
+    m_cameraOn = false;
+    stopLocalPublishingForHandoff();
+#ifdef HAVE_LIGHTNING_WEBRTC
+    m_handoffEngineGeneration = m_handoffQuiesceHookForTest
+        ? m_handoffQuiesceHookForTest()
+        : m_engine->beginHandoffQuiesce();
+#else
+    m_handoffEngineGeneration = m_handoffQuiesceHookForTest();
+#endif
+    Q_EMIT mediaStateChanged();
+    return true;
+}
+
+void SfuCallController::commitHandoffPause()
+{
+    if (m_handoffFence != HandoffFence::Quiescing)
+        return;
+    m_handoffFence = HandoffFence::Paused;
+    m_handoffReadyMayHaveBeenSent = true;
+    m_handoffIntent = {};
+}
+
+void SfuCallController::restoreHandoffPublishing()
+{
+    if (m_handoffFence != HandoffFence::Quiescing
+        && m_handoffFence != HandoffFence::Paused) {
+        return;
+    }
+    if (m_handoffReadyMayHaveBeenSent)
+        return;
+    const HandoffIntentState prior = m_handoffIntent;
+    m_handoffFence = HandoffFence::None;
+    m_handoffIntent = {};
+    m_handoffQuiesced = false;
+    m_handoffEngineGeneration = 0;
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if (!m_engine.isNull())
+        m_engine->cancelHandoffQuiesce();
+#endif
+    m_micMuted = !prior.microphone;
+    m_cameraOn = prior.camera;
+    // A screen share is never restarted automatically.
+    applyAudioState();
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if (!m_engine.isNull() && m_client && sfuSessionLive())
+        publishTracks();
+#endif
+    applyVideoState();
+    Q_EMIT mediaStateChanged();
+}
+
+bool SfuCallController::acceptHandoffQuiesced(quint64 generation)
+{
+    if (m_handoffFence != HandoffFence::Quiescing
+        && m_handoffFence != HandoffFence::Paused) {
+        return false;
+    }
+    if (m_handoffQuiesced || generation == 0
+        || generation != m_handoffEngineGeneration) {
+        return false;
+    }
+    m_handoffQuiesced = true;
+    Q_EMIT sourceQuiesced();
+    return true;
+}
+
+void SfuCallController::clearHandoffFence()
+{
+    m_handoffFence = HandoffFence::None;
+    m_handoffIntent = {};
+    m_handoffEngineGeneration = 0;
+    m_handoffQuiesced = false;
+    m_handoffReadyMayHaveBeenSent = false;
+    clearHandoffTargetJoin();
+}
+
+void SfuCallController::clearHandoffTargetJoin()
+{
+    if (m_handoffFence == HandoffFence::Target)
+        m_handoffFence = HandoffFence::None;
+    m_handoffTargetToken = 0;
+    m_targetLocalIntent = {};
+    m_targetPendingIntent = {};
+    m_targetPendingPriorMicrophone = false;
+    m_targetPendingPriorCamera = false;
+    m_targetPendingCameraPermitted = false;
+    m_targetReleasePending = false;
+    m_targetStopped = false;
+    m_targetTransportReady = false;
+}
+
+SfuCallController::HandoffIntentState
+SfuCallController::effectiveHandoffTargetIntent(bool priorMicrophone,
+                                                bool priorCamera,
+                                                bool cameraPermitted) const
+{
+    HandoffIntentState effective;
+    effective.microphone = m_targetLocalIntent.microphone && priorMicrophone;
+    effective.camera = m_targetLocalIntent.camera && priorCamera
+        && cameraPermitted;
+    return effective;
+}
+
+quint64 SfuCallController::beginHandoffTargetJoin(bool microphone, bool camera)
+{
+    if (m_handoffFence == HandoffFence::Paused
+        && m_handoffReadyMayHaveBeenSent) {
+        // Reverse handoff: publishing already stopped and the fence was
+        // committed, so retargeting it cannot publish a frame.
+        m_handoffTargetToken = ++m_handoffTargetSerial;
+        if (m_handoffTargetToken == 0)
+            m_handoffTargetToken = ++m_handoffTargetSerial;
+        m_targetLocalIntent = {microphone, camera, false};
+        m_targetPendingIntent = {};
+        m_targetPendingPriorMicrophone = false;
+        m_targetPendingPriorCamera = false;
+        m_targetPendingCameraPermitted = false;
+        m_targetReleasePending = false;
+        m_targetTransportReady = sfuSessionLive();
+        m_handoffFence = HandoffFence::Target;
+        m_handoffIntent = {};
+        m_handoffQuiesced = false;
+        m_handoffEngineGeneration = 0;
+        m_handoffReadyMayHaveBeenSent = false;
+        m_micMuted = true;
+        m_cameraOn = false;
+        stopLocalPublishingForHandoff();
+        Q_EMIT mediaStateChanged();
+        return m_handoffTargetToken;
+    }
+    if (m_handoffFence == HandoffFence::Quiescing
+        || m_handoffFence == HandoffFence::Paused) {
+        return 0;
+    }
+    if (m_handoffFence == HandoffFence::Target) {
+        m_targetLocalIntent = {microphone, camera, false};
+        if (m_targetReleasePending) {
+            m_targetPendingIntent = effectiveHandoffTargetIntent(
+                m_targetPendingPriorMicrophone, m_targetPendingPriorCamera,
+                m_targetPendingCameraPermitted);
+        }
+        return m_handoffTargetToken;
+    }
+    m_handoffTargetToken = ++m_handoffTargetSerial;
+    if (m_handoffTargetToken == 0)
+        m_handoffTargetToken = ++m_handoffTargetSerial;
+    m_targetLocalIntent = {microphone, camera, false};
+    m_targetPendingIntent = {};
+    m_targetPendingPriorMicrophone = false;
+    m_targetPendingPriorCamera = false;
+    m_targetPendingCameraPermitted = false;
+    m_targetReleasePending = false;
+    m_targetStopped = false;
+    m_targetTransportReady = false;
+    m_handoffFence = HandoffFence::Target;
+    m_handoffQuiesced = false;
+    m_handoffEngineGeneration = 0;
+    m_handoffReadyMayHaveBeenSent = false;
+    m_micMuted = true;
+    m_cameraOn = false;
+    stopLocalPublishingForHandoff();
+    Q_EMIT mediaStateChanged();
+    return m_handoffTargetToken;
+}
+
+void SfuCallController::applyHandoffTargetRelease(
+    const HandoffIntentState &intent)
+{
+    const HandoffIntentState effective = intent;
+    m_handoffFence = HandoffFence::None;
+    m_targetReleasePending = false;
+    m_targetPendingIntent = {};
+    m_targetPendingPriorMicrophone = false;
+    m_targetPendingPriorCamera = false;
+    m_targetPendingCameraPermitted = false;
+    m_targetStopped = false;
+    m_micMuted = !effective.microphone;
+    m_cameraOn = effective.camera;
+    applyAudioState();
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if ((effective.microphone || effective.camera) && m_audioCid.isEmpty()
+        && sfuSessionLive()) {
+        publishTracks();
+    } else if (effective.camera) {
+        startCameraCapture();
+    }
+#else
+    if (effective.camera)
+        startCameraCapture();
+#endif
+    Q_EMIT mediaStateChanged();
+}
+
+bool SfuCallController::releaseHandoffTargetFence(quint64 token,
+                                                   bool priorMicrophone,
+                                                   bool priorCamera,
+                                                   bool cameraPermitted)
+{
+    if (token == 0 || token != m_handoffTargetToken
+        || m_handoffFence != HandoffFence::Target
+        || m_targetReleasePending || m_targetStopped) {
+        return false;
+    }
+    const HandoffIntentState effective = effectiveHandoffTargetIntent(
+        priorMicrophone, priorCamera, cameraPermitted);
+    if (!m_targetTransportReady || m_state == State::Reconnecting) {
+        m_targetPendingIntent = effective;
+        m_targetPendingPriorMicrophone = priorMicrophone;
+        m_targetPendingPriorCamera = priorCamera;
+        m_targetPendingCameraPermitted = cameraPermitted;
+        m_targetReleasePending = true;
+        return true;
+    }
+    applyHandoffTargetRelease(effective);
+    return true;
+}
+
+bool SfuCallController::stopHandoffTargetPublishing(quint64 token)
+{
+    if (token == 0 || token != m_handoffTargetToken)
+        return false;
+    m_targetReleasePending = false;
+    m_targetPendingIntent = {};
+    m_targetPendingPriorMicrophone = false;
+    m_targetPendingPriorCamera = false;
+    m_targetPendingCameraPermitted = false;
+    m_targetStopped = true;
+    m_micMuted = true;
+    m_cameraOn = false;
+    stopLocalPublishingForHandoff();
+    Q_EMIT mediaStateChanged();
+    return true;
+}
+
+void SfuCallController::completeHandoffTargetJoin(quint64 token)
+{
+    if (token == 0 || token != m_handoffTargetToken
+        || m_handoffFence == HandoffFence::Target) {
+        return;
+    }
+    m_handoffTargetToken = 0;
+    m_targetLocalIntent = {};
+    m_targetPendingIntent = {};
+    m_targetPendingPriorMicrophone = false;
+    m_targetPendingPriorCamera = false;
+    m_targetPendingCameraPermitted = false;
+    m_targetReleasePending = false;
+    m_targetStopped = false;
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if (m_audioCid.isEmpty() && sfuSessionLive())
+        publishTracks();
+#endif
+}
+
+void SfuCallController::failHandoffTargetJoin(quint64 token)
+{
+    if (token == 0 || token != m_handoffTargetToken)
+        return;
+    const quint64 captured = token;
+    // Invalidate without clearing the fence: signal handlers reached while
+    // stopping must still be fenced until teardown clears it.
+    m_handoffTargetToken = 0;
+    m_targetLocalIntent = {};
+    m_targetPendingIntent = {};
+    m_targetPendingPriorMicrophone = false;
+    m_targetPendingPriorCamera = false;
+    m_targetPendingCameraPermitted = false;
+    m_targetReleasePending = false;
+    m_targetStopped = false;
+    m_targetTransportReady = false;
+    m_handoffFence = HandoffFence::Target;
+    m_micMuted = true;
+    m_cameraOn = false;
+    stopLocalPublishingForHandoff();
+    Q_EMIT mediaStateChanged();
+    Q_EMIT handoffTargetCancelRequested(captured);
+    teardown(State::Failed,
+             tr("The move to this device couldn't finish."));
+    Q_EMIT callFailed(m_lastError);
+}
+
+void SfuCallController::setHandoffTrustResolver(
+    std::function<bool(const QString &deviceId)> resolver)
+{
+    m_handoffTrustResolver = std::move(resolver);
+}
+
+bool SfuCallController::handoffTrusted(const QString &deviceId) const
+{
+    return !deviceId.isEmpty() && m_handoffTrustResolver
+        && m_handoffTrustResolver(deviceId);
+}
+
+void SfuCallController::resetHandoffStateMachines()
+{
+    if (m_handoffPreserveForJoin)
+        return;
+    if (!m_handoffBoundId.isEmpty() && m_client)
+        m_client->callHandoffFinish(m_handoffBoundId);
+    m_handoffBoundId.clear();
+    m_handoffSends.clear();
+    m_handoffSource.reset();
+    m_handoffTarget.reset();
+    m_handoffSourceDoneIds.clear();
+    m_handoffUiFailed = false;
+    m_handoffFailedReason.clear();
+    m_handoffUiJoinAnyway = false;
+    m_handoffJoinAnywayRoom.clear();
+    m_handoffUiRole.clear();
+    m_handoffReverseJoin = false;
+    m_handoffReverseOperation = false;
+    m_handoffTargetRoomId.clear();
+    m_handoffTargetPeerDevice.clear();
+    m_handoffSourcePeerDevice.clear();
+    m_handoffTickTimer.stop();
+    refreshHandoffUiState();
+}
+
+void SfuCallController::refreshHandoffUiState()
+{
+    using SourceState = lightning::calls::CallHandoffSource::State;
+    using TargetState = lightning::calls::CallHandoffTarget::State;
+    QString state = QStringLiteral("idle");
+    QString role = m_handoffUiRole;
+    bool timerWanted = false;
+    if (m_handoffTarget) {
+        role = QStringLiteral("target");
+        switch (m_handoffTarget->state()) {
+        case TargetState::Idle:
+            break;
+        case TargetState::JoiningMuted:
+            state = QStringLiteral("joining");
+            timerWanted = true;
+            break;
+        case TargetState::WaitingForReady:
+            state = QStringLiteral("waiting");
+            timerWanted = true;
+            break;
+        case TargetState::Activating:
+            state = QStringLiteral("moving");
+            timerWanted = true;
+            break;
+        case TargetState::Active:
+            state = QStringLiteral("moved");
+            break;
+        case TargetState::Failed:
+            state = QStringLiteral("failed");
+            break;
+        }
+        if (m_handoffTarget->state() != TargetState::JoiningMuted)
+            m_handoffReverseJoin = false;
+    } else if (m_handoffSource) {
+        role = QStringLiteral("source");
+        switch (m_handoffSource->state()) {
+        case SourceState::Idle:
+            break;
+        case SourceState::Quiescing:
+            state = QStringLiteral("moving");
+            timerWanted = true;
+            break;
+        case SourceState::Paused:
+            state = QStringLiteral("paused");
+            timerWanted = true;
+            break;
+        case SourceState::Closed:
+            break;
+        }
+    }
+    if (state == QLatin1String("idle") && m_handoffUiFailed)
+        state = QStringLiteral("failed");
+    const QString reason = state == QLatin1String("failed")
+        ? (m_handoffFailedReason.isEmpty() ? QStringLiteral("failed")
+                                           : m_handoffFailedReason)
+        : QString();
+    const bool joinAnyway = state == QLatin1String("failed")
+        && !m_handoffJoinAnywayRoom.isEmpty() && !active()
+        && (reason == QLatin1String("expired")
+            || reason == QLatin1String("quiescence_timeout")
+            || reason == QLatin1String("activation_timeout"));
+    if (timerWanted && !m_handoffTickTimer.isActive())
+        m_handoffTickTimer.start();
+    if (!timerWanted && m_handoffTickTimer.isActive())
+        m_handoffTickTimer.stop();
+    if (state != m_handoffUiState || reason != m_handoffUiReason
+        || role != m_handoffUiRole || joinAnyway != m_handoffUiJoinAnyway
+        || m_handoffJoinAnywayRoom != m_handoffUiRoom) {
+        m_handoffUiState = state;
+        m_handoffUiReason = reason;
+        m_handoffUiRole = role;
+        m_handoffUiJoinAnyway = joinAnyway;
+        m_handoffUiRoom = m_handoffJoinAnywayRoom;
+        Q_EMIT handoffStateChanged();
+    }
+}
+
+void SfuCallController::pumpHandoffCommands()
+{
+    if (m_handoffDraining)
+        return;
+    m_handoffDraining = true;
+    for (int round = 0; round < 32; ++round) {
+        bool any = false;
+        if (m_handoffSource) {
+            const auto commands = m_handoffSource->takeCommands();
+            any = any || !commands.isEmpty();
+            for (const auto &command : commands)
+                executeHandoffCommand(command, false);
+        }
+        if (m_handoffTarget) {
+            const auto commands = m_handoffTarget->takeCommands();
+            any = any || !commands.isEmpty();
+            for (const auto &command : commands)
+                executeHandoffCommand(command, true);
+        }
+        if (!any)
+            break;
+    }
+    m_handoffDraining = false;
+    refreshHandoffUiState();
+}
+
+void SfuCallController::executeHandoffCommand(
+    const lightning::calls::HandoffCommand &command, bool targetRole)
+{
+    using lightning::calls::HandoffCommandType;
+    switch (command.type) {
+    case HandoffCommandType::AcquirePublishingFence:
+        if (targetRole) {
+            if (!handoffTargetFenceHeld()) {
+                const quint64 token = beginHandoffTargetJoin(
+                    m_handoffLocalMicrophone, m_handoffLocalCamera);
+                if (token == 0 && m_handoffTarget)
+                    m_handoffTarget->membershipFailed();
+            }
+        } else if (!pauseForHandoff()) {
+            qCInfo(lcSfuCall) << "handoff source fence could not be acquired";
+        }
+        break;
+    case HandoffCommandType::StopPublishing:
+        if (targetRole)
+            stopHandoffTargetPublishing(handoffTargetToken());
+        else
+            pauseForHandoff();
+        break;
+    case HandoffCommandType::CommitPublishingFence:
+        commitHandoffPause();
+        break;
+    case HandoffCommandType::SetPublishing:
+        releaseHandoffTargetFence(handoffTargetToken(),
+                                  command.intent.microphone,
+                                  command.intent.camera,
+                                  command.intent.camera);
+        maybeConfirmHandoffPublishing();
+        break;
+    case HandoffCommandType::RestorePublishing:
+        restoreHandoffPublishing();
+        if (!targetRole && !command.key.handoffId.isEmpty()) {
+            m_handoffSourceDoneIds.insert(command.key.handoffId);
+            if (m_client && m_handoffBoundId == command.key.handoffId) {
+                m_client->callHandoffFinish(m_handoffBoundId);
+                m_handoffBoundId.clear();
+            }
+        }
+        if (!m_handoffUiFailed) {
+            m_handoffUiFailed = true;
+            m_handoffFailedReason = QStringLiteral("failed");
+        }
+        break;
+    case HandoffCommandType::JoinTemporaryMembership: {
+        const QString room = command.key.roomId.isEmpty()
+            ? m_handoffTargetRoomId
+            : command.key.roomId;
+        if (m_handoffReverseJoin) {
+            feedHandoffMembershipJoined();
+            break;
+        }
+        bool joined = false;
+        if (m_handoffJoinForTest) {
+            joined = m_handoffJoinForTest(room, m_handoffLocalMicrophone,
+                                          m_handoffLocalCamera);
+        } else {
+            m_handoffPreserveForJoin = true;
+            joined = joinForHandoff(room, m_handoffLocalMicrophone,
+                                    m_handoffLocalCamera);
+            m_handoffPreserveForJoin = false;
+        }
+        if (!joined) {
+            if (m_handoffTarget)
+                m_handoffTarget->membershipFailed();
+            break;
+        }
+        feedHandoffMembershipJoined();
+        break;
+    }
+    case HandoffCommandType::LeaveTemporaryMembership:
+        if (handoffTargetToken() != 0)
+            stopHandoffTargetPublishing(handoffTargetToken());
+        // A failed reverse move never leaves: the paused source membership
+        // is this device's call, and the Fail that follows restores it.
+        if (!m_handoffReverseOperation && active())
+            leave();
+        break;
+    case HandoffCommandType::TeardownLocalMedia:
+        if (!targetRole && !command.key.handoffId.isEmpty())
+            m_handoffSourceDoneIds.insert(command.key.handoffId);
+        resetHandoffStateMachines();
+        if (active())
+            leave();
+        break;
+    case HandoffCommandType::SendRequest:
+    case HandoffCommandType::SendReady:
+    case HandoffCommandType::SendCancel:
+        sendHandoffCommand(command, targetRole);
+        break;
+    case HandoffCommandType::SendReject:
+        sendHandoffCommand(command, targetRole);
+        if (!targetRole && m_client
+            && m_handoffBoundId == command.key.handoffId
+            && (!m_handoffSource
+                || m_handoffSource->activeHandoffId()
+                    != command.key.handoffId)) {
+            m_handoffSourceDoneIds.insert(command.key.handoffId);
+            m_client->callHandoffFinish(m_handoffBoundId);
+            m_handoffBoundId.clear();
+        }
+        break;
+    case HandoffCommandType::SendComplete:
+        sendHandoffCommand(command, targetRole);
+        completeHandoffTargetJoin(handoffTargetToken());
+        if (m_handoffReverseOperation) {
+            m_handoffReverseOperation = false;
+            m_handoffSource.reset();
+        }
+        break;
+    case HandoffCommandType::Fail:
+        if (targetRole && m_handoffReverseOperation) {
+            restoreHandoffPausedFence();
+        } else if (targetRole) {
+            m_handoffUiFailed = true;
+            m_handoffFailedReason = handoffReasonCategory(command.reason);
+            m_handoffJoinAnywayRoom = command.key.roomId.isEmpty()
+                ? m_handoffTargetRoomId
+                : command.key.roomId;
+        }
+        break;
+    }
+}
+
+void SfuCallController::sendHandoffCommand(
+    const lightning::calls::HandoffCommand &command, bool targetRole)
+{
+    if (!m_client)
+        return;
+    CallHandoffCommand out;
+    out.role = targetRole ? QStringLiteral("target") : QStringLiteral("source");
+    out.handoffId = command.key.handoffId;
+    out.roomId = command.key.roomId;
+    out.slotId = command.key.slotId;
+    out.sourceDevice = command.key.sourceDevice;
+    out.targetDevice = command.key.targetDevice;
+    out.sourceMember = handleFromHandoffMember(command.key.sourceMember);
+    out.targetMember = handleFromHandoffMember(command.key.targetMember);
+    out.op = handoffClientOp(command.op);
+    out.sourceEpoch = command.sourceEpoch;
+    out.reason = handoffClientReason(command.reason);
+    out.microphone = command.intent.microphone;
+    out.camera = command.intent.camera;
+    if (targetRole && out.op == CallHandoffOp::Request) {
+        out.microphone = m_handoffLocalMicrophone;
+        out.camera = m_handoffLocalCamera;
+    }
+    if (m_handoffBoundId != out.handoffId) {
+        const QString activeId = targetRole
+            ? (m_handoffTarget ? m_handoffTarget->activeHandoffId() : QString())
+            : (m_handoffSource ? m_handoffSource->activeHandoffId() : QString());
+        const bool competingReject =
+            !targetRole
+            && command.type == lightning::calls::HandoffCommandType::SendReject
+            && m_handoffSourceDoneIds.contains(activeId);
+        if (!activeId.isEmpty() && activeId != out.handoffId
+            && !competingReject) {
+            qCInfo(lcSfuCall) << "handoff send skipped for a competing operation";
+            return;
+        }
+        if (!m_client->callHandoffBegin(out)) {
+            qCWarning(lcSfuCall) << "call handoff binding refused";
+            return;
+        }
+        m_handoffBoundId = out.handoffId;
+    }
+    const quint64 opId = m_client->callHandoffSend(out);
+    if (opId == 0) {
+        if (targetRole && out.op == CallHandoffOp::Complete && m_handoffTarget)
+            m_handoffTarget->transportLost();
+        return;
+    }
+    HandoffSendRecord record;
+    record.handoffId = out.handoffId;
+    record.op = static_cast<int>(out.op);
+    record.targetRole = targetRole;
+    m_handoffSends.insert(opId, record);
+}
+
+void SfuCallController::tickHandoff()
+{
+    if (m_handoffDraining)
+        return;
+    using SourceState = lightning::calls::CallHandoffSource::State;
+    using TargetState = lightning::calls::CallHandoffTarget::State;
+    bool pumped = false;
+    if (m_handoffSource && !m_handoffReverseOperation
+        && (m_handoffSource->state() == SourceState::Quiescing
+            || m_handoffSource->state() == SourceState::Paused)) {
+        if (!m_handoffSourcePeerDevice.isEmpty()
+            && !handoffTrusted(m_handoffSourcePeerDevice))
+            m_handoffSource->trustChanged();
+        else
+            m_handoffSource->tick();
+        pumped = true;
+    }
+    if (m_handoffTarget
+        && (m_handoffTarget->state() == TargetState::JoiningMuted
+            || m_handoffTarget->state() == TargetState::WaitingForReady
+            || m_handoffTarget->state() == TargetState::Activating)) {
+        if (!m_handoffTargetPeerDevice.isEmpty()
+            && !handoffTrusted(m_handoffTargetPeerDevice))
+            m_handoffTarget->trustChanged();
+        else
+            m_handoffTarget->tick();
+        pumped = true;
+    }
+    if (pumped)
+        pumpHandoffCommands();
+    else
+        refreshHandoffUiState();
+    if (m_handoffSource && m_handoffSource->tombstoned()
+        && m_handoffSource->state() == SourceState::Paused && m_client
+        && !m_handoffBoundId.isEmpty()
+        && m_handoffBoundId == m_handoffSource->activeHandoffId()) {
+        m_handoffSourceDoneIds.insert(m_handoffBoundId);
+        m_client->callHandoffFinish(m_handoffBoundId);
+        m_handoffBoundId.clear();
+    }
+}
+
+void SfuCallController::restoreHandoffPausedFence()
+{
+    const QString reverseId = m_handoffTarget
+        ? m_handoffTarget->activeHandoffId()
+        : QString();
+    m_handoffTarget.reset();
+    m_handoffReverseOperation = false;
+    m_handoffReverseJoin = false;
+    clearHandoffTargetJoin();
+    stopLocalPublishingForHandoff();
+    if (m_handoffSource
+        && m_handoffSource->state()
+            == lightning::calls::CallHandoffSource::State::Paused) {
+        m_handoffFence = HandoffFence::Paused;
+        m_handoffReadyMayHaveBeenSent = true;
+        m_handoffQuiesced = true;
+        m_micMuted = true;
+        m_cameraOn = false;
+    }
+    if (!reverseId.isEmpty() && m_handoffBoundId == reverseId && m_client) {
+        m_client->callHandoffFinish(reverseId);
+        m_handoffBoundId.clear();
+    }
+    m_handoffUiFailed = false;
+    m_handoffFailedReason.clear();
+    Q_EMIT mediaStateChanged();
+}
+
+void SfuCallController::maybeConfirmHandoffPublishing()
+{
+    if (m_handoffTarget
+        && m_handoffTarget->state()
+            == lightning::calls::CallHandoffTarget::State::Activating
+        && !handoffTargetFenceHeld())
+        m_handoffTarget->publishingConfirmed();
+}
+
+bool SfuCallController::feedHandoffMembershipJoined()
+{
+    if (!m_handoffTarget
+        || m_handoffTarget->state()
+            != lightning::calls::CallHandoffTarget::State::JoiningMuted)
+        return false;
+    lightning::calls::HandoffMember member;
+    bool have = false;
+    if (m_rtc) {
+        const QVariantMap row = m_rtc->ownMembership(m_handoffTargetRoomId);
+        if (!row.isEmpty()) {
+            member = handoffMemberFromVariant(row);
+            have = member.valid();
+        }
+    }
+    if (!have && !m_handoffOwnMemberForTest.isEmpty()) {
+        member = handoffMemberFromVariant(m_handoffOwnMemberForTest);
+        have = member.valid();
+    }
+    if (!have && m_handoffReverseJoin && m_handoffOwnMember.valid()) {
+        member = m_handoffOwnMember;
+        have = true;
+    }
+    if (!have)
+        return false;
+    m_handoffTarget->membershipJoined(member);
+    return true;
+}
+
+bool SfuCallController::ensureHandoffSource(const CallHandoffControl &control)
+{
+    if (m_handoffSource
+        && m_handoffSource->state()
+            != lightning::calls::CallHandoffSource::State::Idle)
+        return true;
+    if (m_handoffSource
+        && m_handoffSourceDoneIds.contains(control.handoffId))
+        return true;
+    if (!active() || !m_client)
+        return false;
+    const QString localDevice = m_client->currentDeviceId();
+    if (localDevice.isEmpty())
+        return false;
+    lightning::calls::HandoffMember localMember;
+    bool have = false;
+    if (m_rtc) {
+        const QVariantMap row = m_rtc->ownMembership(m_roomId);
+        if (!row.isEmpty()) {
+            localMember = handoffMemberFromVariant(row);
+            have = localMember.valid();
+        }
+    }
+    if (!have) {
+        localMember = handoffMemberFromHandle(control.sourceMember);
+        have = localMember.valid();
+    }
+    if (!have)
+        return false;
+    lightning::calls::HandoffSourceConfig config;
+    config.accountGeneration = m_client->sessionGeneration();
+    config.callGeneration = m_callGeneration;
+    config.roomId = m_roomId;
+    config.slotId = handoffSlotForProtocol(localMember.protocol);
+    config.localDevice = localDevice;
+    config.localMember = localMember;
+    config.localIntent.microphone = !m_micMuted;
+    config.localIntent.camera = m_cameraOn;
+    config.clock = m_handoffClockForTest;
+    config.isTrusted = [this](const QString &deviceId) {
+        return handoffTrusted(deviceId);
+    };
+    m_handoffSourceAccountGen = config.accountGeneration;
+    m_handoffSourceCallGen = config.callGeneration;
+    m_handoffOwnMember = localMember;
+    m_handoffSourcePeerDevice = control.targetDevice;
+    m_handoffSourcePeerMember = handoffMemberFromHandle(control.targetMember);
+    m_handoffSource.emplace(config);
+    if (m_handoffBoundId != control.handoffId) {
+        CallHandoffCommand begin;
+        begin.role = QStringLiteral("source");
+        begin.handoffId = control.handoffId;
+        begin.roomId = control.roomId;
+        begin.slotId = control.slotId;
+        begin.sourceDevice = control.sourceDevice;
+        begin.targetDevice = control.targetDevice;
+        begin.sourceMember = handleFromHandoffMember(localMember);
+        begin.targetMember = handleFromHandoffMember(m_handoffSourcePeerMember);
+        begin.op = CallHandoffOp::Request;
+        if (!m_client->callHandoffBegin(begin))
+            return false;
+        m_handoffBoundId = control.handoffId;
+    }
+    if (m_handoffUiRole != QLatin1String("target"))
+        m_handoffUiRole = QStringLiteral("source");
+    if (!m_handoffTickTimer.isActive())
+        m_handoffTickTimer.start();
+    return true;
+}
+
+void SfuCallController::onHandoffControl(const CallHandoffControl &control)
+{
+    using lightning::calls::HandoffEnvelope;
+    using lightning::calls::HandoffIntent;
+    HandoffEnvelope envelope;
+    envelope.version = lightning::calls::kHandoffWireVersion;
+    envelope.op = handoffStateMachineOp(control.op);
+    envelope.handoffId = control.handoffId;
+    envelope.roomId = control.roomId;
+    envelope.slotId = control.slotId;
+    envelope.sourceDevice = control.sourceDevice;
+    envelope.targetDevice = control.targetDevice;
+    envelope.sourceMember = handoffMemberFromHandle(control.sourceMember);
+    envelope.targetMember = handoffMemberFromHandle(control.targetMember);
+    envelope.sourceEpoch = control.sourceEpoch;
+    envelope.previousIntent = HandoffIntent{control.microphone,
+                                            control.camera, false};
+    envelope.reason = handoffStateMachineReason(control.reason);
+    // Generations are per-device counters, so the local stamps are the fence
+    // here; the operation tuple (ids, members, devices) binds the peer.
+    envelope.authenticatedRecipient = m_client ? m_client->currentDeviceId()
+                                               : QString();
+    switch (control.op) {
+    case CallHandoffOp::Request:
+        envelope.authenticatedSender = control.targetDevice;
+        if (ensureHandoffSource(control)) {
+            envelope.accountGeneration = m_handoffSourceAccountGen;
+            envelope.callGeneration = m_handoffSourceCallGen;
+            m_handoffSource->receive(envelope);
+            pumpHandoffCommands();
+        }
+        break;
+    case CallHandoffOp::Complete:
+        envelope.authenticatedSender = control.targetDevice;
+        if (m_handoffSource) {
+            envelope.accountGeneration = m_handoffSourceAccountGen;
+            envelope.callGeneration = m_handoffSourceCallGen;
+            m_handoffSource->receive(envelope);
+            pumpHandoffCommands();
+        }
+        break;
+    case CallHandoffOp::Ready:
+    case CallHandoffOp::Reject:
+        envelope.authenticatedSender = control.sourceDevice;
+        if (m_handoffTarget) {
+            envelope.accountGeneration = m_handoffTargetAccountGen;
+            envelope.callGeneration = m_handoffTargetCallGen;
+            m_handoffTarget->receive(envelope);
+            pumpHandoffCommands();
+        }
+        break;
+    case CallHandoffOp::Cancel: {
+        envelope.authenticatedSender = control.sourceDevice;
+        const bool pausedCancel =
+            m_handoffSource
+            && m_handoffSource->state()
+                == lightning::calls::CallHandoffSource::State::Paused
+            && m_handoffSource->activeHandoffId() == control.handoffId
+            && control.roomId == m_roomId
+            && m_handoffBoundId == control.handoffId && m_client;
+        if (m_handoffTarget) {
+            envelope.accountGeneration = m_handoffTargetAccountGen;
+            envelope.callGeneration = m_handoffTargetCallGen;
+            m_handoffTarget->receive(envelope);
+        }
+        if (m_handoffSource) {
+            envelope.accountGeneration = m_handoffSourceAccountGen;
+            envelope.callGeneration = m_handoffSourceCallGen;
+            m_handoffSource->receive(envelope);
+        }
+        pumpHandoffCommands();
+        if (pausedCancel) {
+            m_handoffSourceDoneIds.insert(control.handoffId);
+            m_client->callHandoffFinish(control.handoffId);
+            m_handoffBoundId.clear();
+        }
+        break;
+    }
+    }
+}
+
+void SfuCallController::onHandoffOutcome(const CallHandoffOutcome &outcome)
+{
+    const auto it = m_handoffSends.find(outcome.opId);
+    if (it == m_handoffSends.end())
+        return;
+    const HandoffSendRecord record = it.value();
+    m_handoffSends.erase(it);
+    if (record.targetRole
+        && record.op == static_cast<int>(CallHandoffOp::Complete)
+        && m_handoffTarget) {
+        if (outcome.ok)
+            m_handoffTarget->completeDelivered();
+        else
+            m_handoffTarget->transportLost();
+        pumpHandoffCommands();
+    }
+}
+
+bool SfuCallController::moveCallHere(const QString &roomId,
+                                     const QString &sourceDevice,
+                                     bool microphone, bool camera)
+{
+    if (roomId.isEmpty() || sourceDevice.isEmpty() || !m_client || !m_rtc
+        || active())
+        return false;
+    using TargetState = lightning::calls::CallHandoffTarget::State;
+    if (m_handoffTarget) {
+        const TargetState state = m_handoffTarget->state();
+        if (state == TargetState::JoiningMuted
+            || state == TargetState::WaitingForReady
+            || state == TargetState::Activating)
+            return false;
+    }
+    const QString localDevice = m_client->currentDeviceId();
+    if (localDevice.isEmpty())
+        return false;
+    lightning::calls::HandoffMember sourceMember;
+    bool found = false;
+    for (const QVariant &rowValue : m_rtc->ownOtherDeviceCandidates(roomId)) {
+        const QVariantMap row = rowValue.toMap();
+        if (row.value(QStringLiteral("deviceId")).toString() != sourceDevice)
+            continue;
+        const auto candidate = handoffMemberFromVariant(row);
+        if (candidate.valid()
+            && (!found || candidate.joinedAtMs > sourceMember.joinedAtMs)) {
+            sourceMember = candidate;
+            found = true;
+        }
+    }
+    if (!found)
+        return false;
+    m_handoffLocalMicrophone = microphone;
+    m_handoffLocalCamera = camera;
+    m_handoffReverseJoin = false;
+    m_handoffReverseOperation = false;
+    m_handoffUiFailed = false;
+    m_handoffFailedReason.clear();
+    m_handoffUiJoinAnyway = false;
+    m_handoffJoinAnywayRoom.clear();
+    m_handoffSends.clear();
+    lightning::calls::HandoffTargetConfig config;
+    config.accountGeneration = m_client->sessionGeneration();
+    config.callGeneration = m_callGeneration;
+    config.roomId = roomId;
+    config.slotId = handoffSlotForProtocol(sourceMember.protocol);
+    config.localDevice = localDevice;
+    config.allowedIntent.microphone = microphone;
+    config.allowedIntent.camera = camera;
+    config.clock = m_handoffClockForTest;
+    config.isTrusted = [this](const QString &deviceId) {
+        return handoffTrusted(deviceId);
+    };
+    m_handoffTargetAccountGen = config.accountGeneration;
+    m_handoffTargetCallGen = config.callGeneration;
+    m_handoffTargetRoomId = roomId;
+    m_handoffTargetPeerDevice = sourceDevice;
+    m_handoffUiRole = QStringLiteral("target");
+    m_handoffTarget.emplace(config);
+    m_handoffTarget->beginMove(sourceDevice, sourceMember);
+    if (!m_handoffTickTimer.isActive())
+        m_handoffTickTimer.start();
+    pumpHandoffCommands();
+    if (!m_handoffTarget)
+        return false;
+    const TargetState state = m_handoffTarget->state();
+    return state == TargetState::JoiningMuted
+        || state == TargetState::WaitingForReady
+        || state == TargetState::Activating;
+}
+
+bool SfuCallController::moveCallBackHere(bool microphone, bool camera)
+{
+    using SourceState = lightning::calls::CallHandoffSource::State;
+    using TargetState = lightning::calls::CallHandoffTarget::State;
+    if (!m_handoffSource
+        || m_handoffSource->state() != SourceState::Paused || !m_client)
+        return false;
+    if (m_handoffTarget) {
+        const TargetState state = m_handoffTarget->state();
+        if (state == TargetState::JoiningMuted
+            || state == TargetState::WaitingForReady
+            || state == TargetState::Activating)
+            return false;
+    }
+    const QString peerDevice = m_handoffSourcePeerDevice;
+    const lightning::calls::HandoffMember peerMember =
+        m_handoffSourcePeerMember;
+    const QString localDevice = m_client->currentDeviceId();
+    if (peerDevice.isEmpty() || !peerMember.valid() || localDevice.isEmpty())
+        return false;
+    m_handoffLocalMicrophone = microphone;
+    m_handoffLocalCamera = camera;
+    m_handoffReverseJoin = true;
+    m_handoffReverseOperation = true;
+    m_handoffUiFailed = false;
+    m_handoffFailedReason.clear();
+    m_handoffSends.clear();
+    lightning::calls::HandoffTargetConfig config;
+    config.accountGeneration = m_client->sessionGeneration();
+    config.callGeneration = m_callGeneration;
+    config.roomId = m_roomId;
+    config.slotId = handoffSlotForProtocol(peerMember.protocol);
+    config.localDevice = localDevice;
+    config.allowedIntent.microphone = microphone;
+    config.allowedIntent.camera = camera;
+    config.clock = m_handoffClockForTest;
+    config.isTrusted = [this](const QString &deviceId) {
+        return handoffTrusted(deviceId);
+    };
+    m_handoffTargetAccountGen = config.accountGeneration;
+    m_handoffTargetCallGen = config.callGeneration;
+    m_handoffTargetRoomId = m_roomId;
+    m_handoffTargetPeerDevice = peerDevice;
+    m_handoffUiRole = QStringLiteral("target");
+    m_handoffTarget.emplace(config);
+    m_handoffTarget->beginMove(peerDevice, peerMember);
+    pumpHandoffCommands();
+    if (!m_handoffTarget)
+        return false;
+    const TargetState state = m_handoffTarget->state();
+    return state == TargetState::JoiningMuted
+        || state == TargetState::WaitingForReady
+        || state == TargetState::Activating;
+}
+
+void SfuCallController::cancelHandoff()
+{
+    if (!m_handoffTarget)
+        return;
+    using TargetState = lightning::calls::CallHandoffTarget::State;
+    const TargetState state = m_handoffTarget->state();
+    if (state == TargetState::JoiningMuted
+        || state == TargetState::WaitingForReady
+        || state == TargetState::Activating) {
+        m_handoffTarget->userCancel();
+        pumpHandoffCommands();
+    }
+}
+
+void SfuCallController::joinHereAnyway()
+{
+    if (!m_handoffUiJoinAnyway || m_handoffJoinAnywayRoom.isEmpty())
+        return;
+    const QString room = m_handoffJoinAnywayRoom;
+    resetHandoffStateMachines();
+    const quint64 token = beginHandoffTargetJoin(false, false);
+    if (token == 0)
+        return;
+    bool joined = false;
+    if (m_handoffJoinForTest)
+        joined = m_handoffJoinForTest(room, false, false);
+    else
+        joined = joinForHandoff(room, false, false);
+    if (!joined) {
+        failHandoffTargetJoin(token);
+        return;
+    }
+    releaseHandoffTargetFence(token, false, false, false);
+    completeHandoffTargetJoin(token);
+    refreshHandoffUiState();
+}
+
+void SfuCallController::dismissHandoff()
+{
+    if (m_handoffTarget
+        && m_handoffTarget->state()
+            == lightning::calls::CallHandoffTarget::State::Failed)
+        m_handoffTarget->resetForRestart();
+    m_handoffUiFailed = false;
+    m_handoffFailedReason.clear();
+    m_handoffUiJoinAnyway = false;
+    m_handoffJoinAnywayRoom.clear();
+    refreshHandoffUiState();
+}
+
 void SfuCallController::stopScreenShare()
 {
 #ifdef HAVE_LIGHTNING_WEBRTC
@@ -6887,6 +8589,7 @@ void SfuCallController::syncMicMuteToSfu()
 {
     if (!m_client || !active())
         return;
+    const bool muted = m_micMuted || handoffPauseActive();
     const QVariantMap own = ownParticipantRow();
     if (own.isEmpty())
         return;
@@ -6899,9 +8602,9 @@ void SfuCallController::syncMicMuteToSfu()
         const QString sid = track.value(QStringLiteral("sid")).toString();
         if (sid.isEmpty())
             return;
-        if (track.value(QStringLiteral("muted")).toBool() == m_micMuted)
+        if (track.value(QStringLiteral("muted")).toBool() == muted)
             return;
-        m_client->sfuMuteTrackFor(m_sfuGeneration, 0, sid, m_micMuted);
+        m_client->sfuMuteTrackFor(m_sfuGeneration, 0, sid, muted);
         return;
     }
 }
@@ -7086,11 +8789,27 @@ void SfuCallController::retryPendingAnnotations()
     }
 }
 
+bool SfuCallController::finishHandsRead(quint64 opId, const QString &roomId)
+{
+    if (opId == 0 || opId != m_handsReadOp || roomId != m_roomId
+        || m_roomId.isEmpty())
+        return false;
+    m_handsReadOp = 0;
+    return true;
+}
+
+void SfuCallController::onHandsReadFailed(quint64 opId, const QString &roomId,
+                                          const QString &category)
+{
+    if (finishHandsRead(opId, roomId))
+        qCInfo(lcSfuCall) << "raised-hand read ended without a typed answer"
+                         << "category=" << category;
+}
+
 void SfuCallController::onHandsReceived(quint64 opId, const QString &roomId,
                                         const QVariantList &hands)
 {
-    Q_UNUSED(opId);
-    if (roomId != m_roomId || m_roomId.isEmpty() || !m_participantModel)
+    if (!finishHandsRead(opId, roomId) || !m_participantModel)
         return;
     for (const QVariant &value : hands) {
         const QVariantMap hand = value.toMap();
@@ -7602,9 +9321,10 @@ void SfuCallController::ingestParticipantsForTest(const QVariantList &updates)
 
 void SfuCallController::ingestRemoteMediaBlockedForTest(
     const QString &streamId, const QString &reason, quint64 generation,
-    const QString &trackId, quint64 probeId)
+    const QString &trackId, quint64 probeId, bool authenticatedFrame)
 {
-    applyRemoteMediaBlock(streamId, trackId, reason, generation, probeId);
+    applyRemoteMediaBlock(streamId, trackId, reason, generation, probeId,
+                          authenticatedFrame);
 }
 
 void SfuCallController::setMediaBlockGenerationForTest(quint64 generation)
@@ -7840,6 +9560,9 @@ SfuCallController::CallHealthInput callHealthInputFromMap(const QVariantMap &in)
         const QVariantMap peer = value.toMap();
         SfuCallController::CallHealthPeer p;
         p.displayName = peer.value(QStringLiteral("displayName")).toString();
+        p.identity = peer.value(QStringLiteral("identity")).toString();
+        p.repairCanRequest =
+            peer.value(QStringLiteral("repairCanRequest")).toBool();
         p.connectionQuality =
             peer.value(QStringLiteral("connectionQuality")).toString();
         p.micKnown = peer.value(QStringLiteral("micKnown")).toBool();
@@ -7867,8 +9590,9 @@ QVariantList SfuCallController::explainCallHealth(const CallHealthInput &in)
                              const QString &participant,
                              const QString &state, const QString &label,
                              const QString &action, const QString &actionLabel,
-                             const QString &detail) {
-        rows.append(QVariantMap{
+                             const QString &detail,
+                             const QString &identity = QString()) {
+        QVariantMap row{
             {QStringLiteral("direction"), direction},
             {QStringLiteral("participant"), participant},
             {QStringLiteral("state"), state},
@@ -7876,7 +9600,10 @@ QVariantList SfuCallController::explainCallHealth(const CallHealthInput &in)
             {QStringLiteral("action"), action},
             {QStringLiteral("actionLabel"), actionLabel},
             {QStringLiteral("detail"), detail},
-        });
+        };
+        if (!identity.isEmpty())
+            row.insert(QStringLiteral("identity"), identity);
+        rows.append(row);
     };
 
     if (in.microphoneMuted) {
@@ -7931,12 +9658,23 @@ QVariantList SfuCallController::explainCallHealth(const CallHealthInput &in)
             name = tr("Participant %1").arg(i + 1);
         const QString state = callHealthPeerState(peer);
         if (state == QLatin1String("no_key")) {
-            add(QStringLiteral("incoming"), name, state,
-                tr("Media from %1 can't be decrypted because this device "
-                   "doesn't have the call key.").arg(name),
-                QStringLiteral("copy_diagnostics"), tr("Copy diagnostics"),
-                tr("This is a key distribution problem, not a device or "
-                   "network problem."));
+            if (peer.repairCanRequest) {
+                add(QStringLiteral("incoming"), name, state,
+                    tr("Media from %1 can't be decrypted because this device "
+                       "doesn't have the call key.").arg(name),
+                    QStringLiteral("repair_call_audio"), tr("Fix call audio"),
+                    tr("This is a key distribution problem, not a device or "
+                       "network problem. A fix publishes a fresh call "
+                       "membership, without reconnecting."),
+                    peer.identity);
+            } else {
+                add(QStringLiteral("incoming"), name, state,
+                    tr("Media from %1 can't be decrypted because this device "
+                       "doesn't have the call key.").arg(name),
+                    QStringLiteral("copy_diagnostics"), tr("Copy diagnostics"),
+                    tr("This is a key distribution problem, not a device or "
+                       "network problem."));
+            }
         } else if (state == QLatin1String("undecryptable")) {
             add(QStringLiteral("incoming"), name, state,
                 tr("Media from %1 can't be decrypted with the key this "
@@ -8071,6 +9809,8 @@ SfuCallController::CallHealthInput SfuCallController::callHealthInput() const
         peer.mediaBlocked = mediaBlockedFor(identity);
         const QString streamId = streamIdForIdentity(identity);
         peer.blockReason = mediaBlockReasonFor(identity);
+        peer.identity = identity;
+        peer.repairCanRequest = callKeyRepairCanRequest(identity);
         for (const QVariant &value : m_streamInfo) {
             const QVariantMap stats = value.toMap();
             if (stats.value(QStringLiteral("outgoing")).toBool())

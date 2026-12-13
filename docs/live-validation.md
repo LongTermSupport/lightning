@@ -16,6 +16,86 @@ record exists. scripted: an automated or headless run; maintainer: run by hand
 | Anything on macOS | none | macOS | none | NOT TESTED | everything | none |
 | Live SFU audio source switching | 0.10.7+git20261201.1af80d1 Flatpak (fork pipeline 3139181946) | Linux Wayland (headless), Flatpak and direct lanes | Two Lightning peers | PASS (scripted) | physical devices, busy device, legacy lane, Windows, macOS | 2026-12-01 |
 | Live camera source switching | same Flatpak | Linux Wayland (headless), Flatpak and direct lanes | Two Lightning peers and mock camera portal | NOT TESTED | physical cameras, camera-to-camera switch, far-end video render, legacy lane, Windows, macOS | 2026-12-01 |
+| Encrypted VP9 screen-share receive from a real sender | none | none | none | NOT TESTED | single-layer and SVC/multi-layer receive, packet-loss keyframe recovery, join/leave beside an AV1-only track, audio continuity | 2026-12-09 |
+| Durable outbox and attachment transfers | `0.10.7+git20261201.95c85ef` Flatpak (fork pipeline 3139409926) | Linux Wayland (headless), Flatpak | Continuwuity and matrix-nio second client | NOT TESTED | every scenario: the run's raw outputs are no longer available | 2026-12-01 |
+| Legacy 1:1 calls, encrypted 2-member DM | `82515f1d` Flatpak (pipeline 3187288405) | Linux Wayland (headless), Flatpak | Lightning tx→rx | PASS (scripted) | Element both directions, rx-initiated legacy, plain rooms, glare, sleep/wake | 2026-12-11 |
+
+## 2026-12-11 — PJ-1T1-10: legacy call interoperability matrix
+
+An agent's run, not Rokas's confirmation. Build `82515f1d` (0.10.7) from
+package pipeline 3187288405 (build job 18895364197; validate failed on
+`lightning-doc-worker` GNU_STACK, as in pj-1t1-13), installed as a private
+Flatpak. Private Continuwuity + LiveKit netns rig, two headless sway
+instances, private PulseAudio null sinks, no TURN (host candidates carried
+media on one namespace). Fresh plain and encrypted two-member DMs, joined
+membership verified server-side; synthetic accounts only.
+
+| Scenario | Result | Evidence |
+| --- | --- | --- |
+| Encrypted legacy voice, tx initiates, rx answers | PASS | `lane= "legacy"`, rx ring loop, both directions decoded (rx 985+, tx 179+ packets, lost= 0, ice= 3); header read "Voice call Direct" |
+| Decline | PASS | caller showed "The call was declined." with Redial/Dismiss |
+| Cancel before answer | PASS | ringing cleared on the callee, no stuck ringing |
+| Quit during active legacy call | PASS | shutdown 27 ms; media destroyed and call ended before sync stop; peer ended cleanly |
+| Peer frozen 25 s (`SIGSTOP` on the app) | FAIL (observed) | no disconnected/end within 25 s; media resumed on thaw. `SIGSTOP` is not network loss, so the 15 s budget path may simply not have been driven |
+| rx-initiated legacy, plain-room legacy | BLOCKED | "Direct" row greyed in rx menus (plain, encrypted, older DM); tx plain DM showed no call button. Same gate as pj-1t1-13: `oneToOneDmPeer(room, requireKnownCount=true)` needs a known active count the Rust room list reports as 0 |
+| Element Web, either initiator | BLOCKED | no working browser launch recipe found in the rig within this run |
+| Glare, late invite, leave during setup, sleep/wake, device unplug, source replacement, mic/camera denial on the legacy lane | NOT TESTED | needs a second legacy peer / physical devices / suspend, none available here; portal denial on the SFU lane is recorded under pj-1t1-13 |
+
+No plaintext fallback was observed: the encrypted call stayed encrypted and
+ended finite. Rig-only warnings: no notification service (in-app ringing
+card worked), TURN fetch `not_found`.
+
+## 2026-12-09 — MEDIA-CODEC-04: encrypted VP9 interoperability is not tested live
+
+No packaged build of this revision was run and no real VP9 or AV1 sender was
+connected, so every row is NOT TESTED. The package lane was not run in this
+review environment, which leaves no binary from this revision to install.
+
+| Scenario | Result | Required evidence / why not tested |
+| --- | --- | --- |
+| Encrypted VP9 single-layer screen share: received, decrypted, decoded, rendered | NOT TESTED | needs a packaged Lightning receiver and an Element Call/Sable sender whose negotiated codec is encrypted VP9 |
+| Encrypted VP9 SVC/multi-layer receive | NOT TESTED | same, with a sender that offers more than one spatial layer (a VP9 camera, not an `L1T3` share) |
+| Packet loss and keyframe recovery (an interrupted share resumes) | NOT TESTED | needs a live encrypted VP9 stream; the unit loss probe carries plain VP8 only |
+| Join/leave beside an AV1-only unsupported track | NOT TESTED | needs a live AV1-only publisher; AV1 receive stays BLOCKED by the MEDIA-CODEC-05 record |
+| Audio continuity through every row above | NOT TESTED | no live call |
+
+A future run records sender/receiver versions, encryption state, negotiated
+codec, received/decoded/rendered evidence (`LIGHTNING_CALL_TRACE`,
+`--call-media-status`) and audio continuity, with a deterministic non-private
+test pattern. Receive-only evidence is not VP9 send support.
+
+## 2026-12-01 — REL-O06/REL-T06: durable outbox and attachment transfers
+
+Binary: the Flatpak built by fork package pipeline 3139409926 (build-flatpak
+job 18541312749, validate-flatpak job 18541312750) as
+`lightning_0.10.7+git20261201.95c85ef_amd64.flatpak`, source
+`95c85ef3ec2382360b1b5f4c78c4e471281dd0e1`; runtime `org.kde.Platform` 6.11,
+Qt 6.11.3, GStreamer 1.26.11, Flatpak 1.18.4. The docs-only commits after that
+SHA do not change the binary.
+
+Environment: private Continuwuity 26.9.1, test-only nginx 1.30.8 for fault
+injection, private headless sway 1.12 (pixman), private HOME/XDG/keyring and a
+private PulseAudio null sink. A matrix-nio second client used a fixed device
+and decrypted room and thread media. Synthetic fixtures only; no bodies,
+tokens, keys or raw room or event ids are recorded here.
+
+**Status: NOT TESTED.** The run's sender query, receiver JSONL, nginx
+responses and app log were kept outside this repository and are no longer
+available, so no scenario from that run has a committed record. The item
+therefore remains NOT TESTED for acceptance and does not certify c13-1
+complete.
+
+Scenarios that must be re-run with committed sanitized outputs before any
+PASS claim: text sent offline then reconnect; restart while still offline;
+a deliberately rejected attachment plus Retry; leave a room with a pending
+send; a thread send while switching rooms; a background-account send; the
+room/thread x encrypted/unencrypted upload matrix with complete reviewed and
+received SHA-256 values; one accepted event per SDK transaction. An
+attachment queued across a restart/retry was not exercised in the run.
+
+Limitation-only cases, not exercised: revoked permissions, a disk-full
+enqueue, a pre-enqueue shutdown, each direct route left by rel-17, Windows,
+macOS and a real public server.
 
 ## 2026-12-01 — MEDIA-SW-06: source switching and the device/platform matrix
 

@@ -322,6 +322,21 @@ marker is allowed to create, recreate or delete a store. No retry path calls
 cache cleanup before classifying ownership. The fresh-account path writes and
 confirms keys before creating any protected database.
 
+Search protection is decided per handle, not by the SDK store marker, whose
+search record stays plain. `applySearchStoreKey` classifies the account from
+the protection plan and marker, creates the Search secret only for a proven
+fresh owner (a confirmed miss plus an available secure store), reads it
+otherwise, and `decideSearchKey` admits plaintext only for an unprotected
+account with a confirmed miss; a protected account without a usable key is
+locked. The bridge stores plain, keyed or locked access before the first
+search. A keyed open stages the encrypted rebuild beside the plaintext
+projection, validates it and activates it by rename with the plaintext kept
+as a backup until activation; without an SDK source the rebuild stays
+pending and the plaintext index is not converted. Interrupted rebuilds are
+recovered on the next open and their state is persisted for the UI. Search
+statistics report the established protection and rebuild state; the SDK
+account state stays partial rather than claiming full protection.
+
 ### 4.4 No secret-bearing QML state
 
 Keys, tokens and decrypted credentials stay in the C++/Rust secret holders. QML
@@ -438,19 +453,17 @@ system SQLite.
   finds no plaintext marker in the main file or WAL, reopens with the correct
   key, and rejects a wrong key without modifying the file.
 
-The exact package byte delta is **not measured** by this card. The method is to
-compare the release artifact of the plain-provider build with the SQLCipher
-build on the same runner and profile (both pipelines build one); the focused
-runner does not export that artifact to the worker, and this worker may not read
-the API credential. Until that comparison is recorded, the section 5.2 "no more
-than 15 MiB" package gate is unproven. The focused runner does not execute the
-Windows or macOS package lanes.
+The package byte delta and the packaged build smoke in section 6.2 are
+historical records at `1956c79d`/`e66a4040` from a seeded `searchStoreKey`
+test fixture, not the production key-creation path and not measurements of
+the current SHA. The focused runner does not execute the Windows or macOS
+package lanes.
 
 **Platform status.** Linux x86-64 is proved by the runner above. Windows and
 macOS remain **blocked** for a package claim: the vendored OpenSSL path is
-expected to compile with MSVC and Apple clang, but neither lane was built by
-this card, so neither may be reported as supported. An untested lane stays
-blocked for migration availability.
+expected to compile with MSVC and Apple clang, but neither lane was built, so
+neither may be reported as supported. An untested lane stays blocked for
+migration availability.
 
 **Feature off.** Without `sqlcipher`, the crate builds the unchanged plain
 bundled SQLite amalgamation. The two unkeyed cases in
@@ -459,35 +472,205 @@ set enables `sqlcipher`; disabling it is the escape hatch if a lane cannot build
 the vendored crypto. The plain configuration is not a second provider: it is
 the same single `libsqlite3-sys` crate with the SQLCipher feature set removed.
 
-## 7. Existing-store migration is an unresolved feasibility gate
+### 6.2 Measured resource and package gate (PJ-EHM-18)
 
-**Status: UNRESOLVED at this baseline. Not implemented, not proven.**
+Source SHA `7b5287f0` (branch `oc/pj-ehm-18`), pipeline `3180487694`,
+gitlab.com `saas-linux-2xlarge-amd64` runner (NixOS), job test-rust
+`18843325939`. The Rust code measured here is unchanged by the follow-up
+C++ test fix. Build:
+`cmake -S . -B build-test -G Ninja -DENABLE_RUST_SDK_BACKEND=ON
+-DCMAKE_CXX_FLAGS=-g0 -DCMAKE_C_FLAGS=-g0
+-DCMAKE_EXE_LINKER_FLAGS=-Wl,--strip-debug -DCMAKE_JOB_POOLS=lk=12
+-DCMAKE_JOB_POOL_LINK=lk`,
+`cargo test --manifest-path rust/Cargo.toml -j32 -- --ignored
+search_resource_gate --nocapture`, `CARGO_INCREMENTAL=0`, sccache/ccache and
+a pull-only cargo cache. Fixture: 100,000 messages, 100 rooms, six scripts,
+100 trigram queries per phase, room deletion, redaction, `prune()` under the
+cap, reopen, a concurrent reader/writer and 30 one-second idle samples per
+mode. Cold is the first build after the directory is created; warm is the same
+rows rebuilt in the same process after the directory is deleted and recreated;
+neither is an incremental update. The 100 individual query durations per phase
+are retained; the seven reopen observations and 30 idle observations per mode
+are represented by aggregate statistics, not individual samples. Index
+creation wall time and indexing CPU are single-sample indicators, not
+distributions. No exclusion was reported. Recorded values:
+`tests/fixtures/store-encryption/search-resource-gate-7b5287f0.json`.
 
-The chosen route is whole-database encryption with identical SDK rows and
-schema, using SQLCipher's documented plaintext-to-encrypted copy inside a
-narrowly scoped adapter. SQLCipher requires its key pragma before the first
-schema query and handles metadata such as `user_version` separately.
+| Metric | Plain | SQLCipher | Ratio or delta |
+|---|---:|---:|---:|
+| Index creation, cold (wall, 1 sample) | 29,882 ms | 29,953 ms | 1.00× |
+| Index creation, warm (wall, 1 sample) | 28,533 ms | 30,204 ms | 1.06× |
+| Indexing CPU, cold (1 sample) | 27,580 ms | 29,300 ms | 1.06× |
+| Indexing CPU, warm (1 sample) | 27,940 ms | 29,510 ms | 1.06× |
+| Peak RSS, cold | 83,693,568 B | 89,587,712 B | +5.62 MiB (+7.0%) |
+| Peak RSS, warm | 93,913,088 B | 93,913,088 B | 0 |
+| Query cold p50 / p95, 100 samples | 64.5 / 105.5 ms | 117.5 / 159.4 ms | p50 1.82×, p95 1.51× |
+| Query warm p50 / p95, 100 samples | 63.5 / 104.8 ms | 116.9 / 159.7 ms | p50 1.84×, p95 1.52× |
+| Reopen p50, 7 samples | 1.156 ms | 1.481 ms | 1.28× |
+| Reopen p95, 7 samples | 1.197 ms | 1.496 ms | 1.25× |
+| First search after reopen p95 | 105.8 ms | 159.4 ms | 1.51× |
+| Database bytes | 57,106,432 | 61,251,584 | +4.15 MB (+7.3%) |
+| WAL bytes during bulk load | 57,511,112 | 61,680,552 | +4.17 MB |
+| Post-workload rows / WAL | 101,000 / 0 | 101,000 / 0 | equal after deletion and concurrent write |
+| Idle RSS, 30 s in-process, 30 samples | 0 | 0 | within 4 MiB |
 
-The pinned SDK does not expose that hook:
+Gates from section 6, applied to those paired samples:
 
-- `matrix-sdk-sqlite 0.18.0/src/connection.rs`: `Manager::create` calls
-  `rusqlite::Connection::open(path)` with no initializer;
-- `reopen_connections` rebuilds `Manager::new(db_path)` for every resumed
-  store, so a one-shot open hook would miss reopened pools;
-- `SqliteStoreConfig` has `key`/`passphrase` for SDK value encryption but no
-  connection-initialization field.
+| Gate | Limit | Measured | Result |
+|---|---|---|---|
+| Query p95, cold (1 sample build context; 100 samples) | 1.5× matching plain phase + 20 ms (178.3 ms) | 159.4 ms | pass |
+| Query p95, warm (100 samples) | 1.5× matching plain phase + 20 ms (177.2 ms) | 159.7 ms | pass |
+| Reopen p95 (7 samples) | 1.5× plain + 20 ms (21.80 ms) | 1.50 ms | pass |
+| Indexing CPU, cold (single sample) | 1.5× plain (41.37 s) | 29.30 s | pass |
+| Indexing CPU, warm (single sample) | 1.5× plain (41.91 s) | 29.51 s | pass |
+| Peak RSS increase, cold (single sample) | max(32 MiB, 20%) (117.2 MB total) | +5.62 MiB (89.59 MB total) | pass |
+| Peak RSS increase, warm (single sample) | max(32 MiB, 20%) (127.5 MB total) | 0 (93.91 MB total) | pass |
+| Idle RSS, 30 s in-process (30 samples) | no growth over 4 MiB | 0 plain, 0 keyed | pass |
+| Idle RSS, packaged flatpak, 30 min (historical, `1956c79d`) | no growing allocation | 504,544 → 506,632 KiB (+2.04 MiB, 0.41%) | historical, not this SHA |
+| Native package delta (historical, `1956c79d`) | 15 MiB | +23,672 B (0.023 MiB) | historical, not this SHA |
 
-`PJ-EHM-09` must prove an upstream-compatible, typed, opt-in connection
-initializer applied before the first schema query to every pooled and reopened
-connection, for state, crypto, event cache and search. `PJ-EHM-08` must prove
-the SQLCipher provider and packaging first.
+The earlier `search-resource-gate-0694ee72.json` and
+`search-resource-gate-5dc8c404.json` are retained as historical records. They
+are not used for this gate.
 
-**Review gate.** Independent Opus review must approve the exact dependency/SDK
-adapter scope before any migration code card dispatches: the pin, licence,
-source provenance, the patch limited to connection construction plus one
-opt-in configuration field, and its negative tests. No general crypto-store
-editing permission is granted. `rust/patched/matrix-sdk-sqlite-0.18.0-lightning/`
-does not exist yet.
+The historical flatpak gate compared two artifacts from the same lane: the default build
+at `1956c79d` (57,648,440 B) and a plain-provider build at `e66a4040`
+(`default = ["deepfilternet"]`, 57,624,768 B). The installed binary delta is
+41,344 B. The default binary contains `PRAGMA cipher_version`; the baseline does
+not. Qt 6.11.2, GStreamer 1.26.11, runtime `org.kde.Platform/x86_64/6.11`.
+
+Historical packaged checks on the `1956c79d` flatpak with a private Secret
+Service (a test fixture with a seeded `searchStoreKey`, not the production
+key-creation path and not integrated evidence for this SHA):
+
+- Correct key: the seeded `searchStoreKey` made the existing plaintext index
+  rebuild as SQLCipher; the main file has no `SQLite format 3` header and the
+  search dialog uses the Indexed tab.
+- Wrong key: search reported "The search could not be completed", the log
+  showed SQLCipher HMAC failures and `the search index could not be opened with
+  its key`, and the database sha256 stayed
+  `9c7d850e7df73e15377feffdf491537a1ea02b08f8044d985c906c486bcfc451` with no
+  new WAL.
+- Existing unencrypted SDK account: the first launch created the plaintext
+  state/crypto/event-cache/media stores; a restart restored the account and its
+  rooms without a login form.
+- GUI: search while scrolling the room list and a room produced no GUI stall
+  above the 250 ms tracer threshold after startup. Startup itself recorded
+  stalls of 452 ms, 894 ms (`rust-poll-drain`) and 326 ms.
+
+Windows, macOS, and the Debian/Ubuntu/RPM/AppImage/snap lanes are **NOT
+TESTED** for this measurement and stay blocked for protected-storage
+availability. These numbers apply only to the SHA and runner above. Package
+linkage, packaged restore/key-refusal and the 30-minute packaged idle gate
+were not run on this SHA and stay NOT TESTED; the production key-creation
+path is covered by the fresh-protected-account test in the suite, not by a
+packaged run. Protected-search availability remains blocked until the
+package gates are verified.
+
+
+## 7. Existing-store migration: journal, copy, verification and activation implemented; live driver not wired
+
+The route is whole-database encryption with identical SDK rows and schema,
+using SQLCipher's documented plaintext-to-encrypted copy inside a schema-agnostic
+adapter. The pinned crate extension now proves that the required connection hook
+can be narrow, typed and tested. The migration transaction now exists in
+`rust/src/storemigrate.rs` (journal, quiesce admission, adapter copy,
+offline verification, activation, inventoried cleanup) with the Privacy UI
+state machine in `StoreProtectionController`, but the production driver that
+would run it from the dialog is not wired yet: the dialog's backend reports
+`driver_unavailable` instead of moving a journal. Until that driver lands
+and is live-tested on packaged builds, no migrated account exists in the
+field and section 7.4 records only the deterministic rehearsal.
+
+### 7.1 Connection-key hook
+
+**Choice.** `rust/patched/matrix-sdk-sqlite-0.18.0-lightning/` is crates.io
+`matrix-sdk-sqlite` 0.18.0 (SHA-256
+`a49133429271005745f8d5a05362d2ba6567274777250236799927ca30dc0670`,
+Apache-2.0) plus two additive changes. `SqliteStoreConfig::connection_key`
+stores a typed `ConnectionKey`; `connection::Manager::create` applies it with
+`PRAGMA key` before the connection's first schema query, and every store retains
+the key for `reopen_connections`, so pooled, recycled and reopened connections
+are all covered for state, crypto, event cache and media.
+
+The connection key is separate from `SqliteStoreConfig::key`/`passphrase`, which
+keep encrypting individual SDK values. `matrix-sdk` 0.18.0 already exposes
+`ClientBuilder::sqlite_store_with_config_and_cache_path(SqliteStoreConfig, _)`,
+so the opt-in reaches every store without patching `matrix-sdk`.
+
+The initializer verifies `PRAGMA cipher_version` after the key and refuses to
+run when the linked SQLite is not SQLCipher, so a missing provider cannot fall
+through to a plaintext database. A wrong or missing key fails at the first
+schema query and leaves the file bytes unchanged; a keyed open cannot convert a
+plaintext database in place. `reopen_connections` receives the retained key
+rather than rebuilding a keyless `Manager::new`.
+
+### 7.2 Generic copy adapter
+
+`migration::copy_plain_database_to_encrypted(source, destination, key)` copies a
+closed plaintext file through SQLCipher's `sqlcipher_export`, without reading or
+writing any SDK table by name. It:
+
+- refuses a missing source, an existing destination (including a dangling
+  symlink), and a source with a non-empty `-wal` (an open main file alone is
+  never copied);
+- atomically reserves the destination with `create_new` (owner-only on Unix)
+  before exporting, so only the invocation that created the output may clean
+  it; an existing entry is preserved untouched;
+- copies `page_size` and `auto_vacuum` before the export and `user_version` /
+  `application_id` after it, because `sqlcipher_export` does not carry them;
+- reopens the finished file with the key and checks `PRAGMA integrity_check`,
+  the metadata and the absence of a plaintext SQLite header;
+- deletes only the partial destination it reserved on failure.
+
+The adapter is generic: it accepts any plaintext SQLite file and makes no claim
+about the rows, so it does not become a crypto-store copy or a serializer.
+
+### 7.3 Evidence and limits
+
+`rust/src/store_hook_spike.rs` runs on the Linux x86-64 runner and asserts:
+every pooled connection and a close/reopen are keyed; a 16-way concurrent read
+over an 8-connection pool succeeds; wrong and missing keys fail without changing
+the file; one unkeyed pool connection fails deterministically; a keyed open of
+plaintext is refused; the copy refuses an open WAL, preserves metadata and
+integrity, leaves no plaintext marker, refuses a dangling destination symlink
+and cleans only an output it reserved.
+
+The SDK preservation fixture seeds and then observes, through public SDK APIs
+only (no crypto table access, no pickle serialization):
+
+- a nonempty custom crypto-store value;
+- a persisted Olm session to a peer `OlmMachine`; after the copy the restored
+  machine reuses the same session id to encrypt again, so a replacement
+  session is detected;
+- cross-signing private keys and their exported secret seeds;
+- a tracked user and its persisted device (curve key);
+- a Megolm room-key session;
+- a real queued attachment upload: the media-upload transaction id, the
+  dependent `FinishUpload` link to the event transaction id, the cached media
+  key, and the cached bytes.
+
+The destination client is opened offline from the copied keyed stores with the
+same session and no sync, upload or request loop. `check_preserved` compares
+every category and `omitting_each_preserved_category_is_detected` mutates each
+one in turn to prove the fixture assertions are not vacuous. The fixture is the
+gate for dependent migration cards: they remain blocked until this proof passes
+and the patch is reviewed. The SDK value cipher is tested independently of the
+connection key, including rejection of a wrong value key.
+
+**Limits.** Linux x86-64 is proved; Windows and macOS package lanes remain
+blocked as in section 6.1. The search index is the separate `rusqlite` path from
+section 6, not this SDK hook. No real account is migrated, no migration journal
+or activation pointer exists, and no live restart is exercised by this card.
+The remaining migration transaction below is not implemented.
+
+**Rejected alternatives.** A generic `CryptoStore`-trait copy is still rejected:
+the trait exposes `get_sessions(sender_key)` and `get_custom_value(key)` without
+complete namespace enumerators. Applying `SqliteStoreConfig::key` to an existing
+plaintext SDK database encrypts values only and cannot rewrite the file. Patching
+`matrix-sdk` itself is unnecessary because its builder already accepts
+`SqliteStoreConfig`. No schema surgery, SQL against individual crypto tables,
+pickle edits or partial trait copy is introduced.
 
 **Prohibited in Lightning at every stage:**
 
@@ -501,10 +684,12 @@ does not exist yet.
 - no automatic re-login, database recreation, key rotation or new Matrix device
   to escape a failed migration.
 
-If the hook cannot be narrow, tested and dependency-reviewed, stop this path
-with concrete evidence. The account remains usable and the UI reports
-`MigrationBlocked`; the failure does not become data loss, a forced re-login or
-a permanent product deferral.
+If a later platform cannot build or review the hook, that platform stays
+`MigrationBlocked` with concrete evidence. The account remains usable, and the
+failure does not become data loss, a forced re-login or a permanent product
+deferral. Until the migration transaction and its live restart are implemented
+and approved, the product reports `MigrationBlocked` rather than claiming
+protection.
 
 **Migration transaction (when unblocked).**
 
@@ -566,6 +751,31 @@ a permanent product deferral.
     successful restart, then offered for explicit cleanup. While retained, the
     state is `ProtectedWithPlaintextRollbackCopy`. Cleanup failure reports the
     remaining plaintext. No secure erase.
+
+### 7.4 Migration rehearsal evidence (PJ-EHM-25)
+
+Deterministic, no-network rehearsal (`custody` chain tests): a two-device
+encrypted fixture with a queued offline attachment is quiesced, copied
+through the adapter into `gen-2`, verified offline (identity, cross-signing,
+session fingerprints, queue transaction IDs and attachment digests all
+compared), activated, reopened through the normal store open path with the
+file keys delivered after the fact, and the inventoried legacy files are
+then removed with the journal reaching `Complete`. Reopening without the
+delivered keys, or with a wrong file key, refuses.
+
+Integrated storage-tree sentinel sweep
+(`storemigrate::tests::the_storage_tree_sentinel_sweep_leaves_only_the_documented_media_copy`):
+after legacy cleanup the account-root sweep leaves exactly the documented
+plaintext media copy, and after the non-legacy retired generation is removed
+it is empty. Green at `6828bf8a74600a136482b834f4b03086c2474f92`, pipeline
+`3188465379` (cargo `storemigrate` 27 passed, 0 failed, 0 ignored; ctest
+`store-migration|store-protection` 5/5). This changes no NOT TESTED row and
+enables no Protected claim.
+
+Still **NOT TESTED** live: a packaged build migrating a real account on a
+real homeserver (OS-keyring and keyringless-vault routes), exactly-once
+delivery of the queued attachment after reconnect, and restart unlock on a
+real desktop session. No live row is claimed by the rehearsal above.
 
 ## 8. Persistent store inventory
 
@@ -659,9 +869,9 @@ capability is supported on a platform only after that lane has evidence.
 
 | Platform lane | Present at baseline | Protected storage status |
 |---|---|---|
-| Linux: Flathub Flatpak, Debian 13 `.deb`, Ubuntu 26.04 `.deb`, Fedora/openSUSE `.rpm`, AppImage, snap | yes | keyring via libsecret/Secret Service; SQLCipher linkage/packaging and migration must be proved per format by PJ-EHM-08/PJ-EHM-09. AppImage/flatpak/snap confinement changes which keyring answers. |
-| Windows x86-64, Windows 10 or later (MSI, Setup EXE, portable ZIP) | yes | keyring via Windows Credential Manager; a portable ZIP install uses the portable secret file, so protected storage needs the passphrase vault; SQLCipher packaging and ACLs must be proved. |
-| macOS 26 or newer, Apple Silicon | yes, download-only | keyring via macOS Keychain; SQLCipher packaging must be proved. macOS remains NOT LIVE-TESTED for stored-data behaviour (`CLAUDE.md` §16). |
+| Linux: Flathub Flatpak, Debian 13 `.deb`, Ubuntu 26.04 `.deb`, Fedora/openSUSE `.rpm`, AppImage, snap | yes | keyring via libsecret/Secret Service. Historical Flatpak amd64 evidence covers keyed search, wrong-key refusal, existing-account restoration and the byte gate at the source SHAs in section 6.2; the integrated port is NOT TESTED and remains gated; Debian/Ubuntu/RPM/AppImage/snap remain **NOT TESTED** for these claims. Migration is still gated by section 7. |
+| Windows x86-64, Windows 10 or later (MSI, Setup EXE, portable ZIP) | yes | keyring via Windows Credential Manager; a portable ZIP install uses the portable secret file, so protected storage needs the passphrase vault. No Windows package was built for section 6.2, so SQLCipher packaging and ACLs remain **NOT TESTED** and the lane stays blocked. |
+| macOS 26 or newer, Apple Silicon | yes, download-only | keyring via macOS Keychain; no macOS package was built for section 6.2, so SQLCipher packaging remains **NOT TESTED** and the lane stays blocked. macOS remains NOT LIVE-TESTED for stored-data behaviour (`CLAUDE.md` §16). |
 | Ubuntu Touch | no | Deferred by D21; no preparation. |
 
 An untested platform stays blocked for migration availability; it is never
@@ -671,16 +881,16 @@ assumed from another platform's result.
 
 | Gate | Owner | Status at this SHA | Blocks |
 |---|---|---|---|
-| SQLCipher-capable provider selection, single SQLite provider, FTS5 parity, package linkage and byte delta per platform | PJ-EHM-08 | Provider, FTS5 parity and Linux linkage proved (section 6.1); Windows/macOS package lanes and exact package byte gates remain blocked; Opus review pending | search encryption, migration, any package claim |
-| Search A/B resource measurement against the section 6 thresholds | PJ-EHM-18 | NOT STARTED | enabling SQLCipher search |
+| SQLCipher-capable provider selection, single SQLite provider, FTS5 parity, package linkage and byte delta per platform | PJ-EHM-08 | Provider, FTS5 parity and Linux linkage proved (section 6.1); flatpak amd64 package delta and smoke historical at `1956c79d`/`e66a4040` (seeded `searchStoreKey` fixture, not measurements of this SHA, section 6.2); Windows/macOS and the other Linux formats remain blocked; Opus review pending | search encryption, migration, any package claim |
+| Search A/B resource measurement against the section 6 thresholds | PJ-EHM-18 | Measured pass at `7b5287f0` (Linux test build, section 6.2); earlier passes and the package byte delta/smoke at `1956c79d`/`e66a4040` (seeded fixture) are historical records, not measurements of this SHA. Integrated package linkage/restore evidence missing; other lanes NOT TESTED | enabling SQLCipher search on any lane |
 | Preservation prerequisite: rel-2/rel-3 (or an equivalent account-scoped mode) must stop destructive legacy/key-mismatch/layout cleanup before preflight | rel-2, rel-3, migration cards | BASELINE BEHAVIOUR IS DESTRUCTIVE; not in force at `83f82652` | every existing-store migration card |
-| Upstream-compatible connection hook in the pinned SDK SQLite crate, with Opus-approved patch/licence/provenance and negative tests | PJ-EHM-09 | NOT STARTED / UNRESOLVED | every existing-store migration card |
+| Upstream-compatible connection hook and generic whole-database copy in the pinned SDK SQLite crate, with reviewed patch/licence/provenance and negative tests | PJ-EHM-09 | Hook, Linux copy adapter and the SDK preservation fixture (custom value, Olm session, cross-signing secrets, tracked user/device, Megolm, queued attachment upload/dependent link/cached bytes) proved in `rust/src/store_hook_spike.rs`; Opus review of the patch pending; Windows/macOS lanes unproved | dependent existing-store migration cards until this proof and review pass |
 | `age` release pin, source/lock hashes, licence and KDF bounds for the passphrase vault | PJ-EHM-12 | PINNED: `age 0.12.1`, see section 11; envelope module and tests landed | keyringless protected path (the pin itself does not unlock anything until the dependent cards wire it up) |
-| Keyring and keyringless existing-account migration on packaged builds | PJ-EHM-25 | NOT RUN | any live support claim |
-| Typed key custody (`StoreKeyKind`, six resolution states, confirmed write/read-back) | PJ-EHM-02 | NOT STARTED | fresh protected stores, vault keys |
-| Protection marker and open-plan state machine | PJ-EHM-03 | NOT STARTED | every computed state and refusal path |
-| Fresh-store native key wiring | PJ-EHM-04 | NOT STARTED | fresh protected accounts |
-| Migration journal, interruption tests, downgrade refusal, platform matrix | migration cards | NOT STARTED | claiming D8 migration complete |
+| Keyring and keyringless existing-account migration on packaged builds | PJ-EHM-25 | NOT RUN live; deterministic rehearsal only (section 7.4) and the production driver is not yet wired to the dialog backend | any live support claim |
+| Typed key custody (`StoreKeyKind`, six resolution states, confirmed write/read-back) | PJ-EHM-02 | Landed in the integrated base at `6b702285f9cdc64b69748c0a576f65ebcbfa3de8` (`StoreKeyCustody`, mediastore suites); not re-measured by this chain | fresh protected stores, vault keys |
+| Protection marker and open-plan state machine | PJ-EHM-03 | Landed in the integrated base at `eed40681ab3612aadcbc37bc8789aea57d651d44` (`storecrypt`); journal-routed generations accepted only with an activating journal | every computed state and refusal path |
+| Fresh-store native key wiring | PJ-EHM-04 | Landed in the integrated base at `1d8bf30accd3ba672c86b356ed17cb6bc8527b89` for fresh accounts; search remains separately gated | fresh protected accounts |
+| Migration journal, interruption tests, downgrade refusal, platform matrix | migration cards PJ-EHM-19..24 | Journal, quiesce, copy, offline verify, activation and cleanup implemented with Rust+C++ focused suites on this branch (section 7.4); live/platform rows remain NOT TESTED | claiming D8 migration complete |
 | Live GUI/live account evidence for every state and the keyringless restart | dependent feature cards | NOT RUN | calling any flow shipped |
 
 A failing or unproven gate leaves the existing account usable and the affected

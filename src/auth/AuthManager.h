@@ -114,6 +114,7 @@ public:
     using BeforeLogout = std::function<void(std::function<void()> proceed)>;
     void setBeforeLogout(BeforeLogout hook) { m_beforeLogout = std::move(hook); }
     bool logoutPending() const { return m_logoutPending; }
+    quint64 sessionGeneration() const { return m_sessionGeneration; }
     // Asked before every sign-in; false refuses it before the server is
     // contacted. It may raise the keyring's unlock prompt.
     using KeyringReady = std::function<bool()>;
@@ -187,6 +188,8 @@ private:
     qint64 m_abandonedLoginBoundMs = 150 * 1000;
     bool m_discoveryDeferred = false;
     QString m_deferredDiscovery;
+    bool m_forcedDiscoveryPending = false;
+    QString m_forcedDiscoveryFor;
     bool m_ignoreDiscoveryReplies = false;
     QString m_detailsFor;
     QVariantMap m_details;
@@ -194,4 +197,5 @@ private:
     bool m_serverInsecure = false;
     bool m_serverCanCreate = false;
     QString m_accountManagementUrl;
+    QString m_routeFailure;
 };

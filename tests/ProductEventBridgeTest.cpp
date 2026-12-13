@@ -22,7 +22,8 @@ const QString kHex32 = QStringLiteral("0123456789abcdef0123456789abcdef");
 QJsonObject productResult(quint64 opId, bool ok, const QString &stage,
                           bool shared = false,
                           const QString &eventId = QString(),
-                          const QString &category = QString())
+                          const QString &category = QString(),
+                          bool terminal = true)
 {
     QJsonObject event{
         { QStringLiteral("type"), QStringLiteral("product_event_result") },
@@ -32,6 +33,8 @@ QJsonObject productResult(quint64 opId, bool ok, const QString &stage,
         { QStringLiteral("stage"), stage },
         { QStringLiteral("shared"), shared },
     };
+    if (!terminal)
+        event.insert(QStringLiteral("terminal"), false);
     if (!eventId.isEmpty())
         event.insert(QStringLiteral("event_id"), eventId);
     if (!category.isEmpty())
@@ -93,6 +96,29 @@ private Q_SLOTS:
         QSettings settings;
         settings.clear();
         settings.sync();
+    }
+
+    void roomBackgroundAbsentReachesItsOwnSignal()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        client.drainEventsForTest({});
+        QSignalSpy absent(&client, &RustSdkMatrixClient::roomBackgroundAbsent);
+
+        deliver(client, QJsonObject{
+            { QStringLiteral("type"), QStringLiteral("room_background") },
+            { QStringLiteral("op_id"), 9.0 },
+            { QStringLiteral("room_id"), kRoom },
+            { QStringLiteral("content"), QJsonObject{} },
+            { QStringLiteral("can_set"), true },
+            { QStringLiteral("unsupported_version"), false },
+            { QStringLiteral("absent"), true },
+        });
+        QCOMPARE(absent.count(), 1);
+        QCOMPARE(absent.at(0).at(0).toULongLong(), 9ull);
+        QCOMPARE(absent.at(0).at(1).toString(), kRoom);
+        QCOMPARE(absent.at(0).at(2).toBool(), true);
     }
 
     void synchronousRefusalIsQueuedOnceAndLateResultIsDropped()
@@ -198,6 +224,40 @@ private Q_SLOTS:
         deliver(client, productResult(500, false, QStringLiteral("failed"),
                                       false, QString(), QStringLiteral("network")));
         QCOMPARE(finished.count(), 1);
+    }
+
+    void nonTerminalQueuedDoesNotSettleUntilSent()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QCOMPARE(client.admitProductOperationForTest(
+                     560, int(MatrixClient::ProductEventKind::DocumentChange),
+                     kRoom, kDocument, QString(), 8),
+                 560ull);
+        QSignalSpy finished(&client, &MatrixClient::productEventFinished);
+
+        deliver(client, productResult(560, true, QStringLiteral("queued"),
+                                      false, QString(), QString(), false));
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0).at(0).toULongLong(), 560ull);
+        QCOMPARE(finished.at(0).at(6).toBool(), true);
+        QCOMPARE(finished.at(0).at(7).toBool(), false);
+        QCOMPARE(finished.at(0).at(8).toString(), QStringLiteral("queued"));
+        QCOMPARE(finished.at(0).at(9).toString(), QString());
+
+        deliver(client, productResult(560, true, QStringLiteral("sent"), true,
+                                      QStringLiteral("$sent:localhost")));
+        QCOMPARE(finished.count(), 2);
+        QCOMPARE(finished.at(1).at(0).toULongLong(), 560ull);
+        QCOMPARE(finished.at(1).at(7).toBool(), true);
+        QCOMPARE(finished.at(1).at(8).toString(), QStringLiteral("sent"));
+        QCOMPARE(finished.at(1).at(9).toString(),
+                 QStringLiteral("$sent:localhost"));
+
+        deliver(client, productResult(560, true, QStringLiteral("sent"), true,
+                                      QStringLiteral("$sent:localhost")));
+        QCOMPARE(finished.count(), 2);
     }
 
     void lateGenerationAfterRetirementIsDiscarded()
@@ -323,6 +383,42 @@ private Q_SLOTS:
         deliver(client, productIncoming(QStringLiteral("org.lightning.document.change"),
                                         kRoom, kDocument, QString(), view));
         QCOMPARE(received.count(), 2);
+    }
+
+    void unstampedProductEventsReachTheActiveView()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy received(&client, &MatrixClient::productEventReceived);
+
+        const quint64 view =
+            client.subscribeProductEvents(kRoom, QString(), QString());
+        QVERIFY(view != 0);
+
+        const QJsonObject session{
+            { QStringLiteral("type"), QStringLiteral("product_event") },
+            { QStringLiteral("kind"),
+              QStringLiteral("org.lightning.playback.session") },
+            { QStringLiteral("room_id"), kRoom },
+            { QStringLiteral("document_id"), QString() },
+            { QStringLiteral("session_id"), kSession },
+            { QStringLiteral("event_id"), kSession },
+            { QStringLiteral("sender"), QStringLiteral("@alice:localhost") },
+            { QStringLiteral("content"), QJsonObject{
+                  { QStringLiteral("v"), 1 },
+                  { QStringLiteral("source_event_id"),
+                    QStringLiteral("$source:localhost") },
+                  { QStringLiteral("source_revision"),
+                    QString(64, QLatin1Char('a')) },
+                  { QStringLiteral("max_duration_ms"), 14400000 },
+              } },
+        };
+        deliver(client, session);
+        QCOMPARE(received.count(), 1);
+        QCOMPARE(received.at(0).at(0).toInt(),
+                 int(MatrixClient::ProductEventKind::PlaybackSession));
+        QCOMPARE(received.at(0).at(3).toString(), kSession);
     }
 
     void reopenedViewRejectsOldIncomingGeneration()

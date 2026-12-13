@@ -68,7 +68,7 @@ pub(crate) mod profile_field {
         timeout: std::time::Duration,
     ) -> Result<Answer, String> {
         let url = endpoint(client, user_id, field)?;
-        run(client, client.http_client().get(url).timeout(timeout)).await
+        run(client, client.http_client().raw().get(url).timeout(timeout)).await
     }
 
     pub(crate) async fn get_all(
@@ -77,7 +77,7 @@ pub(crate) mod profile_field {
         timeout: std::time::Duration,
     ) -> Result<Answer, String> {
         let url = client_url(client, &["profile", user_id])?;
-        run(client, client.http_client().get(url).timeout(timeout)).await
+        run(client, client.http_client().raw().get(url).timeout(timeout)).await
     }
 
     pub(crate) async fn capabilities(
@@ -85,7 +85,7 @@ pub(crate) mod profile_field {
         timeout: std::time::Duration,
     ) -> Result<Answer, String> {
         let url = client_url(client, &["capabilities"])?;
-        run(client, client.http_client().get(url).timeout(timeout)).await
+        run(client, client.http_client().raw().get(url).timeout(timeout)).await
     }
 
     pub(crate) async fn set(
@@ -101,7 +101,7 @@ pub(crate) mod profile_field {
         run(
             client,
             client
-                .http_client()
+                .http_client().raw()
                 .put(url)
                 .timeout(timeout)
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -123,7 +123,7 @@ pub(crate) mod profile_field {
         run(
             client,
             client
-                .http_client()
+                .http_client().raw()
                 .put(url)
                 .timeout(timeout)
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -139,7 +139,7 @@ pub(crate) mod profile_field {
         timeout: std::time::Duration,
     ) -> Result<Answer, String> {
         let url = endpoint(client, user_id, field)?;
-        run(client, client.http_client().delete(url).timeout(timeout)).await
+        run(client, client.http_client().raw().delete(url).timeout(timeout)).await
     }
 }
 

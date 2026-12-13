@@ -142,6 +142,18 @@ class QmlBindingContractTest : public QObject
     }
 
 private Q_SLOTS:
+    void recoveryKeySaveButtonsDoNotDismissTheKey()
+    {
+        const QString settings = read(QStringLiteral("SettingsScreen.qml"));
+        const QString card = read(QStringLiteral("CrossSigningSetupCard.qml"));
+        QVERIFY(settings.contains(QStringLiteral("app.backup.dismissRecoveryKey()")));
+        QVERIFY(!settings.contains(QStringLiteral("onClicked: app.backup.dismissRecoveryKey()")));
+        QVERIFY(!card.contains(QStringLiteral("onClicked: app.backup.dismissRecoveryKey()")));
+        QCOMPARE(settings.count(QStringLiteral("onClicked: app.backup.acknowledgeSavedRecoveryKey()")), 2);
+        QCOMPARE(card.count(QStringLiteral("onClicked: app.backup.acknowledgeSavedRecoveryKey()")), 1);
+        QVERIFY(settings.contains(QStringLiteral("app.backup.savedRecoveryKeyPending")));
+    }
+
     void savedMessageLandingAndActionsRemainDistinct()
     {
         const QString main = read(QStringLiteral("Main.qml"));
@@ -1039,8 +1051,38 @@ private Q_SLOTS:
         QVERIFY(bridge.open(QIODevice::ReadOnly));
         const QString bridgeSrc = QString::fromUtf8(bridge.readAll());
         QVERIFY(bridgeSrc.contains(QStringLiteral("bootstrap_cross_signing(")));
-        QVERIFY(bridgeSrc.contains(QStringLiteral("StoragePlan::EnableRecovery) => recovery")));
-        QVERIFY(bridgeSrc.contains(QStringLiteral(".enable()")));
+        const QString bridgeCode = withoutComments(bridgeSrc);
+        const int storageAt = bridgeCode.indexOf(QStringLiteral("async fn storage_step("));
+        QVERIFY(storageAt >= 0);
+        const QString storage = bracedBody(bridgeCode, storageAt);
+        const bool enablesRecovery = storage.contains(QRegularExpression(
+            QStringLiteral("Some\\s*\\(\\s*StoragePlan::EnableRecovery\\s*\\)"
+                           "\\s*=>\\s*recovery\\s*\\.\\s*enable\\s*\\(\\s*\\)")));
+        QVERIFY(enablesRecovery);
+        const bool beginsMarker = bridgeCode.contains(QRegularExpression(
+            QStringLiteral("SetupMarker::begin\\s*\\(\\s*&job\\.store_path\\s*,"
+                           "\\s*attempt_action\\(job\\.kind\\)")));
+        QVERIFY2(beginsMarker,
+                 "record the account's recovery attempt before changing recovery");
+        const int driveAt = bridgeCode.indexOf(
+            QStringLiteral("async fn drive_cross_signing("));
+        QVERIFY(driveAt >= 0);
+        const QString drive = bracedBody(bridgeCode, driveAt);
+        const int prepareAt = drive.indexOf(QStringLiteral("prepare_attempt(job)"));
+        const int storageCallAt =
+            drive.indexOf(QStringLiteral("storage_step(client, job)"));
+        QVERIFY2(prepareAt >= 0 && prepareAt < storageCallAt,
+                 "the attempt marker must be recorded before the SDK mints a key");
+        const int passAt = bridgeCode.indexOf(
+            QStringLiteral("async fn run_cross_signing_pass("));
+        QVERIFY(passAt >= 0);
+        const QString pass = bracedBody(bridgeCode, passAt);
+        const int attemptAt = pass.indexOf(QRegularExpression(QStringLiteral(
+            "job\\.attempt\\.as_ref\\(\\)\\.map_or\\(0,\\s*\\|a\\|\\s*a\\.attempt\\(\\)\\)")));
+        QVERIFY(attemptAt >= 0);
+        QVERIFY(pass.indexOf(QStringLiteral("\"saved_key_attempt\": saved_key_attempt"),
+                             attemptAt)
+                > attemptAt);
     }
 
     void unreadNavigationUsesSdkMarkerAndBottomThreshold()
@@ -1182,6 +1224,9 @@ private Q_SLOTS:
             "readonly property bool mentionBarVisible:\n"
             "                    model.roomMentionHighlighted === true\n"
             "                    || (model.mentionsMe === true\n"
+            "                        && (model.pushHighlighted === true\n"
+            "                            || model.pushVerdictKnown !== true))\n"
+            "                    || (model.replyToMe === true && model.isOwn !== true\n"
             "                        && (model.pushHighlighted === true\n"
             "                            || model.pushVerdictKnown !== true))\n")));
         QVERIFY(delegate.contains(QStringLiteral(

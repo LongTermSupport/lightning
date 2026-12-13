@@ -12,10 +12,68 @@ Item {
     // alive across opens. An armed destructive confirmation is cleared too, or
     // coming back later would turn a two-press action into one.
     function forgetTransientBackupState() {
+        if (root.storeUnlockDialogRef)
+            root.storeUnlockDialogRef.wipe()
         if (app.backup)
             app.backup.dismissRecoveryKey()
         if (root.backupCardRef)
             root.backupCardRef.pendingConfirm = ""
+    }
+    readonly property string storeProtectionState:
+        (typeof app !== "undefined" && app && app.storeProtectionState)
+        ? app.storeProtectionState : "unsupported"
+    readonly property bool storeProtectionAvailable:
+        typeof app !== "undefined" && app
+        && app.storeProtectionAvailable === true
+    function storeProtectionStatusText() {
+        var state = root.storeProtectionState
+        if (state === "protected")
+            return qsTr("Protected")
+        if (state === "partial")
+            return qsTr("Partly protected")
+        if (state === "protected_with_plaintext_copy")
+            return qsTr("Protected, old copy remains")
+        if (state === "locked")
+            return qsTr("Locked")
+        if (state === "needs_inspection")
+            return qsTr("Storage needs inspection")
+        if (state === "unprotected")
+            return qsTr("Not protected")
+        return qsTr("Not available")
+    }
+    function storeProtectionDetailText() {
+        var state = root.storeProtectionState
+        var requested = typeof app !== "undefined" && app && app.settings
+                        && app.settings.labsProtectFreshStores === true
+        if (state === "protected")
+            return qsTr("This account's local storage is protected. "
+                        + "An unlocked running app, the operating system, "
+                        + "backups and snapshots remain outside this protection.")
+        if (state === "partial")
+            return qsTr("Some of this account's local stores are protected "
+                        + "and some are not.")
+        if (state === "protected_with_plaintext_copy")
+            return qsTr("The encrypted copy is in use, but the old unprotected "
+                        + "copy is still on this device. Remove it from "
+                        + "Protect storage to finish.")
+        if (state === "locked")
+            return qsTr("This account's protected local storage is locked. "
+                        + "It is not missing and nothing was changed. "
+                        + "Unlock it to use it again; you do not need to sign in again.")
+        if (state === "needs_inspection")
+            return qsTr("Lightning could not classify this account's local "
+                        + "storage safely. Nothing was created or changed, "
+                        + "and no sign-in is needed. Check again after an update.")
+        if (state === "unprotected") {
+            if (requested)
+                return qsTr("This account's local storage is not protected. "
+                            + "Protection is requested for newly created accounts; "
+                            + "this existing account is unchanged.")
+            return qsTr("This account's local storage is not protected, and "
+                        + "anyone who can copy the account folder can read it.")
+        }
+        return qsTr("Local storage protection is not available for this "
+                    + "account in this session.")
     }
     onVisibleChanged: {
         if (!visible) {
@@ -433,6 +491,12 @@ Item {
           section: "chat", breadcrumb: qsTr("Chat · Message box"),
           control: "vimComposer",
           anchor: "vimComposerCheck" },
+        { title: qsTr("Show the Vim mode badge"),
+          keywords: QT_TR_NOOP("vim insert normal mode badge indicator cursor "
+                         + "block bar message box"),
+          section: "chat", breadcrumb: qsTr("Chat · Message box"),
+          control: "vimShowModeBadge",
+          anchor: "vimShowModeBadgeCheck" },
         { title: qsTr("Send text with an attachment as its caption"),
           keywords: QT_TR_NOOP("caption attachment upload text description"),
           section: "chat", breadcrumb: qsTr("Chat · Message box"),
@@ -498,6 +562,14 @@ Item {
           section: "shortcuts",
           breadcrumb: qsTr("Keyboard shortcuts · Message formatting"),
           anchor: "shortcutRow_composer.bold" },
+        { title: qsTr("Send to the selected message's thread"),
+          keywords: QT_TR_NOOP("inline threads composer target send keyboard shortcut"),
+          section: "shortcuts", breadcrumb: qsTr("Keyboard shortcuts · Threads"),
+          anchor: "shortcutRow_thread.targetSelectedMessage" },
+        { title: qsTr("Send to the room instead of a thread"),
+          keywords: QT_TR_NOOP("inline threads reset composer target room keyboard shortcut"),
+          section: "shortcuts", breadcrumb: qsTr("Keyboard shortcuts · Threads"),
+          anchor: "shortcutRow_thread.resetComposerTarget" },
         { title: qsTr("Reserved keys"),
           keywords: QT_TR_NOOP("esc escape reserved keys close thread find bar "
                          + "room information settings"),
@@ -872,6 +944,11 @@ Item {
                          + "in live keep running switch"),
           section: "labs", breadcrumb: qsTr("Labs"),
           anchor: "labsConcurrentAccountsSwitch" },
+        { title: qsTr("Protect storage for new accounts"),
+          keywords: QT_TR_NOOP("protect encrypted local storage new accounts "
+                         + "fresh stores passphrase vault experimental"),
+          section: "labs", breadcrumb: qsTr("Labs"),
+          anchor: "labsProtectFreshStoresSwitch" },
         { title: qsTr("Local AI"),
           keywords: QT_TR_NOOP("local ai offline on device transcription ocr "
                          + "translation dictation model download import"),
@@ -893,6 +970,15 @@ Item {
           keywords: QT_TR_NOOP("dictation speech to text microphone voice typing"),
           section: "labs", breadcrumb: qsTr("Labs · Local AI"),
           anchor: "localAiMasterSwitch" },
+        { title: qsTr("Summarize messages"),
+          keywords: QT_TR_NOOP("summarize summary messages local ai"),
+          section: "labs", breadcrumb: qsTr("Labs · Local AI"),
+          anchor: "localAiMasterSwitch" },
+        { title: qsTr("Remove messages later"),
+          keywords: QT_TR_NOOP("delete remove later expiry disappear schedule "
+                         + "own messages removal"),
+          section: "labs", breadcrumb: qsTr("Labs"),
+          anchor: "labsMessageExpirySwitch" },
         { title: qsTr("Game activity"),
           keywords: QT_TR_NOOP("playing game status steam presence activity"),
           section: "labs", breadcrumb: qsTr("Labs"),
@@ -928,6 +1014,10 @@ Item {
           keywords: QT_TR_NOOP("recovery bundle room keys backup restore passphrase encrypted history"),
           section: "privacy", breadcrumb: qsTr("Privacy & security · Recovery bundle"),
           anchor: "recoveryBundleCard" },
+        { title: qsTr("Local storage passphrase"),
+          keywords: QT_TR_NOOP("storage passphrase vault unlock enroll keyringless encrypted local"),
+          section: "privacy", breadcrumb: qsTr("Privacy & security · Local storage"),
+          anchor: "storeUnlockCard" },
 
         { title: qsTr("About"), keywords: QT_TR_NOOP("about version license"),
           section: "about", breadcrumb: qsTr("About"),
@@ -996,13 +1086,20 @@ Item {
             var hay = app.foldForSearch(
                 e.title + " " + qsTr(e.keywords) + " " + e.keywords
                 + " " + e.breadcrumb)
+            var hayTokens = hay.split(/\s+/).filter(function(t) { return t.length > 0 })
             for (var i = 0; i < words.length; ++i) {
                 var word = words[i]
                 // A plural also finds its singular: "Threads" must reach
                 // "Move the current thread..." and "Reply in thread".
                 var plural = word.length > 2 && word.charAt(word.length - 1) === "s"
-                if (hay.indexOf(word) === -1
-                        && !(plural && hay.indexOf(word.slice(0, -1)) !== -1))
+                // A word matches only at a token's start, so "bar" cannot reach "sidebar".
+                var found = false
+                for (var t = 0; t < hayTokens.length && !found; ++t) {
+                    var token = hayTokens[t]
+                    found = token.indexOf(word) === 0
+                            || (plural && token.indexOf(word.slice(0, -1)) === 0)
+                }
+                if (!found)
                     return false
             }
             return true
@@ -1256,6 +1353,8 @@ Item {
               anchors: ["cryptoHealthSummary", "privacyStorageFactsCard"] },
             { label: qsTr("Recovery key"),
               anchors: ["recoveryKeyCard", "recoveryEntry"] },
+            { label: qsTr("Local storage passphrase"),
+              anchors: ["storeUnlockCard"] },
         ],
     })
     function outlineEntries(sectionKey) {
@@ -1875,6 +1974,7 @@ Item {
     property bool identityEditing: false
     property var nameColorPickerRef: null
     property var backupCardRef: null
+    property var storeUnlockDialogRef: null
 
     readonly property bool navNarrow: root.width < 720
     property bool navOpenAtNarrow: false
@@ -2735,6 +2835,15 @@ Item {
                                         Accessible.name: qsTr("Vim-style editing in the composer")
                                         onToggled: app.settings.vimComposer =
                                             !app.settings.vimComposer
+                                    }
+                                    AppSwitch {
+                                        objectName: "settingsSearchInlineVimShowModeBadge_" + resultRow.index
+                                        visible: resultRow.modelData.control === "vimShowModeBadge"
+                                        checked: app.settings.vimShowModeBadge
+                                        enabled: app.settings.vimComposer
+                                        Accessible.name: qsTr("Show the Vim mode badge")
+                                        onToggled: app.settings.vimShowModeBadge =
+                                            !app.settings.vimShowModeBadge
                                     }
                                     AppSwitch {
                                         objectName: "settingsSearchInlineTextAsCaption_" + resultRow.index
@@ -5820,9 +5929,30 @@ Item {
                                     lineHeightMode: Text.ProportionalHeight
                                     color: AppTheme.stormTextMuted
                                     font.pixelSize: AppTheme.settingsHintSize
-                                    text: qsTr("Esc switches to Normal mode for hjkl, w b e, "
-                                               + "d c y with counts, p, u and Ctrl+R; "
+                                    text: qsTr("The Normal-mode key is rebindable under "
+                                               + "Keyboard shortcuts. Normal mode supports hjkl, "
+                                               + "w b e, d c y with counts, p, u and Ctrl+R; "
                                                + "i or a returns to typing, and Enter in Normal mode sends.")
+                                }
+                                SettingsCheckBox {
+                                    palette.windowText: AppTheme.stormText
+                                    objectName: "vimShowModeBadgeCheck"
+                                    Layout.topMargin: AppTheme.spacing8
+                                    text: qsTr("Show the Vim mode badge")
+                                    checked: app.settings.vimShowModeBadge
+                                    enabled: app.settings.vimComposer
+                                    onToggled: app.settings.vimShowModeBadge = checked
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.leftMargin: AppTheme.spacing4
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("When the badge is hidden, the cursor is a bar "
+                                               + "while typing and a coloured block in Normal mode.")
                                 }
                                 SettingsCheckBox {
                                     palette.windowText: AppTheme.stormText
@@ -6681,8 +6811,19 @@ Item {
                         }
                         SettingsCard {
                             ColumnLayout {
+                                id: strictTrustCard
                                 width: parent.width
                                 spacing: AppTheme.spacing8
+                                readonly property bool strictTrustVerificationOffer:
+                                    app.settings.strictDeviceTrust
+                                    && app.sessionTrustState !== "Verified"
+                                    && app.sessionTrustState !== "Cross-signing unavailable"
+                                readonly property bool verificationRunning:
+                                    (app.verificationActive
+                                     || app.verificationState === "starting")
+                                    && app.verificationState !== "done"
+                                    && app.verificationState !== "cancelled"
+                                    && !app.verificationState.startsWith("failed")
 
                                 SettingsCheckBox {
                                     objectName: "strictDeviceTrustCheck"
@@ -6716,6 +6857,7 @@ Item {
                                         app.settings.strictDeviceTrust = checked
                                 }
                                 Label {
+                                    objectName: "strictDeviceTrustDetail"
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     lineHeight: AppTheme.lineHeightBody
@@ -6725,14 +6867,16 @@ Item {
                                     text: qsTr("Room keys are not shared with "
                                                + "devices their owner has not "
                                                + "cross-signed, and messages "
-                                               + "from such devices are not "
-                                               + "decrypted. This is stricter "
-                                               + "and it has a cost: anyone "
-                                               + "who has not verified their "
-                                               + "own devices becomes "
-                                               + "unreadable to you, and you "
-                                               + "to them. Messages you can "
-                                               + "already read stay readable.")
+                                               + "from unsigned devices are not "
+                                               + "decrypted. Messages already "
+                                               + "readable through a legacy "
+                                               + "session stay readable. Calls "
+                                               + "follow the same rule, so a "
+                                               + "call can be silent in one "
+                                               + "direction. Anyone who has "
+                                               + "not cross-signed their own "
+                                               + "devices becomes unreadable "
+                                               + "to you, and you to them.")
                                 }
                                 Label {
                                     Layout.fillWidth: true
@@ -6741,9 +6885,103 @@ Item {
                                     lineHeightMode: Text.ProportionalHeight
                                     color: AppTheme.stormTextMuted
                                     font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("Devices in past conversations "
+                                               + "that are not verified may stop "
+                                               + "being readable. This setting "
+                                               + "does not guarantee that "
+                                               + "existing history stays "
+                                               + "readable.")
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: AppTheme.spacing12
+                                    Label {
+                                        objectName: "strictDeviceTrustConfiguredValue"
+                                        color: AppTheme.stormText
+                                        font.pixelSize: AppTheme.settingsHintSize
+                                        text: app.settings.strictDeviceTrust
+                                              ? qsTr("Configured: On")
+                                              : qsTr("Configured: Off")
+                                    }
+                                    Label {
+                                        objectName: "strictDeviceTrustEffectiveValue"
+                                        Layout.fillWidth: true
+                                        color: AppTheme.stormTextMuted
+                                        font.pixelSize: AppTheme.settingsHintSize
+                                        text: app.strictDeviceTrustEffective
+                                              ? qsTr("In effect in this session: On")
+                                              : qsTr("In effect in this session: Off")
+                                    }
+                                }
+                                Label {
+                                    objectName: "strictDeviceTrustPendingNotice"
+                                    Layout.fillWidth: true
+                                    visible: app.strictDeviceTrustPendingRestart
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
                                     font.weight: AppTheme.weightStrong
-                                    text: qsTr("Takes effect the next time "
-                                               + "Lightning starts.")
+                                    text: qsTr("Saved. Restart Lightning or "
+                                               + "reconnect this account to "
+                                               + "apply it. Until then, this "
+                                               + "session keeps the policy it "
+                                               + "started with.")
+                                }
+                                Label {
+                                    objectName: "strictDeviceTrustVerificationNotice"
+                                    Layout.fillWidth: true
+                                    visible: strictTrustCard.strictTrustVerificationOffer
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("Strict trust works best when "
+                                               + "this session is verified, so "
+                                               + "your other sessions can "
+                                               + "share keys with it. "
+                                               + "Verification is a separate "
+                                               + "step and never starts by "
+                                               + "itself.")
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: AppTheme.spacing8
+                                    visible: strictTrustCard.strictTrustVerificationOffer
+                                             || strictTrustCard.verificationRunning
+                                    AppButton {
+                                        objectName: "strictDeviceTrustVerifyButton"
+                                        storm: true
+                                        size: "sm"
+                                        visible: strictTrustCard.strictTrustVerificationOffer
+                                                 && !strictTrustCard.verificationRunning
+                                        text: qsTr("Verify this session")
+                                        onClicked: app.startOwnVerification()
+                                    }
+                                    Label {
+                                        objectName: "strictDeviceTrustVerificationInProgress"
+                                        Layout.fillWidth: true
+                                        visible: strictTrustCard.verificationRunning
+                                        wrapMode: Text.WordWrap
+                                        lineHeight: AppTheme.lineHeightBody
+                                        lineHeightMode: Text.ProportionalHeight
+                                        color: AppTheme.stormTextMuted
+                                        font.pixelSize: AppTheme.settingsHintSize
+                                        text: qsTr("Verification is in progress. "
+                                                   + "It does not change this setting.")
+                                    }
+                                    AppButton {
+                                        objectName: "strictDeviceTrustCancelVerificationButton"
+                                        storm: true
+                                        kind: "ghost"
+                                        size: "sm"
+                                        visible: strictTrustCard.verificationRunning
+                                                 && app.verificationActive
+                                        text: qsTr("Cancel verification")
+                                        onClicked: app.cancelVerification()
+                                    }
                                 }
                             }
                         }
@@ -7149,11 +7387,10 @@ Item {
                                         + "text on this device only, in this "
                                         + "account's own folder, and it is "
                                         + "deleted when the account is "
-                                        + "removed. It is not encrypted on "
-                                        + "disk — nor is the Matrix SDK's own "
-                                        + "message store beside it — so your "
-                                        + "device's disk encryption is what "
-                                        + "protects both.")
+                                        + "removed. Until the index is encrypted, "
+                                        + "its on-disk message text may remain "
+                                        + "readable. Device disk encryption is "
+                                        + "still recommended.")
                                     color: AppTheme.stormTextSecondary
                                     font.pixelSize: AppTheme.settingsHintSize
                                 }
@@ -7167,9 +7404,19 @@ Item {
                                         lineHeight: AppTheme.lineHeightBody
                                         lineHeightMode: Text.ProportionalHeight
                                         textFormat: Text.PlainText
-                                        text: qsTr("%n message(s) indexed",
-                                                   "",
-                                                   app.messageSearch.indexedMessages)
+                                        text: {
+                                            const state = app.messageSearch.indexRebuildState
+                                            if (state === "locked")
+                                                return qsTr("Search index is locked")
+                                            if (state === "pending_source")
+                                                return qsTr("Waiting for the message store to rebuild the search index")
+                                            if (state === "rebuilding")
+                                                return qsTr("Rebuilding the search index")
+                                            if (state === "failed")
+                                                return qsTr("Search index is unavailable")
+                                            return qsTr("%n message(s) indexed", "",
+                                                        app.messageSearch.indexedMessages)
+                                        }
                                         color: AppTheme.stormText
                                         font.pixelSize: AppTheme.settingsHintSize
                                     }
@@ -7743,6 +7990,44 @@ Item {
                                     font.pixelSize: AppTheme.settingsHintSize
                                     text: qsTr("You can hide up to %1 images. Show an image to free a slot.")
                                         .arg(app.mediaVisibility.capacity)
+                                }
+                                ListView {
+                                    id: hiddenMediaList
+                                    objectName: "hiddenMediaList"
+                                    visible: app.mediaVisibility.hiddenCount > 0
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight:
+                                        Math.min(contentHeight,
+                                                 AppTheme.scaled(180))
+                                    clip: true
+                                    spacing: AppTheme.spacingXS
+                                    ScrollBar.vertical:
+                                        AppScrollBar { policy: ScrollBar.AsNeeded }
+                                    SmoothWheelArea {}
+                                    model: app.mediaVisibility.hiddenKeys
+                                    delegate: RowLayout {
+                                        required property string modelData
+                                        width: hiddenMediaList.width
+                                        spacing: AppTheme.spacingXS
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: modelData
+                                            textFormat: Text.PlainText
+                                            elide: Label.ElideMiddle
+                                            color: AppTheme.stormTextSecondary
+                                            font.pixelSize:
+                                                AppTheme.settingsHintSize
+                                        }
+                                        AppButton {
+                                            storm: true
+                                            text: qsTr("Show")
+                                            Accessible.name:
+                                                qsTr("Show this hidden image")
+                                            onClicked:
+                                                app.mediaVisibility.show(
+                                                    modelData)
+                                        }
+                                    }
                                 }
                                 AppButton {
                                     objectName: "showAllHiddenMediaButton"
@@ -10145,6 +10430,24 @@ Item {
                         }
 
                         SettingsCard {
+                            objectName: "emailAddressesCard"
+                            visible: !!app.accountManagement
+                                     && app.accountManagement.available
+                            EmailAddressesSection {
+                                width: parent.width
+                            }
+                        }
+
+                        SettingsCard {
+                            objectName: "deactivateAccountCard"
+                            visible: !!app.accountManagement
+                                     && app.accountManagement.available
+                            DeactivateAccountSection {
+                                width: parent.width
+                            }
+                        }
+
+                        SettingsCard {
                             objectName: "networkRouteCard"
                             visible: !!app.networkRoute && app.networkRoute.available
                             NetworkRouteSettings {
@@ -10205,6 +10508,7 @@ Item {
                         SettingsBackupSection {
                             Layout.fillWidth: true
                         }
+
                         }
                     }
 
@@ -11228,6 +11532,27 @@ Item {
                                     font.pixelSize: AppTheme.settingsOptionSize
                                     text: app.backup.error
                                 }
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: app.backup.savedRecoveryKeyPending
+                                             && app.backup.recoveryKey.length === 0
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormDanger
+                                    font.pixelSize: AppTheme.settingsOptionSize
+                                    text: qsTr("Lightning has not recorded that you saved the new recovery key. Only confirm if you have a copy of that key.")
+                                }
+                                AppButton {
+                                    visible: app.backup.savedRecoveryKeyPending
+                                             && app.backup.recoveryKey.length === 0
+                                    enabled: !app.backup.busy
+                                    storm: true
+                                    kind: "primary"
+                                    size: "sm"
+                                    text: qsTr("I have saved it")
+                                    onClicked: app.backup.acknowledgeSavedRecoveryKey()
+                                }
                                 Rectangle {
                                     Layout.fillWidth: true
                                     visible: app.backup.recoveryKey.length > 0
@@ -12136,200 +12461,9 @@ Item {
                                     buttonText: qsTr("Restore keys")
                                 }
 
-                                Label {
-                                    font.pixelSize: AppTheme.textBody
-                                    objectName: "importRoomKeysHeading"
-                                    text: qsTr("Import room keys")
-                                    font.weight: AppTheme.weightStrong
-                                    color: AppTheme.stormText
-                                }
-                                Label {
+                                RoomKeyImportPanel {
                                     Layout.fillWidth: true
-                                    wrapMode: Text.WordWrap
-                                    lineHeight: AppTheme.lineHeightBody
-                                    lineHeightMode: Text.ProportionalHeight
-                                    color: AppTheme.stormTextMuted
-                                    font.pixelSize: AppTheme.settingsHintSize
-                                    text: qsTr(
-                                        "Import an encrypted Matrix room-key export from another " +
-                                        "session. Imported keys may unlock older encrypted messages, " +
-                                        "but they do not verify this session.")
                                 }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: AppTheme.spacing8
-                                    AppButton {
-                                        storm: true
-                                        text: qsTr("Choose key export")
-                                        enabled: app.loggedIn && !importPanel.running
-                                        onClicked: importFileDialog.open()
-                                    }
-                                    Label {
-                                        font.pixelSize: AppTheme.textBody
-                                        Layout.fillWidth: true
-                                        wrapMode: Text.WordWrap
-                                        lineHeight: AppTheme.lineHeightBody
-                                        lineHeightMode: Text.ProportionalHeight
-                                        elide: Text.ElideMiddle
-                                        color: AppTheme.stormTextMuted
-                                        text: importPanel.selectedFileName === ""
-                                            ? qsTr("(no file selected)")
-                                            : importPanel.selectedFileName
-                                        textFormat: Text.PlainText
-                                    }
-                                }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: AppTheme.spacing8
-                                    visible: importPanel.selectedFileUrl.toString() !== ""
-                                    AppTextField {
-                                        storm: true
-                                        id: importPassphraseField
-                                        Layout.fillWidth: true
-                                        echoMode: TextInput.Password
-                                        placeholderText: qsTr("Export passphrase")
-                                        enabled: !importPanel.running
-                                        onAccepted: {
-                                            if (text.length > 0)
-                                                importStartButton.clicked()
-                                        }
-                                    }
-                                    AppButton {
-                                        storm: true
-                                        id: importStartButton
-                                        text: importPanel.running
-                                            ? qsTr("Importing…")
-                                            : qsTr("Import")
-                                        enabled: !importPanel.running
-                                            && importPassphraseField.text.length > 0
-                                        onClicked: {
-                                            app.importRoomKeys(
-                                                importPanel.selectedFileUrl,
-                                                importPassphraseField.text)
-                                            importPassphraseField.text = ""
-                                        }
-                                    }
-                                    AppButton {
-                                        storm: true
-                                        text: qsTr("Clear")
-                                        enabled: !importPanel.running
-                                        onClicked: {
-                                            importPanel.selectedFileUrl = ""
-                                            importPanel.selectedFileName = ""
-                                            importPassphraseField.text = ""
-                                        }
-                                    }
-                                }
-                                ProgressBar {
-                                    id: keyImportProgress
-                                    Layout.fillWidth: true
-                                    visible: importPanel.running
-                                    indeterminate: app.roomKeyImportTotalCount === 0
-                                    from: 0
-                                    to: Math.max(1, app.roomKeyImportTotalCount)
-                                    value: app.roomKeyImportImportedCount
-                                    implicitHeight: 4
-                                    background: Rectangle {
-                                        implicitHeight: 4
-                                        radius: AppTheme.radiusPill
-                                        color: AppTheme.stormInset
-                                    }
-                                    contentItem: Item {
-                                        implicitHeight: 4
-                                        clip: true
-                                        Rectangle {
-                                            height: parent.height
-                                            radius: AppTheme.radiusPill
-                                            color: AppTheme.bolt
-                                            width: keyImportProgress.indeterminate
-                                                   ? parent.width * 0.35
-                                                   : parent.width
-                                                     * keyImportProgress.position
-                                            SequentialAnimation on x {
-                                                running: keyImportProgress.indeterminate
-                                                         && keyImportProgress.visible
-                                                         && !AppTheme.reducedMotion
-                                                loops: Animation.Infinite
-                                                NumberAnimation {
-                                                    from: -keyImportProgress.width * 0.35
-                                                    to: keyImportProgress.width
-                                                    duration: 1100
-                                                    easing.type: Easing.InOutQuad
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                Label {
-                                    font.pixelSize: AppTheme.textBody
-                                    Layout.fillWidth: true
-                                    wrapMode: Text.WordWrap
-                                    lineHeight: AppTheme.lineHeightBody
-                                    lineHeightMode: Text.ProportionalHeight
-                                    visible: importPanel.statusText !== ""
-                                    color: importPanel.statusColor
-                                    text: importPanel.statusText
-                                    textFormat: Text.PlainText
-                                }
-                                QtObject {
-                                    id: importPanel
-                                    property url selectedFileUrl: ""
-                                    property string selectedFileName: ""
-                                    property bool running: false
-                                    property string statusText: ""
-                                    property color statusColor: AppTheme.stormTextMuted
-                                }
-                                NativeFileDialog {
-                                    id: importFileDialog
-                                    purpose: "keys"
-                                    currentFolder: app.defaultFileDialogFolder()
-                                    title: qsTr("Select encrypted Matrix room-key export")
-                                    fileMode: "open"
-                                    onAccepted: {
-                                        importPanel.selectedFileUrl = selectedFile
-                                        importPanel.selectedFileName =
-                                            selectedFile.toString().split('/').pop()
-                                        importPanel.statusText = ""
-                                    }
-                                }
-                                Connections {
-                                    target: app
-                                    function onRoomKeyImportStateChanged() {
-                                        var state = app.roomKeyImportState
-                                        if (state === "importing") {
-                                            importPanel.running = true
-                                            importPanel.statusText =
-                                                qsTr("Importing room keys…")
-                                            if (app.roomKeyImportLastMessage !== "")
-                                                importPanel.statusText += "\n"
-                                                    + app.roomKeyImportLastMessage
-                                            importPanel.statusColor = AppTheme.stormTextMuted
-                                        } else if (state === "done") {
-                                            importPanel.running = false
-                                            var doneText = qsTr(
-                                                "Room-key import complete.\n" +
-                                                "Imported sessions: %1\n" +
-                                                "Affected rooms: %2\n" +
-                                                "Note: importing keys does not verify this session.")
-                                                .arg(app.roomKeyImportImportedCount)
-                                                .arg(app.roomKeyImportAffectedRoomCount)
-                                            if (app.roomKeyImportLastMessage !== "")
-                                                doneText += "\n" + app.roomKeyImportLastMessage
-                                            importPanel.statusText = doneText
-                                            importPanel.statusColor = AppTheme.stormSuccess
-                                            importPanel.selectedFileUrl = ""
-                                            importPanel.selectedFileName = ""
-                                            importPassphraseField.text = ""
-                                        } else if (state === "failed") {
-                                            importPanel.running = false
-                                            importPanel.statusText =
-                                                app.roomKeyImportLastMessage
-                                            importPanel.statusColor = AppTheme.stormDanger
-                                            importPassphraseField.text = ""
-                                        }
-                                    }
-                                }
-
                                 RoomKeyExportSection {
                                     Layout.fillWidth: true
                                     Layout.topMargin: AppTheme.spacing8
@@ -12351,6 +12485,156 @@ Item {
                         }
 
                         SettingsRecoveryBundleCard {}
+
+                        SettingsCard {
+                            id: storeUnlockCard
+                            objectName: "storeUnlockCard"
+                            readonly property var storeUnlock:
+                                (typeof app !== "undefined" && app && app.storeUnlock)
+                                ? app.storeUnlock : null
+                            readonly property string storeMode:
+                                storeUnlock === null || !storeUnlock.available ? ""
+                                : !storeUnlock.vaultExists ? "enroll"
+                                : storeUnlock.unlocked ? "change" : "unlock"
+                            ColumnLayout {
+                                width: parent.width
+                                spacing: AppTheme.spacing8
+                                Label {
+                                    text: qsTr("Local storage passphrase")
+                                    color: AppTheme.stormTextSecondary
+                                    font.pixelSize: AppTheme.settingsOptionSize
+                                    font.weight: AppTheme.weightStrong
+                                }
+                                Label {
+                                    objectName: "storeUnlockStatus"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    textFormat: Text.PlainText
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: {
+                                        var unlock = storeUnlockCard.storeUnlock
+                                        if (unlock === null || !unlock.available)
+                                            return qsTr("Passphrase storage is not available in this build.")
+                                        if (!unlock.vaultExists)
+                                            return qsTr("No passphrase vault for this account yet. "
+                                                        + "If your system has a secure credential store "
+                                                        + "(keyring), using it is recommended; a "
+                                                        + "passphrase vault is the alternative for "
+                                                        + "systems without one.")
+                                        return unlock.unlocked
+                                               ? qsTr("A passphrase vault exists for this account "
+                                                      + "and is unlocked.")
+                                               : qsTr("A passphrase vault exists for this account "
+                                                      + "and is locked.")
+                                    }
+                                    Accessible.name: text
+                                }
+                                Label {
+                                    objectName: "storeProtectionStatus"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    textFormat: Text.PlainText
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormText
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    font.weight: AppTheme.weightStrong
+                                    text: qsTr("Local storage: %1")
+                                          .arg(root.storeProtectionStatusText())
+                                    Accessible.name: text
+                                }
+                                Label {
+                                    objectName: "storeProtectionDetail"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    textFormat: Text.PlainText
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: root.storeProtectionDetailText()
+                                    Accessible.name: text
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    textFormat: Text.PlainText
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    visible: storeUnlockCard.storeMode === "enroll"
+                                    color: AppTheme.stormDanger
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("If you forget the passphrase, the local data it "
+                                               + "protects may become unreadable.")
+                                }
+                                AppButton {
+                                    storm: true
+                                    kind: "primary"
+                                    objectName: "storeUnlockOpenButton"
+                                    Layout.alignment: Qt.AlignLeft
+                                    text: storeUnlockCard.storeMode === "enroll"
+                                          ? qsTr("Set a passphrase…")
+                                          : storeUnlockCard.storeMode === "change"
+                                            ? qsTr("Change passphrase…")
+                                            : qsTr("Unlock with passphrase…")
+                                    Accessible.name: text
+                                    enabled: storeUnlockCard.storeMode.length > 0
+                                             && app.loggedIn
+                                    onClicked: storeUnlockDialogItem.openFor(
+                                                   storeUnlockCard.storeMode)
+                                }
+                            }
+                            StoreUnlockDialog {
+                                id: storeUnlockDialogItem
+                                Component.onCompleted: root.storeUnlockDialogRef = storeUnlockDialogItem
+                                Component.onDestruction: if (root.storeUnlockDialogRef === storeUnlockDialogItem) root.storeUnlockDialogRef = null
+                            }
+                        }
+
+                        SettingsCard {
+                            objectName: "offlineArchiveCard"
+                            Layout.fillWidth: true
+                            ColumnLayout {
+                                width: parent.width
+                                spacing: AppTheme.spacing8
+                                Label {
+                                    text: qsTr("Offline archive")
+                                    color: AppTheme.stormTextSecondary
+                                    font.pixelSize: AppTheme.settingsOptionSize
+                                    font.weight: AppTheme.weightStrong
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    textFormat: Text.PlainText
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.textMeta
+                                    text: qsTr("One encrypted file holding the "
+                                               + "selected rooms' messages, to open "
+                                               + "later without signing in. Different "
+                                               + "from the recovery bundle above: that "
+                                               + "holds room keys only, no message text.")
+                                }
+                                AppButton {
+                                    objectName: "offlineArchiveExportButton"
+                                    storm: true
+                                    Layout.alignment: Qt.AlignLeft
+                                    text: qsTr("Export offline archive…")
+                                    Accessible.name: qsTr("Export offline archive")
+                                    onClicked: archiveExportDialog.openExport()
+                                }
+                            }
+                        }
+
+                        ArchiveExportDialog {
+                            id: archiveExportDialog
+                            objectName: "archiveExportDialogHost"
+                        }
 
                         SettingsCard {
                             visible: app.backendName === "rust"
@@ -12592,6 +12876,144 @@ Item {
                             }
                         }
                         LabsConcurrentAccountsCard {}
+                        SettingsGroupLabel {
+                            objectName: "labsProtectFreshStoresHeading"
+                            text: qsTr("Encrypted local storage")
+                        }
+                        SettingsCard {
+                            id: labsProtectCard
+                            objectName: "labsProtectFreshStoresCard"
+                            readonly property var storeUnlock:
+                                (typeof app !== "undefined" && app && app.storeUnlock)
+                                ? app.storeUnlock : null
+                            readonly property bool secureBackend:
+                                typeof app !== "undefined" && app && app.settings
+                                && app.settings.secretsAreSecure === true
+                            readonly property bool needsVault:
+                                !secureBackend && storeUnlock !== null
+                                && storeUnlock.available === true
+                                && (root.storeProtectionState === "locked"
+                                    || root.storeProtectionState === "unprotected")
+                            ColumnLayout {
+                                width: parent.width
+                                spacing: AppTheme.spacing8
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: AppTheme.spacing12
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Protect storage for new accounts")
+                                        color: AppTheme.stormText
+                                        font.pixelSize: AppTheme.settingsOptionSize
+                                        font.weight: AppTheme.weightStrong
+                                        wrapMode: Text.WordWrap
+                                        lineHeight: AppTheme.lineHeightBody
+                                        lineHeightMode: Text.ProportionalHeight
+                                    }
+                                    AppSwitch {
+                                        objectName: "labsProtectFreshStoresSwitch"
+                                        checked: typeof app !== "undefined" && app
+                                                 && app.settings
+                                                 && app.settings.labsProtectFreshStores === true
+                                        enabled: root.storeProtectionAvailable
+                                                 && typeof app !== "undefined" && app
+                                                 && !!app.settings
+                                        Accessible.name: qsTr("Protect storage for new accounts")
+                                        onToggled: app.settings.labsProtectFreshStores =
+                                            !(app.settings.labsProtectFreshStores === true)
+                                    }
+                                }
+                                Label {
+                                    objectName: "labsProtectFreshStoresHelp"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    textFormat: Text.PlainText
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("When on, a newly created account opens its "
+                                               + "local stores with per-account keys. "
+                                               + "This request does not protect, migrate or "
+                                               + "sign in again any existing account, and "
+                                               + "turning it off does not unprotect a store "
+                                               + "that was created protected.")
+                                    Accessible.name: text
+                                }
+                                Label {
+                                    objectName: "labsProtectFreshStoresStatus"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    textFormat: Text.PlainText
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormText
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    font.weight: AppTheme.weightStrong
+                                    text: qsTr("Local storage: %1")
+                                          .arg(root.storeProtectionStatusText())
+                                    Accessible.name: text
+                                }
+                                Label {
+                                    objectName: "labsProtectFreshStoresDetail"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    textFormat: Text.PlainText
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: root.storeProtectionDetailText()
+                                    Accessible.name: text
+                                }
+                                Label {
+                                    objectName: "labsProtectFreshStoresUnavailable"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    textFormat: Text.PlainText
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    visible: !root.storeProtectionAvailable
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("Not available in this session. A secure "
+                                               + "credential store or the passphrase vault "
+                                               + "is needed.")
+                                    Accessible.name: text
+                                }
+                                AppButton {
+                                    objectName: "labsProtectFreshStoresVaultButton"
+                                    storm: true
+                                    kind: "primary"
+                                    Layout.alignment: Qt.AlignLeft
+                                    visible: labsProtectCard.needsVault
+                                    text: labsProtectCard.storeUnlock !== null
+                                          && labsProtectCard.storeUnlock.vaultExists
+                                          ? qsTr("Unlock with passphrase…")
+                                          : qsTr("Set a passphrase…")
+                                    Accessible.name: text
+                                    enabled: labsProtectCard.needsVault
+                                    onClicked: root.revealSearchResult(
+                                        { section: "privacy", anchor: "storeUnlockCard" })
+                                }
+                                AppButton {
+                                    objectName: "labsProtectExistingButton"
+                                    storm: true
+                                    Layout.alignment: Qt.AlignLeft
+                                    visible: root.storeProtectionState === "unprotected"
+                                             || root.storeProtectionState === "partial"
+                                             || root.storeProtectionState === "protected_with_plaintext_copy"
+                                    text: root.storeProtectionState === "protected_with_plaintext_copy"
+                                          ? qsTr("Remove the old unprotected copy…")
+                                          : qsTr("Protect existing storage…")
+                                    Accessible.name: text
+                                    onClicked: storeProtectionDialogItem.open()
+                                }
+                                StoreProtectionDialog {
+                                    id: storeProtectionDialogItem
+                                }
+                            }
+                        }
                         Label {
                             objectName: "labsMemoryAdmissionReason"
                             visible: typeof app !== "undefined" && app
@@ -12607,6 +13029,7 @@ Item {
                             Accessible.role: Accessible.StaticText
                             Accessible.name: text
                         }
+                        LabsMessageExpiryCard {}
                         SettingsCard {
                             ColumnLayout {
                                 width: parent.width
@@ -12742,7 +13165,7 @@ Item {
                                     lineHeightMode: Text.ProportionalHeight
                                     color: AppTheme.stormTextMuted
                                     font.pixelSize: AppTheme.settingsHintSize
-                                    text: qsTr("Matrix engine: matrix-sdk 0.18.0 / matrix-sdk-ui 0.18.0 (Rust)")
+                                    text: qsTr("Matrix engine: matrix-sdk 0.20.0 / matrix-sdk-ui 0.20.0 (Rust)")
                                 }
                                 Label {
                                     Layout.fillWidth: true

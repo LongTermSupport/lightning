@@ -106,6 +106,27 @@ leave directly (client-side link previews, link media, calls) are refused for
 that account. GIF search, the updater and the browser keep the system's network
 settings. Details in `docs/network-profiles.md`.
 
+**Identity warnings, pin and verification.** The identity-warning model is
+local and room-scoped: Lightning asks the SDK for identity status changes only
+for rooms currently open, keeps the resulting user IDs and warning kind in
+memory for those views, and sends none of it anywhere. Opening a profile that
+shows cross-signing facts asks the SDK for that user's identity
+(`request_user_identity`), so a key query reaches the homeserver and may be
+federated as any device-key query is; there is no address book and no
+background scan of joined rooms.
+
+Pinning an identity and withdrawing a verification change the SDK's local
+trust record and post no message. Starting a verification with another user is
+different: the SDK may create or reuse a private room, invite the peer when
+they are not in it, and send the verification request there, so the peer and
+the homeserver see that room and request. Lightning starts it only from the
+explicit Verify action, never from opening or focusing a profile. That surface
+is not yet wired in this tree; its contract requires the action copy to disclose
+that a private conversation may be opened or the peer invited before starting
+(see `feature-contracts.md`, "Identity warnings, pin and verification").
+Verification changes what Lightning trusts; it does not by itself make earlier
+messages readable or unreadable.
+
 ## 2. Link previews — homeserver first, then the linked site; **off by default**
 
 **Destination:** first the user's homeserver (its authenticated `preview_url`
@@ -332,7 +353,7 @@ Local only. Nothing here is uploaded anywhere by Lightning.
 |---|---|---|
 | Access/refresh tokens | OS secret service (libsecret; Windows Credential Manager) | With a clearly flagged insecure fallback if no keyring is available; never exposed to QML |
 | Matrix session and crypto store | Per-account application data directory | SDK-owned; contains device and room keys |
-| Message content, encrypted rooms included | Per-account store directory, plain SQLite | **Stored decrypted, and not encrypted at rest.** The SDK's event cache and room state hold the decrypted body once it has been decrypted once; Lightning's local search index holds it for rooms you have opened. Files are 0600 inside a 0700 directory, and the directory is deleted with the account |
+| Message content, encrypted rooms included | Per-account store directory | **Stored decrypted. Encrypted at rest only for a protected account** (next section): by default the SDK event cache, room state and local search index are plain SQLite; an account created with Labs protection on, or holding a protected generation, keeps those stores keyed. Files are 0600 inside a 0700 directory, and the directory is deleted with the account |
 | Lightning's own C++ cache (`CacheStore`) | `cache.sqlite` in the account directory | Refuses every encrypted-room row on every write path, retry-decrypted events included, and a test greps the raw file to keep it that way. This is the narrow claim that used to be written here as if it covered the whole application |
 | Settings | QSettings, per account | Theme, layout, privacy switches |
 | App-lock passcode | QSettings, device-global (`security/appLockVerifier`, failures and retry time) | One OpenSSL scrypt verifier (N=2^17, r=8, p=1, 32-byte salt, 256 MiB maxmem) for a 6–128 character NFC-normalised passcode. The passcode itself is never stored and the key is not in a settings export or settings sync. Failed attempts and a back-off deadline are kept beside it. It is a presentation lock, not encryption of anything else on disk |
@@ -346,6 +367,7 @@ Local only. Nothing here is uploaded anywhere by Lightning.
 | Media opened in encrypted rooms | The encrypted media store, items up to 100 MiB | Only when the key is held by a secure OS keyring (Secret Service, Windows Credential Manager). Never as a kept file, so items over 100 MiB are downloaded and decrypted again in every session. Without a secure keyring (macOS, portable, a desktop with no Secret Service) not kept at all: the media store key is then on the same disk, and the store holds only unencrypted-room media and the send queue's attachments |
 | Attachments you send, encrypted rooms included | The encrypted media store | matrix-sdk's send queue keeps them until they are uploaded, then under the 60-day policy, whatever **Keep downloaded media** says, until **Clear kept media** removes them. With no secure keyring (macOS, a portable install, a desktop with no Secret Service or Credential Manager) the key is on the same disk; see "Media you send" below |
 | Media store without a key | Memory only | Keyring locked or unreachable while it holds the account's secrets, or the first session after signing in: nothing is kept and nothing is written. Cost: an attachment still uploading when Lightning quits is lost, and one queued in an earlier session waits with a missing-media error until a session has the key |
+| Recovery bundle and offline archive (only when you export them) | User-chosen paths | The recovery bundle's room keys use the SDK key-export passphrase; its manifest and settings are readable without it (checksums detect corruption, not authorship). The offline archive is one age-encrypted file under its own archive passphrase; a forgotten passphrase is unrecoverable. Neither contains tokens, device identity, crypto stores or media URLs. Account removal does not touch exported files, and later redactions cannot reach them |
 
 Signing out or removing an account deletes that account's store, including its
 saved-media store.
@@ -365,7 +387,7 @@ out the accounts on this device and removes their local stores; it does not
 delete the server accounts or Secure Backup, and a partial reset keeps the
 lock and says how many accounts were removed.
 
-### Message content is not encrypted at rest
+### Message content at rest: plain by default, keyed when protected
 
 This page used to say encrypted-room plaintext was never persisted and stayed
 in memory only. That was true of Lightning's own `CacheStore` and untrue of the
@@ -395,11 +417,24 @@ that can already read your home directory — another process running as you, a
 backup, a stolen unencrypted disk — can read your messages. **Full-disk
 encryption is the answer today.**
 
-An encrypted store is open work rather than a refused idea. It is not a small
-change: one passphrase would have to cover the crypto store too, so a naive
-migration would strand every existing install's account pickle. The route is in
-`docs/security-audit-2026-09-02.md`, and the search index's own contract is in
-`docs/feature-contracts.md` under "Local message search".
+Protection exists for freshly created accounts: with the Labs switch on, a
+new account's state, crypto and event-cache stores open with per-store keys
+held by the OS keyring or by the passphrase vault (Settings → Privacy &
+security → Local storage passphrase), and its search index opens keyed. You
+never sign in again for this: a locked keyring or a forgotten vault
+passphrase locks the account's stores in place — nothing is deleted, and no
+re-login repairs it. An existing plain account is not converted in place:
+the migration transaction (journal, encrypted copy, offline verification,
+activation, then explicit removal of the old plaintext copy) is implemented
+and rehearsed offline, but its production driver is not wired yet, so the
+dialog cannot start a migration today. While an old plaintext copy remains
+after an activation the account reports **Protected, old copy remains**,
+never plain Protected, and removing that copy never promises secure
+erasure. Protection covers copied files on a powered-off device only: a
+running unlocked app, the operating system, backups and snapshots are
+outside it, and other platforms' package lanes remain NOT TESTED. The full
+contract is `docs/store-encryption.md`; the search index's own contract is
+in `docs/feature-contracts.md` under "Local message search".
 
 ### Media you send, and the media store's encryption
 
