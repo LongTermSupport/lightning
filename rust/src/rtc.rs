@@ -939,6 +939,15 @@ pub(crate) enum RtcProtocol {
     Stable4143,
 }
 
+impl RtcProtocol {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Legacy3401 => "legacy3401",
+            Self::Stable4143 => "stable4143",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MembershipAction {
     Join,
