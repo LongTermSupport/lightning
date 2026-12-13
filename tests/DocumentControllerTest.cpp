@@ -355,9 +355,18 @@ private Q_SLOTS:
         QVERIFY(!controller.canEdit());
         QVERIFY(!controller.appendEdits({ change("two") }));
         controller.flush();
-        QCOMPARE(client.sendCalls, 0);
-        QCOMPARE(controller.pendingBatches(), 0);
+        QCOMPARE(client.sendCalls, 1);
+        QCOMPARE(client.batches.last(), QStringList{ change("one") });
+        QCOMPARE(controller.pendingBatches(), 1);
+
+        client.finish(client.sendOp,
+                      MatrixClient::ProductEventKind::DocumentChange, false,
+                      false, QStringLiteral("refused"), QString(),
+                      QStringLiteral("forbidden"));
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QCOMPARE(controller.error(), QStringLiteral("forbidden"));
         QCOMPARE(controller.m_buffer, QStringList{ change("one") });
+        QVERIFY(!controller.canEdit());
     }
 
     void membershipLossKeepsQueuedBatchRepresented()
@@ -383,6 +392,51 @@ private Q_SLOTS:
         controller.flush();
         QCOMPARE(client.sendCalls, 1);
         QCOMPARE(controller.pendingBatches(), 1);
+    }
+
+    void membershipLossProbeRegainsAfterRefusal()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                  change("init"));
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+        QVERIFY(controller.appendEdits({ change("one") }));
+
+        client.loseMembership(kRoom);
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QVERIFY(!controller.canEdit());
+
+        controller.flush();
+        QCOMPARE(client.sendCalls, 1);
+        client.finish(client.sendOp,
+                      MatrixClient::ProductEventKind::DocumentChange, false,
+                      false, QStringLiteral("refused"), QString(),
+                      QStringLiteral("forbidden"));
+        QCOMPARE(controller.status(), QStringLiteral("blocked"));
+        QCOMPARE(controller.m_buffer, QStringList{ change("one") });
+        QVERIFY(!controller.canEdit());
+
+        controller.flush();
+        QCOMPARE(client.sendCalls, 2);
+        const quint64 probeOp = client.sendOp;
+        client.finish(probeOp,
+                      MatrixClient::ProductEventKind::DocumentChange, true,
+                      false, QStringLiteral("queued"));
+        QCOMPARE(controller.status(), QStringLiteral("saved_locally"));
+        QVERIFY(controller.canEdit());
+        QVERIFY(controller.m_buffer.isEmpty());
+        QCOMPARE(controller.pendingBatches(), 1);
+
+        client.finish(probeOp,
+                      MatrixClient::ProductEventKind::DocumentChange, true,
+                      true, QStringLiteral("sent"),
+                      QStringLiteral("$change:example.org"));
+        QCOMPARE(controller.status(), QStringLiteral("shared"));
+        QVERIFY(controller.canEdit());
+        QVERIFY(controller.m_buffer.isEmpty());
     }
 
     void refusedForbiddenRestoresChangesAndBlocks()

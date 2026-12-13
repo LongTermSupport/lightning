@@ -348,7 +348,7 @@ bool DocumentController::applyRemotePatch(const QString &newText,
 
 void DocumentController::flush()
 {
-    if (m_blocked && m_restoredPending && !m_documentId.isEmpty())
+    if (m_blocked && !m_documentId.isEmpty())
         m_blocked = false;
     flushBuffered();
 }
