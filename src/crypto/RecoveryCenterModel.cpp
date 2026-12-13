@@ -296,8 +296,7 @@ void RecoveryCenterModel::onHealthChanged()
 
 void RecoveryCenterModel::bindBackupContext()
 {
-    if (m_backup && m_backup->accountUserId() == m_accountUserId
-        && m_backup->sessionGeneration() != m_backupGeneration
+    if (m_backup && m_backup->sessionGeneration() != m_backupGeneration
         && (!m_health || m_generation != m_backupHealthGeneration)) {
         m_backupGeneration = m_backup->sessionGeneration();
         m_backupHealthGeneration = m_generation;
@@ -307,9 +306,7 @@ void RecoveryCenterModel::bindBackupContext()
 bool RecoveryCenterModel::backupContextCurrent() const
 {
     return !m_backup || !m_health || !m_health->cryptoSupported()
-        || ((m_backup->accountUserId().isEmpty()
-             || m_backup->accountUserId() == m_accountUserId)
-            && m_backup->sessionGeneration() == m_backupGeneration
+        || (m_backup->sessionGeneration() == m_backupGeneration
             && m_backupHealthGeneration == m_generation);
 }
 
