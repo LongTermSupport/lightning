@@ -747,11 +747,8 @@ impl SetupMarker {
             return;
         }
         match &self.previous {
-            MarkerState::Absent => {
-                if fs::remove_file(&path).is_ok() {
-                    sync_parent(&path);
-                }
-            }
+            // No previous record: the prepared attempt stays reportable until settled.
+            MarkerState::Absent => {}
             MarkerState::Recorded(previous) => {
                 let _ = write_record(&path, previous);
             }

@@ -56,8 +56,8 @@ case (`ffi-wrapper-contract`) unless a runtime suite already owns the row (`oper
 
 ## Totals
 
-- Exported declarations: **413** (369 string/buffer-returning `char*`/`unsigned char*`, 44 handle/status/void/number returns).
-- Kinds: accepted 176, send 68, auth 35, sub 36, sync 57, control 27, job 14.
+- Exported declarations: **415** (370 string/buffer-returning `char*`/`unsigned char*`, 45 handle/status/void/number returns).
+- Kinds: accepted 177, send 68, auth 35, sub 36, sync 58, control 27, job 14.
 - Asynchronous rows without a usable correlation key: **131** (recorded per row in the residual block below).
 - Ignored-return call sites in `src/matrix/RustSdkMatrixClient.cpp`: **56**
   (32 legacy-contract, 24 fire-and-forget).
@@ -226,6 +226,8 @@ mx_rust_probe_encrypted_send	send	probeEncryptedSend	transaction_id	checked (err
 mx_rust_recover_from_backup	accepted	recoverFromBackup	none (bridge-global; additive entry point required)	checked (error string)	key_backup_status	lifecycle	handleRustEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_acknowledge_interrupted_setup	auth	acknowledgeInterruptedSetup	none	checked (error string)	account_pref_written	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
 mx_rust_ack_recovery_key	accepted	ackRecoveryKey	op_id	checked (error string)	backup_action_result	lifecycle	routeTypedOperationTerminal	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event; the saved-key record is bound to the displayed public key ID and the current setup attempt.
+mx_rust_pending_saved_recovery_key	sync	pendingSavedRecoveryKey	none	n/a (synchronous)	n/a (synchronous value)	account	none (no poll event)	ffi-wrapper-contract	Synchronous non-secret attempt-id read scoped to the recorded account store; zero means no known returned key; no poll event.
+mx_rust_acknowledge_saved_recovery_key	accepted	acknowledgeSavedRecoveryKey	op_id	checked (error string)	backup_action_result	lifecycle	routeTypedOperationTerminal	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event; acknowledges only the exact pending attempt after the current key is re-read unchanged.
 mx_rust_accept_verification	accepted	acceptVerification	flow_id	checked (error string)	verification_ready / verification_qr_* / verification_done|_cancelled|_failed	lifecycle	handleRustEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_confirm_verification	accepted	confirmVerification	flow_id	checked (error string)	verification_done / verification_failed	lifecycle	handleRustEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_mismatch_verification	accepted	mismatchVerification	flow_id	checked (error string)	verification_cancelled / verification_failed	lifecycle	handleRustEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
