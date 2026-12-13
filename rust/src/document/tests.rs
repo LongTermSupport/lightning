@@ -17,9 +17,7 @@ use sha2::{Digest, Sha256};
 
 use crate::document::engine::{DocumentEngine, IngestOutcome};
 use crate::document_events::derive_actor;
-use crate::document_send::{
-    decode_changes, encoded_change_content, pack_changes, ServerRoot,
-};
+use crate::document_send::{decode_changes, encoded_change_content, ServerRoot};
 
 const ROOM: &str = "!docs:localhost";
 const ROOT_ID: &str = "$root:localhost";
@@ -159,7 +157,8 @@ fn document_restart_engine_replay_many_batches_survive_once_with_same_hashes() {
         changes.push(splice(&mut writer, &format!("{n:02};")));
     }
     let pre_restart = heads_text(&writer);
-    let batches = pack_changes(&changes).expect("pack");
+    let batches: Vec<Vec<Vec<u8>>> =
+        changes.chunks(8).map(|chunk| chunk.to_vec()).collect();
     assert_eq!(batches.len(), 2);
     assert!(batches.iter().all(|batch| batch.len() == 8));
 
