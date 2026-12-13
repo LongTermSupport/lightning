@@ -19,10 +19,9 @@ DocumentController::DocumentController(QObject *parent)
 
 void DocumentController::setClient(MatrixClient *client)
 {
-    if (client == m_client)
+    if (m_client == client)
         return;
-    if (!m_documentId.isEmpty() || m_rootOp != 0 || !m_text.isEmpty())
-        close();
+    clearScope();
     if (m_client)
         disconnect(m_client, nullptr, this, nullptr);
     m_client = client;
@@ -39,13 +38,6 @@ void DocumentController::setClient(MatrixClient *client)
                                    viewGeneration, ok, shared, stage, eventId,
                                    category);
         });
-    connect(m_client, &MatrixClient::roomMembershipLost, this,
-            [this](const QString &roomId, const QString &loss,
-                   const QString &) {
-                if (!m_roomId.isEmpty() && roomId == m_roomId)
-                    setBlocked(loss.isEmpty() ? QStringLiteral("not_joined")
-                                              : loss);
-            });
     connect(m_client, &MatrixClient::productEventReceived, this,
             [this](int kind, const QString &roomId, const QString &documentId,
                    const QString &, const QString &eventId,
@@ -60,9 +52,7 @@ void DocumentController::setClient(MatrixClient *client)
 
 bool DocumentController::canEdit() const
 {
-    return !m_blocked && !m_documentId.isEmpty()
-        && m_status != QLatin1String("failed")
-        && m_status != QLatin1String("blocked")
+    return !m_documentId.isEmpty() && m_status != QLatin1String("failed")
         && m_status != QLatin1String("unavailable")
         && m_status != QLatin1String("loading")
         && m_status != QLatin1String("creating");
@@ -157,11 +147,15 @@ bool DocumentController::openDocument(const QString &accountId,
     m_documentId = rootEventId;
     m_docUuid = docUuid;
     m_actorNonce = actorNonce;
-    subscribeToCaptured();
-    if (m_viewGeneration == 0) {
-        close();
+    if (!subscribeToCaptured()) {
+        m_accountId.clear();
+        m_roomId.clear();
+        m_documentId.clear();
+        m_docUuid.clear();
+        m_actorNonce.clear();
         setStatus(QStringLiteral("unavailable"),
                   QStringLiteral("unsupported"));
+        Q_EMIT scopeChanged();
         return false;
     }
     setStatus(QStringLiteral("loading"));
@@ -174,10 +168,6 @@ bool DocumentController::appendEdits(const QStringList &base64Changes)
 {
     if (base64Changes.isEmpty())
         return false;
-    if (m_blocked) {
-        setStatus(QStringLiteral("blocked"), m_error);
-        return false;
-    }
     if (!canEdit()) {
         setStatus(m_status, QStringLiteral("no_root"));
         return false;
@@ -273,7 +263,7 @@ bool DocumentController::applyRemotePatch(const QString &newText,
 {
     if (m_documentId.isEmpty() || m_rootOp != 0 || m_viewGeneration == 0)
         return false;
-    if (m_viewGeneration == 0 || viewGeneration != m_viewGeneration)
+    if (viewGeneration != m_viewGeneration)
         return false;
     if (newText.toUtf8().size() > kMaxTextUtf8Bytes
         || newHeads.size() > kMaxHeads || hasUnpairedSurrogate(newText)) {
@@ -340,8 +330,7 @@ void DocumentController::flush()
 
 bool DocumentController::saveVersion(const QString &label)
 {
-    if (!m_client || !m_client->supportsProductEvents() || m_blocked
-        || m_status == QLatin1String("blocked")
+    if (!m_client || !m_client->supportsProductEvents()
         || m_documentId.isEmpty() || m_rootOp != 0
         || m_status == QLatin1String("loading")
         || m_status == QLatin1String("creating")
@@ -813,7 +802,6 @@ void DocumentController::clearScope()
     m_applyingRemote = false;
     m_status = QStringLiteral("unavailable");
     m_error.clear();
-    m_blocked = false;
     ++m_versionSelection;
     clearVersionView();
     m_versionError.clear();
@@ -931,10 +919,6 @@ void DocumentController::flushBuffered()
 {
     m_idleTimer.stop();
     m_maxTimer.stop();
-    if (m_blocked) {
-        setStatus(QStringLiteral("blocked"), m_error);
-        return;
-    }
     if (m_buffer.isEmpty() || !m_client || m_documentId.isEmpty())
         return;
     QVector<QStringList> batches;
@@ -972,6 +956,8 @@ void DocumentController::flushBuffered()
     } else {
         if (m_buffer.isEmpty())
             m_bufferFailed = false;
+        else if (m_batches.size() >= kMaxInFlightBatches)
+            m_idleTimer.start(300);
         updateStatus();
     }
 }
@@ -993,6 +979,11 @@ void DocumentController::onProductEventFinished(
         return;
     auto it = m_batches.find(opId);
     if (it == m_batches.end())
+        return;
+    const QString expectedId =
+        it->kind == BatchKind::Root ? m_docUuid : m_documentId;
+    if (!documentId.isEmpty() && !expectedId.isEmpty()
+        && documentId != expectedId)
         return;
     if (stage == QLatin1String("sent")) {
         if (!ok || eventId.isEmpty()) {
@@ -1022,6 +1013,8 @@ void DocumentController::onProductEventFinished(
         return;
     }
     if (stage == QLatin1String("queued")) {
+        it->admitted = true;
+        it->changes.clear();
         it->state = BatchState::SavedLocally;
         updateStatus();
         return;
@@ -1031,29 +1024,13 @@ void DocumentController::onProductEventFinished(
         updateStatus();
         return;
     }
-    const bool denied = category == QLatin1String("forbidden")
-        || category == QLatin1String("not_joined");
-    if (stage == QLatin1String("refused") && denied
-        && it->kind != BatchKind::Version) {
-        // Never admitted to the SDK queue, so the bytes stay ours to retry.
-        const QStringList deniedChanges = it->changes;
-        const BatchKind kind = it->kind;
-        m_batches.erase(it);
-        if (kind == BatchKind::Root)
-            m_rootOp = 0;
-        m_buffer = deniedChanges + m_buffer;
-        setBlocked(category);
-        return;
-    }
     const bool preAdmission =
         it->kind == BatchKind::Change && !it->admitted
         && (stage == QLatin1String("refused")
             || (stage == QLatin1String("failed")
                 && (category == QLatin1String("rejected")
                     || category == QLatin1String("queue_unavailable"))));
-    if (preAdmission
-        || (stage == QLatin1String("refused") && it->kind == BatchKind::Change
-            && it->state == BatchState::Saving)) {
+    if (preAdmission) {
         const QStringList restored = it->changes;
         m_batches.erase(it);
         m_buffer = restored + m_buffer;
@@ -1063,28 +1040,12 @@ void DocumentController::onProductEventFinished(
         return;
     }
     it->state = BatchState::Failed;
-    if (denied) {
-        setBlocked(category);
-        return;
-    }
     setStatus(QStringLiteral("failed"),
               category.isEmpty() ? stage : category);
 }
 
-void DocumentController::setBlocked(const QString &category)
-{
-    m_blocked = true;
-    m_idleTimer.stop();
-    m_maxTimer.stop();
-    setStatus(QStringLiteral("blocked"), category);
-}
-
 void DocumentController::updateStatus()
 {
-    if (m_blocked) {
-        setStatus(QStringLiteral("blocked"), m_error);
-        return;
-    }
     bool anyFailed = false;
     bool anySaving = false;
     bool anySaved = false;
@@ -1109,19 +1070,21 @@ void DocumentController::updateStatus()
         setStatus(QStringLiteral("failed"), m_error);
         return;
     }
+    if (!m_buffer.isEmpty()) {
+        if (m_bufferFailed) {
+            setStatus(QStringLiteral("failed"),
+                      m_error.isEmpty() ? QStringLiteral("queue_write_failed")
+                                        : m_error);
+        } else {
+            setStatus(QStringLiteral("saving"));
+        }
+        return;
+    }
     const auto root = m_batches.find(m_rootOp);
     if (m_rootOp != 0 && root != m_batches.end()
         && root->state != BatchState::Shared) {
         setStatus(QStringLiteral("creating"));
-    } else if (!m_buffer.isEmpty() || m_pendingSpans > 0) {
-        if (m_bufferFailed && !m_buffer.isEmpty()) {
-            setStatus(QStringLiteral("failed"),
-                      m_error.isEmpty() ? QStringLiteral("queue_write_failed")
-                                         : m_error);
-        } else {
-            setStatus(QStringLiteral("saving"));
-        }
-    } else if (anySaving) {
+    } else if (anySaving || m_pendingSpans > 0) {
         setStatus(QStringLiteral("saving"));
     } else if (anySaved) {
         setStatus(QStringLiteral("saved_locally"));

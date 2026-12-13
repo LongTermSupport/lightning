@@ -54,9 +54,6 @@ Dialog {
     contentItem: ColumnLayout {
         Accessible.role: Accessible.Dialog
         Accessible.name: qsTr("Documents")
-        LayoutMirroring.enabled: (typeof app !== "undefined" && app && app.localization)
-                                 ? app.localization.rightToLeft : false
-        LayoutMirroring.childrenInherit: true
         spacing: AppTheme.spacing12
 
         RowLayout {
@@ -145,7 +142,6 @@ Dialog {
                 objectName: "documentTitleField"
                 storm: true
                 Layout.fillWidth: true
-                Layout.minimumWidth: 0
                 maximumLength: 120
                 placeholderText: qsTr("Document title")
                 Accessible.name: qsTr("Document title")
