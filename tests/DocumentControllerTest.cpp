@@ -206,6 +206,19 @@ public:
             shared, stage, eventId, category);
     }
 
+
+    void finishAnnotated(quint64 op, MatrixClient::ProductEventKind kind,
+                         bool ok, bool shared, const QString &stage,
+                         const QString &room, const QString &documentId,
+                         quint64 generation,
+                         const QString &eventId = QString(),
+                         const QString &category = QString())
+    {
+        Q_EMIT productEventFinished(op, int(kind), room, documentId,
+                                    QString(), generation, ok, shared, stage,
+                                    eventId, category);
+    }
+
     int createCalls = 0;
     int sendCalls = 0;
     int versionCalls = 0;
@@ -1391,6 +1404,27 @@ private Q_SLOTS:
         QCOMPARE(controller.documentId(), kRoot2);
     }
 
+    void rootAdmissionFailureIsUnavailableAndCreationCanRetry()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+
+        client.failCreate = true;
+        QVERIFY(!controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                           change("init")));
+        QCOMPARE(controller.status(), QStringLiteral("unavailable"));
+        QCOMPARE(controller.error(), QStringLiteral("unsupported"));
+        QVERIFY(!controller.canEdit());
+        QCOMPARE(client.createCalls, 1);
+
+        client.failCreate = false;
+        QVERIFY(controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                          change("init")));
+        QCOMPARE(controller.status(), QStringLiteral("creating"));
+        QCOMPARE(client.createCalls, 2);
+    }
+
     void membershipLossClearsContentAndAccountMismatchIsRefused()
     {
         FakeDocumentClient client;
@@ -2042,6 +2076,446 @@ private Q_SLOTS:
         QVERIFY(!controller.saveVersion(QStringLiteral("One more")));
         QCOMPARE(controller.versionError(), QStringLiteral("limit_exceeded"));
         QCOMPARE(client.versionCalls, 0);
+    }
+
+    void invalidRemotePatchLeavesTextSelectionAndRestorePreviewUntouched()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        QSignalSpy localEdits(&controller,
+                              &DocumentController::localEditRequested);
+        QVERIFY(openWithVersion(controller, client, QStringLiteral("old text")));
+        QVERIFY(controller.prepareRestore(QStringLiteral("$v1:example.org")));
+        controller.setSelection(2, 2);
+        const QStringList heads{ head64(QLatin1Char('a')) };
+
+        QVERIFY(!controller.applyRemotePatch(
+            QString(64 * 1024 + 1, QLatin1Char('x')),
+            { head64(QLatin1Char('d')) }, controller.viewGeneration()));
+        QCOMPARE(controller.error(), QStringLiteral("invalid_patch"));
+        QVERIFY(!controller.applyRemotePatch(
+            QString(QChar(0xD83D)), { head64(QLatin1Char('d')) },
+            controller.viewGeneration()));
+        QStringList tooManyHeads;
+        for (int i = 0; i < 257; ++i)
+            tooManyHeads.append(head64(QLatin1Char('e')));
+        QVERIFY(!controller.applyRemotePatch(QStringLiteral("ok"), tooManyHeads,
+                                             controller.viewGeneration()));
+
+        QCOMPARE(controller.text(), QStringLiteral("current text"));
+        QCOMPARE(controller.heads(), heads);
+        QCOMPARE(controller.selectionStart(), 2);
+        QCOMPARE(controller.selectionEnd(), 2);
+        QVERIFY(controller.hasRestorePreview());
+        QVERIFY(!controller.restoreStale());
+        QCOMPARE(controller.restoreCurrentText(), QStringLiteral("current text"));
+        QCOMPARE(localEdits.count(), 0);
+
+        QVERIFY(controller.confirmRestore());
+        QCOMPARE(controller.text(), QStringLiteral("old text"));
+        QCOMPARE(localEdits.count(), 1);
+    }
+
+    void sentStageFailureAndIndeterminateNeverBecomeShared()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                  change("init"));
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+        QVERIFY(controller.appendEdits({ change("one") }));
+        QTRY_COMPARE_WITH_TIMEOUT(client.sendCalls, 1, 2000);
+
+        client.finish(client.sendOp,
+                      MatrixClient::ProductEventKind::DocumentChange, false,
+                      true, QStringLiteral("sent"),
+                      QStringLiteral("$change:example.org"));
+        QCOMPARE(controller.status(), QStringLiteral("failed"));
+        QCOMPARE(controller.error(), QStringLiteral("send_failed"));
+        QVERIFY(!controller.canEdit());
+        QCOMPARE(controller.pendingBatches(), 1);
+
+        client.finish(client.sendOp,
+                      MatrixClient::ProductEventKind::DocumentChange, false,
+                      false, QStringLiteral("indeterminate"));
+        QCOMPARE(controller.status(), QStringLiteral("failed"));
+        QCOMPARE(controller.error(), QStringLiteral("indeterminate"));
+        QCOMPARE(controller.pendingBatches(), 1);
+        QCOMPARE(client.sendCalls, 1);
+
+        client.finish(client.sendOp,
+                      MatrixClient::ProductEventKind::DocumentChange, true,
+                      true, QStringLiteral("sent"),
+                      QStringLiteral("$change:example.org"));
+        QCOMPARE(controller.status(), QStringLiteral("shared"));
+        QCOMPARE(controller.pendingBatches(), 0);
+        QCOMPARE(client.sendCalls, 1);
+    }
+
+    void wrongRoomGenerationAndDocumentCallbacksAreIgnored()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                  change("init"));
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+        const quint64 generation = controller.viewGeneration();
+        QVERIFY(generation != 0);
+        QVERIFY(controller.appendEdits({ change("one") }));
+        QTRY_COMPARE_WITH_TIMEOUT(client.sendCalls, 1, 2000);
+
+        client.finishAnnotated(client.sendOp,
+                               MatrixClient::ProductEventKind::DocumentChange,
+                               true, true, QStringLiteral("sent"), kRoom2,
+                               kRoot, generation,
+                               QStringLiteral("$change:example.org"));
+        QCOMPARE(controller.status(), QStringLiteral("saving"));
+        QCOMPARE(controller.pendingBatches(), 1);
+
+        client.finishAnnotated(client.sendOp,
+                               MatrixClient::ProductEventKind::DocumentChange,
+                               true, true, QStringLiteral("sent"), kRoom,
+                               QStringLiteral("$foreign:example.org"),
+                               generation,
+                               QStringLiteral("$change:example.org"));
+        QCOMPARE(controller.status(), QStringLiteral("saving"));
+        QCOMPARE(controller.pendingBatches(), 1);
+
+        client.finishAnnotated(client.sendOp,
+                               MatrixClient::ProductEventKind::DocumentChange,
+                               true, true, QStringLiteral("sent"), kRoom, kRoot,
+                               generation + 99,
+                               QStringLiteral("$change:example.org"));
+        QCOMPARE(controller.status(), QStringLiteral("saving"));
+        QCOMPARE(controller.pendingBatches(), 1);
+        QCOMPARE(controller.documentId(), kRoot);
+
+        client.finishAnnotated(client.sendOp,
+                               MatrixClient::ProductEventKind::DocumentChange,
+                               true, false, QStringLiteral("queued"), kRoom,
+                               kRoot, generation);
+        QCOMPARE(controller.status(), QStringLiteral("saved_locally"));
+        QCOMPARE(client.sendCalls, 1);
+    }
+
+    void refusedPreAdmissionKeepsBytesBufferedUntilExplicitRetry()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                  change("init"));
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+        QVERIFY(controller.appendEdits({ change("one") }));
+        QTRY_COMPARE_WITH_TIMEOUT(client.sendCalls, 1, 2000);
+        const quint64 refusedOp = client.sendOp;
+
+        client.finish(refusedOp,
+                      MatrixClient::ProductEventKind::DocumentChange, false,
+                      false, QStringLiteral("refused"), QString(),
+                      QStringLiteral("rejected"));
+        QCOMPARE(controller.status(), QStringLiteral("failed"));
+        QCOMPARE(controller.error(), QStringLiteral("rejected"));
+        QVERIFY(!controller.canEdit());
+        QCOMPARE(controller.pendingBatches(), 1);
+        QCOMPARE(controller.m_buffer, QStringList{ change("one") });
+        QCOMPARE(client.sendCalls, 1);
+
+        client.finish(refusedOp,
+                      MatrixClient::ProductEventKind::DocumentChange, true,
+                      true, QStringLiteral("sent"),
+                      QStringLiteral("$stale:example.org"));
+        QCOMPARE(controller.status(), QStringLiteral("failed"));
+        QCOMPARE(controller.pendingBatches(), 1);
+        QCOMPARE(client.sendCalls, 1);
+
+        controller.flush();
+        QCOMPARE(client.sendCalls, 2);
+        QVERIFY(client.sendOp != refusedOp);
+        QCOMPARE(controller.pendingBatches(), 1);
+        QVERIFY(controller.m_buffer.isEmpty());
+
+        client.finish(client.sendOp,
+                      MatrixClient::ProductEventKind::DocumentChange, true,
+                      true, QStringLiteral("sent"),
+                      QStringLiteral("$change:example.org"));
+        QCOMPARE(controller.status(), QStringLiteral("shared"));
+        QCOMPARE(controller.pendingBatches(), 0);
+    }
+
+    void saveVersionLabelAndHeadValidationBoundaries()
+    {
+        const QString emoji = QString::fromUtf8("\xF0\x9F\x98\x80");
+        {
+            FakeDocumentClient client;
+            DocumentController controller;
+            controller.setClient(&client);
+            QVERIFY(openWithHeads(controller, QStringLiteral("current"),
+                                  { head64(QLatin1Char('a')) }));
+            QVERIFY(!controller.saveVersion(emoji.repeated(81)));
+            QCOMPARE(controller.versionError(), QStringLiteral("invalid_label"));
+            QCOMPARE(client.versionCalls, 0);
+            QVERIFY(controller.saveVersion(emoji.repeated(80)));
+            QCOMPARE(client.versionCalls, 1);
+            QCOMPARE(controller.versions()->rowCount(), 0);
+            client.finish(client.versionOp,
+                          MatrixClient::ProductEventKind::DocumentVersion, true,
+                          true, QStringLiteral("sent"),
+                          QStringLiteral("$v80:example.org"));
+            QCOMPARE(controller.versions()->rowCount(), 1);
+        }
+        {
+            FakeDocumentClient client;
+            DocumentController controller;
+            controller.setClient(&client);
+            QVERIFY(openWithHeads(controller, QStringLiteral("current"),
+                                  { QStringLiteral("short") }));
+            QVERIFY(!controller.saveVersion(QStringLiteral("Ok")));
+            QCOMPARE(controller.versionError(), QStringLiteral("invalid_heads"));
+            QCOMPARE(client.versionCalls, 0);
+        }
+        {
+            FakeDocumentClient client;
+            DocumentController controller;
+            controller.setClient(&client);
+            QVERIFY(openWithHeads(
+                controller, QStringLiteral("current"),
+                { QString(64, QLatin1Char('A')) }));
+            QVERIFY(!controller.saveVersion(QStringLiteral("Ok")));
+            QCOMPARE(controller.versionError(), QStringLiteral("invalid_heads"));
+            QCOMPARE(client.versionCalls, 0);
+        }
+        {
+            FakeDocumentClient client;
+            DocumentController controller;
+            controller.setClient(&client);
+            QVERIFY(openWithHeads(controller, QStringLiteral("current"), {}));
+            QVERIFY(!controller.saveVersion(QStringLiteral("Ok")));
+            QCOMPARE(controller.versionError(), QStringLiteral("no_heads"));
+            QCOMPARE(client.versionCalls, 0);
+        }
+    }
+
+    void retireClearsVersionRestoreBufferAndLateDeliveriesCannotResurrect()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        QVERIFY(openWithVersion(controller, client, QStringLiteral("old text")));
+        QVERIFY(controller.selectVersion(QStringLiteral("$v1:example.org")));
+        QVERIFY(controller.prepareRestore(QStringLiteral("$v1:example.org")));
+        QVERIFY(controller.appendEdits({ change("buffered") }));
+        QVERIFY(controller.applyLocalEdit(12, 0, QStringLiteral("!")));
+        QCOMPARE(controller.pendingLocalEdits(), 1);
+        const quint64 generation = controller.viewGeneration();
+
+        controller.handleRoomLeft();
+
+        QVERIFY(controller.text().isEmpty());
+        QVERIFY(controller.heads().isEmpty());
+        QCOMPARE(controller.status(), QStringLiteral("unavailable"));
+        QCOMPARE(controller.error(), QStringLiteral("left_room"));
+        QVERIFY(controller.documentId().isEmpty());
+        QVERIFY(controller.roomId().isEmpty());
+        QCOMPARE(controller.pendingLocalEdits(), 0);
+        QCOMPARE(controller.pendingBatches(), 0);
+        QVERIFY(controller.m_buffer.isEmpty());
+        QCOMPARE(controller.versions()->rowCount(), 0);
+        QVERIFY(!controller.viewingVersion());
+        QVERIFY(controller.versionText().isEmpty());
+        QVERIFY(!controller.hasRestorePreview());
+        QVERIFY(controller.restoreVersionText().isEmpty());
+        QVERIFY(controller.restoreCurrentText().isEmpty());
+        QVERIFY(!controller.canEdit());
+
+        QVERIFY(!controller.applyRemotePatch(
+            QStringLiteral("resurrected"), { head64(QLatin1Char('f')) },
+            generation));
+        QVERIFY(controller.text().isEmpty());
+        QVERIFY(!controller.handleVersionEvent(
+            kRoom, kRoot, QStringLiteral("$late:example.org"),
+            QStringLiteral("@bob:example.org"),
+            versionContent(QStringLiteral("Late"), { head64(QLatin1Char('b')) }),
+            generation));
+        QCOMPARE(controller.versions()->rowCount(), 0);
+        QVERIFY(!controller.appendEdits({ change("late") }));
+        QVERIFY(!controller.confirmRestore());
+        QCOMPARE(controller.restoreError(), QStringLiteral("no_preview"));
+        QVERIFY(!controller.selectVersion(QStringLiteral("$v1:example.org")));
+        QVERIFY(!controller.viewingVersion());
+        controller.flush();
+        QCOMPARE(client.sendCalls, 0);
+        QCOMPARE(client.versionCalls, 0);
+    }
+
+    void confirmRestoreOversizedCheckpointLabelKeepsPreview()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        QSignalSpy localEdits(&controller,
+                              &DocumentController::localEditRequested);
+        QVERIFY(openWithVersion(controller, client, QStringLiteral("old text")));
+        QVERIFY(controller.prepareRestore(QStringLiteral("$v1:example.org")));
+
+        QVERIFY(!controller.confirmRestore(QString(81, QLatin1Char('x'))));
+        QCOMPARE(controller.restoreError(), QStringLiteral("invalid_label"));
+        QVERIFY(controller.hasRestorePreview());
+        QCOMPARE(controller.text(), QStringLiteral("current text"));
+        QCOMPARE(localEdits.count(), 0);
+
+        const QString emoji = QString::fromUtf8("\xF0\x9F\x98\x80");
+        QVERIFY(!controller.confirmRestore(emoji.repeated(81)));
+        QCOMPARE(controller.restoreError(), QStringLiteral("invalid_label"));
+        QVERIFY(controller.hasRestorePreview());
+        QCOMPARE(localEdits.count(), 0);
+
+        QVERIFY(controller.confirmRestore());
+        QCOMPARE(controller.text(), QStringLiteral("old text"));
+        QCOMPARE(localEdits.count(), 1);
+        QVERIFY(!controller.hasRestorePreview());
+    }
+
+    void cancelledPreviewDoesNotDisarmConfirmedRestoreCheckpoint()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        QVERIFY(openWithVersion(controller, client, QStringLiteral("old text")));
+        client.versionTexts.insert(QStringLiteral("$v2:example.org"),
+                                   QStringLiteral("second text"));
+        QVERIFY(controller.handleVersionEvent(
+            kRoom, kRoot, QStringLiteral("$v2:example.org"),
+            QStringLiteral("@bob:example.org"),
+            versionContent(QStringLiteral("Second"), { head64(QLatin1Char('b')) }),
+            controller.viewGeneration()));
+        QVERIFY(controller.prepareRestore(QStringLiteral("$v1:example.org")));
+        QVERIFY(controller.confirmRestore(QStringLiteral("Checkpoint")));
+        QCOMPARE(controller.text(), QStringLiteral("old text"));
+        QCOMPARE(client.versionCalls, 0);
+
+        QVERIFY(controller.prepareRestore(QStringLiteral("$v2:example.org")));
+        controller.cancelRestore();
+        QVERIFY(!controller.hasRestorePreview());
+
+        QVERIFY(controller.applyRemotePatch(
+            QStringLiteral("old text"), { head64(QLatin1Char('c')) },
+            controller.viewGeneration()));
+        QCOMPARE(client.versionCalls, 1);
+        QCOMPARE(client.lastVersionLabel, QStringLiteral("Checkpoint"));
+    }
+
+    void invalidBase64EditsAreRefusedWithoutBufferChange()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        controller.createDocument(kRoom, QStringLiteral("Notes"),
+                                  change("init"));
+        client.finish(client.createOp, MatrixClient::ProductEventKind::Document,
+                      true, true, QStringLiteral("sent"), kRoot);
+
+        QVERIFY(!controller.appendEdits({ QStringLiteral("!!!not-base64!!!") }));
+        QCOMPARE(controller.status(), QStringLiteral("failed"));
+        QCOMPARE(controller.error(), QStringLiteral("change_too_large"));
+        QVERIFY(controller.m_buffer.isEmpty());
+        QCOMPARE(client.sendCalls, 0);
+
+        QVERIFY(!controller.appendEdits({ QString() }));
+        QVERIFY(controller.m_buffer.isEmpty());
+        QCOMPARE(client.sendCalls, 0);
+    }
+
+    void localEditSizeAndSpanCapsRefuseWithoutMutation()
+    {
+        {
+            FakeDocumentClient client;
+            DocumentController controller;
+            controller.setClient(&client);
+            QSignalSpy localEdits(&controller,
+                                  &DocumentController::localEditRequested);
+            const QString atCap(64 * 1024, QLatin1Char('a'));
+            QVERIFY(openWithHeads(controller, atCap,
+                                  { head64(QLatin1Char('a')) }));
+            QVERIFY(!controller.applyLocalEdit(64 * 1024, 0,
+                                               QStringLiteral("a")));
+            QCOMPARE(controller.error(), QStringLiteral("text_too_large"));
+            QCOMPARE(controller.text().size(), 64 * 1024);
+            QCOMPARE(localEdits.count(), 0);
+        }
+        {
+            FakeDocumentClient client;
+            DocumentController controller;
+            controller.setClient(&client);
+            QSignalSpy localEdits(&controller,
+                                  &DocumentController::localEditRequested);
+            QVERIFY(openWithHeads(controller, QStringLiteral("x"),
+                                  { head64(QLatin1Char('a')) }));
+            for (int i = 0; i < 1024; ++i)
+                QVERIFY(controller.applyLocalEdit(0, 0, QStringLiteral("y")));
+            QCOMPARE(controller.pendingLocalEdits(), 1024);
+            QCOMPARE(controller.text().size(), 1025);
+            QVERIFY(!controller.applyLocalEdit(0, 0, QStringLiteral("z")));
+            QCOMPARE(controller.error(), QStringLiteral("invalid_edit"));
+            QCOMPARE(controller.pendingLocalEdits(), 1024);
+            QCOMPARE(controller.text().size(), 1025);
+            QCOMPARE(localEdits.count(), 1024);
+        }
+    }
+
+    void versionEventIdentityAndHeadBoundsAreEnforced()
+    {
+        FakeDocumentClient client;
+        DocumentController controller;
+        controller.setClient(&client);
+        QVERIFY(openWithHeads(controller, QStringLiteral("current"),
+                              { head64(QLatin1Char('a')) }));
+        const quint64 generation = controller.viewGeneration();
+        const QVariantMap good = versionContent(QStringLiteral("One"),
+                                                { head64(QLatin1Char('b')) });
+
+        QVERIFY(!controller.handleVersionEvent(
+            kRoom, kRoot, QStringLiteral("$v1:example.org"), QString(), good,
+            generation));
+        QVERIFY(!controller.handleVersionEvent(kRoom, kRoot, QString(),
+                                               QStringLiteral("@bob:example.org"),
+                                               good, generation));
+        QStringList tooMany;
+        for (int i = 0; i < 257; ++i)
+            tooMany.append(head64(QLatin1Char('b')));
+        QVERIFY(!controller.handleVersionEvent(
+            kRoom, kRoot, QStringLiteral("$v2:example.org"),
+            QStringLiteral("@bob:example.org"),
+            versionContent(QStringLiteral("Many"), tooMany), generation));
+        QCOMPARE(controller.versions()->rowCount(), 0);
+
+        QVERIFY(controller.handleVersionEvent(
+            kRoom, kRoot, QStringLiteral("$v1:example.org"),
+            QStringLiteral("@bob:example.org"),
+            versionContent(QStringLiteral("One"),
+                           { head64(QLatin1Char('b')), head64(QLatin1Char('b')) }),
+            generation));
+        QCOMPARE(controller.versions()->rowCount(), 1);
+        const DocumentVersionEntry *entry =
+            controller.versions()->entryFor(QStringLiteral("$v1:example.org"));
+        QVERIFY(entry);
+        QCOMPARE(entry->heads, QStringList{ head64(QLatin1Char('b')) });
+
+        const QString emoji = QString::fromUtf8("\xF0\x9F\x98\x80");
+        QVERIFY(!controller.handleVersionEvent(
+            kRoom, kRoot, QStringLiteral("$vlong:example.org"),
+            QStringLiteral("@bob:example.org"),
+            versionContent(emoji.repeated(81), { head64(QLatin1Char('b')) }),
+            generation));
+        QCOMPARE(controller.versions()->rowCount(), 1);
+        QCOMPARE(controller.text(), QStringLiteral("current"));
+        QCOMPARE(client.sendCalls, 0);
     }
 };
 

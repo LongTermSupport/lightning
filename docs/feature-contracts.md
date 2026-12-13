@@ -4907,6 +4907,49 @@ LIVE: NOT TESTED.
   target setting (`localAi/translation/target`) is device-local: the Labs
   choice is "Interface language" or an installed target language, and with
   no model installed the card says so instead of offering a choice.
+### Collaborative documents: replay limits and measured bounds
+
+- Budgets (pinned by `document_default_limits_match_the_reviewed_budgets`):
+  64 KiB rendered UTF-8, 4 MiB total accepted encoded changes, 20,000 changes,
+  512 actors, 256 heads, 256 unresolved changes and 1 MiB unresolved bytes;
+  helper frames are capped at 16 KiB headers and 64 KiB payloads. Exceeding a
+  budget is a finite `limit_*` refusal with the prior state unchanged, never
+  truncation labelled complete. Limits are never inferred from input byte
+  size alone.
+- Asserted bounds observed on the Linux CI runner (GitLab
+  `saas-linux-2xlarge-amd64`, Rust backend tree, focused pipeline
+  3191510220 on 2026-12-13): a 64 KiB rendered ingest
+  and the full 512-actor budget (init actor plus 511 ingested) each
+  completed within the asserted 10 s bound; 12 repeated
+  helper admit/exchange/terminate cycles (echo, over-memory and hanging
+  fixtures) left no helper process alive and parent `VmRSS` growth within
+  the asserted 16 MiB of the post-warmup baseline; a hanging helper exchange
+  run on an offloaded thread returned at its asserted 800 ms deadline with
+  the helper reaped and its pid dead. That is bounded cancellation in the
+  configuration production uses (`DocumentWorker` is owned by the Rust
+  coordinator's background thread, `rust/src/document/worker.rs`), not a
+  measured GUI-thread property of the guard. These figures are asserted
+  bounds passed on that runner, not distributions. Helper CPU time and
+  helper peak RSS were not measured in this card; guard CPU/memory
+  enforcement evidence is `document-worker-linux-limits` (pj-doc-21). Gates:
+  `document-worker` (`frameCapsAcceptAtTheCapAndRefuseOneByteOver`,
+  `repeatedCyclesLeaveNoHelperAndNoParentGrowth`,
+  `hangingHelperExchangeReturnsAtDeadlineAndIsReaped`), the Rust tests
+  `document_rendered_text_at_cap_accepted_over_cap_rejected_unchanged`,
+  `document_actors_at_cap_accepted_next_actor_rejected_unchanged`,
+  `document_heads_at_cap_accepted_next_head_rejected_unchanged`,
+  `document_pending_at_cap_accepted_next_unresolved_rejected_then_drains`,
+  `document_pending_bytes_rejected_before_the_count_cap`,
+  `document_change_count_at_reduced_cap_accepted_next_rejected_unchanged`,
+  `document_total_change_bytes_at_cap_accepted_next_change_rejected_unchanged`,
+  `document_hostile_garbage_changes_are_rejected_without_state_change` and
+  `document_dependency_heavy_change_waits_for_every_head`. The 20,000-change
+  and 4 MiB totals are exercised exactly at reduced caps through the same
+  checks; their default values are pinned, not re-ingested at full size.
+- Windows and macOS helper guards: NOT RUN (pj-doc-22/23 parked for the
+  platform lanes). No unchecked helper runs on those platforms; the document
+  feature must not be advertised there until a guard lane qualifies it.
+
 ### Reporting
 
 A report goes only to the administrators of the reporter's own homeserver
