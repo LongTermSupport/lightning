@@ -5493,7 +5493,7 @@ Rectangle {
                     target: pane.readReceipts
                     property: "timelineVisible"
                     value: timeline.visible && timeline.presentationReady
-<                           && pane.visible && !root.paneUnavailable
+                           && pane.visible && !root.paneUnavailable
                            && !root.paneLoading && pane.roomId !== ""
                            && !app.roomTabsRestoringAnchor
                 }

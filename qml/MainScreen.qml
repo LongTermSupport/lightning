@@ -937,7 +937,7 @@ Item {
             id: timelineColumn
             SplitView.fillWidth: true
             SplitView.minimumWidth: 320
-<            spacing: 0
+            spacing: 0
 
             RoomTabBar {
                 id: roomTabBar
