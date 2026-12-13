@@ -24406,9 +24406,9 @@ Signing out and signing in again is the only fix.</source>
     <message numerus="yes">
         <location line="+1"/>
         <source>%n result(s).</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>%n result.</numerusform>
+            <numerusform>%n results.</numerusform>
         </translation>
     </message>
     <message>
@@ -24509,9 +24509,9 @@ Signing out and signing in again is the only fix.</source>
     <message numerus="yes">
         <location line="+44"/>
         <source>%n MORE, TYPE TO NARROW</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>%n MORE, TYPE TO NARROW</numerusform>
+            <numerusform>%n MORE, TYPE TO NARROW</numerusform>
         </translation>
     </message>
     <message>
@@ -47883,9 +47883,9 @@ Proposed audience
     <message numerus="yes">
         <location line="+113"/>
         <source>…and %n more (names not loaded)</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>…and %n more (name not loaded)</numerusform>
+            <numerusform>…and %n more (names not loaded)</numerusform>
         </translation>
     </message>
     <message>
@@ -48422,7 +48422,7 @@ Proposed audience
     <message numerus="yes">
         <location line="-1409"/>
         <source>%n message(s) selected</source>
-        <translation type="unfinished">
+        <translation>
             <numerusform>%n message selected</numerusform>
             <numerusform>%n messages selected</numerusform>
         </translation>
@@ -48516,9 +48516,9 @@ Proposed audience
         <location line="+62"/>
         <source>%n joined room(s)</source>
         <comment>joined rooms inside a Space</comment>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>%n joined room</numerusform>
+            <numerusform>%n joined rooms</numerusform>
         </translation>
     </message>
     <message>
@@ -48665,9 +48665,9 @@ Proposed audience
     <message numerus="yes">
         <location line="+28"/>
         <source>Remove %n room(s) from %1?</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Remove %n room from %1?</numerusform>
+            <numerusform>Remove %n rooms from %1?</numerusform>
         </translation>
     </message>
     <message>
