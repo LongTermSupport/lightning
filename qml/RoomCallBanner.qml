@@ -32,6 +32,10 @@ Rectangle {
             return "unsupported";
         return app.rtc.capabilityReason(roomId);
     }
+    readonly property string blockReason: {
+        var _ = root.refreshTick;
+        return roomId.length > 0 ? app.rtc.joinBlockReason(roomId) : "unsupported";
+    }
 
     readonly property string blockText: {
         switch (root.capability) {
