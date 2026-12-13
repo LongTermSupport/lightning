@@ -956,18 +956,11 @@ pub(crate) fn acknowledge_interrupted_setup(store: &Path) {
     ) {
         return;
     }
-    let Some(path) = marker_path(store) else { return };
-    // Only the legacy notification marker may be consumed just by displaying it.
-    let legacy = match read_marker(store) {
-        MarkerState::Recorded(record) => record.action == SetupAction::Unknown,
-        MarkerState::Unknown => fs::metadata(&path).is_ok_and(|meta| meta.len() == 0),
-        MarkerState::Absent => false,
-    };
-    if legacy {
+    if let Some(path) = marker_path(store) {
         let _ = fs::remove_file(path);
-        if let Ok(mut reported) = SETUP_REPORTED.lock() {
-            reported.remove(store);
-        }
+    }
+    if let Ok(mut reported) = SETUP_REPORTED.lock() {
+        reported.remove(store);
     }
 }
 

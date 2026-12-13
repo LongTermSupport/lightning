@@ -1055,20 +1055,23 @@ private Q_SLOTS:
         const int storageAt = bridgeCode.indexOf(QStringLiteral("async fn storage_step("));
         QVERIFY(storageAt >= 0);
         const QString storage = bracedBody(bridgeCode, storageAt);
-        QVERIFY(storage.contains(QRegularExpression(QStringLiteral(
-            "Some\\s*\\(\\s*StoragePlan::EnableRecovery\\s*\\)\\s*=>\\s*recovery"
-            "\\s*\\.\\s*enable\\s*\\(\\s*\\)"))));
-        QVERIFY2(bridgeCode.contains(QRegularExpression(QStringLiteral(
-                     "SetupMarker::begin\\s*\\(\\s*&job\\.store_path\\s*,"
-                     "\\s*attempt_action\\(job\\.kind\\)")),
+        const bool enablesRecovery = storage.contains(QRegularExpression(
+            QStringLiteral("Some\\s*\\(\\s*StoragePlan::EnableRecovery\\s*\\)"
+                           "\\s*=>\\s*recovery\\s*\\.\\s*enable\\s*\\(\\s*\\)")));
+        QVERIFY(enablesRecovery);
+        const bool beginsMarker = bridgeCode.contains(QRegularExpression(
+            QStringLiteral("SetupMarker::begin\\s*\\(\\s*&job\\.store_path\\s*,"
+                           "\\s*attempt_action\\(job\\.kind\\)")));
+        QVERIFY2(beginsMarker,
                  "record the account's recovery attempt before changing recovery");
         const int driveAt = bridgeCode.indexOf(
             QStringLiteral("async fn drive_cross_signing("));
         QVERIFY(driveAt >= 0);
         const QString drive = bracedBody(bridgeCode, driveAt);
-        QVERIFY2(drive.indexOf(QStringLiteral("prepare_attempt(job)")) >= 0
-                     && drive.indexOf(QStringLiteral("prepare_attempt(job)"))
-                         < drive.indexOf(QStringLiteral("storage_step(client, job)")),
+        const int prepareAt = drive.indexOf(QStringLiteral("prepare_attempt(job)"));
+        const int storageCallAt =
+            drive.indexOf(QStringLiteral("storage_step(client, job)"));
+        QVERIFY2(prepareAt >= 0 && prepareAt < storageCallAt,
                  "the attempt marker must be recorded before the SDK mints a key");
         const int passAt = bridgeCode.indexOf(
             QStringLiteral("async fn run_cross_signing_pass("));
