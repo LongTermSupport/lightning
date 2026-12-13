@@ -8592,11 +8592,18 @@ mod tests {
         let wait_for = |kind: &str, op_id: u64| {
             let started = std::time::Instant::now();
             loop {
-                let found = bridge.events.lock().unwrap().iter().find_map(|raw| {
-                    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
-                    (value["type"] == kind && value["op_id"] == json!(op_id))
-                        .then_some(value)
-                });
+                let found = bridge
+                    .events
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .chain(bridge.command_events.lock().unwrap().iter())
+                    .find_map(|raw| {
+                        let value: serde_json::Value =
+                            serde_json::from_str(raw).ok()?;
+                        (value["type"] == kind && value["op_id"] == json!(op_id))
+                            .then_some(value)
+                    });
                 if let Some(value) = found {
                     return value;
                 }
