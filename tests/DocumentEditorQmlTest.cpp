@@ -535,6 +535,20 @@ private Q_SLOTS:
         QTRY_COMPARE(detail->property("text").toString(),
                      QStringLiteral("You are no longer a member of this room, so this document is read-only."));
 
+        f.setController("blocked", "kicked", false,
+                        QStringLiteral("draft"));
+        QTRY_COMPARE(status->property("text").toString(),
+                     QStringLiteral("Read-only"));
+        QTRY_COMPARE(detail->property("text").toString(),
+                     QStringLiteral("You are no longer a member of this room, so this document is read-only."));
+
+        f.setController("blocked", "not_joined", false,
+                        QStringLiteral("draft"));
+        QTRY_COMPARE(status->property("text").toString(),
+                     QStringLiteral("Read-only"));
+        QTRY_COMPARE(detail->property("text").toString(),
+                     QStringLiteral("You are no longer a member of this room, so this document is read-only."));
+
         f.setController("loading", "", false);
         QTRY_COMPARE(status->property("text").toString(),
                      QStringLiteral("Loading…"));

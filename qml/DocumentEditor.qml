@@ -107,6 +107,9 @@ Dialog {
         case "left_room":
         case "left":
         case "not_joined":
+        case "kicked":
+        case "banned":
+        case "gone":
             return qsTr("You are no longer a member of this room, so this document is read-only.")
         case "forbidden":
             return qsTr("You do not have permission to edit this document, so it is read-only.")
