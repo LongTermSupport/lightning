@@ -174,6 +174,7 @@ private:
                                 const QString &eventId,
                                 const QString &category);
     void flushBuffered();
+    void setBlocked(const QString &category);
     void resetState();
     int bufferedBatchCount() const;
     void updateStatus();
@@ -214,6 +215,7 @@ private:
     bool m_applyingRemote = false;
     QString m_status = QStringLiteral("unavailable");
     QString m_error;
+    bool m_blocked = false;
     quint64 m_rootOp = 0;
     quint64 m_viewGeneration = 0;
     DocumentVersionsModel *m_versions = nullptr;

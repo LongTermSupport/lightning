@@ -118,6 +118,36 @@ pub(crate) fn decode_changes(changes: &[String]) -> Result<Vec<Vec<u8>>, SendRef
     Ok(decoded)
 }
 
+#[cfg(test)]
+pub(crate) fn pack_changes(changes: &[Vec<u8>]) -> Result<Vec<Vec<Vec<u8>>>, SendRefusal> {
+    if changes.is_empty() {
+        return Err(SendRefusal::EmptyBatch);
+    }
+    let mut batches = Vec::new();
+    let mut current = Vec::new();
+    let mut bytes = 0usize;
+    for change in changes {
+        if change.is_empty() {
+            return Err(SendRefusal::Malformed);
+        }
+        if change.len() > MAX_BATCH_BYTES {
+            return Err(SendRefusal::ChangeTooLarge);
+        }
+        if !current.is_empty()
+            && (current.len() == MAX_BATCH_CHANGES || bytes + change.len() > MAX_BATCH_BYTES)
+        {
+            batches.push(std::mem::take(&mut current));
+            bytes = 0;
+        }
+        bytes += change.len();
+        current.push(change.clone());
+    }
+    if !current.is_empty() {
+        batches.push(current);
+    }
+    Ok(batches)
+}
+
 fn validate_batch(changes: &[Vec<u8>]) -> Result<(), SendRefusal> {
     if changes.is_empty() {
         return Err(SendRefusal::EmptyBatch);
