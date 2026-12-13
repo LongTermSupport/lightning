@@ -523,7 +523,14 @@ mod tests {
                 let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             }
         });
-        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let dead_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead = dead_listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in dead_listener.incoming() {
+                let Ok(stream) = stream else { continue };
+                drop(stream);
+            }
+        });
         let url = format!("http://{target}/");
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
 
@@ -572,7 +579,14 @@ mod tests {
                 let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             }
         });
-        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let dead_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead = dead_listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in dead_listener.incoming() {
+                let Ok(stream) = stream else { continue };
+                drop(stream);
+            }
+        });
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let url = format!("http://{target}/");
 
