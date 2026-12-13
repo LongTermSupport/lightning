@@ -2007,6 +2007,8 @@ QString SfuCallController::joinRefusalMessage(const QString &block)
     if (block == QLatin1String("media_encryption_unavailable"))
         return tr("This room is encrypted, and encrypted calls aren't "
                   "available yet on this build.");
+    if (block == QLatin1String("unresolved_trust"))
+        return tr("Joining is paused until the identities here are verified.");
     if (block == QLatin1String("no_permission"))
         return tr("You don't have permission to start or join calls in this "
                   "room. A room admin can raise your power level in it.");
