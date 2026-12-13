@@ -323,6 +323,7 @@ async fn run<S: DocumentSink + Send + 'static>(
         report.coverage = Coverage::Incomplete(Stop::StaleGeneration);
         return report;
     }
+    input.set_can_send(super::document_can_send(room).await);
 
     let live_failed = matches!(live, LiveSeam::Failed);
     #[cfg(test)]
@@ -1061,6 +1062,51 @@ mod tests {
         let client = server.client_builder().build().await;
         let room_id = RoomId::parse(ROOM).unwrap();
         let room = server.sync_joined_room(&client, &room_id).await;
+        assert!(!room.latest_encryption_state().await.unwrap().is_encrypted());
+        (server, room_id, room)
+    }
+
+    async fn permitted_room() -> (MatrixMockServer, OwnedRoomId, Room) {
+        use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
+
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().plain().mount().await;
+        let client = server.client_builder().build().await;
+        let own = client.user_id().expect("mock user").to_string();
+        let room_id = RoomId::parse(ROOM).unwrap();
+        let mut response = v5::Response::new("permitted-pos".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.required_state = vec![
+            Raw::from_json_string(json!({
+                "type": "m.room.create", "state_key": "", "sender": own.clone(),
+                "event_id": "$create:localhost", "origin_server_ts": 1,
+                "content": { "room_version": "11" },
+            }).to_string()).unwrap(),
+            Raw::from_json_string(json!({
+                "type": "m.room.member", "state_key": own.clone(), "sender": own.clone(),
+                "event_id": "$join:localhost", "origin_server_ts": 2,
+                "content": { "membership": "join" },
+            }).to_string()).unwrap(),
+            Raw::from_json_string(json!({
+                "type": "m.room.power_levels", "state_key": "", "sender": own.clone(),
+                "event_id": "$levels:localhost", "origin_server_ts": 3,
+                "content": {
+                    "users": { own.clone(): 100 }, "users_default": 0,
+                    "events": {}, "events_default": 0, "state_default": 50,
+                    "ban": 50, "kick": 50, "redact": 50, "invite": 0,
+                    "notifications": { "room": 50 },
+                },
+            }).to_string()).unwrap(),
+        ];
+        response.rooms.insert(room_id.clone(), entry);
+        client
+            .process_sliding_sync_test_helper(
+                &response,
+                &matrix_sdk_base::RequestedRequiredStates::default(),
+            )
+            .await
+            .unwrap();
+        let room = client.get_room(&room_id).expect("synced room");
         assert!(!room.latest_encryption_state().await.unwrap().is_encrypted());
         (server, room_id, room)
     }
@@ -1914,7 +1960,7 @@ mod tests {
 
     #[tokio::test]
     async fn document_history_cached_foreign_version_does_not_block_completion() {
-        let (_server, _room_id, room) = plain_room().await;
+        let (_server, _room_id, room) = permitted_room().await;
         let (root_content, creator, init) = root_payload();
         let root_event = sdk_event(ROOT_ID, DOCUMENT, ALICE, &root_content);
         let changes = chained_changes(&init, &creator, &["a", "b", "c"]);
@@ -2303,47 +2349,7 @@ mod tests {
 
     #[tokio::test]
     async fn document_history_watch_room_catch_up_applies_once_after_settle() {
-        use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
-
-        let server = MatrixMockServer::new().await;
-        server.mock_room_state_encryption().plain().mount().await;
-        let client = server.client_builder().build().await;
-        let own = client.user_id().expect("mock user").to_string();
-        let room_id = RoomId::parse(ROOM).unwrap();
-        let mut response = v5::Response::new("permitted-pos".to_owned());
-        let mut entry = v5::response::Room::default();
-        entry.required_state = vec![
-            Raw::from_json_string(json!({
-                "type": "m.room.create", "state_key": "", "sender": own.clone(),
-                "event_id": "$create:localhost", "origin_server_ts": 1,
-                "content": { "room_version": "11" },
-            }).to_string()).unwrap(),
-            Raw::from_json_string(json!({
-                "type": "m.room.member", "state_key": own.clone(), "sender": own.clone(),
-                "event_id": "$join:localhost", "origin_server_ts": 2,
-                "content": { "membership": "join" },
-            }).to_string()).unwrap(),
-            Raw::from_json_string(json!({
-                "type": "m.room.power_levels", "state_key": "", "sender": own.clone(),
-                "event_id": "$levels:localhost", "origin_server_ts": 3,
-                "content": {
-                    "users": { own.clone(): 100 }, "users_default": 0,
-                    "events": {}, "events_default": 0, "state_default": 50,
-                    "ban": 50, "kick": 50, "redact": 50, "invite": 0,
-                    "notifications": { "room": 50 },
-                },
-            }).to_string()).unwrap(),
-        ];
-        response.rooms.insert(room_id.clone(), entry);
-        client
-            .process_sliding_sync_test_helper(
-                &response,
-                &matrix_sdk_base::RequestedRequiredStates::default(),
-            )
-            .await
-            .unwrap();
-        let room = client.get_room(&room_id).expect("synced room");
-        assert!(!room.latest_encryption_state().await.unwrap().is_encrypted());
+        let (server, room_id, room) = permitted_room().await;
         let (root_content, creator, init) = root_payload();
         let root_event = sdk_event(ROOT_ID, DOCUMENT, ALICE, &root_content);
         let changes = chained_changes(&init, &creator, &["a", "b", "c"]);

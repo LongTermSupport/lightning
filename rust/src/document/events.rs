@@ -623,14 +623,13 @@ impl<S: DocumentSink> DocumentEvents<S> {
         sink: S,
     ) -> DocumentInput<S> {
         let identity = Arc::new(ScopeIdentity { root_id });
-        let mut reducer = DocumentEventReducer::new(
+        let reducer = DocumentEventReducer::new(
             sink,
             room.own_user_id().as_str(),
             room.room_id().as_str(),
             generation,
             identity.root_id.as_str(),
         );
-        reducer.set_can_send(room.state() == matrix_sdk::RoomState::Joined);
         let replacement = ActiveScope {
             identity: identity.clone(),
             reducer,
@@ -3006,8 +3005,8 @@ mod tests {
             if joined {
                 assert_eq!(
                     input.with_scope(|s| s.reducer.can_send()),
-                    Some(true),
-                    "joined room must seed permitted at activation"
+                    Some(false),
+                    "joined room must not seed permitted at activation"
                 );
             }
             let (root, _creator, _init) = root_payload();
