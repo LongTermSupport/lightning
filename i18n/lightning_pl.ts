@@ -39332,7 +39332,7 @@ Escape i kilka klawiszy używanych przez Lightning są zarezerwowane. Klawisz, k
 <context>
     <name>SfuCallController</name>
     <message>
-        <location filename="../src/calls/SfuCallController.cpp" line="+924"/>
+        <location filename="../src/calls/SfuCallController.cpp" line="+927"/>
         <source>Screen sharing permission was denied. Check your desktop’s privacy settings, then try sharing again.</source>
         <translation>Odmówiono zgody na udostępnianie ekranu. Sprawdź ustawienia prywatności pulpitu i spróbuj udostępnić ponownie.</translation>
     </message>
@@ -39507,13 +39507,13 @@ Escape i kilka klawiszy używanych przez Lightning są zarezerwowane. Klawisz, k
     </message>
     <message>
         <location line="+8"/>
-        <location line="+562"/>
+        <location line="+564"/>
         <location line="+371"/>
         <source>Couldn&apos;t connect to the call.</source>
         <translation>Nie udało się połączyć z połączeniem.</translation>
     </message>
     <message>
-        <location line="-931"/>
+        <location line="-933"/>
         <source>The calling service is having trouble.</source>
         <translation>Usługa połączeń ma problemy.</translation>
     </message>
@@ -39651,7 +39651,7 @@ Escape i kilka klawiszy używanych przez Lightning są zarezerwowane. Klawisz, k
         <translation>Połączenia nie są jeszcze gotowe.</translation>
     </message>
     <message>
-        <location line="+182"/>
+        <location line="+184"/>
         <source>Couldn&apos;t announce you in the call.</source>
         <translation>Nie udało się ogłosić Twojej obecności w połączeniu.</translation>
     </message>
@@ -39676,7 +39676,7 @@ Escape i kilka klawiszy używanych przez Lightning są zarezerwowane. Klawisz, k
         <translation>Dźwięk połączenia zatrzymany: wyjście dźwięku tego komputera zostało odłączone. Wznowi się, gdy wyjście znów będzie dostępne; jeśli nie, opuść połączenie i dołącz ponownie.</translation>
     </message>
     <message>
-        <location line="+3511"/>
+        <location line="+3696"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>Dźwięk udostępniania ekranu jest wyłączony: ten pakiet nie ma potrzebnych wtyczek przechwytywania dźwięku.</translation>
     </message>
@@ -39756,7 +39756,7 @@ Escape i kilka klawiszy używanych przez Lightning są zarezerwowane. Klawisz, k
         <translation>Połączenie zostało odrzucone.</translation>
     </message>
     <message>
-        <location line="+544"/>
+        <location line="+583"/>
         <location line="+141"/>
         <location line="+5"/>
         <location line="+7"/>
