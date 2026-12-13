@@ -388,12 +388,20 @@ char *mx_rust_recover_from_backup(void *client,
                                   const char *recovery_key);
 
 /*
- * The user has been shown a `setup_interrupted` backup_action_result (op 0;
- * BackupController, possibly after an operation in flight), so the
- * account store's recovery-setup marker can go. Until this is called the
- * report is repeated by every new session.
+ * The user has been shown a `setup_interrupted` backup_action_result (op 0).
+ * A ResultKnown marker (a returned key) is preserved; any other marker may
+ * be removed by this call.
  */
 void mx_rust_acknowledge_interrupted_setup(void *client);
+
+/* A non-secret attempt ID, scoped to this client's recorded account store.
+ * Zero means no known returned key. Acknowledge only the exact attempt; the
+ * current key is read again under the lifecycle and the acknowledgement
+ * record is written (and the marker cleared) only when it is unchanged.
+ * Answers on the poll queue as backup_action_result ack_recovery_key. */
+uint64_t mx_rust_pending_saved_recovery_key(void *client);
+char *mx_rust_acknowledge_saved_recovery_key(void *client, uint64_t attempt,
+                                             uint64_t op_id);
 
 /*
  * The user confirmed they saved the recovery key identified by the public

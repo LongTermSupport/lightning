@@ -148,6 +148,12 @@ impl CrossSigningJob {
     }
 }
 
+fn restore_previous_attempt(job: &mut CrossSigningJob) {
+    if let Some(attempt) = job.attempt.take() {
+        attempt.finish_before_change();
+    }
+}
+
 /// A typed family result is the one outward terminal; release the delivery
 /// reservation it replaces instead of emitting a generic success.
 fn settle_typed(job: &mut CrossSigningJob) {
@@ -1149,12 +1155,13 @@ fn mark_mutation_started(job: &mut CrossSigningJob) -> Result<(), &'static str> 
 const LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The attempt still owns its record and the account lifecycle is current
-/// after the lookup; otherwise no result is written or delivered.
+/// after the lookup; otherwise no result is written or delivered. Returns
+/// (delivered, recorded): the post-lookup key identity was durably written.
 async fn settle_attempt<F>(
     attempt: &mut SetupMarker,
     lookup: F,
     lifecycle_current: impl Fn() -> bool,
-) -> bool
+) -> (bool, bool)
 where
     F: std::future::Future<Output = Option<SsssKeyId>>,
 {
@@ -1163,10 +1170,10 @@ where
         .ok()
         .flatten();
     if !lifecycle_current() || !attempt.is_current() {
-        return false;
+        return (false, false);
     }
-    let _ = attempt.result_known_if_owned(post);
-    true
+    let recorded = matches!(attempt.result_known_if_owned(post), Ok(true));
+    (true, recorded)
 }
 
 async fn drive_cross_signing(
@@ -1350,31 +1357,60 @@ pub(crate) async fn run_cross_signing_pass(
     after_lifecycle_check(op_id);
     let post_key_id = key_id.clone();
     let action = job.action.clone();
+    let saved_key_attempt = match &drive {
+        Drive::Done(Some(_)) if post_key_id.is_some() => {
+            job.attempt.as_ref().map_or(0, |a| a.attempt())
+        }
+        _ => 0,
+    };
+    let action_for_recording_failure = action.clone();
     let result = move |ok: bool, key: Option<String>, category: &str| {
         json!({
             "type": "backup_action_result", "op_id": op_id,
             "lifecycle": lifecycle, "action": action, "ok": ok,
             "recovery_key": key.unwrap_or_default(),
             "key_id": key_id,
+            "saved_key_attempt": saved_key_attempt,
             "category": category,
         })
     };
     match drive {
         Drive::Done(key) => {
-            let delivered = match job.attempt.take() {
-                Some(mut attempt) if key.is_none() || post_key_id.is_some() => {
-                    settle_attempt(
+            let no_key_minted = key.is_none();
+            let (delivered, recording) = match job.attempt.take() {
+                Some(attempt) if no_key_minted => {
+                    if timelines.lifecycle_current(lifecycle) && attempt.is_current() {
+                        attempt.finish();
+                        (timelines.lifecycle_current(lifecycle), None)
+                    } else {
+                        (false, None)
+                    }
+                }
+                Some(mut attempt) if post_key_id.is_some() => {
+                    let (delivered, recorded) = settle_attempt(
                         &mut attempt,
                         std::future::ready(post_key_id),
                         || timelines.lifecycle_current(lifecycle),
                     )
-                    .await
+                    .await;
+                    (delivered, Some(recorded))
                 }
-                Some(attempt) => attempt.is_current(),
-                None => timelines.lifecycle_current(lifecycle),
+                Some(attempt) => (attempt.is_current(), None),
+                None => (timelines.lifecycle_current(lifecycle), None),
             };
             if delivered && timelines.lifecycle_current(lifecycle) {
-                enqueue(&events, result(true, key, ""));
+                if recording == Some(false) {
+                    enqueue(&events, json!({
+                        "type": "backup_action_result", "op_id": op_id,
+                        "lifecycle": lifecycle, "action": action_for_recording_failure, "ok": true,
+                        "recovery_key": key.unwrap_or_default(),
+                        "key_id": serde_json::Value::Null,
+                        "saved_key_attempt": 0,
+                        "category": "",
+                    }));
+                } else {
+                    enqueue(&events, result(true, key, ""));
+                }
                 settle_typed(&mut job);
             } else {
                 settle_failure(&mut job);
@@ -1382,6 +1418,7 @@ pub(crate) async fn run_cross_signing_pass(
             release_slot(&pending_slot, op_id);
         }
         Drive::Failed(category) => {
+            restore_previous_attempt(&mut job);
             release_slot(&pending_slot, op_id);
             if timelines.lifecycle_current(lifecycle) {
                 enqueue(&events, result(false, None, category));
@@ -1392,6 +1429,7 @@ pub(crate) async fn run_cross_signing_pass(
         }
         Drive::Cancelled => {
             let category = cancelled_category(&client, &job).await;
+            restore_previous_attempt(&mut job);
             release_slot(&pending_slot, op_id);
             if timelines.lifecycle_current(lifecycle) {
                 enqueue(&events, result(false, None, category));
@@ -2327,7 +2365,7 @@ mod cross_signing_server_tests {
     }
 
     #[test]
-    fn a_completed_setup_records_its_result_and_clears_the_attempt() {
+    fn a_completed_setup_without_a_key_clears_its_attempt() {
         let dir = test_store("setup-success");
         let bridge = RustClient::new(dir.clone()).expect("bridge");
         let (server, owner) = bridge.runtime.block_on(async {
@@ -2363,30 +2401,38 @@ mod cross_signing_server_tests {
             .collect();
         assert_eq!(results.len(), 1, "exactly one result: {results:?}");
         assert_eq!(results[0]["ok"], true, "{results:?}");
-        let record = attempt_record(&store);
-        assert_eq!(record["action"], "enable");
-        assert_eq!(record["phase"], "result_known");
-        let attempt = record["attempt"].as_u64().expect("attempt id");
+        assert_eq!(results[0]["recovery_key"], "", "{results:?}");
+        assert!(
+            !store.join(ATTEMPT_FILE).exists(),
+            "a completed setup that minted no key clears its attempt on delivery"
+        );
         assert!(
             !crate::recovery::interrupted_setup_to_report(
                 &store,
                 crate::recovery::next_bridge_id(),
                 lifecycle + 1,
             ),
-            "a completed result is not an interrupted attempt"
+            "no key was minted, so nothing remains to acknowledge"
         );
-        crate::recovery::acknowledge_interrupted_setup(&store);
-        assert!(
-            store.join(ATTEMPT_FILE).exists(),
-            "a displayed prompt never acknowledges a completed key"
-        );
-        assert!(!crate::recovery::acknowledge_reconciled_attempt(&store, attempt + 1));
-        assert!(store.join(ATTEMPT_FILE).exists(), "a non-matching attempt stays");
-        assert!(crate::recovery::acknowledge_reconciled_attempt(&store, attempt));
-        assert!(!store.join(ATTEMPT_FILE).exists(), "a matching reconciliation clears it");
         assert!(bridge.runtime.block_on(signing_uploads(&server)) >= 1);
         bridge.runtime.block_on(async move { drop(server) });
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_result_known_write_records_no_pending_recovery_key() {
+        let store = test_store("settle-write-failure");
+        let mut attempt =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        attempt.mutation_started().unwrap();
+        crate::recovery::fail_result_known_write(&store);
+        let settled =
+            settle_attempt(&mut attempt, async { SsssKeyId::public("settle-key") }, || true)
+                .await;
+        assert_eq!(settled, (true, false));
+        assert_eq!(crate::recovery::pending_saved_recovery_key(&store), 0);
+        drop(attempt);
+        let _ = std::fs::remove_dir_all(store);
     }
 
     #[tokio::test]
@@ -2414,8 +2460,9 @@ mod cross_signing_server_tests {
         let second_attempt = second.attempt();
         std::fs::rename(other_store.join(ATTEMPT_FILE), store.join(ATTEMPT_FILE)).unwrap();
         release.send(()).unwrap();
-        assert!(
-            !task.await.unwrap(),
+        assert_eq!(
+            task.await.unwrap(),
+            (false, false),
             "a stale lookup must not report a live attempt"
         );
         match crate::recovery::read_marker(&store) {
@@ -2429,6 +2476,75 @@ mod cross_signing_server_tests {
         drop(second);
         let _ = std::fs::remove_dir_all(&other_store);
         let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn a_failed_drive_restores_the_pending_recovery_marker() {
+        let _serial = crate::cross_signing_outcome_tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let op_id = 9113;
+        let dir = test_store("failed-drive-recovery");
+        let bridge = RustClient::new(dir.clone()).expect("bridge");
+        let (server, client) = bridge.runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            (server, client)
+        });
+        let key = crate::opoutcome::OperationKey::new(
+            bridge.bridge_id,
+            bridge.timelines.lifecycle(),
+            op_id,
+        );
+        let guard = crate::admit_correlated_key(
+            &bridge,
+            crate::opoutcome::Family::Identity,
+            key,
+        )
+        .expect("admitted");
+        let lifecycle = guard.key().lifecycle;
+
+        let store = test_store("failed-drive-recovery-store");
+        let key_id = SsssKeyId::public("uia-pending-key").unwrap();
+        let mut pending =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        pending.mutation_started().unwrap();
+        let attempt = pending.attempt();
+        pending.result_known(Some(key_id)).unwrap();
+        drop(pending);
+
+        let mut retry =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        retry.mutation_started().unwrap();
+
+        let mut job = job_with(CrossSigningKind::Setup);
+        job.store_path = store.clone();
+        job.attempt = Some(retry);
+        job.guard = Some(guard);
+        job.settle_queue = Some(Arc::clone(&bridge.command_events));
+        *bridge.uia_pending.lock().unwrap() = Some(UiaPending {
+            uia_id: op_id,
+            session: None,
+            op: None,
+            cancel: Some(CancelToken::default()),
+        });
+        let _env = crate::cross_signing_outcome_tests::PhaseEnv::set(op_id, "failed");
+        bridge.runtime.block_on(run_cross_signing_pass(
+            client,
+            job,
+            None,
+            op_id,
+            lifecycle,
+            Arc::clone(&bridge.events),
+            Arc::clone(&bridge.timelines),
+            Arc::clone(&bridge.uia_pending),
+        ));
+        drop(_env);
+
+        assert_eq!(crate::recovery::pending_saved_recovery_key(&store), attempt);
+        drop(server);
+        let _ = std::fs::remove_dir_all(store);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2583,7 +2699,11 @@ mod cross_signing_server_tests {
         started_rx.await.expect("the lookup must start");
         live.store(false, Ordering::SeqCst);
         release.send(()).unwrap();
-        assert!(!task.await.unwrap(), "a retired lifecycle receives no result");
+        assert_eq!(
+            task.await.unwrap(),
+            (false, false),
+            "a retired lifecycle receives no result"
+        );
         match crate::recovery::read_marker(&store) {
             crate::recovery::MarkerState::Recorded(record) => {
                 assert_eq!(record.attempt, attempt_id);
@@ -2643,12 +2763,15 @@ mod cross_signing_server_tests {
                 }
                 if step >= 2 {
                     let attempt = job.attempt.as_mut().expect("attempt");
-                    assert!(settle_attempt(
-                        attempt,
-                        async { SsssKeyId::public("public-key") },
-                        || true,
-                    )
-                    .await);
+                    assert_eq!(
+                        settle_attempt(
+                            attempt,
+                            async { SsssKeyId::public("public-key") },
+                            || true,
+                        )
+                        .await,
+                        (true, true)
+                    );
                 }
                 drop(job);
                 let record = attempt_record(&store);

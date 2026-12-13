@@ -1021,6 +1021,9 @@ public:
     }
     virtual quint64 requestBackupProgress() { return 0; }
     virtual void acknowledgeInterruptedSetup() {}
+    virtual quint64 pendingSavedRecoveryKey() const { return 0; }
+    virtual quint64 acknowledgeSavedRecoveryKey(quint64 attempt)
+    { Q_UNUSED(attempt); return 0; }
 
     virtual bool supportsAccountPrefs() const { return false; }
     virtual void readAccountPref(const QString &prefType)
@@ -2221,7 +2224,8 @@ Q_SIGNALS:
     void backupActionFinished(quint64 opId, const QString &action, bool ok,
                               const QString &recoveryKey,
                               const QString &category,
-                              const QString &keyId = QString());
+                              const QString &keyId = QString(),
+                              quint64 savedKeyAttempt = 0);
     void crossSigningApprovalRequired(quint64 opId, const QString &url);
     void backupProgress(const QString &backupState, const QString &uploadState,
                         qint64 backedUp, qint64 total, quint64 requestId = 0,
