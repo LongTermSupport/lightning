@@ -48,6 +48,13 @@ struct RtcParticipant {
     /// ties a hand to a participant. Opaque: compared, never rendered or
     /// logged. Empty means no hand can be matched to this device.
     QString membershipEventId;
+    /// Wire protocol: "legacy3401" or "stable4143".
+    QString protocol;
+    /// Opaque stable member id / legacy membershipID. Stable SFU identities
+    /// resolve through this rather than through a synthetic user:device pair.
+    QString memberInstance;
+    /// SDK-proven sending device; empty when identity is unresolved.
+    QString authenticatedDevice;
     bool ownUser = false;
     bool ownDevice = false;
 };

@@ -4011,19 +4011,42 @@ void SfuCallController::onMediaKeyReceived(const QString &roomId,
                                             int keyIndex,
                                             const QString &keyBase64)
 {
+    onMediaKeyReceived(roomId, sender, claimedDeviceId, keyIndex, keyBase64,
+                       QStringLiteral("legacy3401"), QString());
+}
+
+void SfuCallController::onMediaKeyReceived(const QString &roomId,
+                                            const QString &sender,
+                                            const QString &senderDeviceId,
+                                            int keyIndex,
+                                            const QString &keyBase64,
+                                            const QString &protocol,
+                                            const QString &memberInstance)
+{
     qCInfo(lcSfuCall) << "media key received index=" << keyIndex
                       << "forThisRoom=" << (roomId == m_roomId)
                       << "active=" << active();
     if (keyIndex < 0 || keyIndex >= CallFrameCryptor::kKeyRingSize)
         return;
-    if (keyBase64.size() > 256)
+    if (keyBase64.size() > 512)
         return;
+    const QString wireProtocol = protocol.isEmpty()
+        ? QStringLiteral("legacy3401") : protocol;
+    const bool stable = wireProtocol == QLatin1String("stable4143");
+    if (!stable && wireProtocol != QLatin1String("legacy3401")) {
+        qCWarning(lcSfuCall) << "media key refused category=unsupported_protocol";
+        return;
+    }
     const QByteArray raw =
         QByteArray::fromBase64(keyBase64.toUtf8(),
                                QByteArray::AbortOnBase64DecodingErrors);
-    if (raw.size() != 16 && raw.size() != 32) {
-        qCWarning(lcSfuCall) << "media key refused: unsupported length"
-                             << raw.size();
+    // Mirrors CallFrameCryptor::isSupportedRawKeyLength for the protocol, which
+    // this target does not link; Rust already applied the same gate.
+    const bool lengthOk = stable
+        ? raw.size() >= 32 && raw.size() <= 64
+        : raw.size() == 16 || raw.size() == 32;
+    if (!lengthOk) {
+        qCWarning(lcSfuCall) << "media key refused: unsupported length";
         return;
     }
     if (roomId == m_roomId) {
@@ -4037,20 +4060,58 @@ void SfuCallController::onMediaKeyReceived(const QString &roomId,
         }
     }
 
+    InboundRing identity;
+    identity.protocol = wireProtocol;
+    identity.slot = mediaKeySlotForProtocol(wireProtocol);
+    identity.memberInstance = memberInstance;
+    identity.userId = sender;
+    identity.deviceId = senderDeviceId;
+
     if (!active() || roomId != m_roomId) {
-        parkMediaKey(roomId, sender, claimedDeviceId, keyIndex, keyBase64);
+        // After a call ended its generation is spent: a key that arrives while
+        // no call is starting must not be replayed into the next one.
+        if (!active() && m_callGenerationArmed && m_roomId.isEmpty()) {
+            qCInfo(lcSfuCall) << "media key from a previous call generation "
+                                 "refused";
+            return;
+        }
+        ParkedKey parked;
+        parked.roomId = roomId;
+        parked.sender = sender;
+        parked.deviceId = senderDeviceId;
+        parked.protocol = wireProtocol;
+        parked.slot = identity.slot;
+        parked.memberInstance = memberInstance;
+        parked.index = keyIndex;
+        parked.keyBase64 = keyBase64;
+        parked.callGeneration = m_callGeneration;
+        parked.callGenerationArmed = m_callGenerationArmed;
+        parkMediaKey(parked);
         return;
     }
-#ifdef HAVE_LIGHTNING_WEBRTC
-    if (!m_engine)
+
+    if (!currentMemberConfirmsKey(identity)) {
+        qCWarning(lcSfuCall) << "media key refused category=stale_membership";
         return;
-    // Raw keys stay in memory only: in m_inboundRingKeys, which replays them
-    // into each new subscriber engine and is pruned and cleared at teardown,
-    // and in the engines' cryptors. Never persisted, logged or given to QML.
-    // Keyed by the sending device, always known here; the LiveKit sid is
-    // bound later (noteParticipantIdentities), since key, participant list
-    // and membership arrive in any order.
-    const QString ringName = mediaKeyRingName(sender, claimedDeviceId);
+    }
+
+    const QString ringName = inboundRingName(identity);
+    if (ringName.isEmpty())
+        return;
+    // A stable rejoin with a new member instance is a new ring. Retire the
+    // previous membership's ring so its keys cannot decrypt the replacement.
+    if (stable && !memberInstance.isEmpty()) {
+        for (auto it = m_inboundRingKeys.begin();
+             it != m_inboundRingKeys.end();) {
+            if (it->protocol == QLatin1String("stable4143")
+                && it->userId == sender && it->deviceId == senderDeviceId
+                && it->memberInstance != memberInstance) {
+                it = m_inboundRingKeys.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
     if (!m_inboundRingKeys.contains(ringName)
         && m_inboundRingKeys.size() >= kMaxParticipants)
         pruneDepartedInboundRings();
@@ -4061,44 +4122,10 @@ void SfuCallController::onMediaKeyReceived(const QString &roomId,
                              << "held by current or recent senders";
         return;
     }
-    if (!m_ringClock.isValid())
-        m_ringClock.start();
-    InboundRing &ring = m_inboundRingKeys[ringName];
-    ring.userId = sender;
-    ring.deviceId = claimedDeviceId;
-    ring.keys.insert(keyIndex, raw);
-    ring.lastKeyMs = m_ringClock.elapsed();
-    m_engine->setInboundKey(ringName, keyIndex, raw);
-    for (const auto &receiver : std::as_const(m_subscriberEngines)) {
-        if (!receiver.isNull())
-            receiver->setInboundKey(ringName, keyIndex, raw);
-    }
-    m_engine->noteParticipantIdentity(
-        sender + QLatin1Char(':') + claimedDeviceId, ringName);
-    for (const auto &receiver : std::as_const(m_subscriberEngines)) {
-        if (!receiver.isNull())
-            receiver->noteParticipantIdentity(
-                sender + QLatin1Char(':') + claimedDeviceId, ringName);
-    }
-    if (m_rtc) {
-        const QString identity =
-            m_rtc->rtcIdentityFor(m_roomId, sender, claimedDeviceId);
-        if (!identity.isEmpty())
-            m_engine->noteParticipantIdentity(identity, ringName);
-        if (!identity.isEmpty()) {
-            for (const auto &receiver : std::as_const(m_subscriberEngines)) {
-                if (!receiver.isNull())
-                    receiver->noteParticipantIdentity(identity, ringName);
-            }
-        }
-    }
+    installInboundKey(identity, keyIndex, raw);
     noteParticipantIdentities();
-#else
-    Q_UNUSED(sender);
-    Q_UNUSED(claimedDeviceId);
-    Q_UNUSED(raw);
-#endif
 }
+
 
 void SfuCallController::onMediaKeyTrustRefused(const QString &roomId,
                                                quint64 callGeneration,

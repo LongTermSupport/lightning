@@ -971,6 +971,74 @@ struct KeyLaneCall {
     int adopted() const { return call.adoptedKeyIndexForTest(); }
 };
 
+struct StableKeyCall {
+    RecordingCallClient client;
+    RtcController rtc;
+    SfuCallController call;
+    const QString room = QStringLiteral("!stable-keys:example.org");
+    const QString peer = QStringLiteral("@keypeer:example.org");
+
+    StableKeyCall()
+    {
+        rtc.setClient(&client);
+        rtc.setPokeCoalesceMsForTest(0);
+        call.setClient(&client);
+        call.setRtcController(&rtc);
+    }
+    static RtcParticipant member(const QString &device,
+                                 const QString &instance,
+                                 const QString &wireFormat =
+                                     QStringLiteral("rtc"),
+                                 const QString &protocol = QString())
+    {
+        RtcParticipant member;
+        member.userId = QStringLiteral("@keypeer:example.org");
+        member.deviceId = device;
+        member.wireFormat = wireFormat;
+        member.protocol = protocol.isEmpty()
+            ? (wireFormat == QLatin1String("rtc")
+                   ? QStringLiteral("stable4143")
+                   : QStringLiteral("legacy3401"))
+            : protocol;
+        member.memberInstance = instance;
+        member.protocolMemberId = instance;
+        member.rtcIdentity = instance;
+        member.authenticated = wireFormat == QLatin1String("rtc");
+        if (member.authenticated)
+            member.authenticatedDevice = device;
+        member.intent = QStringLiteral("audio");
+        member.membershipEventId = QStringLiteral("$m") + instance;
+        return member;
+    }
+    void session(const QList<RtcParticipant> &members)
+    {
+        RtcSessionData data;
+        data.roomId = room;
+        data.source = QStringLiteral("server");
+        data.participants = members;
+        rtc.refresh(room);
+        client.answerSession(client.lastSessionOp, data);
+    }
+    void enter()
+    {
+        call.setMembershipForTest(room, QString());
+        call.setCallStateForTest(SfuCallController::State::Connected);
+    }
+    void key(const QString &device, int index, int bytes, char fill,
+             const QString &instance,
+             const QString &protocol = QStringLiteral("stable4143"))
+    {
+        const QByteArray raw(bytes, fill);
+        QVERIFY2(QMetaObject::invokeMethod(
+                     &call, "onMediaKeyReceived", Qt::DirectConnection,
+                     Q_ARG(QString, room), Q_ARG(QString, peer),
+                     Q_ARG(QString, device), Q_ARG(int, index),
+                     Q_ARG(QString, QString::fromLatin1(raw.toBase64())),
+                     Q_ARG(QString, protocol), Q_ARG(QString, instance)),
+                 "the bridge must call the identified key slot");
+    }
+};
+
 struct CameraPortalCall {
     RecordingCallClient client;
     SfuCallController call;
