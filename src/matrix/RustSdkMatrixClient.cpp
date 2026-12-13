@@ -15596,6 +15596,8 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
             event.value(QStringLiteral("raw_count")).toInt();
         session.rawMembershipCapped =
             event.value(QStringLiteral("raw_capped")).toBool();
+        session.incompleteMembership =
+            event.value(QStringLiteral("incomplete")).toBool();
         const QJsonObject focus =
             event.value(QStringLiteral("focus")).toObject();
         session.focusServiceUrl =
@@ -15640,6 +15642,15 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
                 row.value(QStringLiteral("protocol_member_id")).toString();
             participant.membershipEventId =
                 row.value(QStringLiteral("event_id")).toString();
+            participant.protocol =
+                row.value(QStringLiteral("protocol")).toString();
+            participant.memberInstance =
+                row.value(QStringLiteral("member_instance")).toString();
+            participant.authenticatedDevice =
+                row.value(QStringLiteral("authenticated_device")).toString();
+            participant.protocolMemberId = participant.memberInstance;
+            participant.authenticated =
+                !participant.authenticatedDevice.isEmpty();
             participant.ownUser =
                 !ownUser.isEmpty() && participant.userId == ownUser;
             participant.ownDevice = participant.ownUser
