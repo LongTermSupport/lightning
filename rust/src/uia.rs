@@ -2447,7 +2447,7 @@ mod cross_signing_server_tests {
     }
 
     #[test]
-    fn a_failed_drive_restores_the_pending_saved_key_marker() {
+    fn a_failed_drive_restores_the_pending_recovery_marker() {
         let store = test_store("failed-drive-restores-pending");
         let key = SsssKeyId::public("uia-pending-key").unwrap();
         let mut pending =
