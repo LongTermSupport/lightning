@@ -6,6 +6,7 @@ Rectangle {
     id: root
 
     readonly property var tabs: app.roomTabs ? app.roomTabs.tabs : []
+    property int focusedTabIndex: -1
     visible: app.settings.roomTabsEnabled && tabs.length > 0
              && app.currentScreen === 1
     implicitHeight: visible ? AppTheme.scaled(36) : 0
@@ -52,12 +53,22 @@ Rectangle {
             Accessible.name: label
             Accessible.selected: current
 
+            onActiveFocusChanged: {
+                if (activeFocus)
+                    root.focusedTabIndex = index
+            }
+            Component.onCompleted: {
+                if (index === root.focusedTabIndex)
+                    Qt.callLater(() => tabItem.forceActiveFocus(Qt.OtherFocusReason))
+            }
+
             Keys.onReturnPressed: app.roomTabs.activateTab(index)
             Keys.onEnterPressed: app.roomTabs.activateTab(index)
             Keys.onSpacePressed: app.roomTabs.activateTab(index)
             Keys.onLeftPressed: (event) => {
                 if (index > 0) {
                     tabList.currentIndex = index - 1
+                    root.focusedTabIndex = index - 1
                     app.roomTabs.activateTab(index - 1)
                 }
                 event.accepted = true
@@ -65,6 +76,7 @@ Rectangle {
             Keys.onRightPressed: (event) => {
                 if (index + 1 < tabList.count) {
                     tabList.currentIndex = index + 1
+                    root.focusedTabIndex = index + 1
                     app.roomTabs.activateTab(index + 1)
                 }
                 event.accepted = true

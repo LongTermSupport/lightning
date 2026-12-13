@@ -66,6 +66,9 @@ public:
     bool setSizes(const QList<double> &sizes);
     bool setFocus(const QString &paneId);
     bool setThreadPanel(const QString &paneId, const QString &root, bool open);
+    // Keep only the focused pane of the active workspace (room tabs own
+    // multi-room navigation, so panes stay single while they are on).
+    bool collapseActiveToFocused();
 
     bool operator==(const WorkspaceSet &) const = default;
 

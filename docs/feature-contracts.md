@@ -690,8 +690,10 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
 - **A tab owns its thread panel and reading anchor.** The thread is a real root
   event id, never the composite internal timeline id. Leaving records the top
   visible event (empty at the live edge); returning jumps there once the
-  timeline is ready, and a failed restore lands live without marking the live
-  edge read. Tab switches send no receipt of their own.
+  timeline is ready. While a restore is in flight the read hold suppresses
+  marking; a failed restore lands at the live edge, releases the hold, shows
+  one notice line, and normal visibility rules decide marking from there.
+  Tab switches send no receipt of their own.
 - Stored per account as `accounts/<slug>/workspace` JSON v1, never exported or
   synced and deleted with the account. Tabs for rooms no longer joined are
   dropped only after initial sync. A newer version's JSON is never overwritten

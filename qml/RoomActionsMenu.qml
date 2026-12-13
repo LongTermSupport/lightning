@@ -36,7 +36,7 @@ AppMenu {
         objectName: "roomOpenInNewTabItem"
         visible: app.settings.roomTabsEnabled && !root.isInvite
         enabled: visible
-        iconName: "open_in_new"
+        iconName: "open_in_full"
         text: qsTr("Open in new tab")
         onTriggered: app.openRoomInNewTab(root.roomId)
     }

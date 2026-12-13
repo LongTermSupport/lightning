@@ -518,6 +518,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                     return;
                 m_roomTabs->startAccount(uid,
                                           m_settings->lastOpenedRoom(uid));
+                if (m_workspaces)
+                    m_workspaces->collapseActiveToFocused();
                 pruneWorkspaceAfterInitialSync();
                 if (!m_currentRoomId.isEmpty()) {
                     m_roomTabs->noteRoomOpened(m_currentRoomId, false);
@@ -3865,6 +3867,13 @@ true, ringSeconds, acceptOffered,
             });
     connect(primaryPane()->pagination(), &PaginationController::targetLocated, this,
             [this](int, qreal, bool) { finishWorkspaceAnchorRestore(true); });
+    connect(m_eventContext.get(), &ContextController::targetLocated, this,
+            [this](int) {
+                if (m_workspaceJumpPending
+                    && m_eventContext->roomId() == m_workspaceRestoreRoom
+                    && m_eventContext->eventId() == m_workspaceRestoreAnchor)
+                    finishWorkspaceAnchorRestore(true);
+            });
     connect(primaryPane()->pagination(), &PaginationController::navigationChanged, this,
             [this] {
                 if (!m_workspaceJumpPending

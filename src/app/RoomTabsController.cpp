@@ -23,10 +23,9 @@ void RoomTabsController::setEnabled(bool on)
         m_dirty = false;
         m_state.clear();
         m_account.clear();
-        m_currentRoom.clear();
         m_anchorCandidate.clear();
-        m_anchorCandidateRoom.clear();
-        Q_EMIT tabsChanged();
+    m_anchorCandidateRoom.clear();
+        emitTabsChanged();
     }
     m_enabled = on;
     Q_EMIT enabledChanged();
@@ -73,13 +72,12 @@ void RoomTabsController::startAccount(const QString &userId,
     m_saveTimer.stop();
     m_dirty = false;
     m_account = userId;
-    m_currentRoom.clear();
     m_anchorCandidate.clear();
-        m_anchorCandidateRoom.clear();
+    m_anchorCandidateRoom.clear();
     if (!m_enabled || userId.isEmpty() || !m_settings) {
         m_state.clear();
         m_writeAllowed = false;
-        Q_EMIT tabsChanged();
+        emitTabsChanged();
         return;
     }
     const lightning::WorkspaceState::LoadResult loaded =
@@ -87,7 +85,7 @@ void RoomTabsController::startAccount(const QString &userId,
             m_settings->workspaceJson(userId).toUtf8(), lastOpenedRoom);
     m_state = loaded.state;
     m_writeAllowed = loaded.usable;
-    Q_EMIT tabsChanged();
+    emitTabsChanged();
 }
 
 void RoomTabsController::endAccount()
@@ -97,11 +95,10 @@ void RoomTabsController::endAccount()
     m_dirty = false;
     m_state.clear();
     m_account.clear();
-    m_currentRoom.clear();
     m_anchorCandidate.clear();
-        m_anchorCandidateRoom.clear();
+    m_anchorCandidateRoom.clear();
     m_writeAllowed = false;
-    Q_EMIT tabsChanged();
+    emitTabsChanged();
 }
 
 void RoomTabsController::saveNow()
@@ -128,8 +125,14 @@ void RoomTabsController::scheduleSave()
 
 void RoomTabsController::refreshSummaries()
 {
-    if (m_enabled)
-        Q_EMIT tabsChanged();
+    if (m_enabled && tabs() != m_emittedTabs)
+        emitTabsChanged();
+}
+
+void RoomTabsController::emitTabsChanged()
+{
+    m_emittedTabs = tabs();
+    Q_EMIT tabsChanged();
 }
 
 bool RoomTabsController::noteRoomOpened(const QString &roomId, bool newTab,
@@ -152,14 +155,13 @@ bool RoomTabsController::noteRoomOpened(const QString &roomId, bool newTab,
         if (index < 0)
             return false;
     }
-    m_currentRoom = roomId;
     const bool changed = m_state != before;
     if (userAction)
         m_writeAllowed = true;
     if (changed)
         scheduleSave();
     if (changed || index != before.activeIndex())
-        Q_EMIT tabsChanged();
+        emitTabsChanged();
     return true;
 }
 
@@ -185,7 +187,7 @@ bool RoomTabsController::setThread(const QString &roomId,
     if (changed) {
         m_writeAllowed = true;
         scheduleSave();
-        Q_EMIT tabsChanged();
+        emitTabsChanged();
     }
     return changed;
 }
@@ -200,7 +202,7 @@ void RoomTabsController::captureAnchor(const QString &roomId)
     }
     if (m_state.setAnchor(roomId, m_anchorCandidate)) {
         scheduleSave();
-        Q_EMIT tabsChanged();
+        emitTabsChanged();
     }
 }
 
@@ -222,7 +224,7 @@ void RoomTabsController::pruneUnjoined(
     m_state.prune(joined);
     if (m_state != before) {
         scheduleSave();
-        Q_EMIT tabsChanged();
+        emitTabsChanged();
     }
 }
 
@@ -232,9 +234,8 @@ void RoomTabsController::activateTab(int index)
         return;
     m_writeAllowed = true;
     m_state.select(index);
-    m_currentRoom = m_state.activeTab().room;
     scheduleSave();
-    Q_EMIT tabsChanged();
+    emitTabsChanged();
     emitActivation(index);
 }
 
@@ -246,7 +247,7 @@ void RoomTabsController::closeTab(int index)
     m_writeAllowed = true;
     m_state.close(index);
     scheduleSave();
-    Q_EMIT tabsChanged();
+    emitTabsChanged();
     if (wasActive && m_state.activeIndex() >= 0)
         emitActivation(m_state.activeIndex());
 }

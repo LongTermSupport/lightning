@@ -205,6 +205,23 @@ private Q_SLOTS:
         QVERIFY(!loaded.state.tabAt(1).threadPanel);
     }
 
+    void aNegativeOrMissingActiveIndexClampsToTheFirstTab()
+    {
+        for (const QString &json : {
+                 QStringLiteral("{\"v\":1,\"tabs\":[{\"room\":\"!a:x\"},"
+                                "{\"room\":\"!b:x\"}],\"active\":-1}"),
+                 QStringLiteral("{\"v\":1,\"tabs\":[{\"room\":\"!a:x\"},"
+                                "{\"room\":\"!b:x\"}]}"),
+             }) {
+            const WorkspaceState::LoadResult loaded =
+                WorkspaceState::fromJson(json.toUtf8(), {});
+            QVERIFY(loaded.usable);
+            QCOMPARE(loaded.state.count(), 2);
+            QCOMPARE(loaded.state.activeIndex(), 0);
+            QCOMPARE(loaded.state.activeTab().room, QStringLiteral("!a:x"));
+        }
+    }
+
     void unknownFieldsAreIgnored()
     {
         const QString json = QStringLiteral(

@@ -85,20 +85,20 @@ Q_SIGNALS:
     void tabLimitReached();
 
 private:
-    void setState(lightning::WorkspaceState state, bool userChange);
     void scheduleSave();
     void emitActivation(int index);
+    void emitTabsChanged();
 
     SettingsManager *m_settings = nullptr;
     std::function<QVariantMap(const QString &roomId)> m_summary;
     lightning::WorkspaceState m_state;
     QString m_account;
-    QString m_currentRoom;
     QString m_anchorCandidate;
     QString m_anchorCandidateRoom;
     bool m_enabled = false;
     bool m_writeAllowed = false;
     bool m_dirty = false;
+    QVariantList m_emittedTabs;
     int m_anchorRestores = 0;
     QTimer m_saveTimer;
 };

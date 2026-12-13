@@ -228,8 +228,7 @@ WorkspaceState::LoadResult WorkspaceState::fromJson(
     if (!result.state.m_tabs.isEmpty()) {
         const int active = root.value(QStringLiteral("active")).toInt(-1);
         result.state.m_active =
-            active >= 0 && active < result.state.m_tabs.size()
-                ? active : result.state.m_tabs.size() - 1;
+            qBound(0, active, int(result.state.m_tabs.size()) - 1);
     }
     result.usable = true;
     return result;

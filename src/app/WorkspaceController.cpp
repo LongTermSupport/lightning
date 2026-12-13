@@ -55,9 +55,25 @@ void WorkspaceController::loadForAccount(const QString &userId)
         m_settings ? m_settings->lastOpenedRoom(userId) : QString());
     m_set = result.set;
     m_writable = result.usable;
+    if (m_settings && m_settings->roomTabsEnabled()
+        && m_set.collapseActiveToFocused() && result.usable)
+        markDirty();
     m_applying = true;
     applyActive();
     m_applying = false;
+    Q_EMIT workspacesChanged();
+    Q_EMIT canOpenPaneChanged();
+}
+
+void WorkspaceController::collapseActiveToFocused()
+{
+    if (!m_set.collapseActiveToFocused())
+        return;
+    m_applying = true;
+    applyActive();
+    m_applying = false;
+    if (m_writable)
+        markDirty();
     Q_EMIT workspacesChanged();
     Q_EMIT canOpenPaneChanged();
 }

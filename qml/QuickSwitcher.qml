@@ -386,6 +386,7 @@ Popup {
                 iconName: "open_in_full",
                 keywords: "pane open new split",
                 enabled: app.workspaces.canOpenPane
+                         && !app.settings.roomTabsEnabled
                          && app.currentRoomId !== "",
                 run: function() {
                     app.workspaces.openInNewPane(app.currentRoomId, "")
@@ -1578,6 +1579,7 @@ Popup {
                 Row {
                     objectName: "quickSwitcherNewPaneHint"
                     visible: app.workspaces && app.workspaces.canOpenPane
+                             && !app.settings.roomTabsEnabled
                     spacing: AppTheme.spacing4
                     MenuKeycap {
                         keys: "Ctrl+Enter"
