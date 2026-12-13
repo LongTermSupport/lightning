@@ -1784,23 +1784,33 @@ private Q_SLOTS:
         QVERIFY(!controller.hasRestorePreview());
     }
 
-    void cancelledRestoreCheckpointIsNeverSavedOnNextPatch()
+    void cancelledPreviewDoesNotDisarmConfirmedRestoreCheckpoint()
     {
         FakeDocumentClient client;
         DocumentController controller;
         controller.setClient(&client);
         QVERIFY(openWithVersion(controller, client, QStringLiteral("old text")));
+        client.versionTexts.insert(QStringLiteral("$v2:example.org"),
+                                   QStringLiteral("second text"));
+        QVERIFY(controller.handleVersionEvent(
+            kRoom, kRoot, QStringLiteral("$v2:example.org"),
+            QStringLiteral("@bob:example.org"),
+            versionContent(QStringLiteral("Second"), { head64(QLatin1Char('b')) }),
+            controller.viewGeneration()));
         QVERIFY(controller.prepareRestore(QStringLiteral("$v1:example.org")));
         QVERIFY(controller.confirmRestore(QStringLiteral("Checkpoint")));
         QCOMPARE(controller.text(), QStringLiteral("old text"));
         QCOMPARE(client.versionCalls, 0);
 
+        QVERIFY(controller.prepareRestore(QStringLiteral("$v2:example.org")));
         controller.cancelRestore();
+        QVERIFY(!controller.hasRestorePreview());
+
         QVERIFY(controller.applyRemotePatch(
             QStringLiteral("old text"), { head64(QLatin1Char('c')) },
             controller.viewGeneration()));
-        QCOMPARE(client.versionCalls, 0);
-        QCOMPARE(controller.versions()->rowCount(), 1);
+        QCOMPARE(client.versionCalls, 1);
+        QCOMPARE(client.lastVersionLabel, QStringLiteral("Checkpoint"));
     }
 
     void invalidBase64EditsAreRefusedWithoutBufferChange()

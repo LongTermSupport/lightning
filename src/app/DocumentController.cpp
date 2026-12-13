@@ -597,9 +597,6 @@ bool DocumentController::confirmRestore(const QString &checkpointLabel)
 
 void DocumentController::cancelRestore()
 {
-    m_pendingRestoreCheckpoint.clear();
-    m_pendingRestoreText.clear();
-    m_pendingRestoreHeads.clear();
     clearRestorePreview();
 }
 
