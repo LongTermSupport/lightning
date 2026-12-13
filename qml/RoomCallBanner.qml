@@ -292,7 +292,8 @@ Rectangle {
             objectName: "roomCallMoveButton"
             text: qsTr("Move call here")
             Layout.minimumWidth: implicitWidth
-            visible: root.blockReason.length === 0
+            visible: (root.capability === "legacy_available"
+                      || root.capability === "stable_available")
                      && root.handoffCandidate !== null
                      && !root.moveChooserOpen
                      && !(root.handoffState === "failed"
