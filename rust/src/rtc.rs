@@ -24,6 +24,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::rooms::{classify_room_error, joined_room, public_ip, require_client};
+use crate::sticky::{StickyMember, StickyView};
 use crate::{enqueue, RustClient};
 
 pub(crate) const EV_MEMBER_LEGACY: &str = "org.matrix.msc3401.call.member";
@@ -792,6 +793,13 @@ pub(crate) struct RtcMember {
     pub display_name: String,
     pub avatar_mxc: String,
     pub event_id: String,
+    /// Wire protocol that produced this row. Stable and legacy rows are
+    /// merged only when the same device is proven on both.
+    pub protocol: RtcProtocol,
+    /// Opaque member instance (stable `member.id`, legacy `membershipID`).
+    pub member_instance: String,
+    /// SDK-proven sending device. Content device claims never fill this.
+    pub authenticated_device: Option<String>,
 }
 
 impl RtcMember {
@@ -916,6 +924,9 @@ pub(crate) fn parse_session_membership(
         display_name: String::new(),
         avatar_mxc: String::new(),
         event_id: String::new(),
+        protocol: RtcProtocol::Legacy3401,
+        member_instance: member_id,
+        authenticated_device: None,
     })
 }
 
@@ -968,6 +979,8 @@ pub(crate) struct StableCallMembership {
     pub transports: Vec<RtcTransport>,
     pub sticky_key: String,
     pub authenticated: Option<AuthenticatedDevice>,
+    pub event_id: String,
+    pub origin_server_ts_ms: u64,
 }
 
 impl StableCallMembership {
@@ -1167,6 +1180,8 @@ pub(crate) fn parse_stable_call_membership(
         transports,
         sticky_key: sticky_key.to_owned(),
         authenticated,
+        event_id: String::new(),
+        origin_server_ts_ms: 0,
     })
 }
 
@@ -1497,7 +1512,6 @@ fn stable_member_row(
         display_name: String::new(),
         avatar_mxc: String::new(),
         event_id: event_id.to_owned(),
-        member_id: member_id.to_owned(),
         protocol: RtcProtocol::Stable4143,
         member_instance: member_id.to_owned(),
         authenticated_device,
@@ -8890,6 +8904,9 @@ mod tests {
             display_name: String::new(),
             avatar_mxc: String::new(),
             event_id: String::new(),
+            protocol: RtcProtocol::Legacy3401,
+            member_instance: format!("{user}:{device}"),
+            authenticated_device: None,
         }
     }
 
