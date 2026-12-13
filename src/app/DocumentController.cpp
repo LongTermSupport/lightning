@@ -80,7 +80,9 @@ void DocumentController::setClient(MatrixClient *client)
 
 bool DocumentController::canEdit() const
 {
-    return !m_documentId.isEmpty() && m_status != QLatin1String("failed")
+    return !m_blocked && !m_documentId.isEmpty()
+        && m_status != QLatin1String("failed")
+        && m_status != QLatin1String("blocked")
         && m_status != QLatin1String("unavailable")
         && m_status != QLatin1String("loading")
         && m_status != QLatin1String("creating");
@@ -208,6 +210,10 @@ bool DocumentController::appendEdits(const QStringList &base64Changes)
 {
     if (base64Changes.isEmpty())
         return false;
+    if (m_blocked) {
+        setStatus(QStringLiteral("blocked"), m_error);
+        return false;
+    }
     if (!canEdit()) {
         setStatus(m_status, QStringLiteral("no_root"));
         return false;
@@ -374,8 +380,9 @@ void DocumentController::flush()
 
 bool DocumentController::saveVersion(const QString &label)
 {
-    if (!m_client || !m_client->supportsProductEvents()
+    if (!m_client || !m_client->supportsProductEvents() || m_blocked
         || m_documentId.isEmpty() || m_rootOp != 0
+        || m_status == QLatin1String("blocked")
         || m_status == QLatin1String("loading")
         || m_status == QLatin1String("creating")
         || m_status == QLatin1String("failed")
@@ -856,6 +863,7 @@ void DocumentController::clearScope()
     m_applyingRemote = false;
     m_status = QStringLiteral("unavailable");
     m_error.clear();
+    m_blocked = false;
     ++m_versionSelection;
     clearVersionView();
     m_versionError.clear();
@@ -973,6 +981,10 @@ void DocumentController::flushBuffered()
 {
     m_idleTimer.stop();
     m_maxTimer.stop();
+    if (m_blocked) {
+        setStatus(QStringLiteral("blocked"), m_error);
+        return;
+    }
     if (m_buffer.isEmpty() || !m_client || m_documentId.isEmpty())
         return;
     QVector<QStringList> batches;
@@ -1090,22 +1102,44 @@ void DocumentController::onProductEventFinished(
             || (stage == QLatin1String("failed")
                 && (category == QLatin1String("rejected")
                     || category == QLatin1String("queue_unavailable"))));
+    const bool denied = category == QLatin1String("forbidden")
+        || category == QLatin1String("not_joined");
     if (preAdmission) {
         const QStringList restored = it->changes;
         m_batches.erase(it);
         m_buffer = restored + m_buffer;
+        if (denied) {
+            setBlocked(category);
+            return;
+        }
         m_bufferFailed = true;
         setStatus(QStringLiteral("failed"),
                   category.isEmpty() ? stage : category);
         return;
     }
     it->state = BatchState::Failed;
+    if (denied) {
+        setBlocked(category);
+        return;
+    }
     setStatus(QStringLiteral("failed"),
               category.isEmpty() ? stage : category);
 }
 
+void DocumentController::setBlocked(const QString &category)
+{
+    m_blocked = true;
+    m_idleTimer.stop();
+    m_maxTimer.stop();
+    setStatus(QStringLiteral("blocked"), category);
+}
+
 void DocumentController::updateStatus()
 {
+    if (m_blocked) {
+        setStatus(QStringLiteral("blocked"), m_error);
+        return;
+    }
     bool anyFailed = false;
     bool anySaving = false;
     bool anySaved = false;
