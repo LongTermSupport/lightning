@@ -2423,12 +2423,8 @@ mod tests {
             .room(room_id)
             .match_event_id()
             .ok(root_event)
-            .mock_once()
             .mount()
             .await;
-        room.client().event_cache().expect("event cache");
-        let root_id = EventId::parse(ROOT_ID).unwrap();
-        room.load_or_fetch_event(&root_id, None).await.unwrap();
         server
             .mock_room_relations()
             .error_unrecognized()
@@ -2457,12 +2453,8 @@ mod tests {
             .room(room_id)
             .match_event_id()
             .ok(root_event)
-            .mock_once()
             .mount()
             .await;
-        room.client().event_cache().expect("event cache");
-        let root_id = EventId::parse(ROOT_ID).unwrap();
-        room.load_or_fetch_event(&root_id, None).await.unwrap();
         server.mock_room_relations().error500().mount().await;
         let scopes = DocumentEvents::default();
         let input = scopes.activate(&room, EventId::parse(ROOT_ID).unwrap(), 31, FakeSink::default());
