@@ -1503,7 +1503,7 @@ mod tests {
             ],
             None,
         )]);
-        let report = run(&input, &room, &root_event, &mut source, None, fast()).await;
+        let report = run(&input, &room, &root_event, &mut source, empty_live(), fast()).await;
         assert_eq!(report.coverage, Coverage::Incomplete(Stop::Redacted));
         assert_eq!(report.redacted, 1);
         assert_eq!(
@@ -2303,7 +2303,7 @@ mod tests {
 
     #[tokio::test]
     async fn document_history_watch_room_catch_up_applies_once_after_settle() {
-        use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+        use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
 
         let (server, room_id, room) = plain_room().await;
         let own = room.own_user_id().to_string();
