@@ -402,6 +402,11 @@ Rectangle {
                 property real lastContentY: 0
                 property int lastSeenRow: -1
                 onContentYChanged: {
+                    if (openRowMenu) {
+                        var stale = openRowMenu
+                        openRowMenu = null
+                        stale.close()
+                    }
                     var delta = contentY - lastContentY
                     lastContentY = contentY
                     if (moving || contextWheel.active || contextWheel.gliding) {
@@ -479,6 +484,7 @@ Rectangle {
                 property string pinnedActionsKey: ""
                 property string hoveredActionsKey: ""
                 property bool emojiPickerOpen: false
+                property var openRowMenu: null
                 property string transientInteractionOwner: ""
                 function claimTransientInteraction(owner) {
                     if (!owner)
