@@ -264,9 +264,9 @@ private slots:
                                           uid, server);
         controller.removeAccount(uid);
 
-        QVERIFY(!controller.settings()->hasSavedAccount(uid));
-        QCOMPARE(controller.localSessionFailureReasonCode(),
-                 QStringLiteral("removal_incomplete"));
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.settings()->hasSavedAccount(uid), 20000);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.localSessionFailureReasonCode(),
+                                  QStringLiteral("removal_incomplete"), 20000);
         QCOMPARE(controller.localSessionFailureUserId(), uid);
         const QStringList left = controller.accountRemovalLeftovers();
         QVERIFY2(left.contains(identity.rustStorePath), qPrintable(left.join(QLatin1Char(','))));
@@ -319,8 +319,8 @@ private slots:
         controller.setLocalSessionFailure(QStringLiteral("existing_store_requires_restore"),
                                           uid, server);
         controller.removeAccount(uid);
-        QCOMPARE(controller.localSessionFailureReasonCode(),
-                 QStringLiteral("removal_incomplete"));
+        QTRY_COMPARE_WITH_TIMEOUT(controller.localSessionFailureReasonCode(),
+                                  QStringLiteral("removal_incomplete"), 20000);
 
         controller.settings()->saveSession(server, uid, QStringLiteral("DEVICETWO"),
                                            QStringLiteral("new-token"), QString(),
@@ -401,9 +401,9 @@ private slots:
             QStringLiteral("existing_store_requires_restore"), alice, server);
         controller.removeAccount(alice);
 
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.settings()->hasSavedAccount(alice), 20000);
         QCOMPARE(controller.localSessionFailureReasonCode(), QString());
         QVERIFY(controller.accountRemovalLeftovers().isEmpty());
-        QVERIFY(!controller.settings()->hasSavedAccount(alice));
         QVERIFY(controller.settings()->hasSavedAccount(bob));
         QVERIFY(!QFileInfo::exists(aliceIdentity.rustStorePath));
         QVERIFY(!QFileInfo::exists(aliceIdentity.accountRoot));

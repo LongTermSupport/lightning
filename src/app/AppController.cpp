@@ -14140,6 +14140,21 @@ void AppController::finishLiveBackgroundRemoval(
         m_settings->clearPendingSignOut(userId);
         m_settings->clearAppLockCleanupIdentity(userId);
     }
+    if (m_localSessionFailureUserId == userId && !m_settings->hasSavedAccount(userId)) {
+        setLocalRustResetRequired(false);
+        m_auth->clearLastError();
+        if (cleanupOk) {
+            m_removalRetryIdentity = {};
+            m_removalLeftovers.clear();
+            clearLocalSessionFailure();
+        } else if (identity.isValid()) {
+            m_removalRetryIdentity = identity;
+            m_removalLeftovers = accountRemovalLeftoversFor(identity);
+            setLocalSessionFailure(QStringLiteral("removal_incomplete"), userId,
+                                   identity.homeserver);
+            Q_EMIT localSessionFailureChanged();
+        }
+    }
     if (signOut == SignOut::Failed || signOut == SignOut::TimedOut) {
         Q_EMIT errorReported(
             tr("The account was removed from this device, but signing it out "
