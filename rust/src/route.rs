@@ -991,6 +991,22 @@ mod tests {
             proxy_addr.port()
         );
 
+        // Leg 2: a second handle for the same store applying "no route"
+        // must not wipe the route the signing-in handle just set.
+        let dir2 = std::env::temp_dir().join(format!("route-test-none-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir2);
+        let signing = create_handle(&dir2);
+        set_route(signing, &configured);
+        let other = create_handle(&dir2);
+        set_route(other, r#"{"state":"none"}"#);
+        let outcome = run_login(signing, &homeserver);
+        check_proxied("second handle clears", &outcome, &proxy_seen, &hs_seen);
+        unsafe { crate::mx_rust_destroy(signing) };
+        unsafe { crate::mx_rust_destroy(other) };
+        let _ = std::fs::remove_dir_all(&dir2);
+        proxy_seen.lock().unwrap().clear();
+        hs_seen.lock().unwrap().clear();
+
         // Leg 1: the previous handle for this store is destroyed on another
         // thread while the new handle is created and its route set; the
         // retirement completing after the set must not take the route with it.
@@ -1012,22 +1028,6 @@ mod tests {
         check_proxied("retirement race", &outcome, &proxy_seen, &hs_seen);
         unsafe { crate::mx_rust_destroy(fresh) };
         let _ = std::fs::remove_dir_all(&dir1);
-        proxy_seen.lock().unwrap().clear();
-        hs_seen.lock().unwrap().clear();
-
-        // Leg 2: a second handle for the same store applying "no route"
-        // must not wipe the route the signing-in handle just set.
-        let dir2 = std::env::temp_dir().join(format!("route-test-none-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir2);
-        let signing = create_handle(&dir2);
-        set_route(signing, &configured);
-        let other = create_handle(&dir2);
-        set_route(other, r#"{"state":"none"}"#);
-        let outcome = run_login(signing, &homeserver);
-        check_proxied("second handle clears", &outcome, &proxy_seen, &hs_seen);
-        unsafe { crate::mx_rust_destroy(signing) };
-        unsafe { crate::mx_rust_destroy(other) };
-        let _ = std::fs::remove_dir_all(&dir2);
         proxy_seen.lock().unwrap().clear();
         hs_seen.lock().unwrap().clear();
 
