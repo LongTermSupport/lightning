@@ -10325,6 +10325,28 @@ mod tests {
     }
 
     #[test]
+    fn send_refusal_rebuilt_wedge_keeps_its_policy_cause() {
+        let failure = send_failure(
+            &queue_failure(matrix_sdk::QueueWedgeError::GenericApiError {
+                msg: "Own verification is required".to_owned(),
+            }),
+            false,
+        );
+        assert_eq!(failure.category, "cross_verification_required");
+        assert!(failure.users.is_empty());
+
+        let failure = send_failure(
+            &queue_failure(matrix_sdk::QueueWedgeError::GenericApiError {
+                msg: "encryption failed due to an error collecting the recipient devices: \
+                      Encryption failed because cross-signing is not set up on your account"
+                    .to_owned(),
+            }),
+            false,
+        );
+        assert_eq!(failure.category, "cross_signing_missing");
+    }
+
+    #[test]
     fn send_refusal_timeline_falls_back_without_quoting_the_sdk_error() {
         let sentinel = "SECRET-SENTINEL-https://matrix.example/token=abc";
         let error = matrix_sdk::Error::UnknownError(Box::new(std::io::Error::other(
