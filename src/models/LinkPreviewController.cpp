@@ -514,11 +514,13 @@ QVariantMap LinkPreviewController::stateFor(const ItemEntry &item) const
             || entry.category == QLatin1String("request_failure")
             || entry.category == QLatin1String("timeout")
             || entry.category == QLatin1String("http_transient");
-        if (!retryable) {
+        // http_terminal stays visible without Retry: the fetch was answered, so hiding it would look like nothing was attempted.
+        const bool terminalHttp = entry.category == QLatin1String("http_terminal");
+        if (!retryable && !terminalHttp) {
             out.insert(QStringLiteral("state"), QStringLiteral("none"));
             return out;
         }
-        out.insert(QStringLiteral("retryable"), true);
+        out.insert(QStringLiteral("retryable"), retryable);
         out.insert(QStringLiteral("category"), entry.category);
         return out;
     }
