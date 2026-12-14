@@ -198,6 +198,7 @@ private:
     bool m_encryptedRoom = false;
     qint64 m_scannedTotal = 0;
     qint64 m_undecryptable = 0;
+    QSet<QString> m_countedLateUtd;
     QString m_lastError;
     QSet<QString> m_seen;
     matrix::pending::PendingTracker m_reads;
