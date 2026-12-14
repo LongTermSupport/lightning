@@ -1590,7 +1590,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12328"/>
+        <location filename="../src/app/AppController.cpp" line="+12330"/>
         <source>Room invitation</source>
         <translation>रूम का आमंत्रण</translation>
     </message>
@@ -1948,13 +1948,13 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>YYYY-MM-DD प्रारूप में वास्तविक तिथियाँ दें, जहाँ “से” तिथि “तक” तिथि के बाद की न हो।</translation>
     </message>
     <message>
-        <location line="-8413"/>
-        <location line="+3710"/>
+        <location line="-8415"/>
+        <location line="+3712"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3709"/>
+        <location line="-3711"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>यह एक टेस्ट सूचना है। यदि आप इसे पढ़ पा रहे हैं, तो डेस्कटॉप सूचनाएँ काम कर रही हैं।</translation>
     </message>
@@ -1964,7 +1964,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>नए मेंशन</translation>
     </message>
     <message>
-        <location line="+798"/>
+        <location line="+800"/>
         <source>Call started</source>
         <translation>कॉल शुरू हुई</translation>
     </message>
@@ -5268,11 +5268,12 @@ EXIF ओरिएंटेशन: %4</translation>
     </message>
     <message>
         <location line="+11"/>
+        <location line="+199"/>
         <source>No microphone was found. You can still join a call and listen.</source>
         <translation>कोई माइक्रोफ़ोन नहीं मिला. आप अभी भी कॉल में शामिल हो सकते हैं और सुन सकते हैं।</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="-193"/>
         <source>Use only this microphone for this session</source>
         <translation>इस सत्र के लिए केवल इसी माइक्रोफ़ोन का उपयोग करें</translation>
     </message>
@@ -5313,7 +5314,7 @@ EXIF ओरिएंटेशन: %4</translation>
         <translation>रीसेट करें</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
         <source>This build of Lightning has no call media engine, so it can&apos;t test audio devices.</source>
         <translation>Lightning के इस बिल्ड में कॉल मीडिया इंजन नहीं है, इसलिए यह ऑडियो डिवाइस का परीक्षण नहीं कर सकता।</translation>
     </message>
@@ -5323,7 +5324,7 @@ EXIF ओरिएंटेशन: %4</translation>
         <translation>ऑडियो डिवाइस का परीक्षण नहीं हो सकता: इस कंप्यूटर पर कॉल मीडिया इंजन शुरू नहीं हुआ।</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+6"/>
         <source>Not available during a call. In a call, the menu next to the microphone button shows your level.</source>
         <translation>कॉल के दौरान उपलब्ध नहीं। कॉल में माइक्रोफ़ोन बटन के बगल वाला मेनू आपका स्तर दिखाता है।</translation>
     </message>
@@ -5403,7 +5404,7 @@ EXIF ओरिएंटेशन: %4</translation>
         <translation>परीक्षण ध्वनि चलाएँ</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>Camera</source>
         <translation>कैमरा</translation>
     </message>

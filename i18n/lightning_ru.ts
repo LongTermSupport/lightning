@@ -1601,7 +1601,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12328"/>
+        <location filename="../src/app/AppController.cpp" line="+12330"/>
         <source>Room invitation</source>
         <translation>Приглашение в комнату</translation>
     </message>
@@ -1960,13 +1960,13 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>Используйте реальные даты в формате YYYY-MM-DD; дата «С» не должна быть позже даты «По».</translation>
     </message>
     <message>
-        <location line="-8413"/>
-        <location line="+3710"/>
+        <location line="-8415"/>
+        <location line="+3712"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3709"/>
+        <location line="-3711"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Это тестовое уведомление. Если вы его видите, уведомления на рабочем столе работают.</translation>
     </message>
@@ -1976,7 +1976,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>Новые упоминания</translation>
     </message>
     <message>
-        <location line="+798"/>
+        <location line="+800"/>
         <source>Call started</source>
         <translation>Звонок начался</translation>
     </message>
@@ -5291,11 +5291,12 @@ EXIF orientation: %4</source>
     </message>
     <message>
         <location line="+11"/>
+        <location line="+199"/>
         <source>No microphone was found. You can still join a call and listen.</source>
         <translation>Микрофон не найден. Вы по-прежнему можете присоединиться к вызову и прослушать его.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="-193"/>
         <source>Use only this microphone for this session</source>
         <translation>Использовать только этот микрофон в этом сеансе</translation>
     </message>
@@ -5336,7 +5337,7 @@ EXIF orientation: %4</source>
         <translation>Сбросить</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
         <source>This build of Lightning has no call media engine, so it can&apos;t test audio devices.</source>
         <translation>Эта сборка Lightning не содержит медиадвижка звонков, поэтому аудиоустройства проверить нельзя.</translation>
     </message>
@@ -5346,7 +5347,7 @@ EXIF orientation: %4</source>
         <translation>Аудиоустройства нельзя проверить: медиадвижок звонков не запустился на этом компьютере.</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+6"/>
         <source>Not available during a call. In a call, the menu next to the microphone button shows your level.</source>
         <translation>Недоступно во время звонка. Во время звонка меню рядом с кнопкой микрофона показывает ваш уровень.</translation>
     </message>
@@ -5426,7 +5427,7 @@ EXIF orientation: %4</source>
         <translation>Воспроизвести тестовый звук</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>Camera</source>
         <translation>Камера</translation>
     </message>

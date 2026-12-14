@@ -324,6 +324,7 @@ ColumnLayout {
         readonly property bool running: app.audioTester.microphoneTestRunning
         readonly property bool usable: app.audioTester.available
                                        && !app.audioTester.blockedByCall
+                                       && app.callDevices.hasMicrophone
         readonly property bool playBack: app.settings.microphoneTestPlayback
 
         readonly property string notice: {
@@ -333,6 +334,9 @@ ColumnLayout {
             if (!app.audioTester.available)
                 return qsTr("Audio devices can't be tested: the call media "
                             + "engine didn't start on this computer.");
+            if (!app.callDevices.hasMicrophone)
+                return qsTr("No microphone was found. You can still join a call "
+                            + "and listen.");
             if (app.audioTester.blockedByCall)
                 return qsTr("Not available during a call. In a call, the "
                             + "menu next to the microphone button shows your "
@@ -456,7 +460,9 @@ ColumnLayout {
             iconName: "volume_up"
             text: app.audioTester.toneRunning ? qsTr("Playing…")
                                               : qsTr("Play test sound")
-            enabled: micTest.usable && !app.audioTester.toneRunning
+            enabled: app.audioTester.available
+                     && !app.audioTester.blockedByCall
+                     && !app.audioTester.toneRunning
             onClicked: app.audioTester.playTestSound()
         }
         Item {

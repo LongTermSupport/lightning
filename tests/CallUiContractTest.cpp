@@ -8938,6 +8938,49 @@ Item {
         QCOMPARE(afterCall.property("microphoneTestPlayback"), QVariant(true));
     }
 
+    void aRingingLegacyCallDoesNotBlockDeviceTests()
+    {
+        AppController app(AppController::MockBackend);
+        QSignalSpy loginSpy(app.auth(), &AuthManager::loginSucceeded);
+        app.auth()->login(QStringLiteral("https://mock.local"),
+                          QStringLiteral("alice"),
+                          QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        auto *tester = app.audioTester();
+        QVERIFY(tester != nullptr);
+        QVERIFY(!tester->blockedByCall());
+
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        addLegacyCallMember(mock, app.auth()->currentUserId());
+        CallSignal invite;
+        invite.kind = CallSignal::Kind::Invite;
+        invite.roomId = kLegacyCallRoom;
+        invite.eventId = QStringLiteral("$invite-gt171");
+        invite.sender = QStringLiteral("@bob:mock.local");
+        invite.callId = QStringLiteral("gt171-call");
+        invite.partyId = QStringLiteral("peer-party");
+        invite.lifetimeMs = 60000;
+        invite.originServerTs = QDateTime::currentMSecsSinceEpoch();
+        mock->emitCallSignalForTest(invite);
+        QTRY_COMPARE_WITH_TIMEOUT(app.calls()->state(),
+                                  CallController::State::Ringing, 3000);
+        QVERIFY2(!tester->blockedByCall(),
+                 "a ringing legacy call holds no media yet, so the device "
+                 "tests must not read as blocked by a call");
+
+        app.groupCall()->beginMembershipPublishForTest(
+            QStringLiteral("!call:mock.local"),
+            QStringLiteral("https://focus.invalid"), false);
+        QVERIFY(tester->blockedByCall());
+        app.groupCall()->leave();
+        QVERIFY2(!tester->blockedByCall(),
+                 "after the group join tore down, blockedByCall stayed set "
+                 "while only the ringing legacy session remained");
+
+        QVERIFY(app.calls()->rejectIncoming());
+    }
+
     void theRoomRowCallGlyphNeverAsksForARefresh()
     {
         const QString glyph = read(QStringLiteral(QML_DIR "/RoomCallGlyph.qml"));

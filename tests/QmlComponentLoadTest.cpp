@@ -985,15 +985,26 @@ ApplicationWindow {
 
 #ifdef HAVE_LIGHTNING_WEBRTC
         controller.audioTester()->setRuntimeAvailable(true);
-        QVERIFY(button->property("enabled").toBool());
+        const bool hasMicrophone = controller.callDevices()->hasMicrophone();
+        QCOMPARE(button->property("enabled").toBool(), hasMicrophone);
         QVERIFY(tone->property("enabled").toBool());
-        QVERIFY2(notice->property("text").toString().isEmpty(),
-                 qPrintable(notice->property("text").toString()));
+        QCOMPARE(notice->property("text").toString().isEmpty(), hasMicrophone);
+        if (!hasMicrophone) {
+            QVERIFY2(notice->property("text").toString().contains(
+                         QStringLiteral("No microphone was found")),
+                     qPrintable(notice->property("text").toString()));
+            QVERIFY2(!notice->property("text").toString().contains(
+                         QStringLiteral("during a call")),
+                     qPrintable(notice->property("text").toString()));
+        }
 
         controller.audioTester()->setCallActive(true);
         QVERIFY(!button->property("enabled").toBool());
         QVERIFY(!tone->property("enabled").toBool());
         QVERIFY(!notice->property("text").toString().isEmpty());
+        QCOMPARE(notice->property("text").toString().contains(
+                     QStringLiteral("during a call")),
+                 hasMicrophone);
         controller.audioTester()->setCallActive(false);
         controller.audioTester()->setRuntimeAvailable(false);
 #endif
