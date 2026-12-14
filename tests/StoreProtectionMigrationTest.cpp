@@ -117,6 +117,7 @@ private Q_SLOTS:
     void cancelStopsAtActivation();
     void cleanupAdvancesOnlyFromCleanupPhases();
     void unavailableDriverRefusesHonestly();
+    void unavailableBackendReportsBlockerBeforeAnyAttempt();
     void journalPhasesDriveTheUiState();
     void midOperationJournalRefreshEnablesOneCancel();
     void switchBackSharesTheInFlightOperation();
@@ -227,6 +228,18 @@ void StoreProtectionMigrationTest::unavailableDriverRefusesHonestly()
     controller.setAccount(QStringLiteral("@alice:example.org"), 1, dir.path());
     QVERIFY(!controller.available());
     QCOMPARE(controller.startMigration(), quint64(0));
+    QCOMPARE(controller.blocker(), QStringLiteral("driver_unavailable"));
+    QCOMPARE(controller.phase(), QStringLiteral("none"));
+}
+
+void StoreProtectionMigrationTest::unavailableBackendReportsBlockerBeforeAnyAttempt()
+{
+    StoreProtectionController controller;
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    controller.setBackend(std::make_unique<UnavailableStoreMigrationBackend>());
+    controller.setAccount(QStringLiteral("@alice:example.org"), 1, dir.path());
+    QVERIFY(!controller.available());
     QCOMPARE(controller.blocker(), QStringLiteral("driver_unavailable"));
     QCOMPARE(controller.phase(), QStringLiteral("none"));
 }

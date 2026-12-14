@@ -72,7 +72,14 @@ public:
     bool available() const;
     bool busy() const { return m_op != 0; }
     QString phase() const { return m_phase; }
-    QString blocker() const { return m_blocker; }
+    QString blocker() const
+    {
+        if (!m_blocker.isEmpty())
+            return m_blocker;
+        if (!m_storeRootDir.isEmpty() && (!m_backend || !m_backend->isAvailable()))
+            return QStringLiteral("driver_unavailable");
+        return m_blocker;
+    }
     bool canCancel() const;
     bool canCleanup() const;
     bool residualPlaintextCopy() const { return m_residualPlaintextCopy; }

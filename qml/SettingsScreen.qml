@@ -12842,6 +12842,12 @@ Item {
                             readonly property var storeUnlock:
                                 (typeof app !== "undefined" && app && app.storeUnlock)
                                 ? app.storeUnlock : null
+                            readonly property var storeMigration:
+                                (typeof app !== "undefined" && app && app.storeMigration)
+                                ? app.storeMigration : null
+                            readonly property bool migrationAvailable:
+                                storeMigration !== null
+                                && storeMigration.available === true
                             readonly property bool secureBackend:
                                 typeof app !== "undefined" && app && app.settings
                                 && app.settings.secretsAreSecure === true
@@ -12959,11 +12965,29 @@ Item {
                                     visible: root.storeProtectionState === "unprotected"
                                              || root.storeProtectionState === "partial"
                                              || root.storeProtectionState === "protected_with_plaintext_copy"
+                                    enabled: labsProtectCard.migrationAvailable
                                     text: root.storeProtectionState === "protected_with_plaintext_copy"
                                           ? qsTr("Remove the old unprotected copy…")
                                           : qsTr("Protect existing storage…")
                                     Accessible.name: text
                                     onClicked: storeProtectionDialogItem.open()
+                                }
+                                Label {
+                                    objectName: "labsProtectExistingUnavailable"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    textFormat: Text.PlainText
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    visible: (root.storeProtectionState === "unprotected"
+                                              || root.storeProtectionState === "partial"
+                                              || root.storeProtectionState === "protected_with_plaintext_copy")
+                                             && !labsProtectCard.migrationAvailable
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("Protecting storage is not available "
+                                               + "for this account yet.")
+                                    Accessible.name: text
                                 }
                                 StoreProtectionDialog {
                                     id: storeProtectionDialogItem

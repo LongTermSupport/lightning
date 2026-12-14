@@ -327,7 +327,11 @@ void StoreUnlockController::finishOperation(
                                      : error),
                            mode));
     qCInfo(lcStoreUnlock) << "operation finished mode=" << mode
-                          << "ok=" << ok;
+                          << "ok=" << ok
+                          << "error=" << (ok ? QStringLiteral("none")
+                                             : (error.isEmpty()
+                                                    ? QStringLiteral("failed")
+                                                    : error));
     Q_EMIT finished(ok, mode);
 }
 
@@ -400,6 +404,47 @@ QString StoreUnlockController::describe(const QString &category,
         || category.contains(QStringLiteral("already exists")))
         return tr("This account already has a passphrase vault. Unlock it, "
                   "or change its passphrase instead.");
+    if (category.contains(QStringLiteral("vault-unavailable"))
+        || category.contains(QStringLiteral("not available"))
+        || category.contains(QStringLiteral("returned no answer"))
+        || category.contains(QStringLiteral("unreadable answer"))
+        || category.contains(QStringLiteral("refused the operation")))
+        return tr("The passphrase vault is not available at its storage "
+                  "location. Check free space and folder permissions, "
+                  "then try again.");
+    if (category.contains(QStringLiteral("account-mismatch"))
+        || category.contains(QStringLiteral("provider-mismatch"))
+        || category.contains(QStringLiteral("belongs to another account"))
+        || category.contains(QStringLiteral("bound to another account")))
+        return tr("This account's recorded identity does not match the "
+                  "passphrase vault. Sign in again and try again; your "
+                  "credential store is unchanged.");
+    if (category.contains(QStringLiteral("vault-tampered"))
+        || category.contains(QStringLiteral("vault-truncated"))
+        || category.contains(QStringLiteral("not-a-vault"))
+        || category.contains(QStringLiteral("not-passphrase-encrypted"))
+        || category.contains(QStringLiteral("unsupported-version"))
+        || category.contains(QStringLiteral("unsupported-format"))
+        || category.contains(QStringLiteral("vault-too-large"))
+        || category.contains(QStringLiteral("vault-envelope-invalid"))
+        || category.contains(QStringLiteral("invalid-document"))
+        || category.contains(QStringLiteral("invalid-key"))
+        || category.contains(QStringLiteral("invalid-secrets-json"))
+        || category.contains(QStringLiteral("invalid-secret-value"))
+        || category.contains(QStringLiteral("unsupported-secret-name")))
+        return tr("The passphrase vault file is damaged or in an "
+                  "unsupported format. Nothing was changed; try again, "
+                  "and check again after an update if it still fails.");
+    if (category.contains(QStringLiteral("did not confirm")))
+        return tr("The passphrase vault was written but could not be "
+                  "confirmed. Nothing was changed; try again.");
+    if (category.contains(QStringLiteral("write-interrupted"))
+        || category.contains(QStringLiteral("could not be written")))
+        return tr("Writing the passphrase vault was interrupted. "
+                  "Nothing was changed; try again.");
+    if (category.contains(QStringLiteral("excessive-work")))
+        return tr("The passphrase vault requires more work to open than "
+                  "this device allows. Nothing was changed.");
     if (category == QLatin1String("wrong-passphrase")
         || category.contains(QStringLiteral("incorrect"))
         || category.contains(QStringLiteral("could not be opened"))
@@ -410,6 +455,7 @@ QString StoreUnlockController::describe(const QString &category,
                   "Nothing was changed; try again.");
     if (category.contains(QStringLiteral("locked")))
         return tr("The vault is locked. Unlock it with its passphrase first.");
-    return tr("The passphrase operation failed. Nothing was changed; you "
-              "can try again.");
+    return tr("The passphrase operation failed (%1). Nothing was "
+              "changed; you can try again.")
+        .arg(category);
 }

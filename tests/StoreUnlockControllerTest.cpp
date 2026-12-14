@@ -237,6 +237,7 @@ private Q_SLOTS:
     void cancelDiscardsTheWorkerResult();
     void cancelThenImmediateRetryWaitsForTheDiscard();
     void cancelledTextIsHonestPerMode();
+    void failureReasonsAreSurfacedInTheMessage();
     void secondCancelLeavesTheEnrollMessageAndBusyStateUntouched();
     void secondCancelLeavesTheChangeMessageUntouched();
     void accountChangeDiscardsTheWorkerResult();
@@ -247,6 +248,9 @@ private Q_SLOTS:
     void noSecretAppearsInAQmlProperty();
     void realBackendRewrapsTheSameSecrets();
     void realBackendDiscardLocksTheStore();
+#ifdef ENABLE_RUST_SDK_BACKEND
+    void realCodecEnrollCreatesVaultAndUnlocks();
+#endif
 };
 
 void StoreUnlockControllerTest::enrollRunsOffTheGuiThreadAndRefusesDoubleSubmit()
@@ -387,6 +391,42 @@ void StoreUnlockControllerTest::cancelledTextIsHonestPerMode()
                                         QStringLiteral("change"));
     QVERIFY(changeText.contains(QStringLiteral("new passphrase")));
     QVERIFY(!changeText.contains(QStringLiteral("discarded")));
+}
+
+void StoreUnlockControllerTest::failureReasonsAreSurfacedInTheMessage()
+{
+    QVERIFY(StoreUnlockController::describe(QStringLiteral("vault-unavailable"),
+                                            QStringLiteral("enroll"))
+                .contains(QStringLiteral("storage location")));
+    QVERIFY(StoreUnlockController::describe(
+                QStringLiteral("the passphrase vault is not available"),
+                QStringLiteral("enroll"))
+                .contains(QStringLiteral("storage location")));
+    QVERIFY(StoreUnlockController::describe(QStringLiteral("account-mismatch"),
+                                            QStringLiteral("enroll"))
+                .contains(QStringLiteral("identity does not match")));
+    QVERIFY(StoreUnlockController::describe(QStringLiteral("vault-tampered"),
+                                            QStringLiteral("unlock"))
+                .contains(QStringLiteral("damaged")));
+    QVERIFY(StoreUnlockController::describe(QStringLiteral("unsupported-version"),
+                                            QStringLiteral("unlock"))
+                .contains(QStringLiteral("unsupported format")));
+    QVERIFY(StoreUnlockController::describe(
+                QStringLiteral("the passphrase vault did not confirm the write"),
+                QStringLiteral("enroll"))
+                .contains(QStringLiteral("could not be confirmed")));
+    QVERIFY(StoreUnlockController::describe(QStringLiteral("write-interrupted"),
+                                            QStringLiteral("enroll"))
+                .contains(QStringLiteral("interrupted")));
+    QVERIFY(StoreUnlockController::describe(QStringLiteral("excessive-work"),
+                                            QStringLiteral("unlock"))
+                .contains(QStringLiteral("more work")));
+    QVERIFY(StoreUnlockController::describe(QStringLiteral("brand-new-category"),
+                                            QStringLiteral("enroll"))
+                .contains(QStringLiteral("brand-new-category")));
+    QVERIFY(StoreUnlockController::describe(QStringLiteral("wrong-passphrase"),
+                                            QStringLiteral("unlock"))
+                .contains(QStringLiteral("does not open")));
 }
 
 void StoreUnlockControllerTest::secondCancelLeavesTheEnrollMessageAndBusyStateUntouched()
@@ -744,6 +784,57 @@ void StoreUnlockControllerTest::realBackendDiscardLocksTheStore()
     QCOMPARE(storePtr->readSecret(user, QStringLiteral("accessToken")),
              QStringLiteral("access-token-fixture"));
 }
+
+#ifdef ENABLE_RUST_SDK_BACKEND
+void StoreUnlockControllerTest::realCodecEnrollCreatesVaultAndUnlocks()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString user = QStringLiteral("@t31-a:127.0.0.1:18008");
+    const QString path = QDir(root.path()).filePath(QStringLiteral("passphrase-vault.age"));
+    PassphraseVaultCodec::Account account{
+        QStringLiteral("t31-a_127.0.0.1_18008"),
+        QStringLiteral("http://127.0.0.1:18008"), user,
+        QStringLiteral("TESTDEVICE1234"), user};
+    auto store = std::make_unique<PassphraseSecretStore>(path, account);
+    PassphraseSecretStore *storePtr = store.get();
+
+    StoreUnlockController controller;
+    controller.setBackend(std::make_unique<PassphraseStoreUnlockBackend>(
+        std::move(store), createPassphraseVaultCodec()));
+    controller.setAccount(user, 1);
+    QVERIFY(controller.available());
+    QVERIFY(!controller.vaultExists());
+
+    QSignalSpy spy(&controller, &StoreUnlockController::finished);
+    const auto waitFinished = [&spy, &controller]() {
+        const int before = spy.count();
+        return QTest::qWaitFor(
+                   [&spy, &controller, before] {
+                       return spy.count() > before && !controller.busy();
+                   },
+                   8000);
+    };
+
+    QVERIFY(controller.enroll(kPassphrase, kPassphrase));
+    QVERIFY(waitFinished());
+    QVERIFY2(controller.resultOk(), qPrintable(controller.resultMessage()));
+    QVERIFY(QFile::exists(path));
+    QVERIFY(controller.vaultExists());
+    QVERIFY(controller.unlocked());
+
+    QVERIFY(storePtr->lock());
+    QVERIFY(controller.unlock(kPassphrase));
+    QVERIFY(waitFinished());
+    QVERIFY2(controller.resultOk(), qPrintable(controller.resultMessage()));
+    QVERIFY(!storePtr->isLocked());
+
+    PassphraseSecretStore restarted(path, account);
+    QVERIFY(!restarted.unlock(QStringLiteral("wrong passphrase entirely")));
+    QVERIFY(restarted.isLocked());
+    QVERIFY2(restarted.unlock(kPassphrase), qPrintable(restarted.lastError()));
+}
+#endif
 
 QTEST_GUILESS_MAIN(StoreUnlockControllerTest)
 #include "StoreUnlockControllerTest.moc"
