@@ -1777,8 +1777,11 @@ Item {
         ? receiptStripLoader.rowWidth + AppTheme.spacingXS
         : 0
 
+    // From root.width, not bubbleRow.width: the polished row width lags a resize.
     readonly property real contentInnerCap: {
-        var avail = Math.max(1, bubbleRow.width - root.avatarGutterWidth)
+        var avail = Math.max(1, root.width - layout.x
+                                 - root.threadTagRailWidth
+                                 - root.avatarGutterWidth)
         if (root.bubbleMode)
             avail = Math.max(60, avail - 40 - root.bubbleReceiptInset)
         return Math.max(1, avail - root.bubblePad * 2)
