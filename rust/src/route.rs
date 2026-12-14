@@ -155,8 +155,12 @@ pub(crate) fn set(owner: usize, store_path: &Path, state: Option<RouteState>) {
         Some(state) => {
             map.insert(store_path.to_path_buf(), Entry { owner, state });
         }
+        // Only the owning handle may clear: another handle for this store
+        // applying "no route" must not drop this handle's configured route.
         None => {
-            map.remove(store_path);
+            if map.get(store_path).is_some_and(|e| e.owner == owner) {
+                map.remove(store_path);
+            }
         }
     }
 }
