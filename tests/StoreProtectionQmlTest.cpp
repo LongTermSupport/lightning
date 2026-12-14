@@ -147,6 +147,7 @@ class StoreProtectionQmlTest : public QObject
 
 private Q_SLOTS:
     void dialogShowsPhaseButtonsAndResidualWarning();
+    void unavailableBackendExposesBlockerBeforeAnyClick();
     void unavailableGatingAndBlockerText();
     void lockedGatingDisablesStart();
 };
@@ -201,6 +202,44 @@ void StoreProtectionQmlTest::dialogShowsPhaseButtonsAndResidualWarning()
     QTRY_VERIFY_WITH_TIMEOUT(cleanup->isVisible(), 8000);
     QTRY_VERIFY_WITH_TIMEOUT(residual->isVisible(), 8000);
     QVERIFY(!cancel->isVisible());
+}
+
+void StoreProtectionQmlTest::unavailableBackendExposesBlockerBeforeAnyClick()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    StoreProtectionController controller;
+    controller.setBackend(std::make_unique<UnavailableStoreMigrationBackend>());
+    controller.setAccount(QStringLiteral("@alice:example.org"), 3, dir.path());
+    QVERIFY(!controller.available());
+    QCOMPARE(controller.blocker(), QStringLiteral("driver_unavailable"));
+
+    QQmlApplicationEngine engine;
+    QSignalSpy created(&engine, &QQmlApplicationEngine::objectCreated);
+    engine.loadData(QByteArray(kWindow), QUrl(QStringLiteral("file:///store-migration-window.qml")));
+    if (created.isEmpty())
+        created.wait(8000);
+    QVERIFY(!engine.rootObjects().isEmpty());
+    QObject *dialog = findIn(engine.rootObjects().constFirst(), QStringLiteral("storeProtectionDialog"));
+    QVERIFY(dialog);
+    QVERIFY(dialog->setProperty("migration", QVariant::fromValue(&controller)));
+    QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+    QVERIFY(QTest::qWaitFor([&] { return dialog->property("visible").toBool(); }, 8000));
+
+    auto *blocker = qobject_cast<QQuickItem *>(
+        findIn(dialog, QStringLiteral("storeMigrationBlocker")));
+    auto *start = qobject_cast<QQuickItem *>(
+        findIn(dialog, QStringLiteral("storeMigrationStartButton")));
+    QVERIFY(blocker && start);
+    QTRY_VERIFY_WITH_TIMEOUT(blocker->isVisible(), 8000);
+    QTRY_VERIFY_WITH_TIMEOUT(blocker->property("text").toString().contains(
+                                 QStringLiteral("not available")),
+                             8000);
+    QVERIFY(!blocker->property("text").toString()
+                 .contains(QStringLiteral("driver_unavailable")));
+    QVERIFY(!start->property("enabled").toBool());
+    QCOMPARE(controller.blocker(), QStringLiteral("driver_unavailable"));
+    QCOMPARE(controller.phase(), QStringLiteral("none"));
 }
 
 void StoreProtectionQmlTest::unavailableGatingAndBlockerText()
