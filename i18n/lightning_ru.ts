@@ -2051,12 +2051,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="+312"/>
         <source>The security check did not match, so nothing was verified. Someone may be intercepting the connection: do not trust it until you know why.</source>
-        <translation type="unfinished">Проверочные данные не совпали, поэтому ничего не подтверждено. Возможно, соединение перехватывают: не доверяйте ему, пока не выясните причину.</translation>
+        <translation>Проверочные данные не совпали, поэтому ничего не подтверждено. Возможно, соединение перехватывают: не доверяйте ему, пока не выясните причину.</translation>
     </message>
     <message>
         <location line="+4"/>
         <source>Verification timed out. Start it again to try once more.</source>
-        <translation type="unfinished">Время проверки истекло. Запустите её снова, чтобы повторить попытку.</translation>
+        <translation>Время проверки истекло. Запустите её снова, чтобы повторить попытку.</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -2096,7 +2096,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="+3"/>
         <source>Verification cancelled.</source>
-        <translation type="unfinished">Проверка отменена.</translation>
+        <translation>Проверка отменена.</translation>
     </message>
     <message>
         <location line="+1"/>

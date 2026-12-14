@@ -2039,12 +2039,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="+312"/>
         <source>The security check did not match, so nothing was verified. Someone may be intercepting the connection: do not trust it until you know why.</source>
-        <translation type="unfinished">নিরাপত্তা পরীক্ষা মেলেনি, তাই কিছুই যাচাই হয়নি। কেউ সংযোগে আড়ি পাতছে হতে পারে: কারণ না জানা পর্যন্ত এটি বিশ্বাস করবেন না।</translation>
+        <translation>নিরাপত্তা পরীক্ষা মেলেনি, তাই কিছুই যাচাই হয়নি। কেউ সংযোগে আড়ি পাতছে হতে পারে: কারণ না জানা পর্যন্ত এটি বিশ্বাস করবেন না।</translation>
     </message>
     <message>
         <location line="+4"/>
         <source>Verification timed out. Start it again to try once more.</source>
-        <translation type="unfinished">যাচাইয়ের সময় শেষ হয়ে গেছে। আবার চেষ্টা করতে নতুন করে শুরু করুন।</translation>
+        <translation>যাচাইয়ের সময় শেষ হয়ে গেছে। আবার চেষ্টা করতে নতুন করে শুরু করুন।</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -2084,7 +2084,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="+3"/>
         <source>Verification cancelled.</source>
-        <translation type="unfinished">যাচাই বাতিল করা হয়েছে।</translation>
+        <translation>যাচাই বাতিল করা হয়েছে।</translation>
     </message>
     <message>
         <location line="+1"/>

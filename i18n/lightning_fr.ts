@@ -2039,12 +2039,12 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
     <message>
         <location line="+312"/>
         <source>The security check did not match, so nothing was verified. Someone may be intercepting the connection: do not trust it until you know why.</source>
-        <translation type="unfinished">Le contrôle de sécurité ne correspond pas, donc rien n&apos;a été vérifié. Quelqu&apos;un intercepte peut-être la connexion : ne lui faites pas confiance tant que vous n&apos;en connaissez pas la raison.</translation>
+        <translation>Le contrôle de sécurité ne correspond pas, donc rien n&apos;a été vérifié. Quelqu&apos;un intercepte peut-être la connexion : ne lui faites pas confiance tant que vous n&apos;en connaissez pas la raison.</translation>
     </message>
     <message>
         <location line="+4"/>
         <source>Verification timed out. Start it again to try once more.</source>
-        <translation type="unfinished">La vérification a expiré. Relancez-la pour réessayer.</translation>
+        <translation>La vérification a expiré. Relancez-la pour réessayer.</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -2084,7 +2084,7 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
     <message>
         <location line="+3"/>
         <source>Verification cancelled.</source>
-        <translation type="unfinished">Vérification annulée.</translation>
+        <translation>Vérification annulée.</translation>
     </message>
     <message>
         <location line="+1"/>

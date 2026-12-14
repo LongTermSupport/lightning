@@ -301,6 +301,22 @@ private slots:
             QVERIFY(status);
             QCOMPARE(status->property("text").toString(), terminal);
         }
+        const QString cancelFlow =
+            QStringLiteral("flow-cancelled-%1").arg(++serial);
+        Q_EMIT rust()->verificationRequestStarted(
+            cancelFlow, QStringLiteral("@self:example.org"), true);
+        Q_EMIT rust()->verificationCancelled(
+            cancelFlow, QStringLiteral("cancelled_remote"), 0, 1);
+        settle();
+        QCOMPARE(m_controller->verificationState(),
+                 QStringLiteral("cancelled"));
+        auto *cancelStatus = item("verificationStatusLabel");
+        QVERIFY(cancelStatus);
+        QCOMPARE(cancelStatus->property("text").toString(),
+                 m_controller->verificationTerminalText());
+        QVERIFY2(cancelStatus->property("text").toString().contains(
+                     QStringLiteral("cancelled"), Qt::CaseInsensitive),
+                 qPrintable(cancelStatus->property("text").toString()));
         m_controller->cancelVerification();
         settle();
 #endif

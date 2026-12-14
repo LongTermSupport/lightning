@@ -2039,12 +2039,12 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
     <message>
         <location line="+312"/>
         <source>The security check did not match, so nothing was verified. Someone may be intercepting the connection: do not trust it until you know why.</source>
-        <translation type="unfinished">La comprobación de seguridad no coincidió, así que no se verificó nada. Puede que alguien esté interceptando la conexión: no confíes en ella hasta saber por qué.</translation>
+        <translation>La comprobación de seguridad no coincidió, así que no se verificó nada. Puede que alguien esté interceptando la conexión: no confíes en ella hasta saber por qué.</translation>
     </message>
     <message>
         <location line="+4"/>
         <source>Verification timed out. Start it again to try once more.</source>
-        <translation type="unfinished">La verificación caducó. Vuelve a iniciarla para intentarlo otra vez.</translation>
+        <translation>La verificación caducó. Vuelve a iniciarla para intentarlo otra vez.</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -2084,7 +2084,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
     <message>
         <location line="+3"/>
         <source>Verification cancelled.</source>
-        <translation type="unfinished">Verificación cancelada.</translation>
+        <translation>Verificación cancelada.</translation>
     </message>
     <message>
         <location line="+1"/>

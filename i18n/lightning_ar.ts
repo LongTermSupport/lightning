@@ -2087,12 +2087,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="+312"/>
         <source>The security check did not match, so nothing was verified. Someone may be intercepting the connection: do not trust it until you know why.</source>
-        <translation type="unfinished">لم يتطابق فحص الأمان، لذا لم يتم التحقّق من شيء. قد يكون أحدهم يعترض الاتصال: لا تثق به حتى تعرف السبب.</translation>
+        <translation>لم يتطابق فحص الأمان، لذا لم يتم التحقّق من شيء. قد يكون أحدهم يعترض الاتصال: لا تثق به حتى تعرف السبب.</translation>
     </message>
     <message>
         <location line="+4"/>
         <source>Verification timed out. Start it again to try once more.</source>
-        <translation type="unfinished">انتهت مهلة التحقّق. ابدأه من جديد للمحاولة مرة أخرى.</translation>
+        <translation>انتهت مهلة التحقّق. ابدأه من جديد للمحاولة مرة أخرى.</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -2132,7 +2132,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="+3"/>
         <source>Verification cancelled.</source>
-        <translation type="unfinished">أُلغي التحقّق.</translation>
+        <translation>أُلغي التحقّق.</translation>
     </message>
     <message>
         <location line="+1"/>
