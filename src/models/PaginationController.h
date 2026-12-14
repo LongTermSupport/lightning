@@ -56,6 +56,7 @@ class PaginationController : public QObject
     Q_PROPERTY(bool offline READ offline NOTIFY stateChanged)
     Q_PROPERTY(PresentationState presentationState READ presentationState NOTIFY stateChanged)
     Q_PROPERTY(InitialHistoryState initialHistoryState READ initialHistoryState NOTIFY stateChanged)
+    Q_PROPERTY(bool viewportFillEnabled READ viewportFillEnabled WRITE setViewportFillEnabled)
     Q_PROPERTY(bool fillStopped READ fillStopped NOTIFY stateChanged)
     Q_PROPERTY(int emptyFillPages READ emptyFillPages NOTIFY stateChanged)
     Q_PROPERTY(bool initialContentSettled READ initialContentSettled
@@ -131,6 +132,8 @@ public:
     bool offline() const;
     PresentationState presentationState() const;
     InitialHistoryState initialHistoryState() const;
+    bool viewportFillEnabled() const { return m_viewportFillEnabled; }
+    void setViewportFillEnabled(bool enabled) { m_viewportFillEnabled = enabled; }
     bool fillStopped() const { return m_fillStopped; }
     int emptyFillPages() const { return m_emptyFillPages; }
     bool initialContentSettled() const;
@@ -253,6 +256,7 @@ private:
     int m_batchInserted = 0;
     int m_batchStartRows = 0;
     QSet<QString> m_batchStableIds;
+    bool m_viewportFillEnabled = true;
     bool m_deferredFill = false;
     int m_suppressedSinceDispatch = 0;
     QString m_suppressedReason;

@@ -5518,6 +5518,17 @@ Rectangle {
                            && timeline.Window.active === true
                 }
 
+                readonly property bool viewportUsable: visible && height > 0
+                onViewportUsableChanged: {
+                    if (viewportUsable)
+                        maybeFillViewport()
+                }
+                Binding {
+                    target: pane.pagination
+                    property: "viewportFillEnabled"
+                    value: timeline.viewportUsable
+                }
+
                 property bool viewportFillCheckScheduled: false
                 readonly property int maxViewportFillRetries: 8
                 // Hidden rows are delegates too: this bounds what a fill instantiates.
@@ -5541,6 +5552,8 @@ Rectangle {
                     Qt.callLater(function() {
                         if (!timeline) return
                         viewportFillCheckScheduled = false
+                        if (!timeline.viewportUsable)
+                            return
                         if (pane.roomId === ""
                             || contentHeight >= height) {
                             viewportFillRetries = 0

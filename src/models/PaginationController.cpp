@@ -264,7 +264,8 @@ const char *PaginationController::reasonName(Reason reason)
 
 void PaginationController::requestViewportFill()
 {
-    if (m_fillStopped)
+    // Timeline readiness can dispatch a deferred fill without going through QML.
+    if (!m_viewportFillEnabled || m_fillStopped)
         return;
     if (m_fillRequests >= m_maxFillRequests) {
         m_fillStopped = true;

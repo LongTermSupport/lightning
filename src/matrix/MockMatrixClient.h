@@ -479,6 +479,8 @@ public:
     void appendEventForTest(const QString &roomId, const TimelineEvent &event);
     void replaceEventForTest(const QString &roomId, const QString &oldEventId,
                              const TimelineEvent &newEvent);
+    void setPaginationPagesForTest(const QString &roomId, int pages)
+    { m_paginationRemaining[roomId] = pages; }
     void setPaginationDelayForTest(int ms) { m_paginationDelayMs = ms; }
     void setPaginationChunkForTest(const QList<TimelineEvent> &chunk)
     { m_paginationChunkOverride = chunk; }
