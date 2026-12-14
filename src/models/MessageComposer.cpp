@@ -222,8 +222,10 @@ void MessageComposer::setClient(MatrixClient *client)
     m_client = client;
     m_slashJoinOp = 0;
     m_pendingPollVotes.clear();
-    if (std::exchange(m_pendingPollOp, 0) != 0)
-        Q_EMIT pollCreateFinished(false);
+    if (std::exchange(m_pendingPollOp, 0) != 0) {
+        const QString transactionId = std::exchange(m_pendingPollTransactionId, QString());
+        Q_EMIT pollCreateFinished(false, transactionId);
+    }
     ++m_dropGeneration;
     m_attachments->setClient(client);
     if (m_client) {
@@ -240,6 +242,11 @@ void MessageComposer::setClient(MatrixClient *client)
                 });
         connect(m_client, &MatrixClient::attachmentQueueFinished,
                 this, &MessageComposer::onAttachmentQueueFinished);
+        connect(m_client, &MatrixClient::pollCreateQueued, this,
+                [this](quint64 opId, const QString &transactionId) {
+                    if (opId != 0 && opId == m_pendingPollOp)
+                        m_pendingPollTransactionId = transactionId;
+                });
         connect(m_client, &MatrixClient::roomSendFinished, this,
                 [this](quint64 opId, const QString &, bool ok, const QString &category) {
                     if (opId == 0)
@@ -257,11 +264,15 @@ void MessageComposer::setClient(MatrixClient *client)
                     if (opId != m_pendingPollOp)
                         return;
                     m_pendingPollOp = 0;
-                    Q_EMIT pollCreateFinished(ok);
+                    Q_EMIT pollCreateFinished(
+                        ok, std::exchange(m_pendingPollTransactionId, QString()));
                 });
         connect(m_client, &MatrixClient::sendsAbandoned, this, [this] {
-            if (std::exchange(m_pendingPollOp, 0) != 0)
-                Q_EMIT pollCreateFinished(false);
+            if (std::exchange(m_pendingPollOp, 0) != 0) {
+                const QString transactionId =
+                    std::exchange(m_pendingPollTransactionId, QString());
+                Q_EMIT pollCreateFinished(false, transactionId);
+            }
             const auto votes = m_pendingPollVotes;
             m_pendingPollVotes.clear();
             for (auto it = votes.cbegin(); it != votes.cend(); ++it)
@@ -306,8 +317,10 @@ void MessageComposer::setClient(MatrixClient *client)
             returnHeldSendToDraft();
             ++m_dropGeneration;
             m_pendingPollVotes.clear();
-            if (std::exchange(m_pendingPollOp, 0) != 0)
-                Q_EMIT pollCreateFinished(false);
+            if (std::exchange(m_pendingPollOp, 0) != 0) {
+                m_pendingPollTransactionId.clear();
+                Q_EMIT pollCreateFinished(false, QString());
+            }
             discardAllAttachments();
             // Unresolved voice recordings must not outlive the session on disk.
             for (const VoiceOp &op : std::as_const(m_voiceOps))
@@ -2695,11 +2708,22 @@ bool MessageComposer::createPoll(const QString &question,
                                  bool undisclosed,
                                  int maxSelections)
 {
-    if (!m_client || m_roomId.isEmpty() || m_pendingPollOp != 0)
+    return createPollWithIds(question, answers, QStringList(), undisclosed,
+                             maxSelections);
+}
+
+bool MessageComposer::createPollWithIds(const QString &question,
+                                        const QStringList &answers,
+                                        const QStringList &answerIds,
+                                        bool undisclosed,
+                                        int maxSelections)
+{
+    if (!m_client || m_roomId.isEmpty() || m_pendingPollOp != 0
+        || (!answerIds.isEmpty() && answerIds.size() != answers.size()))
         return false;
     m_pendingPollOp = m_client->createPoll(m_roomId, sendThreadRootId(),
-                                           question, answers, undisclosed,
-                                           maxSelections);
+                                           question, answers, answerIds,
+                                           undisclosed, maxSelections);
     return m_pendingPollOp != 0;
 }
 

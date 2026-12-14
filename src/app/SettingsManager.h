@@ -1095,6 +1095,12 @@ public:
     void setIndexAllOfferAnswer(const QString &userId, const QString &answer);
     QString lastOpenedRoom(const QString &userId) const;
     void setLastOpenedRoom(const QString &userId, const QString &roomId);
+    // Per-account JSON [{room,event,closeAtMs}], device-only and never exported.
+    QString pollCloseSchedule(const QString &userId) const;
+    void setPollCloseSchedule(const QString &userId, const QString &json);
+    // Accepted but unresolved scheduled closes, device-only and never exported.
+    QString pendingPollCloses(const QString &userId) const;
+    void setPendingPollCloses(const QString &userId, const QString &json);
     QByteArray workspacesJson(const QString &userId) const;
     bool setWorkspacesJson(const QString &userId, const QByteArray &json);
     // The room last opened while one Space selection (scope) was active, kept

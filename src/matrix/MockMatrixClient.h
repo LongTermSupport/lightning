@@ -53,6 +53,8 @@ public:
     bool demoTypingSuppressed() const { return m_demoTypingSuppressed; }
     bool demoUnreadHidden() const { return m_demoHideUnread; }
 
+    enum class PollCloseState { Unknown, Open, Closed };
+
     bool supportsPolls() const override { return m_screenshotDemoMode; }
     bool supportsJoinByAddress() const override { return true; }
     quint64 sendPollResponse(const QString &roomId, const QString &threadRootId,
@@ -60,7 +62,27 @@ public:
                              const QStringList &answerIds) override;
     quint64 createPoll(const QString &roomId, const QString &threadRootId,
                        const QString &question, const QStringList &answers,
-                       bool undisclosed, int maxSelections) override;
+                       const QStringList &answerIds, bool undisclosed,
+                       int maxSelections) override;
+    QVariantMap pollVoters(const QString &roomId, const QString &threadRootId,
+                           const QString &pollStartEventId) override;
+    // Stands in for the room/thread state when the timeline is not open.
+    void emitPollCreateSettledForTest(const QString &transactionId,
+                                      const QString &roomId,
+                                      const QString &eventId)
+    { Q_EMIT pollCreateSettled(transactionId, roomId, eventId); }
+    void emitPollCreateRecoveredForTest(const QString &transactionId,
+                                        const QString &roomId,
+                                        const QString &eventId,
+                                        const QString &userId)
+    { Q_EMIT pollCreateRecovered(transactionId, roomId, eventId, userId); }
+    void setPollCloseStateForTest(const QString &roomId,
+                                  const QString &threadRootId,
+                                  const QString &pollStartEventId,
+                                  PollCloseState state);
+    void setPollVotersForTest(const QString &roomId, const QString &threadRootId,
+                              const QString &pollStartEventId,
+                              const QVariantMap &voters);
     void acceptInvite(const QString &roomId) override;
     void rejectInvite(const QString &roomId) override;
     void setRoomMarkedUnread(const QString &roomId, bool unread) override;
@@ -477,6 +499,24 @@ public:
     void changeEventAtForTest(const QString &roomId, int index,
                               const TimelineEvent &event);
     void appendEventForTest(const QString &roomId, const TimelineEvent &event);
+    void appendEventPreservingIdForTest(const QString &roomId,
+                                        const TimelineEvent &event);
+    void addRoomForTest(const RoomInfo &room) { m_rooms.append(room); Q_EMIT roomsChanged(); }
+    void setCurrentUserIdForTest(const QString &userId) { m_userId = userId; }
+    int pollEndsForTest() const { return m_pollEnds; }
+    int pollBackgroundEndsForTest() const { return m_pollBackgroundEnds; }
+    void setEndPollInBackgroundResultForTest(bool ok) { m_backgroundPollEndFails = !ok; }
+    void deferPollEndInBackgroundForTest(bool defer) { m_deferPollEndInBackground = defer; }
+    QString lastPollEndTransactionForTest() const { return m_lastPollEndTxn; }
+    quint64 lastPollEndOpForTest() const { return m_lastPollEndOp; }
+    quint64 endPollInBackground(const QString &roomId,
+                                const QString &threadRootId,
+                                const QString &pollStartEventId,
+                                const QString &transactionId) override;
+    QString lastPollEndThreadForTest() const { return m_lastPollEndThread; }
+    void finishPollEndInBackgroundForTest(quint64 opId, bool ok);
+    void endPoll(const QString &roomId, const QString &threadRootId,
+                 const QString &pollStartEventId) override;
     void replaceEventForTest(const QString &roomId, const QString &oldEventId,
                              const TimelineEvent &newEvent);
     void setPaginationDelayForTest(int ms) { m_paginationDelayMs = ms; }
@@ -544,6 +584,23 @@ private:
     int m_threadTextSends = 0;
     QString m_lastThreadSendRoot;
     int m_pollCreates = 0;
+    int m_pollEnds = 0;
+    int m_pollBackgroundEnds = 0;
+    bool m_backgroundPollEndFails = false;
+    bool m_deferPollEndInBackground = false;
+    QString m_lastPollEndTxn;
+    QString m_lastPollEndThread;
+    quint64 m_lastPollEndOp = 0;
+    struct PendingPollEnd {
+        quint64 opId = 0;
+        QString roomId;
+        QString eventId;
+        bool ok = true;
+        bool send = true;
+    };
+    QList<PendingPollEnd> m_pendingPollEnds;
+    QHash<QString, QVariantMap> m_pollVotersForTest;
+    QHash<QString, PollCloseState> m_pollCloseStatesForTest;
     QString m_lastPollThreadRoot;
     QString m_lastThreadSendBody;
     QString m_lastThreadSendReplyTo;

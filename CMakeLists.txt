@@ -1184,6 +1184,10 @@ set(APP_SOURCES
     src/app/PolicyListController.cpp
     src/app/RoomCardsController.h
     src/app/RoomCardsController.cpp
+    src/models/PollDecision.h
+    src/models/PollDecision.cpp
+    src/models/PollCloseController.h
+    src/models/PollCloseController.cpp
     src/app/ModerationQueueController.h
     src/app/ModerationQueueController.cpp
     src/spaces/SpaceManager.h
@@ -11365,6 +11369,46 @@ if(BUILD_TESTING)
     target_compile_definitions(space-community-test PRIVATE
         QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
     add_test(NAME space-community COMMAND space-community-test)
+endif()
+
+if(BUILD_TESTING)
+    # Date/time poll ids and summaries are pure; the DST case goes through the
+    # same RoomCardsController::toUtcMs the dialog uses.
+    qt_add_executable(poll-decision-test
+        tests/PollDecisionTest.cpp
+        src/models/PollDecision.h
+        src/models/PollDecision.cpp
+        src/app/RoomCardsController.h
+        src/app/RoomCardsController.cpp
+        src/app/RemindersController.h
+        src/app/RemindersController.cpp
+        src/matrix/MatrixClient.h
+        src/matrix/MatrixClient.cpp
+    )
+    target_include_directories(poll-decision-test PRIVATE src)
+    target_link_libraries(poll-decision-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME poll-decision COMMAND poll-decision-test)
+
+    # The creator's close schedule is per account, bounded, and only a
+    # best-effort end while the app runs.
+    qt_add_executable(poll-close-controller-test
+        tests/PollCloseControllerTest.cpp
+        src/models/PollCloseController.h
+        src/models/PollCloseController.cpp
+        src/matrix/MatrixClient.h
+        src/matrix/MatrixClient.cpp
+        src/matrix/MockMatrixClient.h
+        src/matrix/MockMatrixClient.cpp
+        src/matrix/MediaHelpers.h
+        src/matrix/MediaHelpers.cpp
+        src/app/SettingsManager.cpp
+        src/storage/AppDataPaths.cpp
+        src/storage/PortableMode.cpp
+    )
+    target_include_directories(poll-close-controller-test PRIVATE src)
+    target_link_libraries(poll-close-controller-test PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
+    add_test(NAME poll-close-controller COMMAND poll-close-controller-test)
 endif()
 
 if(BUILD_TESTING)

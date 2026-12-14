@@ -533,12 +533,39 @@ public:
         Q_UNUSED(threadRootId);
         Q_UNUSED(pollStartEventId);
     }
+    // Ends a poll without needing the room's active timeline. The returned op
+    // is answered by pollEndBackgroundFinished; the transaction id makes a
+    // retry of the same dispatch idempotent.
+    // Reconcile poll creations the SDK queued earlier (e.g. before restart).
+    virtual void reconcilePollSettles() {}
+    virtual quint64 endPollInBackground(const QString &roomId,
+                                        const QString &threadRootId,
+                                        const QString &pollStartEventId,
+                                        const QString &transactionId)
+    {
+        Q_UNUSED(roomId);
+        Q_UNUSED(threadRootId);
+        Q_UNUSED(pollStartEventId);
+        Q_UNUSED(transactionId);
+        return 0;
+    }
+    // On demand only: {answerId: [userId, ...]}. Empty when unknown.
+    virtual QVariantMap pollVoters(const QString &roomId,
+                                   const QString &threadRootId,
+                                   const QString &pollStartEventId)
+    {
+        Q_UNUSED(roomId);
+        Q_UNUSED(threadRootId);
+        Q_UNUSED(pollStartEventId);
+        return {};
+    }
     // 0 when refused; otherwise answered on roomSendFinished, where ok means
     // the room's send queue holds the poll (local echo, SDK retry).
     virtual quint64 createPoll(const QString &roomId,
                                const QString &threadRootId,
                                const QString &question,
                                const QStringList &answers,
+                               const QStringList &answerIds,
                                bool undisclosed,
                                int maxSelections)
     {
@@ -546,6 +573,7 @@ public:
         Q_UNUSED(threadRootId);
         Q_UNUSED(question);
         Q_UNUSED(answers);
+        Q_UNUSED(answerIds);
         Q_UNUSED(undisclosed);
         Q_UNUSED(maxSelections);
         return 0;
@@ -2021,6 +2049,8 @@ Q_SIGNALS:
     void eventsTruncatedTo(const QString &roomId, int length);
     void eventEdited(const QString &roomId, const QString &eventId);
     void eventRedacted(const QString &roomId, const QString &eventId);
+    void pollEndBackgroundFinished(quint64 opId, const QString &roomId,
+                                   const QString &eventId, bool ok);
     // eventId is empty when the sent event's id is not known.
     void sendCancelTooLate(const QString &roomId, const QString &transactionId,
                            const QString &eventId);
@@ -2300,6 +2330,15 @@ Q_SIGNALS:
                                  const QString &category);
     void roomSendFinished(quint64 opId, const QString &roomId, bool ok,
                           const QString &category);
+    // The queue accepted a poll create under this SDK transaction id.
+    void pollCreateQueued(quint64 opId, const QString &transactionId);
+    // The SDK gave a queued poll create its server event id.
+    void pollCreateSettled(const QString &transactionId, const QString &roomId,
+                           const QString &eventId);
+    // A settled poll recovered from the SDK event cache after a restart.
+    void pollCreateRecovered(const QString &transactionId, const QString &roomId,
+                             const QString &eventId, const QString &userId);
+    // The backend handle went away: no pending send will be answered.
     // Public user ids named by a local identity-policy refusal for the same
     // operation; sent before roomSendFinished so the completion stays one event.
     void roomSendFailureUsers(quint64 opId, const QStringList &userIds);

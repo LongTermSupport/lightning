@@ -4195,10 +4195,59 @@ void RustSdkMatrixClient::endPoll(const QString &roomId,
     }
 }
 
+void RustSdkMatrixClient::reconcilePollSettles()
+{
+    if (!m_rustHandle)
+        return;
+    const QString result = takeRustString(mx_rust_poll_reconcile(m_rustHandle));
+    if (!result.isEmpty())
+        qCWarning(lcRust) << "poll settle reconcile rejected";
+}
+
+quint64 RustSdkMatrixClient::endPollInBackground(const QString &roomId,
+                                                 const QString &threadRootId,
+                                                 const QString &pollStartEventId,
+                                                 const QString &transactionId)
+{
+    if (!m_rustHandle || roomId.isEmpty() || pollStartEventId.isEmpty()
+        || transactionId.isEmpty())
+        return 0;
+    const quint64 op = nextOpId();
+    const QByteArray roomBytes = roomId.toUtf8();
+    const QByteArray threadBytes = threadRootId.toUtf8();
+    const QByteArray eventBytes = pollStartEventId.toUtf8();
+    const QByteArray txnBytes = transactionId.toUtf8();
+    const QString result = takeRustString(mx_rust_poll_end_in_background(
+        m_rustHandle, roomBytes.constData(), threadBytes.constData(),
+        eventBytes.constData(), txnBytes.constData(), op));
+    if (!result.isEmpty()) {
+        qCWarning(lcRust) << "background poll end rejected";
+        return 0;
+    }
+    return op;
+}
+
+QVariantMap RustSdkMatrixClient::pollVoters(const QString &roomId,
+                                          const QString &threadRootId,
+                                          const QString &pollStartEventId)
+{
+    if (!m_rustHandle || roomId.isEmpty() || pollStartEventId.isEmpty())
+        return {};
+    const QByteArray roomBytes = roomId.toUtf8();
+    const QByteArray threadBytes = threadRootId.toUtf8();
+    const QByteArray eventBytes = pollStartEventId.toUtf8();
+    const QString json = takeRustString(mx_rust_timeline_poll_voters(
+        m_rustHandle, roomBytes.constData(), threadBytes.constData(),
+        eventBytes.constData()));
+    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8());
+    return doc.isObject() ? doc.object().toVariantMap() : QVariantMap{};
+}
+
 quint64 RustSdkMatrixClient::createPoll(const QString &roomId,
                                         const QString &threadRootId,
                                         const QString &question,
                                         const QStringList &answers,
+                                        const QStringList &answerIds,
                                         bool undisclosed,
                                         int maxSelections)
 {
@@ -4208,14 +4257,18 @@ quint64 RustSdkMatrixClient::createPoll(const QString &roomId,
         refuseUntilTimelineReady("createPoll");
         return 0;
     }
+    if (!answerIds.isEmpty() && answerIds.size() != answers.size())
+        return 0;
     const quint64 op = nextOpId();
     const QByteArray roomBytes = roomId.toUtf8();
     const QByteArray threadBytes = threadRootId.toUtf8();
     const QByteArray questionBytes = question.toUtf8();
     const QByteArray answerBytes = answers.join(QLatin1Char('\n')).toUtf8();
+    const QByteArray answerIdBytes = answerIds.join(QLatin1Char('\n')).toUtf8();
     const QString result = takeRustString(mx_rust_timeline_poll_create(
         m_rustHandle, roomBytes.constData(), threadBytes.constData(),
         questionBytes.constData(), answerBytes.constData(),
+        answerIdBytes.constData(),
         undisclosed ? 1 : 0,
         static_cast<unsigned int>(qMax(1, maxSelections)), op));
     if (!result.isEmpty()) {
@@ -17632,9 +17685,35 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
             if (!userIds.isEmpty())
                 Q_EMIT roomSendFailureUsers(opId(), userIds);
         }
+        const QString transactionId =
+            event.value(QStringLiteral("transaction_id")).toString();
+        if (!transactionId.isEmpty())
+            Q_EMIT pollCreateQueued(opId(), transactionId);
         Q_EMIT roomSendFinished(
             opId(), event.value(QStringLiteral("room_id")).toString(), ok,
             event.value(QStringLiteral("category")).toString());
+        return true;
+    }
+    if (type == QLatin1String("poll_create_recovered")) {
+        Q_EMIT pollCreateRecovered(
+            event.value(QStringLiteral("transaction_id")).toString(),
+            event.value(QStringLiteral("room_id")).toString(),
+            event.value(QStringLiteral("event_id")).toString(),
+            event.value(QStringLiteral("user_id")).toString());
+        return true;
+    }
+    if (type == QLatin1String("poll_create_settled")) {
+        Q_EMIT pollCreateSettled(
+            event.value(QStringLiteral("transaction_id")).toString(),
+            event.value(QStringLiteral("room_id")).toString(),
+            event.value(QStringLiteral("event_id")).toString());
+        return true;
+    }
+    if (type == QLatin1String("poll_end_background_result")) {
+        Q_EMIT pollEndBackgroundFinished(
+            opId(), event.value(QStringLiteral("room_id")).toString(),
+            event.value(QStringLiteral("event_id")).toString(),
+            event.value(QStringLiteral("ok")).toBool());
         return true;
     }
     if (type == QLatin1String("scheduled_update_result")) {

@@ -583,6 +583,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     lightning::clipboard::writeNotifier() = noteCopy;
     m_policy       = std::make_unique<PolicyListController>(this);
     m_roomCards    = std::make_unique<RoomCardsController>(this);
+    m_pollDecision = std::make_unique<PollDecision>(this);
+    m_pollClose    = std::make_unique<PollCloseController>(this);
     m_moderationQueue = std::make_unique<ModerationQueueController>(this);
     m_about        = std::make_unique<AboutController>(this);
     connect(m_about.get(), &AboutController::clipboardCopied, this,
@@ -1500,6 +1502,11 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 m_messageExpiry->setEnabled(m_settings->labsMessageExpiry());
             });
     m_roomCards->setReminders(m_reminders.get());
+    m_pollClose->setSettings(m_settings.get());
+    m_pollClose->setActiveUser(m_settings->activeAccountUserId());
+    connect(m_settings.get(), &SettingsManager::sessionChanged, this, [this] {
+        m_pollClose->setActiveUser(m_settings->activeAccountUserId());
+    });
     m_followUps = std::make_unique<FollowUpController>(this);
     m_roomKnowledge = std::make_unique<RoomKnowledgeController>(this);
     m_followUps->setRoomNameSource([this](const QString &roomId) {
@@ -2606,6 +2613,12 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_qrLogin->setClient(m_client.get());
     m_policy->setClient(m_client.get());
     m_roomCards->setClient(m_client.get());
+    m_pollClose->setClient(m_client.get());
+    connect(m_client.get(), &MatrixClient::initialSyncDoneChanged,
+            m_pollClose.get(), [this] {
+                if (m_client && m_client->initialSyncDone())
+                    m_pollClose->reload();
+            });
     m_moderationQueue->setClient(m_client.get());
     m_about->setClient(m_client.get());
     applyPrivacyPreferences();
@@ -12041,6 +12054,67 @@ int AppController::displayNameLength(const QString &name) const
         ++points;
     }
     return points;
+}
+
+QVariantList AppController::pollVoters(const QString &roomId,
+                                       const QString &threadRootId,
+                                       const QString &pollEventId) const
+{
+    return pollVoterRows(m_client.get(), roomId, threadRootId, pollEventId);
+}
+
+QVariantList AppController::pollVoterRows(MatrixClient *client,
+                                          const QString &roomId,
+                                          const QString &threadRootId,
+                                          const QString &pollEventId)
+{
+    QVariantList out;
+    if (!client || roomId.isEmpty() || pollEventId.isEmpty())
+        return out;
+    const QString lookup = threadRootId.isEmpty()
+        ? roomId : MatrixClient::threadTimelineId(roomId, threadRootId);
+    QStringList order;
+    QStringList texts;
+    bool found = false;
+    bool ended = false;
+    bool disclosed = false;
+    for (const TimelineEvent &event : client->timeline(lookup)) {
+        if (event.eventId != pollEventId || event.type != TimelineEvent::Poll)
+            continue;
+        found = true;
+        ended = event.pollEnded;
+        disclosed = event.pollKind == QLatin1String("disclosed");
+        for (const PollAnswer &answer : event.pollAnswers) {
+            order.append(answer.id);
+            texts.append(answer.text);
+        }
+        break;
+    }
+    if (!found || !PollDecision::votersVisible(ended, disclosed))
+        return out;
+    const QVariantMap byAnswer = client->pollVoters(roomId, threadRootId, pollEventId);
+    if (order.isEmpty()) {
+        order = byAnswer.keys();
+        order.sort();
+    }
+    for (int i = 0; i < order.size(); ++i) {
+        const QString id = order.at(i);
+        QVariantList voters;
+        const QVariantList ids = byAnswer.value(id).toList();
+        for (const QVariant &value : ids) {
+            const QString userId = value.toString();
+            voters.append(QVariantMap{
+                {QStringLiteral("userId"), userId},
+                {QStringLiteral("name"), client->displayNameFor(roomId, userId)},
+            });
+        }
+        out.append(QVariantMap{
+            {QStringLiteral("answerId"), id},
+            {QStringLiteral("answerText"), i < texts.size() ? texts.at(i) : id},
+            {QStringLiteral("voters"), voters},
+        });
+    }
+    return out;
 }
 
 QString AppController::cachedOwnDisplayName() const

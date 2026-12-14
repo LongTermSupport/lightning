@@ -16,6 +16,13 @@ Dialog {
     property string openedAccountId: ""
     property var answerModel: ListModel {}
     property int answerRevision: 0
+    property int closeRevision: 0
+    property bool dateMode: false
+    readonly property var durationValues: [0, 15, 30, 60, 90, 120, 180, 240, 1440]
+    function durationMin(row) {
+        var i = row.durationIndex
+        return (i >= 0 && i < durationValues.length) ? durationValues[i] : 60
+    }
     function bumpAnswerRevision() { answerRevision = answerRevision + 1 }
     // Removal lives here, not in the delegate: a statement after remove() in
     // the delegate's handler runs in a destroyed context ("root is not
@@ -27,6 +34,24 @@ Dialog {
     function focusAnswer(i) {
         var item = answerRepeater.itemAt(i)
         if (item && item.answerField) item.answerField.forceActiveFocus()
+    }
+    function focusDateField(i) {
+        var item = answerRepeater.itemAt(i)
+        if (item && item.dateField) item.dateField.forceActiveFocus()
+    }
+    function acceptOption(index) {
+        var last = answerModel.count - 1
+        if (index < last) {
+            if (dateMode) focusDateField(index + 1)
+            else focusAnswer(index + 1)
+        } else if (answerModel.count < maxAnswers) {
+            answerModel.append({ answerText: "", dateText: "", timeText: "",
+                                 durationIndex: 3 })
+            if (dateMode) focusDateField(index + 1)
+            else focusAnswer(index + 1)
+        } else if (formValid) {
+            submit()
+        }
     }
 
     function openDialog() {
@@ -46,13 +71,21 @@ Dialog {
     function resetAll() {
         questionField.text = ""
         answerModel.clear()
-        answerModel.append({ answerText: "" })
-        answerModel.append({ answerText: "" })
+        answerModel.append({ answerText: "", dateText: "", timeText: "",
+                             durationIndex: 3 })
+        answerModel.append({ answerText: "", dateText: "", timeText: "",
+                             durationIndex: 3 })
         undisclosedSwitch.checked = false
         multipleSwitch.checked = false
+        closeSwitch.checked = false
+        closeDateField.text = ""
+        closeTimeField.text = ""
+        dateMode = false
         answerRevision = 0
+        closeRevision = 0
         sending = false
         sendFailed = false
+        pendingCloseToken = ""
     }
     function answerTexts() {
         var texts = []
@@ -62,39 +95,167 @@ Dialog {
         }
         return texts
     }
-    readonly property var previewAnswers: { answerRevision; return answerTexts() }
-    readonly property bool formValid: {
+    function dateRowStartMs(row) {
+        if (!row) return 0
+        return app.roomCards.toUtcMs((row.dateText || "").trim(),
+                                     (row.timeText || "").trim(), tzBox.currentText)
+    }
+    function dateOptionIsBlank(row) {
+        return (row.dateText || "").trim().length === 0
+               && (row.timeText || "").trim().length === 0
+    }
+    function hasDateText() {
+        for (var i = 0; i < answerModel.count; ++i)
+            if (!dateOptionIsBlank(answerModel.get(i))) return true
+        return false
+    }
+    function dateStartInBounds(ms) {
+        var now = Date.now()
+        return ms >= now - 24 * 3600 * 1000 && ms <= now + 5 * 366 * 24 * 3600 * 1000
+    }
+    function dateOptionsAllValid() {
+        for (var i = 0; i < answerModel.count; ++i) {
+            var row = answerModel.get(i)
+            if (dateOptionIsBlank(row)) continue
+            var start = dateRowStartMs(row)
+            if (start <= 0 || !dateStartInBounds(start)) return false
+        }
+        return true
+    }
+    function dateOptions() {
+        var out = []
+        for (var i = 0; i < answerModel.count; ++i) {
+            var row = answerModel.get(i)
+            if (dateOptionIsBlank(row)) continue
+            var start = dateRowStartMs(row)
+            if (start <= 0) continue
+            var dur = durationMin(row)
+            out.push({ startMs: start, durationMin: dur,
+                       id: app.pollDecision.answerId(start, dur),
+                       text: app.pollDecision.whenText(start, dur, tzBox.currentText) })
+        }
+        return out
+    }
+    function closeMs() {
+        return app.roomCards.toUtcMs(closeDateField.text.trim(),
+                                     closeTimeField.text.trim(), tzBox.currentText)
+    }
+    readonly property bool closeValid: {
+        closeRevision; closeSwitch.checked
+        if (!closeSwitch.checked) return true
+        var ms = closeMs()
+        return ms > Date.now()
+    }
+    function submittedQuestion() {
+        var q = questionField.text.trim()
+        if (q.length === 0 || !closeSwitch.checked) return q
+        var ms = closeMs()
+        if (ms <= 0) return q
+        return q + app.pollDecision.closeText(ms, tzBox.currentText)
+    }
+    readonly property var previewAnswers: {
+        answerRevision; closeRevision; dateMode
+        return dateMode ? dateOptions().map(function(o) { return o.text })
+                        : answerTexts()
+    }
+    readonly property bool dateOptionsOk: {
         answerRevision
-        return questionField.text.trim().length > 0
-               && answerTexts().length >= 2
+        if (!dateOptionsAllValid()) return false
+        var options = dateOptions()
+        if (options.length < 2 || options.length > maxAnswers) return false
+        for (var i = 0; i < options.length; ++i)
+            for (var j = i + 1; j < options.length; ++j)
+                if (options[i].id === options[j].id) return false
+        return true
+    }
+    function dateErrorText() {
+        for (var i = 0; i < answerModel.count; ++i) {
+            var row = answerModel.get(i)
+            if (dateOptionIsBlank(row)) continue
+            var start = dateRowStartMs(row)
+            if (start <= 0)
+                return qsTr("This date and time does not exist in the selected time zone.")
+            if (!dateStartInBounds(start))
+                return qsTr("Choose a start between one day ago and five years from now.")
+        }
+        if (dateOptions().length < 2)
+            return qsTr("Add at least two dates and times.")
+        return qsTr("Each date option must be different.")
+    }
+    readonly property bool formValid: {
+        answerRevision; closeRevision; dateMode
+        if (questionField.text.trim().length === 0 || !closeValid)
+            return false
+        return dateMode ? dateOptionsOk : answerTexts().length >= 2
     }
 
     // The draft is retired only once the send queue holds the poll.
     property bool sending: false
     property bool sendFailed: false
+    property string pendingCloseToken: ""
     function submit() {
         if (!formValid || sending || !targetStillOpen()) return
-        var answers = answerTexts()
-        sendFailed = !root.target.createPoll(
-            questionField.text.trim(), answers,
-            undisclosedSwitch.checked,
-            multipleSwitch.checked ? answers.length : 1)
+        const pollQuestion = submittedQuestion()
+        const pollCloseAt = closeSwitch.checked ? closeMs() : 0
+        const pollRoom = root.target ? (root.target.roomId || "") : ""
+        const pollThread = (root.target && root.target.rootEventId !== undefined)
+            ? (root.target.rootEventId || "") : ""
+        pendingCloseToken = (pollCloseAt > 0 && pollRoom.length > 0)
+            ? app.pollClose.beginPending(pollRoom, pollThread, pollCloseAt)
+            : ""
+        if (dateMode) {
+            var options = dateOptions()
+            var texts = [], ids = []
+            for (var i = 0; i < options.length; ++i) {
+                texts.push(options[i].text)
+                ids.push(options[i].id)
+            }
+            sendFailed = !root.target.createPollWithIds(
+                pollQuestion, texts, ids,
+                undisclosedSwitch.checked, texts.length)
+        } else {
+            var answers = answerTexts()
+            sendFailed = !root.target.createPoll(
+                pollQuestion, answers,
+                undisclosedSwitch.checked,
+                multipleSwitch.checked ? answers.length : 1)
+        }
+        if (sendFailed && pendingCloseToken.length > 0) {
+            app.pollClose.cancelPending(pendingCloseToken)
+            pendingCloseToken = ""
+        }
         sending = !sendFailed
     }
     Connections {
         target: root.target
-        function onPollCreateFinished(ok) {
+        function onPollCreateFinished(ok, transactionId) {
             if (!root.sending) return
             root.sending = false
-            if (ok) root.close()
-            else root.sendFailed = true
+            if (ok) {
+                if (root.pendingCloseToken.length > 0) {
+                    app.pollClose.bindPending(root.pendingCloseToken,
+                                              transactionId ? transactionId : "")
+                    root.pendingCloseToken = ""
+                }
+                root.close()
+            } else {
+                if (root.pendingCloseToken.length > 0) {
+                    app.pollClose.cancelPending(root.pendingCloseToken)
+                    root.pendingCloseToken = ""
+                }
+                root.sendFailed = true
+            }
         }
     }
 
     readonly property bool dirty: {
-        answerRevision
+        answerRevision; closeRevision; dateMode
         return questionField.text.trim().length > 0
                || answerTexts().length > 0
+               || (dateMode && hasDateText())
+               || closeSwitch.checked
+               || closeDateField.text.length > 0
+               || closeTimeField.text.length > 0
     }
     // A queued poll cannot be withdrawn, so it is not dismissable while pending.
     function maybeClose() {
@@ -207,6 +368,33 @@ Dialog {
             }
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: AppTheme.spacing8
+            AppButton {
+                storm: true
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                objectName: "pollTextModeButton"
+                text: qsTr("Text options")
+                checkable: true
+                checked: !root.dateMode
+                Accessible.name: qsTr("Text poll answers")
+                onClicked: root.dateMode = false
+            }
+            AppButton {
+                storm: true
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                objectName: "pollDateModeButton"
+                text: qsTr("Date and time options")
+                checkable: true
+                checked: root.dateMode
+                Accessible.name: qsTr("Date and time poll options")
+                onClicked: root.dateMode = true
+            }
+        }
+
         Flickable {
             id: pollBodyFlick
             objectName: "pollBodyFlick"
@@ -297,8 +485,30 @@ Dialog {
                     }
 
                     MenuSectionLabel {
-                        text: qsTr("Options")
+                        text: root.dateMode ? qsTr("Dates and times")
+                                            : qsTr("Options")
                         Layout.topMargin: AppTheme.spacing8
+                    }
+                    RowLayout {
+                        visible: root.dateMode
+                        Layout.fillWidth: true
+                        spacing: AppTheme.spacing8
+                        Label {
+                            text: qsTr("Time zone")
+                            color: AppTheme.stormTextSecondary
+                            font.pixelSize: AppTheme.textBody
+                        }
+                        AppComboBox {
+                            id: tzBox
+                            storm: true
+                            Layout.fillWidth: true
+                            filterable: true
+                            filterPlaceholder: qsTr("Search time zones")
+                            model: app.roomCards.timeZones()
+                            Component.onCompleted:
+                                currentIndex = Math.max(0, model.indexOf(
+                                    app.roomCards.systemTimeZone()))
+                        }
                     }
                     Repeater {
                         id: answerRepeater
@@ -306,6 +516,10 @@ Dialog {
                         delegate: Rectangle {
                             id: answerDelegate
                             readonly property alias answerField: answerFieldItem
+                            readonly property alias dateField: dateFieldItem
+                            readonly property alias timeField: timeFieldItem
+                            readonly property int initialDuration:
+                                model.durationIndex === undefined ? 3 : model.durationIndex
                             Layout.fillWidth: true
                             radius: AppTheme.radiusTile
                             color: "transparent"
@@ -321,6 +535,7 @@ Dialog {
                                 AppTextField {
                                     id: answerFieldItem
                                     storm: true
+                                    visible: !root.dateMode
                                     objectName: "pollAnswerField"
                                     Layout.fillWidth: true
                                     placeholderText: qsTr("Answer %1").arg(index + 1)
@@ -331,16 +546,54 @@ Dialog {
                                             index, "answerText", text)
                                         root.bumpAnswerRevision()
                                     }
-                                    onAccepted: {
-                                        var last = root.answerModel.count - 1
-                                        if (index < last) {
-                                            root.focusAnswer(index + 1)
-                                        } else if (root.answerModel.count < root.maxAnswers) {
-                                            root.answerModel.append({ answerText: "" })
-                                            root.focusAnswer(index + 1)
-                                        } else if (root.formValid) {
-                                            root.submit()
-                                        }
+                                    onAccepted: root.acceptOption(index)
+                                }
+                                AppTextField {
+                                    id: dateFieldItem
+                                    storm: true
+                                    visible: root.dateMode
+                                    objectName: "pollDateField"
+                                    Layout.fillWidth: true
+                                    placeholderText: qsTr("YYYY-MM-DD")
+                                    text: model.dateText || ""
+                                    Accessible.name: qsTr("Date option %1").arg(index + 1)
+                                    onTextEdited: {
+                                        root.answerModel.setProperty(
+                                            index, "dateText", text)
+                                        root.bumpAnswerRevision()
+                                    }
+                                    onAccepted: root.acceptOption(index)
+                                }
+                                AppTextField {
+                                    id: timeFieldItem
+                                    storm: true
+                                    visible: root.dateMode
+                                    objectName: "pollTimeField"
+                                    Layout.preferredWidth: 82
+                                    placeholderText: qsTr("HH:mm")
+                                    text: model.timeText || ""
+                                    Accessible.name: qsTr("Start time for option %1")
+                                                    .arg(index + 1)
+                                    onTextEdited: {
+                                        root.answerModel.setProperty(
+                                            index, "timeText", text)
+                                        root.bumpAnswerRevision()
+                                    }
+                                    onAccepted: root.acceptOption(index)
+                                }
+                                AppComboBox {
+                                    storm: true
+                                    visible: root.dateMode
+                                    objectName: "pollDurationField"
+                                    Layout.preferredWidth: 92
+                                    model: root.durationValues
+                                    currentIndex: answerDelegate.initialDuration
+                                    Accessible.name: qsTr("Duration for option %1, minutes")
+                                                    .arg(index + 1)
+                                    onActivated: {
+                                        root.answerModel.setProperty(
+                                            index, "durationIndex", currentIndex)
+                                        root.bumpAnswerRevision()
                                     }
                                 }
                                 IconButton {
@@ -350,7 +603,9 @@ Dialog {
                                     iconSize: 14
                                     implicitWidth: 24; implicitHeight: 24
                                     enabled: root.answerModel.count > 2
-                                    Accessible.name: qsTr("Remove answer %1").arg(index + 1)
+                                    Accessible.name: root.dateMode
+                                        ? qsTr("Remove date option %1").arg(index + 1)
+                                        : qsTr("Remove answer %1").arg(index + 1)
                                     onClicked: root.removeAnswer(index)
                                 }
                             }
@@ -374,7 +629,10 @@ Dialog {
                         Accessible.role: Accessible.Button
                         Accessible.name: qsTr("Add another poll answer")
                         function activateAdd() {
-                            if (enabled) root.answerModel.append({ answerText: "" })
+                            if (enabled)
+                                root.answerModel.append(
+                                    { answerText: "", dateText: "", timeText: "",
+                                      durationIndex: 3 })
                         }
                         Keys.onReturnPressed: activateAdd()
                         Keys.onSpacePressed: activateAdd()
@@ -410,6 +668,19 @@ Dialog {
                         }
                     }
 
+                    Label {
+                        objectName: "pollDateError"
+                        visible: root.dateMode && !root.dateOptionsOk
+                                 && questionField.text.trim().length > 0
+                        Layout.fillWidth: true
+                        text: root.dateErrorText()
+                        color: AppTheme.stormDanger
+                        font.pixelSize: AppTheme.textMeta
+                        lineHeight: AppTheme.lineHeightBody
+                        lineHeightMode: Text.ProportionalHeight
+                        wrapMode: Text.Wrap
+                    }
+
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.topMargin: AppTheme.spacing8
@@ -420,9 +691,11 @@ Dialog {
                             spacing: AppTheme.spacing12
                             ColumnLayout {
                                 Layout.fillWidth: true
+                                Layout.minimumWidth: 0
                                 spacing: 1
                                 Label {
                                     objectName: "pollUndisclosedLabel"
+                                    Layout.minimumWidth: 0
                                     text: qsTr("Hide results until the poll ends")
                                     color: AppTheme.stormText
                                     font.pixelSize: AppTheme.textBody
@@ -432,7 +705,8 @@ Dialog {
                                     wrapMode: Text.Wrap
                                 }
                                 Label {
-                                    text: qsTr("Voters see the tallies only after you end the poll.")
+                                    Layout.minimumWidth: 0
+                                    text: qsTr("Votes are still visible to everyone's apps in this room. This is not an anonymous poll.")
                                     color: AppTheme.stormTextMuted
                                     font.pixelSize: AppTheme.textMeta
                                     Layout.fillWidth: true
@@ -453,6 +727,7 @@ Dialog {
                             Layout.fillWidth: true
                             spacing: AppTheme.spacing12
                             Label {
+                                Layout.minimumWidth: 0
                                 objectName: "pollMultipleLabel"
                                 text: qsTr("Allow choosing multiple answers")
                                 color: AppTheme.stormText
@@ -468,6 +743,82 @@ Dialog {
                                 Accessible.name: qsTr("Allow choosing multiple answers")
                                 onToggled: checked = !checked
                             }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: AppTheme.spacing12
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                spacing: 1
+                                Label {
+                                    Layout.minimumWidth: 0
+                                    text: qsTr("Close the poll at a set time")
+                                    color: AppTheme.stormText
+                                    font.pixelSize: AppTheme.textBody
+                                    Layout.fillWidth: true
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    wrapMode: Text.Wrap
+                                }
+                                Label {
+                                    Layout.minimumWidth: 0
+                                    text: qsTr("The close time is added to the question, "
+                                               + "because polls have no close field.")
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.textMeta
+                                    Layout.fillWidth: true
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                            AppSwitch {
+                                id: closeSwitch
+                                objectName: "pollCloseSwitch"
+                                Accessible.name: qsTr("Close the poll at a set time")
+                                onToggled: {
+                                    root.closeSwitch.checked = !root.closeSwitch.checked
+                                    root.closeRevision = root.closeRevision + 1
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            visible: closeSwitch.checked
+                            Layout.fillWidth: true
+                            spacing: AppTheme.spacing8
+                            AppTextField {
+                                id: closeDateField
+                                storm: true
+                                objectName: "pollCloseDateField"
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Close date YYYY-MM-DD")
+                                Accessible.name: qsTr("Poll close date")
+                                onTextEdited: root.closeRevision = root.closeRevision + 1
+                            }
+                            AppTextField {
+                                id: closeTimeField
+                                storm: true
+                                objectName: "pollCloseTimeField"
+                                Layout.preferredWidth: 100
+                                placeholderText: qsTr("HH:mm")
+                                Accessible.name: qsTr("Poll close time")
+                                onTextEdited: root.closeRevision = root.closeRevision + 1
+                            }
+                        }
+
+                        Label {
+                            objectName: "pollCloseError"
+                            visible: closeSwitch.checked && !root.closeValid
+                            Layout.fillWidth: true
+                            text: qsTr("Enter a close date and time in the future.")
+                            color: AppTheme.stormDanger
+                            font.pixelSize: AppTheme.textMeta
+                            lineHeight: AppTheme.lineHeightBody
+                            lineHeightMode: Text.ProportionalHeight
+                            wrapMode: Text.Wrap
                         }
                     }
                 }
@@ -503,7 +854,7 @@ Dialog {
                                 objectName: "pollPreviewQuestion"
                                 Layout.fillWidth: true
                                 text: questionField.text.trim().length > 0
-                                      ? questionField.text
+                                      ? root.submittedQuestion()
                                       : qsTr("Ask a question…")
                                 textFormat: Text.PlainText
                                 color: questionField.text.trim().length > 0
@@ -567,7 +918,7 @@ Dialog {
                             Label {
                                 objectName: "pollPreviewVoteLine"
                                 text: undisclosedSwitch.checked
-                                      ? qsTr("0 votes · anonymous")
+                                      ? qsTr("0 votes · results hidden until the poll ends")
                                       : qsTr("0 votes")
                                 color: AppTheme.stormTextMuted
                                 font.pixelSize: AppTheme.textMeta

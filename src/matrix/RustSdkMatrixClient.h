@@ -317,10 +317,19 @@ public:
     void endPoll(const QString &roomId,
                  const QString &threadRootId,
                  const QString &pollStartEventId) override;
+    void reconcilePollSettles() override;
+    quint64 endPollInBackground(const QString &roomId,
+                                const QString &threadRootId,
+                                const QString &pollStartEventId,
+                                const QString &transactionId) override;
+    QVariantMap pollVoters(const QString &roomId,
+                           const QString &threadRootId,
+                           const QString &pollStartEventId) override;
     quint64 createPoll(const QString &roomId,
                        const QString &threadRootId,
                        const QString &question,
                        const QStringList &answers,
+                       const QStringList &answerIds,
                        bool undisclosed,
                        int maxSelections) override;
 

@@ -35,6 +35,7 @@
 #include "app/AppController.h"
 #include "matrix/MockMatrixClient.h"
 #include "models/MessageComposer.h"
+#include "models/PollDecision.h"
 
 namespace {
 constexpr int kSignalTimeoutMs = 5000;
@@ -525,6 +526,122 @@ private Q_SLOTS:
         QVERIFY2(hint->isVisible(), "a refused pick gave no explanation");
         toggle("a1");
         QCOMPARE(own(), QStringList{QStringLiteral("a2")});
+    }
+
+    void aDatePollShowsLocalTimesBestTimesAndCreatesAnEvent()
+    {
+        AppController app(AppController::MockBackend);
+        QQmlApplicationEngine engine;
+        QVariantMap fixture = pollFixture();
+        const qint64 eventTs = QDateTime::currentDateTimeUtc().toMSecsSinceEpoch();
+        fixture.insert(QStringLiteral("timestamp"),
+                       QDateTime::fromMSecsSinceEpoch(eventTs));
+        fixture.insert(QStringLiteral("sender"), QStringLiteral("@alice:mock.local"));
+        fixture.insert(QStringLiteral("isOwn"), true);
+        fixture.insert(QStringLiteral("pollQuestion"), QStringLiteral("When?"));
+        fixture.insert(QStringLiteral("pollTotalVoters"), 4);
+        const QVariantList ids{
+            PollDecision::encodeId(eventTs + 2 * 3600000, 60),
+            PollDecision::encodeId(eventTs + 3600000, 60),
+            PollDecision::encodeId(eventTs + 3 * 3600000, 0),
+        };
+        QVariantList answers;
+        for (int i = 0; i < ids.size(); ++i) {
+            answers.append(QVariantMap{
+                {QStringLiteral("id"), ids.at(i)},
+                {QStringLiteral("text"), QStringLiteral("option %1").arg(i)},
+                {QStringLiteral("count"), i == 1 ? 3 : (i == 0 ? 3 : 1)},
+                {QStringLiteral("byMe"), false},
+            });
+        }
+        fixture.insert(QStringLiteral("pollAnswers"), answers);
+        engine.rootContext()->setContextProperty("app", &app);
+        engine.rootContext()->setContextProperty("model", fixture);
+        QSignalSpy created(&engine, &QQmlApplicationEngine::objectCreated);
+        engine.loadFromModule(QStringLiteral("MatrixClient"),
+                              QStringLiteral("MessageDelegate"));
+        QVERIFY(!created.isEmpty() || created.wait(kSignalTimeoutMs));
+        auto *root = qobject_cast<QQuickItem *>(
+            created.at(0).at(0).value<QObject *>());
+        QVERIFY2(root, "MessageDelegate did not load");
+        QQuickWindow window;
+        window.resize(720, 700);
+        root->setParentItem(window.contentItem());
+        root->setWidth(640);
+        window.show();
+        settle();
+
+        QQuickItem *card = findVisual(root, QStringLiteral("pollCard"));
+        QVERIFY(card);
+        QVERIFY2(card->property("datePoll").toBool(), "the date poll was not recognised");
+        QVERIFY(!card->property("accessibleText").toString().isEmpty());
+        QList<QQuickItem *> local;
+        findAllVisual(root, QStringLiteral("pollAnswerLocalTime"), local);
+        QCOMPARE(local.size(), 3);
+        for (QQuickItem *line : std::as_const(local))
+            QVERIFY(!line->property("text").toString().isEmpty());
+        QQuickItem *best = findVisual(root, QStringLiteral("pollBestTimes"));
+        QVERIFY(best && best->isVisible());
+        QVERIFY2(best->property("text").toString().contains(QStringLiteral("option 0"))
+                     && best->property("text").toString().contains(QStringLiteral("option 1")),
+                 "the tied best times were not both listed");
+        QQuickItem *copy = findVisual(root, QStringLiteral("pollCopyResultsButton"));
+        QQuickItem *who = findVisual(root, QStringLiteral("pollWhoVotedButton"));
+        QVERIFY(copy && copy->isVisible());
+        QVERIFY(who && who->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(card, "showVoters"));
+        settle();
+        QQuickItem *votersLoader = findVisual(root, QStringLiteral("pollVotersLoader"));
+        QVERIFY2(votersLoader, "no lazy voters loader");
+        QObject *popup = votersLoader->property("item").value<QObject *>();
+        QVERIFY2(popup, "Who voted did not load its lazy popup");
+        QVERIFY(popup->property("visible").toBool());
+
+        QVariant answer = answers.at(0);
+        QVERIFY(QMetaObject::invokeMethod(card, "createEvent", Q_ARG(QVariant, answer)));
+        settle();
+        QQuickItem *title = findVisual(root, QStringLiteral("createCardTitle"));
+        if (!title)
+            title = findVisual(window.contentItem(), QStringLiteral("createCardTitle"));
+        QVERIFY2(title, "Create event did not open the card dialog");
+        QCOMPARE(title->property("text").toString(), QStringLiteral("When?"));
+    }
+
+    void pollVotersReadsThreadPollsAndHidesRunningUndisclosed()
+    {
+        const QString room = QStringLiteral("!poll:mock.local");
+        const QString root = QStringLiteral("$root:mock.local");
+        const QString event = QStringLiteral("$poll:mock.local");
+        MockMatrixClient client;
+        TimelineEvent poll;
+        poll.eventId = event;
+        poll.roomId = room;
+        poll.sender = QStringLiteral("@alice:mock.local");
+        poll.type = TimelineEvent::Poll;
+        poll.pollKind = QStringLiteral("disclosed");
+        poll.pollEnded = false;
+        poll.pollQuestion = QStringLiteral("When?");
+        poll.pollAnswers.append({QStringLiteral("a"), QStringLiteral("A")});
+        poll.pollAnswers.append({QStringLiteral("b"), QStringLiteral("B")});
+        client.resetTimelineForTest(MatrixClient::threadTimelineId(room, root),
+                                    {poll}, 0);
+        client.setPollVotersForTest(
+            room, root, event,
+            QVariantMap{{QStringLiteral("a"), QStringList{QStringLiteral("@bob:test")}}});
+        const QVariantList rows = AppController::pollVoterRows(&client, room, root, event);
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows.first().toMap().value(QStringLiteral("voters")).toList().size(), 1);
+
+        poll.pollKind = QStringLiteral("undisclosed");
+        poll.pollEnded = false;
+        client.resetTimelineForTest(MatrixClient::threadTimelineId(room, root),
+                                    {poll}, 0);
+        QVERIFY(AppController::pollVoterRows(&client, room, root, event).isEmpty());
+
+        poll.pollEnded = true;
+        client.resetTimelineForTest(MatrixClient::threadTimelineId(room, root),
+                                    {poll}, 0);
+        QCOMPARE(AppController::pollVoterRows(&client, room, root, event).size(), 2);
     }
 
     void aPendingVoteIsCheckedAndAnnouncedBeforeTheEchoArrives()
