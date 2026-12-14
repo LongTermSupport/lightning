@@ -75,6 +75,29 @@ AppDialog {
         app.rtc.discover(root.roomId)
     }
 
+    function ensureVisible(item) {
+        var flick = scroller.contentItem
+        if (!item || !flick || !flick.contentHeight)
+            return
+        for (var p = item; p && p !== body; p = p.parent) {}
+        if (!p)
+            return
+        var top = item.mapToItem(body, 0, 0).y
+        var bottom = top + item.height
+        var y = flick.contentY
+        if (top < y)
+            y = top
+        else if (bottom > y + flick.height)
+            y = bottom - flick.height
+        flick.contentY = Math.max(0, Math.min(y, flick.contentHeight - flick.height))
+    }
+    Connections {
+        target: scroller.Window.window
+        function onActiveFocusItemChanged() {
+            root.ensureVisible(scroller.Window.window.activeFocusItem)
+        }
+    }
+
     onOpened: root.checkConnection()
     onClosed: app.audioTester.stop()
     Component.onDestruction: {
@@ -86,6 +109,7 @@ AppDialog {
         id: scroller
         objectName: "callPreflightScroller"
         contentWidth: availableWidth
+        contentHeight: body.implicitHeight
         implicitHeight: Math.min(body.implicitHeight, 520)
         clip: true
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff

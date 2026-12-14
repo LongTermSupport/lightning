@@ -8330,6 +8330,99 @@ ApplicationWindow {
 #endif
     }
 
+    void thePreflightPanelScrollsToTheCameraSectionAtSmallWindows()
+    {
+        AppController controller(AppController::MockBackend);
+        QSignalSpy loginSpy(controller.auth(), &AuthManager::loginSucceeded);
+        controller.auth()->login(QStringLiteral("https://mock.local"),
+                                 QStringLiteral("alice"),
+                                 QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+
+ApplicationWindow {
+    width: 640
+    height: 900
+    visible: true
+    property alias panel: p
+    CallPreflightPanel { id: p; roomId: "!call:mock.local" }
+}
+)"), QUrl(QStringLiteral("qrc:/preflightscrolltest.qml")));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> owner(component.create());
+        QVERIFY2(owner != nullptr, qPrintable(component.errorString()));
+        auto *panel = owner->property("panel").value<QObject *>();
+        QVERIFY(panel != nullptr);
+        auto *window = qobject_cast<QQuickWindow *>(owner.get());
+        QVERIFY(window);
+
+        QVERIFY(QMetaObject::invokeMethod(panel, "open"));
+        settle();
+        QVERIFY(panel->property("opened").toBool());
+
+        auto *scroller = panel->findChild<QQuickItem *>(
+            QStringLiteral("callPreflightScroller"));
+        QVERIFY(scroller);
+        auto *flick = scroller->property("contentItem").value<QQuickItem *>();
+        QVERIFY(flick);
+        auto *cameraSection = panel->findChild<QQuickItem *>(
+            QStringLiteral("cameraPreviewSection"));
+        QVERIFY(cameraSection);
+
+        // At a tall window the viewport is the capped 520, still shorter
+        // than the body: the flickable must report the full body height.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            scroller->property("contentHeight").toReal()
+                > scroller->property("height").toReal(),
+            3000);
+
+        window->resize(640, 360);
+        QTRY_VERIFY_WITH_TIMEOUT(panel->property("height").toReal() <= 360,
+                                 3000);
+        settle();
+        QVERIFY2(scroller->property("contentHeight").toReal()
+                     > scroller->property("height").toReal(),
+                 "the body must stay taller than the small viewport");
+        QCOMPARE(flick->property("contentY").toReal(), 0.0);
+
+        auto *slider = panel->findChild<QQuickItem *>(
+            QStringLiteral("microphoneGainSlider"));
+        QVERIFY(slider);
+        slider->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(flick->property("contentY").toReal() > 0.0,
+                                 3000);
+        const QPointF sliderTop = slider->mapToItem(flick, QPointF(0, 0));
+        QVERIFY2(sliderTop.y() >= -1.0
+                     && sliderTop.y() + slider->height()
+                         <= flick->height() + 1.0,
+                 qPrintable(QStringLiteral("slider at %1 in a %2 viewport")
+                                .arg(sliderTop.y()).arg(flick->height())));
+
+        const qreal maxY = flick->property("contentHeight").toReal()
+                           - flick->property("height").toReal();
+        QVERIFY(maxY > 0.0);
+        QVERIFY(flick->setProperty("contentY", maxY));
+        settle();
+        const QPointF sectionTop =
+            cameraSection->mapToItem(flick, QPointF(0, 0));
+        QVERIFY2(sectionTop.y() < flick->height()
+                     && sectionTop.y() + cameraSection->height()
+                         <= flick->height() + 2.0,
+                 qPrintable(QStringLiteral("camera section at %1+%2 in a %3 "
+                                           "viewport")
+                                .arg(sectionTop.y())
+                                .arg(cameraSection->height())
+                                .arg(flick->height())));
+    }
+
     void noiseSuppressionIsOneChoiceThatReachesTheEngine()
     {
         const QString settings =
