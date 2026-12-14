@@ -25,6 +25,17 @@ Dialog {
         typeof app !== "undefined" && app ? (app.currentRoomId || "") : ""
     readonly property string scopedRoomId:
         root.roomScope === "current" ? root.currentRoomId : ""
+    readonly property bool scopeAvailable:
+        root.roomScope !== "current" || root.currentRoomId !== ""
+    // findRoom() is a Q_INVOKABLE invisible to bindings; bump a revision on
+    // room-list changes so name-dependent bindings re-evaluate.
+    property int roomListRevision: 0
+    Connections {
+        target: typeof app !== "undefined" && app ? (app.roomList || null) : null
+        function onDataChanged() { root.roomListRevision++ }
+        function onModelReset() { root.roomListRevision++ }
+        function onRowsInserted() { root.roomListRevision++ }
+    }
     function openPanel() { root.roomScope = "any"; root.open() }
     function roomNameFor(roomId) {
         if (!roomId)
@@ -132,15 +143,18 @@ Dialog {
                 storm: true
                 dense: true
                 Layout.fillWidth: true
-                model: [
-                    { value: "any", label: qsTr("Any room") },
-                    { value: "current",
-                      label: root.currentRoomId !== ""
-                             ? qsTr("This room (%1)")
-                                   .arg(root.roomNameFor(root.currentRoomId))
-                             : qsTr("This room"),
-                      enabled: root.currentRoomId !== "" }
-                ]
+                model: {
+                    var _rev = root.roomListRevision
+                    return [
+                        { value: "any", label: qsTr("Any room") },
+                        { value: "current",
+                          label: root.currentRoomId !== ""
+                                 ? qsTr("This room (%1)")
+                                       .arg(root.roomNameFor(root.currentRoomId))
+                                 : qsTr("This room"),
+                          enabled: root.currentRoomId !== "" }
+                    ]
+                }
                 current: root.roomScope
                 onActivated: (value) => { root.roomScope = value }
             }
@@ -153,6 +167,7 @@ Dialog {
                 storm: true
                 text: qsTr("Add rule")
                 enabled: root.automation
+                         && root.scopeAvailable
                          && ruleName.text.trim().length > 0
                          && ruleContains.text.trim().length > 0
                 onClicked: {
@@ -218,7 +233,10 @@ Dialog {
                             Layout.fillWidth: true
                         }
                         Label {
-                            text: root.roomNameFor(modelData.roomId)
+                            text: {
+                                var _rev = root.roomListRevision
+                                return root.roomNameFor(modelData.roomId)
+                            }
                             textFormat: Text.PlainText
                             color: AppTheme.stormTextMuted
                             font.pixelSize: AppTheme.textMeta
@@ -273,7 +291,8 @@ Dialog {
                 storm: true
                 kind: "secondary"
                 text: qsTr("Preview")
-                enabled: ruleContains.text.trim().length > 0
+                enabled: root.scopeAvailable
+                         && ruleContains.text.trim().length > 0
                          && sampleBody.text.length > 0
                 onClicked: {
                     if (!root.automation) return

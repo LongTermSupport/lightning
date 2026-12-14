@@ -39,6 +39,28 @@ class FollowupQmlContracts(unittest.TestCase):
         self.assertEqual(preview.group(1).count("root.scopedRoomId"), 2)
         self.assertNotIn('""', preview.group(1))
         self.assertIn("root.roomNameFor(modelData.roomId)", source)
+        # Segment labels may carry a room name, which is untrusted text.
+        segmented = (ROOT / "qml" / "SegmentedControl.qml").read_text()
+        self.assertIn("textFormat: Text.PlainText", segmented)
+        # A "current" scope with no current room must not submit.
+        self.assertRegex(
+            source,
+            r'readonly property bool scopeAvailable:\s*'
+            r'root\.roomScope !== "current" \|\| root\.currentRoomId !== ""',
+        )
+        for button in ("automationAddRule", "automationPreviewRule"):
+            with self.subTest(button=button):
+                block = re.search(
+                    rf'objectName: "{button}".*?enabled:(.*?)onClicked:',
+                    source, re.S)
+                self.assertIsNotNone(block)
+                self.assertIn("root.scopeAvailable", block.group(1))
+        # Room names arrive after load; bindings must re-evaluate on changes.
+        self.assertIn("property int roomListRevision: 0", source)
+        for handler in ("onDataChanged", "onModelReset", "onRowsInserted"):
+            self.assertIn(f"function {handler}() {{ root.roomListRevision++ }}",
+                          source)
+        self.assertGreaterEqual(source.count("var _rev = root.roomListRevision"), 2)
 
     def test_both_creation_modes_gate_placement_on_the_space_permission(self):
         source = (ROOT / "qml/NewConversationDialog.qml").read_text()
