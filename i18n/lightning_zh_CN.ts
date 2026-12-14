@@ -1579,7 +1579,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12328"/>
+        <location filename="../src/app/AppController.cpp" line="+12330"/>
         <source>Room invitation</source>
         <translation>房间邀请</translation>
     </message>
@@ -1936,13 +1936,13 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>请使用真实日期，格式为 YYYY-MM-DD，且“从”不能晚于“到”。</translation>
     </message>
     <message>
-        <location line="-8413"/>
-        <location line="+3710"/>
+        <location line="-8415"/>
+        <location line="+3712"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3709"/>
+        <location line="-3711"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>这是一条测试通知。如果你能看到它，说明桌面通知可以正常工作。</translation>
     </message>
@@ -1952,7 +1952,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>新提及</translation>
     </message>
     <message>
-        <location line="+798"/>
+        <location line="+800"/>
         <source>Call started</source>
         <translation>通话已开始</translation>
     </message>
@@ -5245,11 +5245,12 @@ EXIF 方向：%4</translation>
     </message>
     <message>
         <location line="+11"/>
+        <location line="+199"/>
         <source>No microphone was found. You can still join a call and listen.</source>
         <translation>没有找到麦克风。您仍然可以加入通话并收听。</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="-193"/>
         <source>Use only this microphone for this session</source>
         <translation>本次会话仅使用此麦克风</translation>
     </message>
@@ -5290,7 +5291,7 @@ EXIF 方向：%4</translation>
         <translation>重置</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
         <source>This build of Lightning has no call media engine, so it can&apos;t test audio devices.</source>
         <translation>此版本的 Lightning 没有通话媒体引擎，因此无法测试音频设备。</translation>
     </message>
@@ -5300,7 +5301,7 @@ EXIF 方向：%4</translation>
         <translation>无法测试音频设备：此电脑上的通话媒体引擎未能启动。</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+6"/>
         <source>Not available during a call. In a call, the menu next to the microphone button shows your level.</source>
         <translation>通话期间不可用。在通话中，麦克风按钮旁的菜单会显示你的音量。</translation>
     </message>
@@ -5380,7 +5381,7 @@ EXIF 方向：%4</translation>
         <translation>播放测试音</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>Camera</source>
         <translation>相机</translation>
     </message>

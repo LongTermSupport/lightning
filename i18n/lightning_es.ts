@@ -1590,7 +1590,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12328"/>
+        <location filename="../src/app/AppController.cpp" line="+12330"/>
         <source>Room invitation</source>
         <translation>Invitación a una sala</translation>
     </message>
@@ -1948,13 +1948,13 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>Usa fechas reales en formato YYYY-MM-DD, con «Desde» no posterior a «Hasta».</translation>
     </message>
     <message>
-        <location line="-8413"/>
-        <location line="+3710"/>
+        <location line="-8415"/>
+        <location line="+3712"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3709"/>
+        <location line="-3711"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Esta es una notificación de prueba. Si puedes leerla, las notificaciones de escritorio funcionan.</translation>
     </message>
@@ -1964,7 +1964,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>Menciones nuevas</translation>
     </message>
     <message>
-        <location line="+798"/>
+        <location line="+800"/>
         <source>Call started</source>
         <translation>Llamada iniciada</translation>
     </message>
@@ -5268,11 +5268,12 @@ Orientación EXIF: %4</translation>
     </message>
     <message>
         <location line="+11"/>
+        <location line="+199"/>
         <source>No microphone was found. You can still join a call and listen.</source>
         <translation>No se encontró ningún micrófono. Aún puedes unirte a una llamada y escuchar.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="-193"/>
         <source>Use only this microphone for this session</source>
         <translation>Usar solo este micrófono en esta sesión</translation>
     </message>
@@ -5313,7 +5314,7 @@ Orientación EXIF: %4</translation>
         <translation>Restablecer</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
         <source>This build of Lightning has no call media engine, so it can&apos;t test audio devices.</source>
         <translation>Esta compilación de Lightning no tiene motor de medios de llamadas, así que no puede probar los dispositivos de audio.</translation>
     </message>
@@ -5323,7 +5324,7 @@ Orientación EXIF: %4</translation>
         <translation>Los dispositivos de audio no se pueden probar: el motor de medios de llamadas no se inició en este equipo.</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+6"/>
         <source>Not available during a call. In a call, the menu next to the microphone button shows your level.</source>
         <translation>No disponible durante una llamada. En una llamada, el menú junto al botón del micrófono muestra tu nivel.</translation>
     </message>
@@ -5403,7 +5404,7 @@ Orientación EXIF: %4</translation>
         <translation>Reproducir sonido de prueba</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>Camera</source>
         <translation>cámara</translation>
     </message>

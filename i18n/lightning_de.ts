@@ -1591,7 +1591,7 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
     <name>AppController</name>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+441"/>
-        <location filename="../src/app/AppController.cpp" line="+11055"/>
+        <location filename="../src/app/AppController.cpp" line="+11057"/>
         <location line="+25"/>
         <location line="+782"/>
         <location line="+560"/>
@@ -1599,13 +1599,13 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
         <translation>Lightning kann die gespeicherten Anmeldungen dieses Geräts gerade nicht lesen – der System-Schlüsselbund ist gesperrt oder nicht verfügbar. Entsperre ihn und versuche es erneut.</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-11038"/>
-        <location line="+3710"/>
+        <location filename="../src/app/AppController.cpp" line="-11040"/>
+        <location line="+3712"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3709"/>
+        <location line="-3711"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Dies ist eine Testbenachrichtigung. Wenn du sie lesen kannst, funktionieren Desktop-Benachrichtigungen.</translation>
     </message>
@@ -1615,7 +1615,7 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
         <translation>Neue Erwähnungen</translation>
     </message>
     <message>
-        <location line="+798"/>
+        <location line="+800"/>
         <source>Call started</source>
         <translation>Anruf gestartet</translation>
     </message>
@@ -5268,11 +5268,12 @@ EXIF-Ausrichtung: %4</translation>
     </message>
     <message>
         <location line="+11"/>
+        <location line="+199"/>
         <source>No microphone was found. You can still join a call and listen.</source>
         <translation>Es wurde kein Mikrofon gefunden. Du kannst trotzdem einem Anruf beitreten und zuhören.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="-193"/>
         <source>Use only this microphone for this session</source>
         <translation>Nur dieses Mikrofon für diese Sitzung verwenden</translation>
     </message>
@@ -5313,7 +5314,7 @@ EXIF-Ausrichtung: %4</translation>
         <translation>Zurücksetzen</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
         <source>This build of Lightning has no call media engine, so it can&apos;t test audio devices.</source>
         <translation>Diese Lightning-Version hat keine Anruf-Medien-Engine und kann daher keine Audiogeräte testen.</translation>
     </message>
@@ -5323,7 +5324,7 @@ EXIF-Ausrichtung: %4</translation>
         <translation>Audiogeräte können nicht getestet werden: Die Anruf-Medien-Engine ist auf diesem Computer nicht gestartet.</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+6"/>
         <source>Not available during a call. In a call, the menu next to the microphone button shows your level.</source>
         <translation>Während eines Anrufs nicht verfügbar. In einem Anruf zeigt das Menü neben der Mikrofon-Schaltfläche deinen Pegel.</translation>
     </message>
@@ -5403,7 +5404,7 @@ EXIF-Ausrichtung: %4</translation>
         <translation>Testton abspielen</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>Camera</source>
         <translation>Kamera</translation>
     </message>

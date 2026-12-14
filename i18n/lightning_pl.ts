@@ -1602,7 +1602,7 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
     <name>AppController</name>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+441"/>
-        <location filename="../src/app/AppController.cpp" line="+11055"/>
+        <location filename="../src/app/AppController.cpp" line="+11057"/>
         <location line="+25"/>
         <location line="+782"/>
         <location line="+560"/>
@@ -1610,13 +1610,13 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
         <translation>Lightning nie może teraz odczytać zapisanych logowań tego urządzenia — systemowy pęk kluczy jest zablokowany lub niedostępny. Odblokuj go i spróbuj ponownie.</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-11038"/>
-        <location line="+3710"/>
+        <location filename="../src/app/AppController.cpp" line="-11040"/>
+        <location line="+3712"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3709"/>
+        <location line="-3711"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>To jest powiadomienie testowe. Jeśli je widzisz, powiadomienia na pulpicie działają.</translation>
     </message>
@@ -1626,7 +1626,7 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
         <translation>Nowe wzmianki</translation>
     </message>
     <message>
-        <location line="+798"/>
+        <location line="+800"/>
         <source>Call started</source>
         <translation>Rozpoczęto połączenie</translation>
     </message>
@@ -5295,11 +5295,12 @@ Orientacja EXIF: %4</translation>
     </message>
     <message>
         <location line="+11"/>
+        <location line="+199"/>
         <source>No microphone was found. You can still join a call and listen.</source>
         <translation>Nie znaleziono mikrofonu. Nadal możesz dołączyć do połączenia i słuchać.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="-193"/>
         <source>Use only this microphone for this session</source>
         <translation>Używaj tylko tego mikrofonu w tej sesji</translation>
     </message>
@@ -5340,7 +5341,7 @@ Orientacja EXIF: %4</translation>
         <translation>Resetuj</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
         <source>This build of Lightning has no call media engine, so it can&apos;t test audio devices.</source>
         <translation>Ta kompilacja Lightning nie ma silnika multimediów połączeń, więc nie może testować urządzeń audio.</translation>
     </message>
@@ -5350,7 +5351,7 @@ Orientacja EXIF: %4</translation>
         <translation>Nie można testować urządzeń audio: silnik multimediów połączeń nie uruchomił się na tym komputerze.</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+6"/>
         <source>Not available during a call. In a call, the menu next to the microphone button shows your level.</source>
         <translation>Niedostępne podczas połączenia. W trakcie połączenia poziom pokazuje menu obok przycisku mikrofonu.</translation>
     </message>
@@ -5430,7 +5431,7 @@ Orientacja EXIF: %4</translation>
         <translation>Odtwórz dźwięk testowy</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>Camera</source>
         <translation>Kamera</translation>
     </message>
