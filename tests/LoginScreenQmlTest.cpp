@@ -184,6 +184,8 @@ class FakeAccounts : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QString activeUserId MEMBER activeUserId NOTIFY activeUserIdChanged)
+    Q_PROPERTY(bool hasActiveAccount READ hasActiveAccount CONSTANT)
+    Q_PROPERTY(QVariantList accounts MEMBER accountList)
 public:
     void setActiveUserId(const QString &userId)
     {
@@ -192,8 +194,10 @@ public:
         activeUserId = userId;
         Q_EMIT activeUserIdChanged();
     }
+    bool hasActiveAccount() const { return false; }
 
     QString activeUserId;
+    QVariantList accountList;
 Q_SIGNALS:
     void activeUserIdChanged();
 };
@@ -954,7 +958,14 @@ private slots:
             dialog = m_root->findChild<QObject *>(QStringLiteral("loginRepairConfirmDialog"));
         QVERIFY(dialog);
         QTRY_VERIFY(dialog->property("visible").toBool());
-        const QString body = text(QStringLiteral("loginRepairConfirmBody"));
+        QObject *bodyItem = dialog->findChild<QObject *>(
+            QStringLiteral("loginRepairConfirmBody"));
+        QVERIFY(bodyItem);
+        const QString body = bodyItem->property("text").toString();
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+        QCoreApplication::processEvents();
+        m_app->setLiveAccountsActive(false);
+        m_app->accountsStub.setActiveUserId(QString());
         if (serverText) {
             QVERIFY2(body.contains(QStringLiteral("signed out on the server")),
                      qPrintable(body));
@@ -965,10 +976,6 @@ private slots:
                      qPrintable(body));
         }
         QVERIFY(body.contains(dave));
-        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
-        QCoreApplication::processEvents();
-        m_app->setLiveAccountsActive(false);
-        m_app->accountsStub.setActiveUserId(QString());
     }
 
     void aPartlyFailedRemovalSaysWhatIsLeftAndRetries()
