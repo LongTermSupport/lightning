@@ -3625,6 +3625,7 @@ Rectangle {
                 property bool selectionDetached: false
 
                 property Item dragSelection: messageDragSelection
+                interactive: !messageDragSelection.holdArmed
                 function dragRowAt(scenePoint) {
                     if (count <= 0)
                         return null
