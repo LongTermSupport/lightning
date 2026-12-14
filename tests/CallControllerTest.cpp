@@ -9652,6 +9652,97 @@ true);
         QCOMPARE(client.delayedRestarts.size(), 0);
     }
 
+    void callKeyRepairKeepsTheLatchedStableProtocol()
+    {
+        RecordingCallClient client;
+        RtcController rtc;
+        rtc.setClient(&client);
+        rtc.setPokeCoalesceMsForTest(0);
+        const QString room = QStringLiteral("!repair-stable:example.org");
+        const QString focus = QStringLiteral("wss://livekit.example.org");
+        rtc.discover(room);
+        client.answerTransports({});
+        RtcSessionData session;
+        session.roomId = room;
+        session.focusServiceUrl = focus;
+        RtcParticipant stablePeer;
+        stablePeer.userId = QStringLiteral("@peer:example.org");
+        stablePeer.deviceId = QStringLiteral("DEV");
+        stablePeer.rtcIdentity = QStringLiteral("@peer:example.org:DEV");
+        stablePeer.protocol = QStringLiteral("stable4143");
+        stablePeer.protocolMemberId = QStringLiteral("peer-member");
+        stablePeer.focusServiceUrl = focus;
+        stablePeer.focusSelection = QStringLiteral("multi_sfu");
+        stablePeer.intent = QStringLiteral("audio");
+        stablePeer.wireFormat = QStringLiteral("session");
+        stablePeer.expiresAtMs = std::numeric_limits<qint64>::max();
+        session.participants = {stablePeer};
+        rtc.refresh(room);
+        client.answerSession(client.lastSessionOp, session);
+
+        SfuCallController call;
+        call.setClient(&client);
+        call.setRtcController(&rtc);
+        const quint64 op = call.beginMembershipPublishForTest(room, focus);
+        QVERIFY(op != 0);
+        QCOMPARE(client.publishedProtocols.last(),
+                 QStringLiteral("stable4143"));
+        client.answerPublish(op, true, QString());
+        QVERIFY(call.active());
+
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        call.setOwnIdentityForTest(QStringLiteral("@me:example.org:MEDEV"));
+        call.setMembershipForTest(room, QString());
+        call.ingestParticipantsForTest({
+            sfuParticipant(QStringLiteral("@peer:example.org:DEV"),
+                           QStringLiteral("PA_PEER"), {}),
+        });
+        QVERIFY(setMediaBlockGeneration(call, BlockedMediaCall::kGeneration));
+        QVERIFY(setSfuGeneration(call, BlockedMediaCall::kGeneration));
+        QVERIFY(ingestMediaBlock(call, QStringLiteral("PA_PEER"),
+                                 QStringLiteral("no_key")));
+        QVERIFY2(call.callKeyRepairCanRequest(
+                     QStringLiteral("@peer:example.org:DEV")),
+                 "stable peer key repair must be requestable");
+        QVERIFY(call.requestCallKeyRepair(
+            QStringLiteral("@peer:example.org:DEV")));
+        QCOMPARE(client.publishedProtocols.last(),
+                 QStringLiteral("stable4143"));
+        QCOMPARE(client.freshSessions.last(), true);
+    }
+
+    void anExpiredStablePeerDoesNotLatchStablePublication()
+    {
+        RecordingCallClient client;
+        RtcController rtc;
+        rtc.setClient(&client);
+        const QString room = QStringLiteral("!expired-stable:example.org");
+        const QString focus = QStringLiteral("wss://livekit.example.org");
+        rtc.discover(room);
+        client.answerTransports({});
+        RtcSessionData session;
+        session.roomId = room;
+        session.focusServiceUrl = focus;
+        RtcParticipant stablePeer;
+        stablePeer.rtcIdentity = QStringLiteral("@peer:example.org:DEV");
+        stablePeer.protocol = QStringLiteral("stable4143");
+        stablePeer.protocolMemberId = QStringLiteral("peer-member");
+        stablePeer.focusServiceUrl = focus;
+        stablePeer.expiresAtMs = 1;
+        session.participants = {stablePeer};
+        rtc.refresh(room);
+        client.answerSession(client.lastSessionOp, session);
+        QVERIFY(!rtc.hasStableParticipants(room));
+
+        SfuCallController call;
+        call.setClient(&client);
+        call.setRtcController(&rtc);
+        const quint64 op = call.beginMembershipPublishForTest(room, focus);
+        QVERIFY(op != 0);
+        QCOMPARE(client.publishedProtocols,
+                 QStringList({QStringLiteral("legacy3401")}));
+    }
+
     void stickyUnsupportedAtJoinFallsBackToLegacyOnce()
     {
         RecordingCallClient client;
@@ -9684,6 +9775,70 @@ true);
         QCOMPARE(client.publishedProtocols,
                  QStringList({QStringLiteral("stable4143"),
                               QStringLiteral("legacy3401")}));
+        QVERIFY(call.active());
+        QCOMPARE(static_cast<int>(call.state()),
+                 static_cast<int>(SfuCallController::State::Preparing));
+        client.answerPublish(client.lastPublishOp, true, QString());
+        QVERIFY(call.active());
+    }
+
+    void stableJoinRefusedWithConflictFallsBackToLegacyOnce()
+    {
+        RecordingCallClient client;
+        RtcController rtc;
+        rtc.setClient(&client);
+        const QString room = QStringLiteral("!stable-conflict:example.org");
+        const QString focus = QStringLiteral("wss://livekit.example.org");
+        rtc.discover(room);
+        client.answerTransports({});
+        RtcSessionData session;
+        session.roomId = room;
+        session.focusServiceUrl = focus;
+        RtcParticipant stablePeer;
+        stablePeer.rtcIdentity = QStringLiteral("@peer:example.org:DEV");
+        stablePeer.protocol = QStringLiteral("stable4143");
+        stablePeer.protocolMemberId = QStringLiteral("peer-member");
+        stablePeer.focusServiceUrl = focus;
+        stablePeer.expiresAtMs = std::numeric_limits<qint64>::max();
+        session.participants = {stablePeer};
+        rtc.refresh(room);
+        client.answerSession(client.lastSessionOp, session);
+
+        SfuCallController call;
+        call.setClient(&client);
+        call.setRtcController(&rtc);
+        const quint64 op = call.beginMembershipPublishForTest(room, focus);
+        QCOMPARE(client.publishedProtocols,
+                 QStringList({QStringLiteral("stable4143")}));
+        client.refusePublish(op, QStringLiteral("publication_conflict"));
+        QCOMPARE(client.publishedProtocols,
+                 QStringList({QStringLiteral("stable4143"),
+                              QStringLiteral("legacy3401")}));
+        QVERIFY(call.active());
+        QCOMPARE(static_cast<int>(call.state()),
+                 static_cast<int>(SfuCallController::State::Preparing));
+        client.refusePublish(client.lastPublishOp,
+                             QStringLiteral("publication_conflict"));
+        QCOMPARE(client.publishedProtocols.size(), 2);
+        QCOMPARE(static_cast<int>(call.state()),
+                 static_cast<int>(SfuCallController::State::Failed));
+    }
+
+    void legacyJoinRefusedWithConflictFallsBackToStableOnce()
+    {
+        RecordingCallClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        const QString room = QStringLiteral("!legacy-conflict:example.org");
+        const QString focus = QStringLiteral("wss://livekit.example.org");
+        const quint64 op = call.beginMembershipPublishForTest(room, focus);
+        QVERIFY(op != 0);
+        QCOMPARE(client.publishedProtocols,
+                 QStringList({QStringLiteral("legacy3401")}));
+        client.refusePublish(op, QStringLiteral("publication_conflict"));
+        QCOMPARE(client.publishedProtocols,
+                 QStringList({QStringLiteral("legacy3401"),
+                              QStringLiteral("stable4143")}));
         QVERIFY(call.active());
         QCOMPARE(static_cast<int>(call.state()),
                  static_cast<int>(SfuCallController::State::Preparing));

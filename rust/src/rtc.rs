@@ -10341,6 +10341,26 @@ mod tests {
     }
 
     #[test]
+    fn stable_state_join_past_its_origin_ttl_projects_to_no_participant() {
+        let mut member = parse_stable_call_membership(
+            &stable_membership_content(), "@a:x", None)
+            .expect("state membership");
+        member.origin_server_ts_ms = 1_000;
+        let (live, _) = project_mixed_members(
+            "!r:x", vec![], vec![member.clone()], None,
+            1_000 + STABLE_MEMBERSHIP_TTL_MS - 1);
+        assert_eq!(live.len(), 1);
+        let (expired, _) = project_mixed_members(
+            "!r:x", vec![], vec![member.clone()], None,
+            1_000 + STABLE_MEMBERSHIP_TTL_MS);
+        assert!(expired.is_empty(), "origin TTL expiry must bound the row");
+        member.origin_server_ts_ms = 0;
+        let (unknown, _) = project_mixed_members(
+            "!r:x", vec![], vec![member], None, 1_000);
+        assert!(unknown.is_empty(), "origin 0 must not project as timeless");
+    }
+
+    #[test]
     fn an_authenticated_sticky_row_replaces_its_state_copy() {
         let mut store = StickyStore::new(1);
         let content = sticky_content("member-1");
@@ -11629,6 +11649,117 @@ mod tests {
         let stable = wait_membership_outcome(&bridge, 803).await;
         assert_eq!(stable["ok"], json!(true),
                    "stable must not conflict after the superseded legacy call: {stable}");
+        drop_bridge(bridge);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stable_publish_after_legacy_reconcile_exit_releases_the_lane() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{method, path_contains},
+        };
+
+        let server = MatrixMockServer::new().await;
+        let client = stable_test_client(
+            &server, "@stable-reconcile:localhost", "RECONDEV1").await;
+        server
+            .mock_versions()
+            .with_sticky_events()
+            .ok()
+            .mount()
+            .await;
+        client.reset_supported_versions().await.expect("versions reset");
+        server
+            .mock_room_state_encryption()
+            .expect_any_access_token()
+            .plain()
+            .mount()
+            .await;
+        let room = server.sync_joined_room(
+            &client,
+            matrix_sdk::ruma::RoomId::parse("!stable-reconcile:localhost")
+                .unwrap()
+                .to_owned(),
+        )
+        .await;
+        let user_id = client.user_id().expect("user").to_string();
+        let device_id = client.device_id().expect("device").to_string();
+        let room_version = room
+            .clone_info()
+            .room_version()
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+        let state_key =
+            membership_state_key(&user_id, &device_id, &room_version);
+        let publish_key = membership_publish_key(
+            "!stable-reconcile:localhost", &state_key);
+        Mock::given(method("GET"))
+            .and(path_contains("/state/org.matrix.msc3401.call.member/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "type": "org.matrix.msc3401.call.member",
+                "state_key": state_key,
+                "sender": user_id,
+                "room_id": "!stable-reconcile:localhost",
+                "event_id": "$fresh-event",
+                "origin_server_ts": 1_700_000_000_000_u64,
+                "content": { "application": "org.matrix.msc3401.call" },
+            })))
+            .mount(server.server())
+            .await;
+        server
+            .mock_room_send()
+            .ok(matrix_sdk::ruma::event_id!("$stable-event"))
+            .mount()
+            .await;
+        let bridge = crate::RustClient::new_with(
+            std::path::PathBuf::new(),
+            Some(&call_key_profile(false)),
+        )
+        .expect("stable bridge");
+        *bridge.client.lock().unwrap() = Some(client);
+
+        mark_membership_published(&user_id, &publish_key);
+        assert!(accept_membership_operation(
+            &bridge.rtc_membership_operations, &publish_key, 901,
+            MembershipWrite::Fresh));
+        note_fresh_membership_unresolved(
+            &bridge.rtc_membership_operations, &publish_key, 901);
+        {
+            let mut operations =
+                bridge.rtc_membership_operations.lock().unwrap();
+            assert!(operations.settle(&publish_key, 901));
+        }
+
+        publish_membership(
+            &bridge,
+            "!stable-reconcile:localhost".to_owned(),
+            "wss://livekit.example.org".to_owned(),
+            "audio".to_owned(),
+            false,
+            false,
+            "",
+            902,
+        )
+        .expect("legacy refresh accepted");
+        let exited = wait_membership_outcome(&bridge, 902).await;
+        assert_eq!(exited["ok"], json!(false), "{exited}");
+        assert_eq!(exited["category"], json!("cancelled"), "{exited}");
+
+        publish_membership(
+            &bridge,
+            "!stable-reconcile:localhost".to_owned(),
+            "wss://livekit.example.org".to_owned(),
+            "audio".to_owned(),
+            false,
+            false,
+            RTC_PROTOCOL_STABLE,
+            903,
+        )
+        .expect("stable publish accepted");
+        let stable = wait_membership_outcome(&bridge, 903).await;
+        assert_eq!(stable["ok"], json!(true),
+                   "the reconcile exit must release the legacy lane: {stable}");
         drop_bridge(bridge);
     }
 
