@@ -485,6 +485,70 @@ private Q_SLOTS:
         QCOMPARE(model.backlinkEventId(), target);
     }
 
+    void backlinksFindRawAndEncodedPermalinksForHashedIds()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        const QString room = QStringLiteral("!general:mock.local");
+        const QString target = QStringLiteral("$_J2BBDdfMoHcekYn_bkaTUY32QfBwG4taTCFtLEfRD8");
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$raw"),
+            QStringLiteral("t10 referrer raw link https://matrix.to/#!general:mock.local/$_J2BBDdfMoHcekYn_bkaTUY32QfBwG4taTCFtLEfRD8"),
+            1700000001000));
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$encoded"),
+            QStringLiteral("t10 referrer percent link https://matrix.to/#/%21general%3Amock.local/%24_J2BBDdfMoHcekYn_bkaTUY32QfBwG4taTCFtLEfRD8"),
+            1700000002000));
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$formattedOnly"),
+            QStringLiteral("t10 referrer formatted only link"),
+            1700000003000));
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$bareId"),
+            QStringLiteral("the id $_J2BBDdfMoHcekYn_bkaTUY32QfBwG4taTCFtLEfRD8 without a link"),
+            1700000004000));
+
+        MessageSearchController model;
+        model.setClient(&client);
+        model.findBacklinks(room, target);
+        QTRY_COMPARE(model.backlinkState(), QStringLiteral("results"));
+        QCOMPARE(model.backlinks().size(), 2);
+        QSet<QString> events;
+        for (const QVariant &value : model.backlinks())
+            events.insert(value.toMap().value(QStringLiteral("eventId")).toString());
+        QVERIFY(events.contains(QStringLiteral("$raw")));
+        QVERIFY(events.contains(QStringLiteral("$encoded")));
+        QVERIFY(!events.contains(QStringLiteral("$formattedOnly")));
+        QVERIFY(!events.contains(QStringLiteral("$bareId")));
+    }
+
+    void backlinksFindPermalinksWhoseEventIdContainsASlash()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        const QString room = QStringLiteral("!general:mock.local");
+        const QString target = QStringLiteral("$ab/cd+ef:mock.local");
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$slashRaw"),
+            QStringLiteral("see https://matrix.to/#!general:mock.local/$ab/cd+ef:mock.local"),
+            1700000001000));
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$slashEncoded"),
+            QStringLiteral("see https://matrix.to/#/%21general%3Amock.local/%24ab%2Fcd%2Bef%3Amock.local"),
+            1700000002000));
+
+        MessageSearchController model;
+        model.setClient(&client);
+        model.findBacklinks(room, target);
+        QTRY_COMPARE(model.backlinkState(), QStringLiteral("results"));
+        QCOMPARE(model.backlinks().size(), 2);
+        QSet<QString> events;
+        for (const QVariant &value : model.backlinks())
+            events.insert(value.toMap().value(QStringLiteral("eventId")).toString());
+        QVERIFY(events.contains(QStringLiteral("$slashRaw")));
+        QVERIFY(events.contains(QStringLiteral("$slashEncoded")));
+    }
+
     void aBacklinkDisappearsWhenItsMessageOrTheTargetIsRedacted()
     {
         MockMatrixClient client;
