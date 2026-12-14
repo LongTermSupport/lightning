@@ -2994,6 +2994,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                                 roomId, callId, title, body,
 true, ringSeconds, acceptOffered,
                                 rtcLane,true);
+                            m_callSounds->noteAnnouncedRing(callId);
 #else
                             qCWarning(lcApp)
                                 << "own ringer not playing (sound thread "
@@ -3007,6 +3008,8 @@ true, ringSeconds, acceptOffered,
                                 rtcLane,true);
 #endif
                         });
+                } else if (plan.ring) {
+                    m_callSounds->noteAnnouncedRing(callId);
                 }
             });
     connect(m_notifications.get(),
