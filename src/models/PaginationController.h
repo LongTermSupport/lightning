@@ -143,6 +143,7 @@ public:
     { return m_navigationPurpose == NavigationPurpose::Reply; }
 
     Q_INVOKABLE void requestViewportFill();
+    Q_INVOKABLE void finishViewportFill(bool budgetExhausted);
     Q_INVOKABLE void requestNearTop(bool userInitiated = false);
     Q_INVOKABLE void retry();
     Q_INVOKABLE void jumpToEvent(const QString &eventId);
@@ -238,6 +239,7 @@ private:
     void scheduleNearTopContinuation();
     int batchRowGrowth() const;
     void scheduleAutomaticRetry();
+    void endFillRun(const char *reason, bool reachedStart);
     void continueNavigation(bool reachedStart);
     void failNavigation(bool tooFar = false);
     bool restoreThroughContext();
@@ -287,6 +289,9 @@ private:
     int m_nearTopEmptyStrikes = 0;
     int m_nearTopContinuationDelayMs = 250;
     bool m_continuationPending = false;
+    QElapsedTimer m_fillRunTimer;
+    int m_fillRunPages = 0;
+    int m_fillRunRows = 0;
 
     NavigationPurpose m_navigationPurpose = NavigationPurpose::None;
     QString m_navigationEventId;

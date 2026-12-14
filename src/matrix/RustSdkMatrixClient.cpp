@@ -65,6 +65,7 @@
 #include <limits>
 
 Q_LOGGING_CATEGORY(lcRust, "matrix.rust")
+Q_LOGGING_CATEGORY(lcRustPagination, "matrix.rust.pagination", QtInfoMsg)
 Q_LOGGING_CATEGORY(lcRustSfu, "lightning.calls.group")
 Q_LOGGING_CATEGORY(lcTokenTrace, "lightning.auth.tokentrace")
 
@@ -10427,7 +10428,7 @@ void RustSdkMatrixClient::handleTimelinePagination(const QJsonObject &event)
         state.loading = true;
         state.failed = false;
         state.failureTransient = false;
-        qCInfo(lcRust) << "timeline pagination started";
+        qCDebug(lcRustPagination) << "timeline pagination started";
     } else if (paginationState == QLatin1String("idle")) {
         state.loading = false;
         state.failed = false;
@@ -10461,7 +10462,7 @@ void RustSdkMatrixClient::handleTimelinePagination(const QJsonObject &event)
                 state.batchSize = 0;
             }
         }
-        qCInfo(lcRust) << "timeline pagination complete reached_start="
+        qCDebug(lcRustPagination) << "timeline pagination complete reached_start="
                        << state.reachedStart
                        << "walkedPages="
                        << event.value(QStringLiteral("walked_pages")).toInt(1)

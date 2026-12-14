@@ -11,7 +11,7 @@
 
 #include <utility>
 
-Q_LOGGING_CATEGORY(lcPagination, "lightning.timeline.pagination")
+Q_LOGGING_CATEGORY(lcPagination, "lightning.timeline.pagination", QtInfoMsg)
 
 PaginationController::PaginationController(QObject *parent)
     : QObject(parent)
@@ -37,6 +37,7 @@ PaginationController::PaginationController(QObject *parent)
             return;
         if (!m_client->paginationFailed(m_roomId)
             || !m_client->paginationFailureTransient(m_roomId)) {
+            endFillRun("retry_cancelled", reachedStart());
             emitStateChanged();
             return;
         }
@@ -80,6 +81,7 @@ void PaginationController::setClient(MatrixClient *client)
 
 PaginationController::~PaginationController()
 {
+    endFillRun("closed", false);
     m_anchorStore->flush();
 }
 
@@ -130,6 +132,7 @@ void PaginationController::setRoomId(const QString &roomId)
 
 void PaginationController::resetPerRoomState()
 {
+    endFillRun("reset", false);
     m_autoRetryTimer.stop();
     m_completionSettleTimer.stop();
     m_requestWatchdogTimer.stop();
@@ -155,6 +158,29 @@ void PaginationController::resetPerRoomState()
     m_emptyFillPages = 0;
     m_nearTopEmptyStrikes = 0;
     m_moreHistoryKnown = false;
+}
+
+void PaginationController::finishViewportFill(bool budgetExhausted)
+{
+    if (!m_fillRunTimer.isValid() || busy())
+        return;
+    endFillRun(!m_viewportFillEnabled ? "hidden"
+               : budgetExhausted ? "budget_exhausted" : "settled", reachedStart());
+}
+
+void PaginationController::endFillRun(const char *reason, bool hitStart)
+{
+    if (!m_fillRunTimer.isValid())
+        return;
+    qCInfo(lcPagination) << "timeline pagination fill finished reason=" << reason
+                         << "pages=" << m_fillRunPages
+                         << "rows_added=" << m_fillRunRows
+                         << "reached_start=" << hitStart
+                         << "elapsed_ms=" << m_fillRunTimer.elapsed()
+                         << "generation=" << m_generation;
+    m_fillRunTimer.invalidate();
+    m_fillRunPages = 0;
+    m_fillRunRows = 0;
 }
 
 bool PaginationController::busy() const
@@ -269,9 +295,7 @@ void PaginationController::requestViewportFill()
         return;
     if (m_fillRequests >= m_maxFillRequests) {
         m_fillStopped = true;
-        qCInfo(lcPagination)
-            << "timeline pagination fill budget exhausted requests="
-            << m_fillRequests << "generation=" << m_generation;
+        endFillRun("budget_exhausted", reachedStart());
         emitStateChanged();
         return;
     }
@@ -600,9 +624,15 @@ void PaginationController::request(Reason reason)
     if (reason == Reason::ViewportFill)
         ++m_fillRequests;
 
-    qCInfo(lcPagination) << "timeline pagination requested reason="
-                         << reasonName(reason)
-                         << "generation=" << m_generation;
+    if (reason == Reason::ViewportFill || reason == Reason::AutomaticRetry) {
+        if (!m_fillRunTimer.isValid())
+            m_fillRunTimer.start();
+    } else {
+        endFillRun("interrupted", false);
+    }
+    qCDebug(lcPagination) << "timeline pagination requested reason="
+                          << reasonName(reason)
+                          << "generation=" << m_generation;
     const quint64 generationAtDispatch = m_generation;
     m_client->loadOlderMessages(m_roomId);
     if (m_generation == generationAtDispatch && m_requestActive
@@ -745,6 +775,9 @@ void PaginationController::handlePaginationStateChanged(const QString &roomId)
             scheduleAutomaticRetry();
             return;
         }
+        if (failedReason == Reason::ViewportFill
+            || failedReason == Reason::AutomaticRetry)
+            endFillRun("failed", reachedStart());
         emitStateChanged();
         return;
     }
@@ -799,12 +832,10 @@ void PaginationController::abandonStalledRequest()
         return;
     }
     if (reason == Reason::ViewportFill
-        && ++m_noProgressStrikes >= kMaxNoProgressStrikes) {
+        && ++m_noProgressStrikes >= kMaxNoProgressStrikes)
         m_fillStopped = true;
-        qCInfo(lcPagination)
-            << "timeline pagination fill stopped no_progress_strikes="
-            << m_noProgressStrikes << "generation=" << m_generation;
-    }
+    if (reason == Reason::ViewportFill || reason == Reason::AutomaticRetry)
+        endFillRun("stalled", reachedStart());
     emitStateChanged();
 }
 
@@ -828,26 +859,32 @@ void PaginationController::finishBatch(bool hitStart)
             || (m_timelineModel && m_timelineModel->eventCount() > 0)))
         m_initialHistoryHasSucceeded = true;
 
-    qCInfo(lcPagination) << "timeline pagination completed added=" << inserted
-                         << "signalled=" << signalled
-                         << "reached_start=" << hitStart
-                         << "reason=" << reasonName(reason)
-                         << "generation=" << m_generation;
+    qCDebug(lcPagination) << "timeline pagination completed added=" << inserted
+                          << "signalled=" << signalled
+                          << "reached_start=" << hitStart
+                          << "reason=" << reasonName(reason)
+                          << "generation=" << m_generation;
 
     if (reason == Reason::ViewportFill) {
         if (inserted > 0)
             m_fillRequests = 0;
         if (inserted == 0 && !hitStart) {
             ++m_emptyFillPages;
-            if (++m_noProgressStrikes >= kMaxFilteredRunStrikes) {
+            if (++m_noProgressStrikes >= kMaxFilteredRunStrikes)
                 m_fillStopped = true;
-                qCInfo(lcPagination)
-                    << "timeline pagination fill stopped no_progress_strikes="
-                    << m_noProgressStrikes << "generation=" << m_generation;
-            }
         } else {
             m_noProgressStrikes = 0;
         }
+    }
+
+    if ((reason == Reason::ViewportFill || reason == Reason::AutomaticRetry)
+        && m_fillRunTimer.isValid()) {
+        ++m_fillRunPages;
+        m_fillRunRows += inserted;
+        if (hitStart)
+            endFillRun("reached_start", true);
+        else if (m_fillStopped)
+            endFillRun("no_progress", false);
     }
 
     bool willContinue = false;

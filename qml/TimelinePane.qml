@@ -5552,8 +5552,10 @@ Rectangle {
                     Qt.callLater(function() {
                         if (!timeline) return
                         viewportFillCheckScheduled = false
-                        if (!timeline.viewportUsable)
+                        if (!timeline.viewportUsable) {
+                            pane.pagination.finishViewportFill(false)
                             return
+                        }
                         if (pane.roomId === ""
                             || contentHeight >= height) {
                             viewportFillRetries = 0
@@ -5562,6 +5564,7 @@ Rectangle {
                             viewportFillLastRows = -1
                             viewportFillLastEmptyPages = -1
                             viewportFillRetryTimer.stop()
+                            pane.pagination.finishViewportFill(false)
                             return
                         }
                         if (pane.pagination.busy) {
@@ -5604,6 +5607,7 @@ Rectangle {
                         viewportFillLastEmptyPages = emptyPages
                         var decline = declineReason()
                         if (decline !== "") {
+                            pane.pagination.finishViewportFill(true)
                             if (scrollTrace) {
                                 console.log("fill-declined reason=" + decline
                                     + " rows=" + loadedRows
