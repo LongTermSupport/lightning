@@ -8159,7 +8159,9 @@ QString AppController::sessionTrustStateFor(const QString &sdkVerificationState,
         return deviceCrossSigned ? QStringLiteral("Verified")
                                  : QStringLiteral("Not verified");
     if (sdkVerificationState == QLatin1String("unknown"))
-        return QStringLiteral("Unknown");
+        // Not cross-signed, an SDK "unknown" is settled: not verified.
+        return deviceCrossSigned ? QStringLiteral("Unknown")
+                                 : QStringLiteral("Not verified");
     if (!ownIdentityAvailable)
         return QStringLiteral("Cross-signing unavailable");
     if (sdkVerificationState == QLatin1String("unverified") || !deviceCrossSigned)

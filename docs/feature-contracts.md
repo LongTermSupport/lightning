@@ -673,8 +673,11 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   untouched. NOT TESTED
 - **Unverified-session prompts**: `sessionVerificationNeeded` is true for
   exactly one actionable state — signed in, crypto-capable backend,
-  `sessionTrustState == "Not verified"`. "Unknown" and "Cross-signing
-  unavailable" deliberately do NOT prompt. `sessionVerificationWarning` adds
+  `sessionTrustState == "Not verified"`. An SDK "unknown" with a snapshot
+  that is not cross-signed is that state (a fresh account with no
+  cross-signing identity sits there for good); only a cross-signed snapshot
+  contradicting the SDK stays "Unknown", and "Cross-signing unavailable"
+  (no SDK state yet) does not prompt. `sessionVerificationWarning` adds
   the per-account dismissal and ONLY the badges read it — the Sessions page
   states the fact from the undismissible property, so silencing the reminder
   never hides the truth. The dismissal is strictly account-scoped (NOT
