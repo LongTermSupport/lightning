@@ -2463,6 +2463,7 @@ Item {
                                 Layout.maximumWidth: 140
                             }
                             Label {
+                                objectName: "composerAttachmentError"
                                 text: {
                                     if (model.state === "failed")
                                         return model.error || qsTr("Failed")
@@ -2475,9 +2476,15 @@ Item {
                                 color: model.state === "failed" ? AppTheme.danger
                                                                 : AppTheme.textMuted
                                 font.pixelSize: AppTheme.textMeta
-                                elide: Label.ElideRight
+                                elide: (model.state === "failed"
+                                        || model.state === "unresolved")
+                                       ? Label.ElideNone : Label.ElideRight
+                                wrapMode: (model.state === "failed"
+                                           || model.state === "unresolved")
+                                          ? Text.WordWrap : Text.NoWrap
                                 Layout.maximumWidth: 140
                                 textFormat: Text.PlainText
+                                Accessible.name: text
                                 HoverHandler { id: chipErrorHover }
                                 ToolTip.visible: chipErrorHover.hovered
                                                  && (model.state === "failed"
@@ -2566,6 +2573,7 @@ Item {
                                            index, model.spoiler !== true)
                         }
                         IconButton {
+                            objectName: "composerAttachmentRetry"
                             visible: model.state === "failed"
                                      && model.retryable !== false
                             implicitWidth: 20; implicitHeight: 20
@@ -2573,6 +2581,9 @@ Item {
                             iconName: "refresh"
                             iconSize: 14
                             Accessible.name: qsTr("Retry sending %1").arg(model.fileName)
+                            ToolTip.text: Accessible.name
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 500
                             onClicked: {
                                 pane.composer.attachments.retryAt(index)
                                 pane.composer.send()
