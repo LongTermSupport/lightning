@@ -338,7 +338,7 @@ Item {
             }
             Keys.onEscapePressed: app.roomBatch.exitSelection()
             function openFromKeyboard(event) {
-                if (model.membership === "joined") {
+                if (model.membership === "joined" || model.membership === "invited") {
                     root.roomActivated(model.roomId)
                     event.accepted = true
                 }
@@ -352,7 +352,7 @@ Item {
                     root.selectAt(index, model.roomId, modifiers)
                     return
                 }
-                if (model.membership === "joined") {
+                if (model.membership === "joined" || model.membership === "invited") {
                     root.roomActivated(model.roomId)
                     root.roomOpenedByPointer(model.roomId)
                 }
