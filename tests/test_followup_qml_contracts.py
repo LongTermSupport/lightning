@@ -19,6 +19,27 @@ class FollowupQmlContracts(unittest.TestCase):
                     name + " must use the dedicated reply preview",
                 )
 
+    def test_automation_panel_can_scope_a_rule_to_a_room(self):
+        source = (ROOT / "qml" / "AutomationPanel.qml").read_text()
+        self.assertIn('objectName: "automationRuleRoomScope"', source)
+        self.assertRegex(
+            source,
+            r'(?s)property string roomScope: "any".*?'
+            r'readonly property string scopedRoomId:\s*'
+            r'root\.roomScope === "current" \? root\.currentRoomId : ""',
+            "the current-room scope must resolve to app.currentRoomId",
+        )
+        self.assertRegex(source, r'enabled: root\.currentRoomId !== ""')
+        add = re.search(r"addRule\((.*?)\)\s*!== \"\"", source, re.S)
+        self.assertIsNotNone(add)
+        self.assertIn("root.scopedRoomId", add.group(1))
+        self.assertNotIn('""', add.group(1))
+        preview = re.search(r"previewRule\((.*?)\)\s*\n", source, re.S)
+        self.assertIsNotNone(preview)
+        self.assertEqual(preview.group(1).count("root.scopedRoomId"), 2)
+        self.assertNotIn('""', preview.group(1))
+        self.assertIn("root.roomNameFor(modelData.roomId)", source)
+
     def test_both_creation_modes_gate_placement_on_the_space_permission(self):
         source = (ROOT / "qml/NewConversationDialog.qml").read_text()
         gate = re.search(r"readonly property bool spacePlacementAvailable:(.*?)(?=\n\n)", source, re.S)

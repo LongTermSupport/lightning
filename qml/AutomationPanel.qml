@@ -20,7 +20,23 @@ Dialog {
     readonly property var automation:
         typeof app !== "undefined" && app ? app.automation : null
     property string action: "reply"
-    function openPanel() { root.open() }
+    property string roomScope: "any"
+    readonly property string currentRoomId:
+        typeof app !== "undefined" && app ? (app.currentRoomId || "") : ""
+    readonly property string scopedRoomId:
+        root.roomScope === "current" ? root.currentRoomId : ""
+    function openPanel() { root.roomScope = "any"; root.open() }
+    function roomNameFor(roomId) {
+        if (!roomId)
+            return qsTr("Any room")
+        if (typeof app !== "undefined" && app && app.roomList
+                && typeof app.roomList.findRoom === "function") {
+            var room = app.roomList.findRoom(roomId)
+            if (room && room.name)
+                return room.name
+        }
+        return roomId
+    }
 
     background: Rectangle {
         radius: AppTheme.radiusLg
@@ -110,6 +126,25 @@ Dialog {
                 onActivated: (value) => { root.action = value }
             }
             Item { Layout.preferredWidth: 0 }
+            Label { text: qsTr("Room"); color: AppTheme.stormText }
+            SegmentedControl {
+                objectName: "automationRuleRoomScope"
+                storm: true
+                dense: true
+                Layout.fillWidth: true
+                model: [
+                    { value: "any", label: qsTr("Any room") },
+                    { value: "current",
+                      label: root.currentRoomId !== ""
+                             ? qsTr("This room (%1)")
+                                   .arg(root.roomNameFor(root.currentRoomId))
+                             : qsTr("This room"),
+                      enabled: root.currentRoomId !== "" }
+                ]
+                current: root.roomScope
+                onActivated: (value) => { root.roomScope = value }
+            }
+            Item { Layout.preferredWidth: 0 }
         }
         RowLayout {
             Layout.fillWidth: true
@@ -123,7 +158,7 @@ Dialog {
                 onClicked: {
                     if (!root.automation) return
                     if (root.automation.addRule(ruleName.text, ruleContains.text,
-                                                "", root.action) !== "") {
+                                                root.scopedRoomId, root.action) !== "") {
                         ruleName.text = ""
                         ruleContains.text = ""
                     }
@@ -176,6 +211,14 @@ Dialog {
                         }
                         Label {
                             text: qsTr("Contains “%1”").arg(modelData.contains)
+                            textFormat: Text.PlainText
+                            color: AppTheme.stormTextMuted
+                            font.pixelSize: AppTheme.textMeta
+                            elide: Label.ElideRight
+                            Layout.fillWidth: true
+                        }
+                        Label {
+                            text: root.roomNameFor(modelData.roomId)
                             textFormat: Text.PlainText
                             color: AppTheme.stormTextMuted
                             font.pixelSize: AppTheme.textMeta
@@ -235,7 +278,8 @@ Dialog {
                 onClicked: {
                     if (!root.automation) return
                     var answer = root.automation.previewRule(
-                        ruleContains.text, "", root.action, "", sampleBody.text)
+                        ruleContains.text, root.scopedRoomId, root.action,
+                        root.scopedRoomId, sampleBody.text)
                     previewResult.text = answer.reason || ""
                     previewResult.visible = true
                 }
