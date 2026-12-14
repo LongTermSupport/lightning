@@ -946,15 +946,20 @@ Item {
     function openLinkMedia() {
         var p = root.preview || {}
         var key = p.mediaKey || ""
-        if (key.length === 0)
-            return
-        if (!app.linkPreviews.linkMediaAvailable(key)
-                || !root.timelineView || !root.timelineView.openImage) {
-            if ((p.url || "").length > 0)
-                app.media.openWebUrl(p.url)
+        if (key.length > 0 && app.linkPreviews.linkMediaAvailable(key)
+                && root.timelineView && root.timelineView.openImage) {
+            root.timelineView.openImage(key, "")
             return
         }
-        root.timelineView.openImage(key, "")
+        var mxcKey = app.linkPreviews.activateMxcLink
+            ? app.linkPreviews.activateMxcLink(p.url || "") : ""
+        if (mxcKey.length > 0 && root.timelineView
+                && root.timelineView.openImage) {
+            root.timelineView.openImage(mxcKey, "")
+            return
+        }
+        if (mxcKey.length === 0 && (p.url || "").length > 0)
+            app.media.openWebUrl(p.url)
     }
     readonly property string searchHighlight:
         root.timelineModel && root.timelineModel.searchActive === true
@@ -1303,6 +1308,17 @@ Item {
         if (isMatrixLink && !isUserLink) {
             app.openMatrixLink(link)
             return
+        }
+        var mxcKey = app.linkPreviews && app.linkPreviews.activateMxcLink
+            ? app.linkPreviews.activateMxcLink(link) : ""
+        if (mxcKey.length > 0) {
+            if ((root.preview.url || "").indexOf("mxc://") === 0)
+                app.linkPreviews.requestPreviewForEvent(
+                            root.previewRoomId, root.actionKey)
+            if (root.timelineView && root.timelineView.openImage) {
+                root.timelineView.openImage(mxcKey, "")
+                return
+            }
         }
         app.media.openWebUrl(link)
     }
@@ -6164,6 +6180,7 @@ Item {
                 return Math.max(1, Math.min(widthHint, maxWidth))
             }
             readonly property string sourceText: p.imageSource || ""
+            readonly property bool mxcLink: (p.url || "").indexOf("mxc://") === 0
             readonly property string imageMime: p.imageMime || ""
             readonly property bool animationCandidate:
                 (imageMime === "image/gif" && p.gifOversized !== true)
@@ -6285,6 +6302,7 @@ Item {
                     IconButton {
                         id: directOpenButton
                         objectName: "directMediaOpenInBrowser"
+                        visible: !directMedia.mxcLink
                         size: "sm"
                         iconName: "link"
                         iconColorOverride: AppTheme.scrimInk
@@ -6330,7 +6348,12 @@ Item {
             onViewRequested: root.openLinkMedia()
             onConsentGiven: app.linkPreviews.requestPreviewForEvent(
                                 root.previewRoomId, root.actionKey)
-            onOpenInBrowserRequested: app.media.openWebUrl(root.preview.url)
+            onOpenInBrowserRequested: {
+                if ((root.preview.url || "").indexOf("mxc://") === 0)
+                    root.openLinkMedia()
+                else
+                    app.media.openWebUrl(root.preview.url)
+            }
             onDismissRequested: app.linkPreviews.dismissPreviewForEvent(
                                     root.previewRoomId, root.actionKey)
         }
@@ -6416,7 +6439,12 @@ Item {
                          && (card.p.url || "").length > 0
                          && root.rowActionsEnabled
                 cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                onClicked: app.media.openWebUrl(card.p.url)
+                onClicked: {
+                    if ((card.p.url || "").indexOf("mxc://") === 0)
+                        root.openLinkMedia()
+                    else
+                        app.media.openWebUrl(card.p.url)
+                }
             }
 
             IconButton {

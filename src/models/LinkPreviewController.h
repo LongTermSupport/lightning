@@ -45,6 +45,9 @@ public:
     static QString mediaKeyForUrl(const QString &url);
 
     QVariantMap resolveLinkMedia(const QString &mediaKey) const;
+    // Explicit click on an mxc/media-download link: registers it for the
+    // viewer and returns its media key, or empty for any other link.
+    Q_INVOKABLE QString activateMxcLink(const QString &link);
     Q_INVOKABLE QVariantMap viewerEntry(const QString &mediaKey) const;
     Q_INVOKABLE bool linkMediaAvailable(const QString &mediaKey) const;
 
@@ -113,6 +116,7 @@ private:
     };
 
     void dispatch(const QString &url);
+    void ensureMxcEntry(const QString &mxc);
     static QString ownershipKey(const QString &roomId,
                                 const QString &stableEventId);
     void evictIfNeeded(const QString &keep = {});

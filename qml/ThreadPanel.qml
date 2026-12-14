@@ -289,6 +289,12 @@ Rectangle {
             app.openMatrixLink(link)
             return
         }
+        var mxcKey = app.linkPreviews && app.linkPreviews.activateMxcLink
+            ? app.linkPreviews.activateMxcLink(link) : ""
+        if (mxcKey.length > 0) {
+            panel.openImage(mxcKey, "")
+            return
+        }
         app.media.openWebUrl(link)
     }
     function copyInlineCode(code) {

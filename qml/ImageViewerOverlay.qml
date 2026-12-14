@@ -174,6 +174,8 @@ Popup {
     readonly property real maxZoom: 10.0
     readonly property string currentLinkUrl:
         current !== null ? (current.linkUrl || "") : ""
+    readonly property bool currentLinkIsMxc:
+        currentLinkUrl.indexOf("mxc://") === 0
     property real baseWidth: 0
     property real baseHeight: 0
     property real naturalWidth: 0
@@ -785,7 +787,7 @@ Popup {
             objectName: "viewerOpenLinkInBrowser"
             iconName: "link"
             text: qsTr("Open in browser")
-            visible: viewer.currentLinkUrl.length > 0
+            visible: viewer.currentLinkUrl.length > 0 && !viewer.currentLinkIsMxc
             height: visible ? implicitHeight : 0
             onTriggered: app.media.openWebUrl(viewer.currentLinkUrl)
         }
@@ -1531,7 +1533,7 @@ Popup {
                 }
                 IconButton {
                     objectName: "viewerOpenInBrowserButton"
-                    visible: viewer.currentLinkUrl.length > 0
+                    visible: viewer.currentLinkUrl.length > 0 && !viewer.currentLinkIsMxc
                     iconName: "link"
                     iconSize: 20
                     implicitWidth: 32; implicitHeight: 32
