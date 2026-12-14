@@ -15594,6 +15594,67 @@ private Q_SLOTS:
         QTest::qWait(200);
     }
 
+    // An account switch tears the pane down (screen Loader unload) in the
+    // same turn a model reset queued its restore and viewport-fill work. The
+    // queued work must die with the pane, not fire into its torn-down
+    // context ("ReferenceError: app is not defined" /
+    // "Property 'maybeFillViewport' ... is not a function").
+    void destroyingPaneWithPendingViewportFillLeavesNoQmlError()
+    {
+        QTest::failOnWarning(QRegularExpression(
+            QStringLiteral("is not a function|invalid context|"
+                           "delayed function evaluation|ReferenceError")));
+        AppController controller(AppController::MockBackend);
+        const QString room = loginAndRoomIdAt(controller,0);
+        QVERIFY(!room.isEmpty());
+        QQmlEngine engine;
+        QQuickWindow window;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.setData(QByteArray(R"QML(
+            import QtQuick
+            import MatrixClient
+            Item {
+                width: 900
+                height: 700
+                Loader {
+                    id: paneLoader
+                    objectName: "paneLoader"
+                    anchors.fill: parent
+                    active: true
+                    sourceComponent: paneComponent
+                }
+                Component {
+                    id: paneComponent
+                    TimelinePane { anchors.fill: parent }
+                }
+            }
+        )QML"), QUrl(QStringLiteral("paneLoader.qml")));
+        auto *root = qobject_cast<QQuickItem *>(component.create());
+        QVERIFY2(root != nullptr, qPrintable(component.errorString()));
+        window.resize(900, 700);
+        root->setParentItem(window.contentItem());
+        root->setSize(QSizeF(window.width(), window.height()));
+        window.show();
+        controller.setCurrentRoomId(room);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.timeline()->rowCount() > 0, 3000);
+        QTest::qWait(300);
+
+        auto *loader = root->findChild<QObject *>(
+            QStringLiteral("paneLoader"));
+        QVERIFY(loader != nullptr);
+        auto *timeline = root->findChild<QQuickItem *>(
+            QStringLiteral("timelineListView"));
+        QVERIFY(timeline != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(timeline, "maybeFillViewport"));
+        controller.setCurrentRoomId(QString());
+        controller.setCurrentRoomId(room);
+        QVERIFY(loader->setProperty("active", false));
+        QVERIFY(loader->property("item").value<QObject *>() == nullptr);
+        QTest::qWait(300);
+        delete root;
+    }
+
     void theCallStageFitsTheNarrowPane_data()
     {
         QTest::addColumn<int>("width");
