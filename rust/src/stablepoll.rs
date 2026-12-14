@@ -347,6 +347,33 @@ mod tests {
     }
 
     #[test]
+    fn poll_responses_and_ends_are_never_shown_by_the_filter() {
+        let rules = RoomVersionRules::V11;
+        let unstable_end = json!({"type": "org.matrix.msc3381.poll.end", "event_id": "$e2",
+            "sender": "@alice:x", "origin_server_ts": 2600,
+            "content": {"org.matrix.msc1767.text": "Ended",
+                "m.relates_to": {"rel_type": "m.reference", "event_id": "$poll"}}});
+        let mut redacted_response = response("$v9", "@bob:x", 2700, &["a"], true);
+        redacted_response["unsigned"] = json!({"redacted_because": {
+            "type": "m.room.redaction", "event_id": "$r", "sender": "@mod:x",
+            "origin_server_ts": 2800, "redacts": "$v9", "content": {"redacts": "$v9"}}});
+        for value in [
+            response("$v1", "@bob:x", 2000, &["a"], true),
+            response("$v2", "@bob:x", 2000, &["a"], false),
+            end("$e1", "@alice:x", 2500),
+            unstable_end,
+            redacted_response,
+        ] {
+            let kind = value["type"].as_str().unwrap().to_owned();
+            let event: AnySyncTimelineEvent =
+                raw(value).deserialize().expect("the poll relation parses");
+            assert!(!crate::timeline::shown_by_filter(&event, &rules, false), "{kind} shown");
+            assert!(!crate::timeline::shown_by_filter(&event, &rules, true),
+                    "{kind} shown with hidden events on");
+        }
+    }
+
+    #[test]
     fn both_namespaces_count_and_only_the_latest_vote_per_user() {
         let start = parse_start(&raw(start_json())).unwrap();
         let tally = tally(&start, &relations(vec![

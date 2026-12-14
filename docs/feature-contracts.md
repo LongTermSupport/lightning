@@ -2010,6 +2010,9 @@ per-SHA evidence is at the top of `docs/matrixrtc.md`.
   `m.poll.start` itself and it reaches the timeline as an "other" row (a
   threaded one stays hidden: the SDK never marks an "other" row as threaded,
   so it would leak into main, §8);
+  responses and ends of either namespace are never timeline rows (the filter
+  refuses them, and timelines are built with `add_failed_to_parse(false)` so
+  an end missing its text field cannot surface as an unsupported row);
   `rust/src/stablepoll.rs` reads the poll from that row's JSON and tallies
   responses of BOTH namespaces from the room's event cache with ruma's
   `compile_poll_results` (latest response per user, a spoiled vote counts for

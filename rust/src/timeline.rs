@@ -259,13 +259,34 @@ pub(crate) fn shown_by_filter(
     rules: &RoomVersionRules,
     show_hidden: bool,
 ) -> bool {
-    if is_rtc_membership_event(event) {
+    if is_rtc_membership_event(event) || is_poll_response_or_end(event) {
         return false;
     }
     default_event_filter(event, rules)
         || is_visible_room_message(event)
         || crate::stablepoll::is_start(event)
         || (show_hidden && is_unredacted_message_like(event))
+}
+
+/// Every timeline is built here: the SDK adds failed-to-parse events whatever
+/// the filter says, so they must never become rows.
+pub(crate) fn lightning_timeline_builder(room: &matrix_sdk::Room) -> TimelineBuilder {
+    TimelineBuilder::new(room)
+        .event_filter(lightning_event_filter)
+        .add_failed_to_parse(false)
+}
+
+fn is_poll_response_or_end(event: &AnySyncTimelineEvent) -> bool {
+    use matrix_sdk::ruma::events::AnySyncMessageLikeEvent;
+    matches!(
+        event,
+        AnySyncTimelineEvent::MessageLike(
+            AnySyncMessageLikeEvent::PollResponse(_)
+                | AnySyncMessageLikeEvent::PollEnd(_)
+                | AnySyncMessageLikeEvent::UnstablePollResponse(_)
+                | AnySyncMessageLikeEvent::UnstablePollEnd(_)
+        )
+    )
 }
 
 fn is_unredacted_message_like(event: &AnySyncTimelineEvent) -> bool {
@@ -4727,8 +4748,7 @@ async fn open_room_task(
         None
     };
 
-    let timeline = match TimelineBuilder::new(&room)
-        .event_filter(lightning_event_filter)
+    let timeline = match lightning_timeline_builder(&room)
         .with_focus(registry.live_focus())
         .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
         .build()
@@ -5193,8 +5213,7 @@ async fn open_thread_task(
         return;
     };
 
-    let timeline = match TimelineBuilder::new(&room)
-        .event_filter(lightning_event_filter)
+    let timeline = match lightning_timeline_builder(&room)
         .with_focus(TimelineFocus::Thread { thread_id: root_ref })
         .build()
         .await
@@ -5580,8 +5599,7 @@ async fn open_context_task(
         return;
     };
 
-    let timeline = match TimelineBuilder::new(&room)
-        .event_filter(lightning_event_filter)
+    let timeline = match lightning_timeline_builder(&room)
         .with_focus(TimelineFocus::Event {
             target: event_ref,
             num_context_events: CONTEXT_EVENTS,
@@ -6750,8 +6768,7 @@ async fn build_transient_thread_timeline(
     let room_ref = RoomId::parse(room_id).ok()?;
     let room = client.get_room(&room_ref)?;
     let root_ref = EventId::parse(root_event_id).ok()?;
-    TimelineBuilder::new(&room)
-        .event_filter(lightning_event_filter)
+    lightning_timeline_builder(&room)
         .with_focus(TimelineFocus::Thread { thread_id: root_ref })
         .build()
         .await
@@ -15921,6 +15938,152 @@ mod hidden_event_tests {
             assert_eq!(row["body"], format!("Unsupported event ({kind})"));
             assert!(row.get("formatted_body").is_none());
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn poll_responses_and_ends_are_not_rows_in_the_main_timeline() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let room_id = room_id!("!pollrows:hidden.example");
+        let reference = |target: &str| {
+            json!({"rel_type": "m.reference", "event_id": target})
+        };
+        let events = vec![
+            json!({
+                "type": "org.matrix.msc3381.poll.start",
+                "event_id": "$upoll:hidden.example", "sender": "@alice:hidden.example",
+                "origin_server_ts": 1_790_000_000_001u64,
+                "content": {
+                    "org.matrix.msc1767.text": "Tea or coffee?",
+                    "org.matrix.msc3381.poll.start": {
+                        "question": {"org.matrix.msc1767.text": "Tea or coffee?"},
+                        "kind": "org.matrix.msc3381.poll.disclosed",
+                        "max_selections": 1,
+                        "answers": [
+                            {"id": "a", "org.matrix.msc1767.text": "Tea"},
+                            {"id": "b", "org.matrix.msc1767.text": "Coffee"},
+                        ],
+                    },
+                },
+            }),
+            json!({
+                "type": "m.poll.start",
+                "event_id": "$spoll:hidden.example", "sender": "@alice:hidden.example",
+                "origin_server_ts": 1_790_000_000_002u64,
+                "content": {
+                    "m.text": [{"body": "Lunch?"}],
+                    "m.poll": {"kind": "m.disclosed", "max_selections": 1,
+                        "question": {"m.text": [{"body": "Lunch?"}]},
+                        "answers": [
+                            {"m.id": "a", "m.text": [{"body": "Pizza"}]},
+                            {"m.id": "b", "m.text": [{"body": "Soup"}]},
+                        ]},
+                },
+            }),
+            json!({
+                "type": "org.matrix.msc3381.poll.response",
+                "event_id": "$uvote:hidden.example", "sender": "@bob:hidden.example",
+                "origin_server_ts": 1_790_000_000_003u64,
+                "content": {
+                    "org.matrix.msc3381.poll.response": {"answers": ["a"]},
+                    "m.relates_to": reference("$upoll:hidden.example"),
+                },
+            }),
+            json!({
+                "type": "m.poll.response",
+                "event_id": "$svote:hidden.example", "sender": "@bob:hidden.example",
+                "origin_server_ts": 1_790_000_000_004u64,
+                "content": {
+                    "m.selections": ["a"],
+                    "m.relates_to": reference("$spoll:hidden.example"),
+                },
+            }),
+            // Ends without their text field fail to deserialize in the SDK.
+            json!({
+                "type": "org.matrix.msc3381.poll.end",
+                "event_id": "$uend:hidden.example", "sender": "@alice:hidden.example",
+                "origin_server_ts": 1_790_000_000_005u64,
+                "content": {"m.relates_to": reference("$upoll:hidden.example")},
+            }),
+            json!({
+                "type": "m.poll.end",
+                "event_id": "$send:hidden.example", "sender": "@alice:hidden.example",
+                "origin_server_ts": 1_790_000_000_006u64,
+                "content": {"m.relates_to": reference("$spoll:hidden.example")},
+            }),
+            json!({
+                "type": "org.matrix.msc3381.poll.end",
+                "event_id": "$uend2:hidden.example", "sender": "@alice:hidden.example",
+                "origin_server_ts": 1_790_000_000_007u64,
+                "content": {
+                    "org.matrix.msc1767.text": "Ended",
+                    "m.relates_to": reference("$upoll:hidden.example"),
+                },
+            }),
+            json!({
+                "type": "m.poll.end",
+                "event_id": "$send2:hidden.example", "sender": "@alice:hidden.example",
+                "origin_server_ts": 1_790_000_000_008u64,
+                "content": {
+                    "m.text": [{"body": "Ended"}],
+                    "m.relates_to": reference("$spoll:hidden.example"),
+                },
+            }),
+            wire("$after:hidden.example", "m.room.message",
+                 json!({"msgtype": "m.text", "body": "after"})),
+        ];
+        let mut response = v5::Response::new("pos-1".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.timeline = events
+            .iter()
+            .map(|v| Raw::from_json_string(v.to_string()).unwrap())
+            .collect();
+        response.rooms.insert(room_id.to_owned(), entry);
+        client
+            .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await
+            .expect("sync processed");
+        let room = client.get_room(room_id).expect("room known");
+        let timeline = super::lightning_timeline_builder(&room)
+            .with_focus(TimelineFocus::Live { hide_threaded_events: true })
+            .build()
+            .await
+            .expect("timeline");
+        let mut rows = Vec::new();
+        for _ in 0..100 {
+            let items = timeline.items().await;
+            rows = items
+                .iter()
+                .filter_map(|item| {
+                    let event = item.as_event()?;
+                    let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
+                    let row = event_item_to_json(
+                        &item.unique_id().0, event, room.room_id().as_str(),
+                        "@me:hidden.example", &registry,
+                    );
+                    Some((row["event_id"].as_str().unwrap_or_default().to_owned(), row))
+                })
+                .collect();
+            if rows.iter().any(|(id, _)| id == "$after:hidden.example") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
+        for shown in ["$upoll:hidden.example", "$spoll:hidden.example", "$after:hidden.example"] {
+            assert!(ids.contains(&shown), "{shown} missing from {ids:?}");
+        }
+        for hidden in [
+            "$uvote:hidden.example", "$svote:hidden.example", "$uend:hidden.example",
+            "$send:hidden.example", "$uend2:hidden.example", "$send2:hidden.example",
+        ] {
+            assert!(!ids.contains(&hidden), "{hidden} is a row: {ids:?}");
+        }
+        assert!(rows.iter().all(|(_, row)| row["msgtype"] != "unsupported"
+            && row["body"] != "[unsupported event]"), "{rows:?}");
+        let unstable = &rows.iter().find(|(id, _)| id == "$upoll:hidden.example").unwrap().1;
+        assert_eq!(unstable["poll_ended"], true, "the parseable end still aggregates");
+        assert_eq!(unstable["poll_answers"][0]["count"], 1, "the vote still aggregates");
     }
 
     fn removed(id: &str, unsigned: Value) -> Value {
