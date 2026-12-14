@@ -397,7 +397,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>AccountActivityBadge</name>
     <message>
-        <location filename="../qml/AccountActivityBadge.qml" line="+23"/>
+        <location filename="../qml/AccountActivityBadge.qml" line="+36"/>
         <source>%1+</source>
         <translation>%1+</translation>
     </message>
@@ -598,7 +598,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>账号</translation>
     </message>
     <message>
-        <location line="+167"/>
+        <location line="+170"/>
         <source>Encryption ready. Open Security and Recovery.</source>
         <translation>加密已就绪。请打开“安全与恢复”。</translation>
     </message>
@@ -624,12 +624,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>编辑状态…</translation>
     </message>
     <message>
-        <location line="-353"/>
+        <location line="-356"/>
         <source>Choose an account to open this link.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+151"/>
+        <location line="+154"/>
         <source>Encrypted</source>
         <translation>已加密</translation>
     </message>
@@ -1579,7 +1579,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12328"/>
+        <location filename="../src/app/AppController.cpp" line="+12350"/>
         <source>Room invitation</source>
         <translation>房间邀请</translation>
     </message>
@@ -1701,7 +1701,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>来电</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-9268"/>
+        <location filename="../src/app/AppController.cpp" line="-9290"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>因账号已变更，退出登录已取消。未重置任何内容。</translation>
     </message>
@@ -1753,13 +1753,13 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+7576"/>
+        <location line="+7598"/>
         <location line="+1300"/>
         <source>Not connected</source>
         <translation>未连接</translation>
     </message>
     <message>
-        <location line="-8917"/>
+        <location line="-8939"/>
         <source>Connecting…</source>
         <translation>正在连接…</translation>
     </message>
@@ -1845,12 +1845,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="-6007"/>
         <location line="+6008"/>
-        <location line="+1301"/>
+        <location line="+1323"/>
         <source>Not signed in.</source>
         <translation>尚未登录。</translation>
     </message>
     <message>
-        <location line="-7304"/>
+        <location line="-7326"/>
         <source>Room-key import failed.</source>
         <translation>房间密钥导入失败。</translation>
     </message>
@@ -2338,7 +2338,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+598"/>
+        <location line="+620"/>
         <location line="+1279"/>
         <location line="+944"/>
         <location line="+20"/>
@@ -2372,8 +2372,8 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>显示名称最多 %1 个字符。</translation>
     </message>
     <message>
-        <location line="-7111"/>
-        <location line="+7273"/>
+        <location line="-7133"/>
+        <location line="+7295"/>
         <location line="+983"/>
         <location line="+568"/>
         <source>That account is not signed in on this device.</source>
@@ -2438,9 +2438,9 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+441"/>
-        <location filename="../src/app/AppController.cpp" line="-3082"/>
+        <location filename="../src/app/AppController.cpp" line="-3104"/>
         <location line="+25"/>
-        <location line="+782"/>
+        <location line="+804"/>
         <location line="+560"/>
         <source>Lightning can&apos;t read this device&apos;s saved sign-ins right now — the system keyring is locked or unavailable. Unlock it and try again.</source>
         <translation>Lightning 目前无法读取本设备保存的登录信息：系统密钥环已锁定或不可用。请解锁后重试。</translation>
@@ -3961,7 +3961,7 @@ EXIF 方向：%4</translation>
 <context>
     <name>AuthManager</name>
     <message>
-        <location filename="../src/auth/AuthManager.cpp" line="+442"/>
+        <location filename="../src/auth/AuthManager.cpp" line="+441"/>
         <source>This build cannot perform browser sign-in.</source>
         <translation>此版本无法使用浏览器登录。</translation>
     </message>
@@ -4948,7 +4948,7 @@ EXIF 方向：%4</translation>
 <context>
     <name>CallController</name>
     <message>
-        <location filename="../src/calls/CallController.cpp" line="+2257"/>
+        <location filename="../src/calls/CallController.cpp" line="+2272"/>
         <source>The call ended because the connection was lost.</source>
         <translation>由于连接丢失，通话已结束。</translation>
     </message>
@@ -6114,12 +6114,12 @@ EXIF 方向：%4</translation>
 <context>
     <name>CallPipWindow</name>
     <message>
-        <location filename="../qml/CallPipWindow.qml" line="+80"/>
+        <location filename="../qml/CallPipWindow.qml" line="+84"/>
         <source>Lightning call</source>
         <translation>Lightning 通话</translation>
     </message>
     <message>
-        <location line="+107"/>
+        <location line="+148"/>
         <source>Call in progress</source>
         <translation>通话进行中</translation>
     </message>
@@ -6131,7 +6131,7 @@ EXIF 方向：%4</translation>
         </translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+30"/>
         <source>Unmute microphone</source>
         <translation>取消静音</translation>
     </message>
@@ -6259,7 +6259,7 @@ EXIF 方向：%4</translation>
         <translation type="unfinished">这里无法打电话。</translation>
     </message>
     <message>
-        <location line="+36"/>
+        <location line="+60"/>
         <source>Test your microphone, speakers and camera here. Nothing is sent to the room until you join a call, and closing this panel turns the tests off.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -12099,7 +12099,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+4"/>
-        <location filename="../src/models/TimelineModel.cpp" line="+4029"/>
+        <location filename="../src/models/TimelineModel.cpp" line="+4030"/>
         <source>Voice message</source>
         <translation>语音消息</translation>
     </message>
@@ -13997,7 +13997,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>IdentityCard</name>
     <message>
-        <location filename="../qml/IdentityCard.qml" line="+53"/>
+        <location filename="../qml/IdentityCard.qml" line="+56"/>
         <source>Active account, %1, %2</source>
         <translation>当前账号，%1，%2</translation>
     </message>
@@ -14022,7 +14022,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>加密需要处理</translation>
     </message>
     <message>
-        <location line="+181"/>
+        <location line="+184"/>
         <source>Remove account %1</source>
         <translation>移除账号 %1</translation>
     </message>
@@ -14270,7 +14270,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+497"/>
+        <location line="+527"/>
         <source>Copy image</source>
         <translation>复制图片</translation>
     </message>
@@ -20415,7 +20415,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>MessageSearchController</name>
     <message>
-        <location filename="../src/models/MessageSearchController.cpp" line="+894"/>
+        <location filename="../src/models/MessageSearchController.cpp" line="+902"/>
         <location line="+8"/>
         <source>Saved searches could not be read. The file was left untouched.</source>
         <translation type="unfinished"></translation>
@@ -24697,7 +24697,7 @@ Signing out and signing in again is the only fix.</source>
         </translation>
     </message>
     <message>
-        <location line="+268"/>
+        <location line="+271"/>
         <source>navigate</source>
         <translation>导航</translation>
     </message>

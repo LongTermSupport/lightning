@@ -397,7 +397,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
 <context>
     <name>AccountActivityBadge</name>
     <message>
-        <location filename="../qml/AccountActivityBadge.qml" line="+23"/>
+        <location filename="../qml/AccountActivityBadge.qml" line="+36"/>
         <source>%1+</source>
         <translation>%1+</translation>
     </message>
@@ -598,7 +598,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Akun</translation>
     </message>
     <message>
-        <location line="+167"/>
+        <location line="+170"/>
         <source>Encryption ready. Open Security and Recovery.</source>
         <translation>Enkripsi siap. Buka Keamanan dan Pemulihan.</translation>
     </message>
@@ -624,12 +624,12 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Ubah status…</translation>
     </message>
     <message>
-        <location line="-353"/>
+        <location line="-356"/>
         <source>Choose an account to open this link.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+151"/>
+        <location line="+154"/>
         <source>Encrypted</source>
         <translation>Terenkripsi</translation>
     </message>
@@ -1579,7 +1579,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12328"/>
+        <location filename="../src/app/AppController.cpp" line="+12350"/>
         <source>Room invitation</source>
         <translation>Undangan ruang</translation>
     </message>
@@ -1701,7 +1701,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Panggilan masuk</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-9268"/>
+        <location filename="../src/app/AppController.cpp" line="-9290"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>Keluar dibatalkan karena akun berubah. Tidak ada yang diatur ulang.</translation>
     </message>
@@ -1753,13 +1753,13 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     <message>
         <location line="+1"/>
         <location line="+44"/>
-        <location line="+7576"/>
+        <location line="+7598"/>
         <location line="+1300"/>
         <source>Not connected</source>
         <translation>Tidak terhubung</translation>
     </message>
     <message>
-        <location line="-8917"/>
+        <location line="-8939"/>
         <source>Connecting…</source>
         <translation>Menghubungkan…</translation>
     </message>
@@ -1845,12 +1845,12 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     <message>
         <location line="-6007"/>
         <location line="+6008"/>
-        <location line="+1301"/>
+        <location line="+1323"/>
         <source>Not signed in.</source>
         <translation>Belum masuk.</translation>
     </message>
     <message>
-        <location line="-7304"/>
+        <location line="-7326"/>
         <source>Room-key import failed.</source>
         <translation>Impor kunci ruang gagal.</translation>
     </message>
@@ -2338,7 +2338,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+598"/>
+        <location line="+620"/>
         <location line="+1279"/>
         <location line="+944"/>
         <location line="+20"/>
@@ -2372,8 +2372,8 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Nama tampilan dibatasi hingga %1 karakter.</translation>
     </message>
     <message>
-        <location line="-7111"/>
-        <location line="+7273"/>
+        <location line="-7133"/>
+        <location line="+7295"/>
         <location line="+983"/>
         <location line="+568"/>
         <source>That account is not signed in on this device.</source>
@@ -2438,9 +2438,9 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+441"/>
-        <location filename="../src/app/AppController.cpp" line="-3082"/>
+        <location filename="../src/app/AppController.cpp" line="-3104"/>
         <location line="+25"/>
-        <location line="+782"/>
+        <location line="+804"/>
         <location line="+560"/>
         <source>Lightning can&apos;t read this device&apos;s saved sign-ins right now — the system keyring is locked or unavailable. Unlock it and try again.</source>
         <translation>Lightning tidak dapat membaca sesi masuk tersimpan di perangkat ini saat ini — gantungan kunci sistem terkunci atau tidak tersedia. Buka kuncinya dan coba lagi.</translation>
@@ -3961,7 +3961,7 @@ Orientasi EXIF: %4</translation>
 <context>
     <name>AuthManager</name>
     <message>
-        <location filename="../src/auth/AuthManager.cpp" line="+442"/>
+        <location filename="../src/auth/AuthManager.cpp" line="+441"/>
         <source>This build cannot perform browser sign-in.</source>
         <translation>Build ini tidak dapat melakukan proses masuk lewat peramban.</translation>
     </message>
@@ -4948,7 +4948,7 @@ Orientasi EXIF: %4</translation>
 <context>
     <name>CallController</name>
     <message>
-        <location filename="../src/calls/CallController.cpp" line="+2257"/>
+        <location filename="../src/calls/CallController.cpp" line="+2272"/>
         <source>The call ended because the connection was lost.</source>
         <translation>Panggilan berakhir karena koneksi terputus.</translation>
     </message>
@@ -6114,12 +6114,12 @@ Orientasi EXIF: %4</translation>
 <context>
     <name>CallPipWindow</name>
     <message>
-        <location filename="../qml/CallPipWindow.qml" line="+80"/>
+        <location filename="../qml/CallPipWindow.qml" line="+84"/>
         <source>Lightning call</source>
         <translation>Panggilan Lightning</translation>
     </message>
     <message>
-        <location line="+107"/>
+        <location line="+148"/>
         <source>Call in progress</source>
         <translation>Panggilan sedang berlangsung</translation>
     </message>
@@ -6131,7 +6131,7 @@ Orientasi EXIF: %4</translation>
         </translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+30"/>
         <source>Unmute microphone</source>
         <translation>Suarakan mikrofon</translation>
     </message>
@@ -6259,7 +6259,7 @@ Orientasi EXIF: %4</translation>
         <translation type="unfinished">Panggilan tidak tersedia di sini.</translation>
     </message>
     <message>
-        <location line="+36"/>
+        <location line="+60"/>
         <source>Test your microphone, speakers and camera here. Nothing is sent to the room until you join a call, and closing this panel turns the tests off.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -12099,7 +12099,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location filename="../src/models/TimelineModel.cpp" line="+4029"/>
+        <location filename="../src/models/TimelineModel.cpp" line="+4030"/>
         <source>Voice message</source>
         <translation>Pesan suara</translation>
     </message>
@@ -13997,7 +13997,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
 <context>
     <name>IdentityCard</name>
     <message>
-        <location filename="../qml/IdentityCard.qml" line="+53"/>
+        <location filename="../qml/IdentityCard.qml" line="+56"/>
         <source>Active account, %1, %2</source>
         <translation>Akun aktif, %1, %2</translation>
     </message>
@@ -14022,7 +14022,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Enkripsi perlu perhatian</translation>
     </message>
     <message>
-        <location line="+181"/>
+        <location line="+184"/>
         <source>Remove account %1</source>
         <translation>Hapus akun %1</translation>
     </message>
@@ -14270,7 +14270,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+497"/>
+        <location line="+527"/>
         <source>Copy image</source>
         <translation>Salin gambar</translation>
     </message>
@@ -20415,7 +20415,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
 <context>
     <name>MessageSearchController</name>
     <message>
-        <location filename="../src/models/MessageSearchController.cpp" line="+894"/>
+        <location filename="../src/models/MessageSearchController.cpp" line="+902"/>
         <location line="+8"/>
         <source>Saved searches could not be read. The file was left untouched.</source>
         <translation type="unfinished"></translation>
@@ -24697,7 +24697,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         </translation>
     </message>
     <message>
-        <location line="+268"/>
+        <location line="+271"/>
         <source>navigate</source>
         <translation>navigasi</translation>
     </message>
