@@ -722,8 +722,9 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
 
 - **Pinned messages** (`m.room.pinned_events`). Lightning invents NO storage
   format: **the list IS the state event**, read via
-  `Room::pinned_event_ids()` with `Room::load_pinned_events()` as the
-  `/state` fallback (probe spent once per room per session), written via
+  `Room::pinned_event_ids()` with `Room::load_pinned_events()` re-reading
+  `/state` authoritatively on the once-per-room probe and on change pokes
+  (a store copy alone can lag or lack the state), written via
   `Room::pin_event()`/`unpin_event()`, **which do the read-modify-send
   themselves** — a concurrent change can never be clobbered by a stale list
   of ours. Each pinned id resolves through `Room::load_or_fetch_event()`
