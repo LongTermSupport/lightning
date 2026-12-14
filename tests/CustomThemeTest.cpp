@@ -1,6 +1,7 @@
 
 #include "app/CustomThemeStore.h"
 #include "app/SettingsManager.h"
+#include "storage/AppDataPaths.h"
 #include "support/BadgeColourRules.h"
 
 #include <QColor>
@@ -2294,6 +2295,80 @@ private Q_SLOTS:
 
         settings.saveSession(kHs, kBob, QStringLiteral("BDEV"), QString());
         QCOMPARE(themeNames(store), QStringList({ QStringLiteral("Bob only") }));
+    }
+
+    void anAddedAccountDoesNotInheritThePreviousAccountsCustomThemes()
+    {
+        SettingsManager settings;
+        settings.saveSession(kHs, kAlice, QStringLiteral("ADEV"), QString());
+        CustomThemeStore store(&settings);
+        store.discard();
+        QVERIFY(!store.createTheme(QStringLiteral("Mytheme")).isEmpty());
+        store.setBaseTheme(SettingsManager::StormTheme);
+        QVERIFY(store.setColor(QStringLiteral("accent"), QStringLiteral("#11AA66")));
+        settings.setTheme(SettingsManager::CustomTheme);
+
+        settings.setActiveAccountUserId(QString());
+        settings.setActiveAccountUserId(kAlice);
+        QCOMPARE(themeNames(store), QStringList({ QStringLiteral("Mytheme") }));
+        QCOMPARE(settings.theme(), SettingsManager::CustomTheme);
+
+        const QString aliceSlug = matrix::app_data::safeUserSlug(kAlice);
+        QVERIFY(!aliceSlug.isEmpty());
+        const QString aliceBase =
+            QStringLiteral("accounts/%1/appearance/").arg(aliceSlug);
+        QString aliceList;
+        QString aliceActive;
+        QString aliceTheme;
+        {
+            QSettings raw;
+            aliceList =
+                raw.value(aliceBase + QStringLiteral("customThemeList")).toString();
+            aliceActive =
+                raw.value(aliceBase + QStringLiteral("customThemeActive")).toString();
+            aliceTheme = raw.value(QStringLiteral("accounts/%1/ui/theme").arg(aliceSlug))
+                             .toString();
+            QVERIFY(!aliceList.isEmpty());
+            QVERIFY(!aliceActive.isEmpty());
+            QVERIFY(!raw.contains(QStringLiteral("appearance/customThemeList")));
+            QVERIFY(!raw.contains(QStringLiteral("appearance/customThemeActive")));
+            QVERIFY(!raw.contains(QStringLiteral("ui/theme")));
+            raw.setValue(QStringLiteral("appearance/customThemeList"), aliceList);
+            raw.setValue(QStringLiteral("appearance/customThemeActive"), aliceActive);
+            raw.setValue(QStringLiteral("ui/theme"),
+                         int(SettingsManager::CustomTheme));
+            raw.sync();
+        }
+
+        QSignalSpy themeSpy(&settings, &SettingsManager::themeChanged);
+        settings.saveSession(kHs, kBob, QStringLiteral("BDEV"), QString());
+        QVERIFY2(themeSpy.count() >= 1,
+                 "adding an account must re-announce the theme it resolves to");
+        QVERIFY(store.themes().isEmpty());
+        QVERIFY(!store.exists());
+        QVERIFY(store.activeThemeId().isEmpty());
+        QVERIFY(store.colors().isEmpty());
+        QCOMPARE(settings.theme(), SettingsManager::SystemTheme);
+
+        QVERIFY(!store.createTheme(QStringLiteral("Bob theme")).isEmpty());
+        QVERIFY(store.setColor(QStringLiteral("accent"), QStringLiteral("#222222")));
+
+        settings.setActiveAccountUserId(QString());
+        settings.setActiveAccountUserId(kAlice);
+        {
+            QSettings raw;
+            QCOMPARE(raw.value(aliceBase + QStringLiteral("customThemeList")).toString(),
+                     aliceList);
+            QCOMPARE(raw.value(aliceBase + QStringLiteral("customThemeActive")).toString(),
+                     aliceActive);
+            QCOMPARE(raw.value(QStringLiteral("accounts/%1/ui/theme").arg(aliceSlug))
+                         .toString(),
+                     aliceTheme);
+        }
+        QCOMPARE(themeNames(store), QStringList({ QStringLiteral("Mytheme") }));
+        QCOMPARE(store.colors().value(QStringLiteral("accent")).toString(),
+                 QStringLiteral("#11AA66"));
+        QCOMPARE(settings.theme(), SettingsManager::CustomTheme);
     }
 
     void anAccountChangeNotifiesSoTheShellRepaints()

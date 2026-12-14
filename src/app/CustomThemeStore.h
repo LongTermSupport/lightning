@@ -159,8 +159,9 @@ private:
     // Drops the parsed cache so the next read uses the account active now.
     //
     // This is a data-loss guard: the collection is account-scoped
-    // (SettingsManager::appearanceValue), and without it account B's first
-    // write would save account A's cached themes over B's record. Wired to
+    // (SettingsManager::appearanceValueStrictAccount), and without it
+    // account B's first write would save account A's cached themes over
+    // B's record. Wired to
     // SettingsManager::sessionChanged, which fires after the active account
     // id has moved (switch, add, sign-out).
     void invalidate();
