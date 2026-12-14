@@ -762,6 +762,26 @@ impl SetupMarker {
         }
     }
 
+    /// Undo this attempt's claim on the marker: put back the record it
+    /// replaced, or clear the file when there was none worth keeping.
+    pub(crate) fn finish_restoring_previous(self) {
+        let Some(path) = marker_path(&self.store) else { return };
+        let _guard = marker_io();
+        if !self.is_current_attempt() {
+            return;
+        }
+        match &self.previous {
+            MarkerState::Recorded(previous) => {
+                let _ = write_record(&path, previous);
+            }
+            MarkerState::Absent | MarkerState::Unknown => {
+                if fs::remove_file(&path).is_ok() {
+                    sync_parent(&path);
+                }
+            }
+        }
+    }
+
     fn is_current_attempt(&self) -> bool {
         matches!(read_marker(&self.store), MarkerState::Recorded(current)
             if current.attempt == self.record.attempt)
@@ -2025,6 +2045,51 @@ mod tests {
         assert!(acknowledge_saved_recovery_key(&store, attempt, Some(&key)));
         assert_eq!(read_marker(&store), MarkerState::Absent);
         let _ = fs::remove_dir_all(store);
+    }
+
+    #[test]
+    fn a_failed_recover_before_import_keeps_a_pending_saved_key_acknowledgable() {
+        let store = test_store("saved-key-survives-failed-recover");
+        let key = SsssKeyId::public("saved-key-id-a").unwrap();
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        marker.mutation_started().unwrap();
+        let attempt = marker.attempt();
+        marker.result_known(Some(key.clone())).unwrap();
+        drop(marker);
+        assert_eq!(pending_saved_recovery_key(&store), attempt);
+
+        let mut recover = SetupMarker::begin_claimed(
+            &store,
+            SetupAction::Recover,
+            RecoveryFacts::unknown(),
+            &read_marker(&store),
+            || true,
+        )
+        .unwrap();
+        recover.mutation_started().unwrap();
+        recover.result_known(Some(key.clone())).unwrap();
+        recover.finish_restoring_previous();
+        assert_eq!(pending_saved_recovery_key(&store), attempt);
+        assert!(acknowledge_saved_recovery_key(&store, attempt, Some(&key)));
+        assert_eq!(acknowledged_key(&store), Some(key));
+        assert_eq!(pending_saved_recovery_key(&store), 0);
+        assert_eq!(read_marker(&store), MarkerState::Absent);
+
+        let empty = test_store("saved-key-survives-failed-recover-empty");
+        let mut recover = SetupMarker::begin_claimed(
+            &empty,
+            SetupAction::Recover,
+            RecoveryFacts::unknown(),
+            &read_marker(&empty),
+            || true,
+        )
+        .unwrap();
+        recover.mutation_started().unwrap();
+        recover.finish_restoring_previous();
+        assert_eq!(read_marker(&empty), MarkerState::Absent);
+        let _ = fs::remove_dir_all(store);
+        let _ = fs::remove_dir_all(empty);
     }
 
     #[test]

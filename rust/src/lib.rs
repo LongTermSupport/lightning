@@ -5569,6 +5569,7 @@ pub unsafe extern "C" fn mx_rust_recover_from_backup(
                 }
             };
             if marker.mutation_started().is_err() {
+                marker.finish_restoring_previous();
                 enqueue_recover_start_failure(
                     &events, &client, lifecycle, verified_before,
                 )
@@ -5657,7 +5658,7 @@ pub unsafe extern "C" fn mx_rust_recover_from_backup(
                         let _ = marker.result_known(post.facts.ssss_key_id.clone());
                     }
                     let notice = if before_import {
-                        marker.finish();
+                        marker.finish_restoring_previous();
                         recovery::RecoveryReconciliation::NoChange
                     } else {
                         drop(marker);

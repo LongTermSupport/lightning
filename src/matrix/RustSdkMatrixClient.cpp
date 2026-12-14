@@ -10627,6 +10627,7 @@ quint64 RustSdkMatrixClient::acknowledgeSavedRecoveryKey(quint64 attempt)
     const QString result = takeRustString(
         mx_rust_acknowledge_saved_recovery_key(m_rustHandle, attempt, opId));
     if (!result.isEmpty()) {
+        qCWarning(lcRust) << "saved recovery key acknowledgement not started:" << result;
         m_operations.refuse(opId);
         return 0;
     }
