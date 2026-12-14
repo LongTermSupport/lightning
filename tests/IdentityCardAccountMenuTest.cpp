@@ -1642,8 +1642,14 @@ Item {
                     m->setProperty("margins", 0);
                     m->setProperty("y", 300);
                 }
+                t->m_controller->settings()->setActiveAccountUserId(QString{});
             }
         } restore{this, originalSize};
+
+        // No active account hides the rows this case scrolls to.
+        m_controller->switchToAccount(kAlice);
+        QTRY_VERIFY(!m_controller->accountSwitching());
+        QCOMPARE(m_controller->accounts()->activeUserId(), kAlice);
 
         auto *menu = find(QStringLiteral("menu"));
         QVERIFY(menu);
@@ -1664,27 +1670,6 @@ Item {
         auto *flick = qobject_cast<QQuickItem *>(
             find(QStringLiteral("accountMenuScroll")));
         QVERIFY2(flick, "the switcher scroll surface was not found by name");
-        QTest::qWait(200);
-        auto *flickContent = flick->property("contentItem").value<QQuickItem *>();
-        QQuickItem *column = flickContent && !flickContent->childItems().isEmpty()
-                                 ? flickContent->childItems().first()
-                                 : nullptr;
-        auto *cards = qobject_cast<QQuickItem *>(
-            find(QStringLiteral("identityCardList")));
-        qWarning() << "DIAG popupH=" << popupItem->height()
-                   << "contentH=" << content->height()
-                   << "flickH=" << flick->height()
-                   << "flickContentH="
-                   << flick->property("contentHeight").toReal()
-                   << "flickContentItemH="
-                   << (flickContent ? flickContent->height() : -1)
-                   << "columnH=" << (column ? column->height() : -1)
-                   << "columnImplicitH="
-                   << (column ? column->property("implicitHeight").toReal() : -1)
-                   << "hasActive="
-                   << menu->property("hasActiveAccount").toBool()
-                   << "cards=" << (cards ? cards->property("count").toInt() : -1)
-                   << "cardListH=" << (cards ? cards->height() : -1);
         QTRY_VERIFY_WITH_TIMEOUT(
             flick->property("contentHeight").toReal() > flick->height() + 1
                 && flick->height() > 0,
