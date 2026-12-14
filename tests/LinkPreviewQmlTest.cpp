@@ -504,6 +504,30 @@ private Q_SLOTS:
         QCOMPARE(d.warnings, QStringList{});
     }
 
+    void aTerminalFailureShowsUnavailableWithoutRetry()
+    {
+        AppController controller(AppController::MockBackend);
+        Delegate d;
+        QVERIFY(createDelegate(controller, baseFixture(controller), d));
+
+        QVariantMap failed;
+        failed.insert(QStringLiteral("state"), QStringLiteral("failed"));
+        failed.insert(QStringLiteral("category"),
+                      QStringLiteral("http_terminal"));
+        failed.insert(QStringLiteral("retryable"), false);
+        failed.insert(QStringLiteral("host"), QStringLiteral("example.org"));
+        d.root->setProperty("preview", QVariant::fromValue(failed));
+
+        auto *card = d.root->findChild<QQuickItem *>(
+            QStringLiteral("linkPreviewCard"));
+        QTRY_VERIFY(card != nullptr);
+        auto *retry = d.root->findChild<QQuickItem *>(
+            QStringLiteral("linkPreviewRetryButton"));
+        QVERIFY(retry != nullptr);
+        QTRY_VERIFY(!retry->property("visible").toBool());
+        QCOMPARE(d.warnings, QStringList{});
+    }
+
     void theCardsObjectCensusPerState()
     {
         QVariantMap loading;

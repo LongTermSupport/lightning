@@ -523,6 +523,39 @@ true);
         QCOMPARE(client.requestedUrls.size(), 1);
     }
 
+    void httpTerminalFailureShowsUnavailableAndCannotRetry()
+    {
+        FakeClient client;
+        LinkPreviewController controller;
+        controller.setClient(&client);
+
+        const QString room = QStringLiteral("!room:example.org");
+        const QString eventId = QStringLiteral("$e1");
+        const QString body = QStringLiteral("see https://example.org/missing");
+        QCOMPARE(controller.previewForEvent(room, eventId, body, false)
+                     .value(QStringLiteral("state")).toString(),
+                 QStringLiteral("requires_action"));
+        QVERIFY(client.requestedUrls.isEmpty());
+
+        controller.requestPreviewForEvent(room, eventId);
+        QCOMPARE(client.requestedUrls.size(), 1);
+        client.failWithDiagnostics(client.lastOp,
+                                   QStringLiteral("http_terminal"), 404, 0);
+
+        const QVariantMap failed =
+            controller.previewForEvent(room, eventId, body, false);
+        QCOMPARE(failed.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("failed"));
+        QCOMPARE(failed.value(QStringLiteral("category")).toString(),
+                 QStringLiteral("http_terminal"));
+        QCOMPARE(failed.value(QStringLiteral("retryable")).toBool(), false);
+        QVERIFY(!failed.contains(QStringLiteral("httpStatus")));
+        QVERIFY(!failed.contains(QStringLiteral("redirects")));
+
+        controller.retryForEvent(room, eventId);
+        QCOMPARE(client.requestedUrls.size(), 1);
+    }
+
     void emptySuccessBecomesNoPreviewNotALoadedCard()
     {
         FakeClient client;
