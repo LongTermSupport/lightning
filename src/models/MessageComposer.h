@@ -263,6 +263,11 @@ public:
                                 const QStringList &answers,
                                 bool undisclosed,
                                 int maxSelections);
+    Q_INVOKABLE bool createPollWithIds(const QString &question,
+                                       const QStringList &answers,
+                                       const QStringList &answerIds,
+                                       bool undisclosed,
+                                       int maxSelections);
     Q_INVOKABLE void sendVoiceMessage(const QString &localPath,
                                       const QString &mime,
                                       qreal durationMs,
@@ -322,7 +327,7 @@ Q_SIGNALS:
     void attachmentRejected(const QString &reason);
     void droppedAttachmentsResolved();
     void ownMessageSent();
-    void pollCreateFinished(bool ok);
+    void pollCreateFinished(bool ok, const QString &transactionId);
     void pollVoteFinished(quint64 opId, const QString &pollEventId, bool ok,
                           const QString &category);
 
@@ -376,6 +381,7 @@ private:
     bool m_preparingForSchedule = false;
     quint64 m_slashJoinOp = 0;
     quint64 m_pendingPollOp = 0;
+    QString m_pendingPollTransactionId;
     QHash<quint64, QString> m_pendingPollVotes;
     std::function<QString(const QString &)> m_emoticonResolver;
     std::function<void(const QVariantMap &)> m_customEmojiUseRecorder;

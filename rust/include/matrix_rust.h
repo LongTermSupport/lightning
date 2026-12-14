@@ -1022,6 +1022,25 @@ char *mx_rust_timeline_poll_end(void *client,
                                 const char *room_id,
                                 const char *thread_root_id,
                                 const char *poll_start_event_id);
+/* Reconcile queued poll creates after a restart; reports
+ * poll_create_settled {transaction_id, room_id, event_id}. */
+char *mx_rust_poll_reconcile(void *client);
+/* Best effort poll end without the room's active timeline (the creator's
+ * scheduled close). Empty on acceptance. */
+char *mx_rust_poll_end_in_background(void *client,
+                                     const char *room_id,
+                                     const char *thread_root_id,
+                                     const char *poll_start_event_id,
+                                     const char *transaction_id,
+                                     unsigned long long op_id);
+/* On demand: JSON {answer_id: [user_id, ...]} for the open room, {} if the
+ * poll is not there. Voter ids never enter timeline row JSON. */
+char *mx_rust_timeline_poll_voters(void *client,
+                                   const char *room_id,
+                                   const char *thread_root_id,
+                                   const char *poll_start_event_id);
+/* Answered by acked_send_result {op_id, room_id, ok, category}, where ok
+ * means the send queue holds the poll. */
 /* Poll start is answered by acked_send_result {op_id, room_id, ok, category},
  * where ok means the send queue holds the content. Poll response reports
  * queue admission (category "queued") and then the definitive result. */
@@ -1030,6 +1049,7 @@ char *mx_rust_timeline_poll_create(void *client,
                                    const char *thread_root_id,
                                    const char *question,
                                    const char *answers,
+                                   const char *answer_ids,
                                    int undisclosed,
                                    unsigned int max_selections,
                                    unsigned long long op_id);

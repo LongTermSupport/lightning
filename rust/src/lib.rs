@@ -9376,12 +9376,77 @@ pub unsafe extern "C" fn mx_rust_timeline_poll_end(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn mx_rust_poll_reconcile(ptr: *mut c_void) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let Some(client) = bridge.client.lock().ok().and_then(|g| g.clone()) else {
+            return Err("Rust SDK session is not logged in.".to_owned());
+        };
+        bridge.timelines.spawn_poll_settle_reconcile(
+            &bridge.runtime, client, Arc::clone(&bridge.events),
+        );
+        Ok(String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_poll_end_in_background(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    thread_root_id: *const c_char,
+    poll_start_event_id: *const c_char,
+    transaction_id: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let thread_root = unsafe { thread_root_arg(thread_root_id) }?;
+        let poll_start = unsafe { cstr_arg(poll_start_event_id) }?;
+        let transaction_id = unsafe { cstr_arg(transaction_id) }?;
+        let Some(client) = bridge.client.lock().ok().and_then(|g| g.clone()) else {
+            return Err("Rust SDK session is not logged in.".to_owned());
+        };
+        bridge
+            .timelines
+            .end_poll_in_background(
+                &bridge.runtime, client, room_id, thread_root,
+                poll_start, transaction_id, op_id,
+            )
+            .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_timeline_poll_voters(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    thread_root_id: *const c_char,
+    poll_start_event_id: *const c_char,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let _thread_root = unsafe { thread_root_arg(thread_root_id) }?;
+        let poll_start = unsafe { cstr_arg(poll_start_event_id) }?;
+        let thread_root = unsafe { thread_root_arg(thread_root_id) }?;
+        if EventId::parse(&poll_start).is_err() {
+            return Err("Invalid poll event id.".to_owned());
+        }
+        bridge
+            .timelines
+            .poll_voters(&bridge.runtime, &room_id, &thread_root, &poll_start)
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn mx_rust_timeline_poll_create(
     ptr: *mut c_void,
     room_id: *const c_char,
     thread_root_id: *const c_char,
     question: *const c_char,
     answers: *const c_char,
+    answer_ids: *const c_char,
     undisclosed: c_int,
     max_selections: c_uint,
     op_id: u64,
@@ -9392,6 +9457,7 @@ pub unsafe extern "C" fn mx_rust_timeline_poll_create(
         let thread_root = unsafe { thread_root_arg(thread_root_id) }?;
         let question = unsafe { cstr_arg(question) }?;
         let answers = unsafe { cstr_list_arg(answers) }?;
+        let answer_ids = unsafe { cstr_list_arg(answer_ids) }?;
         if op_id == 0 {
             return Err("invalid_arguments".to_owned());
         }
@@ -9407,6 +9473,7 @@ pub unsafe extern "C" fn mx_rust_timeline_poll_create(
                 thread_root,
                 question,
                 answers,
+                answer_ids,
                 undisclosed != 0,
                 u64::from(max_selections),
                 op_id,
