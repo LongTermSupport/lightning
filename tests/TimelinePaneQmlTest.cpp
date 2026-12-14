@@ -13439,6 +13439,44 @@ false);
         }
     }
 
+    void resetThenTeardownLogsNoDelayedCallbackWarning()
+    {
+        AppController controller(AppController::MockBackend);
+        const QString roomId = loginAndRoomIdAt(controller, 0);
+        QVERIFY(!roomId.isEmpty());
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QQuickItem *root = paneWithEvents(controller, engine, window, roomId,
+                                          textFixture(roomId, 5, "a", "hello"),
+                                          0, 400, &timeline);
+        QVERIFY(root != nullptr);
+        QVERIFY(timeline != nullptr);
+
+        LogCapture capture;
+        mock->resetTimelineForTest(roomId,
+                                   textFixture(roomId, 5, "b", "again"), 0);
+
+        delete root;
+        QCoreApplication::sendPostedEvents();
+        QCoreApplication::processEvents();
+        QTest::qWait(50);
+        QCoreApplication::processEvents();
+
+        for (const QString &line : capture.messages()) {
+            QVERIFY2(!line.contains(QStringLiteral("is not a function"))
+                         && !line.contains(QStringLiteral("ReferenceError"))
+                         && !line.contains(
+                                QStringLiteral("invalid context"))
+                         && !line.contains(QStringLiteral(
+                                 "delayed function evaluation")),
+                     qPrintable(line));
+        }
+    }
+
     void canonicalParentIsOfferedWithoutOpeningTheInfoPanel()
     {
         struct ParentClient : MockMatrixClient {
