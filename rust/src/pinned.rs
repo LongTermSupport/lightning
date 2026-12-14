@@ -92,6 +92,19 @@ fn from_another_room(event_room: Option<&RoomId>, room: &RoomId) -> bool {
 
 const PINNED_KEY: &str = "m.room.pinned_events";
 
+// Unknown is an error, never an empty list: only an answered read clears the caller's list.
+fn choose_ids(
+    store: Option<Vec<OwnedEventId>>,
+    remote: Option<Result<Option<Vec<OwnedEventId>>, String>>,
+) -> Result<Vec<OwnedEventId>, String> {
+    match remote {
+        Some(Ok(Some(ids))) => Ok(ids),
+        Some(Ok(None)) => Ok(Vec::new()),
+        Some(Err(category)) => store.ok_or(category),
+        None => store.ok_or_else(|| "unknown".to_owned()),
+    }
+}
+
 pub(crate) fn fetch_pinned(
     bridge: &RustClient,
     room_id: String,
@@ -105,50 +118,6 @@ pub(crate) fn fetch_pinned(
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
     bridge.spawn_room_action(async move {
-        // Room state first; `/state` only when the event has not synced yet.
-        // `load_pinned_events()` takes no RequestConfig, so it is wrapped in a
-        // timeout (the room-action pool is joined at sign-out). A timeout is a
-        // failure, never "pins nothing": C++ keeps its last list on failure.
-        let ids: Vec<OwnedEventId> = match room.pinned_event_ids() {
-            Some(ids) => ids,
-            None if !allow_remote => Vec::new(),
-            None if crate::optprobe::state_known_absent(&client, &room_id, PINNED_KEY) => Vec::new(),
-            None => {
-                crate::optprobe::state_pace(&client).await;
-                let loaded = tokio::time::timeout(
-                    PINNED_REQUEST_TIMEOUT,
-                    room.load_pinned_events(),
-                )
-                .await;
-                match loaded {
-                    Ok(Ok(Some(ids))) => ids,
-                    Ok(Ok(None)) => {
-                        crate::optprobe::state_mark_absent(&client, &room_id, PINNED_KEY);
-                        Vec::new()
-                    }
-                    other => {
-                        let category = match other {
-                            Ok(Err(err)) => {
-                                classify_room_error(&err.to_string())
-                            }
-                            _ => "network",
-                        };
-                        if timelines.lifecycle_current(lifecycle) {
-                            enqueue(&events, json!({
-                                "type": "room_pinned",
-                                "op_id": op_id,
-                                "lifecycle": lifecycle,
-                                "room_id": room_id,
-                                "ok": false,
-                                "category": category,
-                            }));
-                        }
-                        return;
-                    }
-                }
-            }
-        };
-
         let can_pin = match own_id.as_deref() {
             Some(own) => match room.get_member_no_sync(own).await.ok().flatten() {
                 Some(m) => m.can_send_state(StateEventType::RoomPinnedEvents),
@@ -157,6 +126,50 @@ pub(crate) fn fetch_pinned(
                 }),
             },
             None => false,
+        };
+
+        // The caller spends a remote read only to correct the store, whose copy can lag or lack the state.
+        // `load_pinned_events()` takes no RequestConfig, so it is wrapped in a timeout.
+        let store_ids = room.pinned_event_ids();
+        let remote = if allow_remote {
+            crate::optprobe::state_pace(&client).await;
+            let loaded = tokio::time::timeout(
+                PINNED_REQUEST_TIMEOUT,
+                room.load_pinned_events(),
+            )
+            .await;
+            let outcome = match loaded {
+                Ok(Ok(Some(ids))) => {
+                    crate::optprobe::state_forget(&client, &room_id, PINNED_KEY);
+                    Ok(Some(ids))
+                }
+                Ok(Ok(None)) => {
+                    crate::optprobe::state_mark_absent(&client, &room_id, PINNED_KEY);
+                    Ok(None)
+                }
+                Ok(Err(err)) => Err(classify_room_error(&err.to_string()).to_owned()),
+                _ => Err("network".to_owned()),
+            };
+            Some(outcome)
+        } else {
+            None
+        };
+        let ids: Vec<OwnedEventId> = match choose_ids(store_ids, remote) {
+            Ok(ids) => ids,
+            Err(category) => {
+                if timelines.lifecycle_current(lifecycle) {
+                    enqueue(&events, json!({
+                        "type": "room_pinned",
+                        "op_id": op_id,
+                        "lifecycle": lifecycle,
+                        "room_id": room_id,
+                        "ok": false,
+                        "can_pin": can_pin,
+                        "category": category,
+                    }));
+                }
+                return;
+            }
         };
 
         let total = ids.len();
@@ -285,6 +298,55 @@ pub(crate) fn set_pinned(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pin_ids(count: usize) -> Vec<OwnedEventId> {
+        (1..=count)
+            .map(|i| {
+                let raw = format!("$c{i:02}:example.org");
+                EventId::parse(raw.as_str()).unwrap().to_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn unknown_ids_are_an_error_not_an_empty_list() {
+        assert_eq!(choose_ids(None, None), Err("unknown".to_owned()));
+        assert_eq!(
+            choose_ids(Some(pin_ids(2)), None),
+            Ok(pin_ids(2)),
+            "a store copy answers a local read"
+        );
+    }
+
+    #[test]
+    fn a_remote_probe_beats_a_store_that_lacks_the_pins() {
+        let remote = pin_ids(34);
+        assert_eq!(
+            choose_ids(Some(Vec::new()), Some(Ok(Some(remote.clone())))),
+            Ok(remote.clone()),
+            "an empty store copy must not hide 34 server pins"
+        );
+        assert_eq!(
+            choose_ids(None, Some(Ok(Some(remote.clone())))),
+            Ok(remote),
+            "every id crosses uncapped, resolution decides the entries"
+        );
+        assert_eq!(
+            choose_ids(Some(pin_ids(1)), Some(Ok(None))),
+            Ok(Vec::new()),
+            "the server saying absent is authoritative"
+        );
+        assert_eq!(
+            choose_ids(Some(pin_ids(1)), Some(Err("network".to_owned()))),
+            Ok(pin_ids(1)),
+            "a failed probe falls back to the store copy"
+        );
+        assert_eq!(
+            choose_ids(None, Some(Err("network".to_owned()))),
+            Err("network".to_owned()),
+            "a failed probe with no store copy keeps the last list"
+        );
+    }
 
     #[test]
     fn one_line_collapses_and_bounds() {

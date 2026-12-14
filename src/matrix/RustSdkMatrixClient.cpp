@@ -18300,8 +18300,9 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
         QVariantMap snapshot;
         snapshot.insert(QStringLiteral("ok"),
                         event.value(QStringLiteral("ok")).toBool());
-        snapshot.insert(QStringLiteral("canPin"),
-                        event.value(QStringLiteral("can_pin")).toBool());
+        if (event.contains(QStringLiteral("can_pin")))
+            snapshot.insert(QStringLiteral("canPin"),
+                            event.value(QStringLiteral("can_pin")).toBool());
         snapshot.insert(QStringLiteral("total"),
                         event.value(QStringLiteral("total")).toInt());
         snapshot.insert(QStringLiteral("truncated"),

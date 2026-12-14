@@ -62,6 +62,7 @@ Q_SIGNALS:
 private:
     void emitStateChanged();
     void fetch(bool allowRemote);
+    void settleOwedRefresh();
     void clearSnapshot();
     void setPinned(const QString &eventId, bool pin);
 
@@ -69,6 +70,7 @@ private:
     QString m_roomId;
     quint64 m_fetchOp = 0;
     bool m_refreshOwed = false;
+    bool m_remoteOwed = false;
     quint64 m_writeOp = 0;
     QString m_writeRoomId;
     QString m_writeEventId;
