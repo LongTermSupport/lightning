@@ -28,6 +28,7 @@
 
 #include "app/AppController.h"
 #include "app/ConversationController.h"
+#include "app/DownloadsController.h"
 #include "app/RoomInfoController.h"
 #include "app/SettingsManager.h"
 #include "auth/AuthManager.h"
@@ -285,6 +286,8 @@ private slots:
             QStringLiteral("member-profile-copy-qml-test"));
         QSettings().clear();
         m_controller = new AppController(AppController::MockBackend);
+        // A run inside a Flatpak sandbox would otherwise ask the host portal where to save.
+        m_controller->downloads()->setSandboxForTest({});
         m_engine = new QQmlEngine(this);
         m_engine->rootContext()->setContextProperty(QStringLiteral("app"),
                                                     m_controller);

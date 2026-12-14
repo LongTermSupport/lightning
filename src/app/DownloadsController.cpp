@@ -877,6 +877,13 @@ void DownloadsController::resetFolder()
         m_settings->setDownloadFolder(QString());
 }
 
+void DownloadsController::setSandboxForTest(const Sandbox &sandbox)
+{
+    m_sandbox = sandbox;
+    m_sandboxBlocks = sandboxBlocksDownloads(sandbox);
+    Q_EMIT configurationChanged();
+}
+
 QString DownloadsController::pathForTest(int id) const
 {
     const Item *item = itemById(id);

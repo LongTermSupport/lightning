@@ -95,6 +95,7 @@ public:
     Q_INVOKABLE void resetFolder();
 
     QString pathForTest(int id) const;
+    void setSandboxForTest(const Sandbox &sandbox);
 
     static constexpr const char *kPendingDownloadsKey = "downloads/pending";
 
