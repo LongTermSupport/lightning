@@ -184,6 +184,11 @@ pub(crate) fn http_failure_reason(err: &matrix_sdk::HttpError) -> String {
             .error_kind()
             .map(|kind| wire_token(kind.errcode().as_str()))
             .unwrap_or_else(|| "no_errcode".to_owned());
+        // A bare 429 (a proxy's or gateway's own answer) carries the status
+        // but no Matrix errcode to name it by.
+        if api.status_code.as_u16() == 429 && code == "no_errcode" {
+            return "http_429_rate_limited".to_owned();
+        }
         return format!("http_{}_{}", api.status_code.as_u16(), code);
     }
     match err {
