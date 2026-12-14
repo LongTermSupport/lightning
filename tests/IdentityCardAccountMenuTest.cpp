@@ -8,6 +8,7 @@
 #include <QtTest/QtTest>
 
 #include <QFile>
+#include <QLineF>
 #include <QPointer>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -343,6 +344,36 @@ private slots:
         QVERIFY(aliceItem->y() < bobItem->y());
 
         QCOMPARE(bobCard->property("unreadCount").toInt(), 0);
+    }
+
+    void activeCheckInkIsCentredInTheRingAndOnTheAccount()
+    {
+        openMenu();
+        auto *card = qobject_cast<QQuickItem *>(findCard(kAlice));
+        QVERIFY(card);
+        auto *avatar = card->findChild<QQuickItem *>(QStringLiteral("identityCardAvatar"));
+        auto *badge = card->findChild<QQuickItem *>(QStringLiteral("identityCardActiveTick"));
+        QVERIFY(avatar && badge);
+        QTRY_VERIFY(badge->isVisible() && badge->width() > 0);
+        const auto bounds = [card](QQuickItem *item) {
+            return item->mapRectToItem(card, QRectF(QPointF(), item->size()));
+        };
+        auto *ring = badge->findChild<QObject *>(QStringLiteral("activeRing"));
+        auto *start = badge->findChild<QObject *>(QStringLiteral("checkStart"));
+        auto *corner = badge->findChild<QObject *>(QStringLiteral("checkCorner"));
+        auto *end = badge->findChild<QObject *>(QStringLiteral("checkEnd"));
+        QVERIFY(ring && start && corner && end);
+        const QPointF centre(ring->property("centerX").toReal(),
+                             ring->property("centerY").toReal());
+        const qreal radius = ring->property("radiusX").toReal();
+        QVERIFY(radius > 0);
+        const QPointF inCard = badge->mapToItem(card, centre);
+        QVERIFY(qAbs(inCard.y() - bounds(avatar).center().y()) <= 1);
+        QVERIFY(qAbs(card->width() - bounds(badge).right() - bounds(avatar).left()) <= 1);
+        const QPointF inkCentre(
+            (start->property("x").toReal() + end->property("x").toReal()) / 2,
+            (corner->property("y").toReal() + end->property("y").toReal()) / 2);
+        QVERIFY(QLineF(inkCentre, centre).length() <= 1);
     }
 
     void statusStripSpeaksOnlyWhenSomethingIsWrong()
@@ -697,6 +728,8 @@ private slots:
 
     void noRowStateCanChangeARowsHeight()
     {
+        QTest::failOnWarning(QRegularExpression(
+            QStringLiteral(".*IdentityCard.qml.*Binding loop detected.*")));
         QQmlComponent c(m_engine);
         c.setData(QByteArray(R"QML(
 import QtQuick

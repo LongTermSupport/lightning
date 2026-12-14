@@ -2905,7 +2905,14 @@ false, rows, threshold));
                               QStringLiteral("TimelinePane"));
         if (createdSpy.isEmpty())
             QVERIFY(createdSpy.wait(kSignalTimeoutMs));
-        QVERIFY(createdSpy.at(0).at(0).value<QObject *>() != nullptr);
+        auto *root = qobject_cast<QQuickItem *>(
+            createdSpy.at(0).at(0).value<QObject *>());
+        QVERIFY(root);
+        QQuickWindow window;
+        window.resize(700, 1400);
+        root->setParentItem(window.contentItem());
+        root->setSize(window.size());
+        window.show();
 
         QTRY_VERIFY_WITH_TIMEOUT(!completedSpy.isEmpty(), 5000);
         QVERIFY(!controller.pagination()->failed());
@@ -7818,6 +7825,67 @@ QVERIFY(timeline->setProperty("stickToBottom", false));
             offsetBefore = offsetAfter;
         }
         QCOMPARE(realWarnings(warnings), QStringList{});
+    }
+
+    void viewportFillPausesUntilUsable_data()
+    {
+        QTest::addColumn<bool>("hidden");
+        QTest::addColumn<bool>("deferred");
+        QTest::newRow("hidden") << true << false;
+        QTest::newRow("zero-height") << false << false;
+        QTest::newRow("hidden-before-ready") << true << true;
+        QTest::newRow("zero-height-before-ready") << false << true;
+    }
+
+    void viewportFillPausesUntilUsable()
+    {
+        QFETCH(bool, hidden);
+        QFETCH(bool, deferred);
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller, 0).isEmpty());
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        mock->setPaginationDelayForTest(20);
+        const QString roomId = QStringLiteral("!general:mock.local");
+        const auto seed = textFixture(roomId, 2, QStringLiteral("paused"),
+                                      QStringLiteral("body"));
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        auto *root = paneWithEvents(controller, engine, window, roomId,
+                                    seed, 0, 900, &timeline);
+        QVERIFY(root);
+        QVERIFY(timeline);
+        QTRY_VERIFY(timeline->isVisible());
+        QTRY_VERIFY(timeline->property("contentHeight").toReal() < timeline->height());
+        QTRY_VERIFY(!controller.pagination()->busy());
+        QSignalSpy completed(controller.pagination(),
+                             &PaginationController::paginationCompleted);
+        QVERIFY(QMetaObject::invokeMethod(timeline, "maybeFillViewport"));
+        if (hidden) {
+            root->setVisible(false);
+            QVERIFY(!timeline->isVisible());
+            QVERIFY(timeline->height() > 0);
+        } else {
+            root->setHeight(1);
+            QTRY_VERIFY(timeline->height() <= 0);
+        }
+        if (deferred)
+            mock->resetTimelineForTest(roomId, seed, 12);
+        else
+            mock->setPaginationPagesForTest(roomId, 12);
+        QVERIFY(!controller.pagination()->reachedStart());
+        QTest::qWait(550);
+        QCOMPARE(completed.count(), 0);
+        QVERIFY(!controller.pagination()->busy());
+        QCOMPARE(controller.timeline()->rowCount(), seed.size());
+
+        if (hidden)
+            root->setVisible(true);
+        else
+            root->setHeight(900);
+        QTRY_VERIFY_WITH_TIMEOUT(completed.count() > 0, kSignalTimeoutMs);
+        QTRY_VERIFY(controller.timeline()->rowCount() > seed.size());
     }
 
     void scrollBarHandleHeldAtTheTopKeepsLoadingHistory()

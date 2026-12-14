@@ -12,6 +12,7 @@ MenuItem {
     property string accelIconName: ""
     property bool radio: false
     property bool radioSelected: false
+    property bool checkSlot: false
 
     readonly property bool _active: root.highlighted
         || (root.hovered && (!root.menu?.dialogShortcuts || root.menu.currentIndex < 0))
@@ -34,9 +35,10 @@ MenuItem {
     topPadding: 0
     bottomPadding: 0
 
-    Accessible.description: radio ? (radioSelected ? qsTr("Selected")
-                                                   : qsTr("Not selected"))
-                                  : ""
+    Accessible.description: radio || checkSlot
+        ? ((radio ? radioSelected : checked) ? qsTr("Selected")
+                                             : qsTr("Not selected"))
+        : ""
 
     contentItem: RowLayout {
         spacing: AppTheme.menuIconGap
@@ -51,8 +53,9 @@ MenuItem {
         }
         ControlIcon {
             objectName: "menuItemIcon"
-            visible: !root.radio && root.iconName.length > 0
-            name: root.iconName
+            visible: !root.radio && (root.checkSlot || root.iconName.length > 0)
+            Layout.preferredWidth: AppTheme.menuIconSize
+            name: root.checkSlot ? (root.checked ? "check" : "") : root.iconName
             size: AppTheme.menuIconSize
             color: !root.enabled ? AppTheme.stormTextFaint
                    : root.danger ? AppTheme.stormDanger

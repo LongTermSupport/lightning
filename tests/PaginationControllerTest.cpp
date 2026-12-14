@@ -3,6 +3,8 @@
 #include "models/PaginationController.h"
 #include "models/TimelineModel.h"
 
+#include <QLoggingCategory>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QtTest/QtTest>
 #include <QJsonDocument>
@@ -2190,6 +2192,92 @@ private Q_SLOTS:
         controller.jumpToEvent(QStringLiteral("$loaded"));
         QCOMPARE(located.count(), 1);
         QCOMPARE(located.at(0).at(2).toBool(), true);
+    }
+
+    void fillRunEmitsExactlyOneInfoSummary()
+    {
+        QLoggingCategory::setFilterRules(
+            QStringLiteral("lightning.timeline.pagination.debug=true\n"
+                           "lightning.timeline.pagination.info=true"));
+        static QStringList infoLines;
+        infoLines.clear();
+        const QtMessageHandler previous = qInstallMessageHandler(
+            [](QtMsgType type, const QMessageLogContext &context,
+               const QString &message) {
+                if (type == QtInfoMsg && context.category
+                    && QLatin1String(context.category)
+                           == "lightning.timeline.pagination")
+                    infoLines.append(message);
+            });
+        const auto restore = qScopeGuard(
+            [previous] {
+                qInstallMessageHandler(previous);
+                QLoggingCategory::setFilterRules(QString());
+            });
+
+        FakeClient client;
+        PaginationController controller;
+        controller.setClient(&client);
+        controller.setRoomId(kRoomA);
+
+        controller.requestViewportFill();
+        client.beginLoading(kRoomA);
+        client.completeBatch(kRoomA, 3, false);
+        QCoreApplication::processEvents();
+
+        controller.requestViewportFill();
+        client.beginLoading(kRoomA);
+        client.completeBatch(kRoomA, 2, false);
+        QCoreApplication::processEvents();
+
+        QVERIFY(QMetaObject::invokeMethod(&controller, "finishViewportFill",
+                                          Q_ARG(bool, false)));
+        QVERIFY(QMetaObject::invokeMethod(&controller, "finishViewportFill",
+                                          Q_ARG(bool, false)));
+        const auto summaries = [&] {
+            int count = 0;
+            for (const QString &line : infoLines)
+                if (line.contains(
+                        QStringLiteral("timeline pagination fill finished")))
+                    ++count;
+            return count;
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(summaries(), 1, 2000);
+        QTest::qWait(150);
+        QCOMPARE(summaries(), 1);
+
+        for (const QString &line : infoLines) {
+            QVERIFY2(!line.contains(
+                         QStringLiteral("timeline pagination requested")),
+                     qPrintable(line));
+            QVERIFY2(!line.contains(
+                         QStringLiteral("timeline pagination completed")),
+                     qPrintable(line));
+        }
+        QVERIFY(!infoLines.isEmpty());
+        QVERIFY(infoLines.last().contains(QStringLiteral("reason= settled")));
+        QVERIFY(infoLines.last().contains(QStringLiteral("pages= 2")));
+        QVERIFY(infoLines.last().contains(QStringLiteral("rows_added= 5")));
+        QVERIFY(infoLines.last().contains(
+            QStringLiteral("reached_start= false")));
+        QVERIFY(infoLines.last().contains(QStringLiteral("elapsed_ms=")));
+
+        controller.requestViewportFill();
+        client.beginLoading(kRoomA);
+        client.completeBatch(kRoomA, 4, false);
+        controller.setRoomId(kRoomB);
+        QCOMPARE(summaries(), 2);
+        QVERIFY(infoLines.last().contains(QStringLiteral("reason= reset")));
+        QVERIFY(infoLines.last().contains(QStringLiteral("rows_added= 4")));
+
+        controller.requestViewportFill();
+        client.beginLoading(kRoomB);
+        client.completeBatch(kRoomB, 1, true);
+        QVERIFY(QMetaObject::invokeMethod(&controller, "finishViewportFill",
+                                          Q_ARG(bool, false)));
+        QCOMPARE(summaries(), 3);
+        QVERIFY(infoLines.last().contains(QStringLiteral("reached_start= true")));
+        QVERIFY(infoLines.last().contains(QStringLiteral("pages= 1")));
     }
 };
 

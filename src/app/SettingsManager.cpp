@@ -185,6 +185,7 @@ constexpr auto kEnterNewline        = "composer/enterInsertsNewline";
 constexpr auto kUndoSendSeconds     = "composer/undoSendSeconds";
 constexpr auto kVimComposer         = "composer/vimEditing";
 constexpr auto kVimShowModeBadge    = "composer/vimShowModeBadge";
+constexpr auto kShowAccountCue      = "composer/showAccountCue";
 constexpr auto kComposerMode        = "composer/mode";
 constexpr auto kComposerMarkdownMarker = "composer/markdownDefaultMigrated";
 constexpr auto kSpellCheckEnabled   = "composer/spellCheck";
@@ -6234,6 +6235,19 @@ void SettingsManager::setVimShowModeBadge(bool show)
     Q_EMIT vimShowModeBadgeChanged();
 }
 
+bool SettingsManager::showAccountCue() const
+{
+    return m_store->value(kShowAccountCue, true).toBool();
+}
+
+void SettingsManager::setShowAccountCue(bool show)
+{
+    if (showAccountCue() == show)
+        return;
+    m_store->setValue(kShowAccountCue, show);
+    Q_EMIT showAccountCueChanged();
+}
+
 QString SettingsManager::composerMode() const
 {
     const QString stored =
@@ -6777,6 +6791,8 @@ bool SettingsManager::saveSession(const QString &homeserverUrl_,
     // status() keeps the first error, so only one that appears here is ours.
     const bool storeWasHealthy = m_store->status() == QSettings::NoError;
 
+    if (accessToken_.isEmpty())
+        forgetTokenPresenceFor(uidCanonical);
     if (!upsertAccountRecord(uidCanonical, hsCanonical, deviceId_)) {
         qCWarning(lcSettings) << "saveSession rejected: unsafe user id";
         if (m_secretStore)

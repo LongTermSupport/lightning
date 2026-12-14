@@ -209,6 +209,25 @@ Item {
         }
         return null
     }
+    function nearestDragText(scenePoint) {
+        var items = dragTextItems()
+        var nearest = null
+        var distance = Infinity
+        for (var i = 0; i < items.length; ++i) {
+            var item = items[i]
+            var p = item.mapFromItem(null, scenePoint.x, scenePoint.y)
+            var dy = Math.max(0, -p.y, p.y - item.height)
+            if (dy >= distance)
+                continue
+            distance = dy
+            var pos = p.y < 0 ? 0 : p.y >= item.height ? item.length
+                    : p.x <= 0 ? 0 : p.x >= item.width ? item.length
+                    : item.positionAt(p.x, p.y)
+            nearest = { item: item, pos: pos }
+        }
+        return nearest
+    }
+
     // A drag inside one row can cross its separate text items (prose segment,
     // code block), which a single TextEdit cannot select by itself.
     function applyDragTextRange(fromItem, fromPos, toItem, toPos) {

@@ -7,11 +7,13 @@ they load" (docs/open-items.md, 2026-09-05), and before this existed it was
 estimated from screenshots and from how long a wait felt.
 
 It measures from `matrix.rust: timeline open` to the LAST
-`lightning.timeline.pagination: timeline pagination completed` before the
+`lightning.timeline.pagination: timeline pagination fill finished` before the
 next open, and reports the page count and the rows those pages actually
-added. A settle with many pages and few rows is the MatrixRTC-churn walk:
-the filter drops `m.call.member` state before it can become a timeline item,
-so a page can cost a second and add nothing.
+added, summed across the fill runs. A settle with many pages and few
+rows is the MatrixRTC-churn walk: the filter drops `m.call.member` state
+before it can become a timeline item, so a page can cost a second and add
+nothing. (The per-page `timeline pagination completed` lines are debug now;
+re-run with debug logging and this script falls back to counting them.)
 
 Two traps this reads around, both of which produced wrong numbers first:
 
@@ -42,6 +44,8 @@ from datetime import datetime
 DEFAULT_LOG = "/tmp/lightning.log"
 TIMESTAMP = re.compile(r"^(\d{4}-\d\d-\d\dT[\d:.]+Z)")
 ADDED = re.compile(r"added= (\d+)")
+PAGES = re.compile(r"\bpages= (\d+)")
+ROWS_ADDED = re.compile(r"\brows_added= (\d+)")
 
 
 def timestamp(line):
@@ -78,8 +82,19 @@ def main(path):
     for index, (opened, first) in enumerate(opens):
         last_index = opens[index + 1][1] if index + 1 < len(opens) else len(events)
         settled, pages, rows = opened, 0, 0
-        for stamp, line in events[first:last_index]:
-            if "timeline pagination completed" in line:
+        interval = events[first:last_index]
+        summaries = [(stamp, line) for stamp, line in interval
+                     if "timeline pagination fill finished" in line]
+        for stamp, line in summaries or interval:
+            if summaries:
+                settled = stamp
+                match = PAGES.search(line)
+                if match:
+                    pages += int(match.group(1))
+                match = ROWS_ADDED.search(line)
+                if match:
+                    rows += int(match.group(1))
+            elif "timeline pagination completed" in line:
                 pages += 1
                 settled = stamp
                 match = ADDED.search(line)

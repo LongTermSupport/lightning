@@ -26,6 +26,17 @@ QStringList AccountManager::knownUserIds() const
     return m_settings ? m_settings->savedAccountUserIds() : QStringList{};
 }
 
+QStringList AccountManager::signedInUserIds() const
+{
+    QStringList ids;
+    for (const QString &uid : knownUserIds()) {
+        if (!sessionRevoked(uid) && !m_settings->hasPendingSignOut(uid)
+            && m_settings->hasAccessTokenFor(uid))
+            ids.append(uid);
+    }
+    return ids;
+}
+
 QVariantList AccountManager::accounts() const
 {
     QVariantList list;
