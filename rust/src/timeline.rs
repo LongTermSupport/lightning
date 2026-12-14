@@ -42,7 +42,7 @@ use matrix_sdk::{
                 },
                 MediaSource,
             },
-            AnyMessageLikeEventContent, Mentions,
+            AnyMessageLikeEventContent, Mentions, MessageLikeEventType,
         },
         EventId, OwnedDeviceId, OwnedEventId, OwnedRoomId, OwnedTransactionId, OwnedUserId, RoomId,
         TransactionId, UserId,
@@ -261,6 +261,11 @@ pub(crate) fn shown_by_filter(
 ) -> bool {
     if is_rtc_membership_event(event) {
         return false;
+    }
+    if let AnySyncTimelineEvent::MessageLike(message_like) = event {
+        if message_like.event_type() == MessageLikeEventType::Reaction {
+            return false;
+        }
     }
     default_event_filter(event, rules)
         || is_visible_room_message(event)
@@ -8394,23 +8399,31 @@ fn event_item_to_json(
             }
             out["body"] = state_sentence_english(sentence, &actor, &target).into();
         }
-        TimelineItemContent::FailedToParseMessageLike { .. } => {
-            out["msgtype"] = "unsupported".into();
-            out["body"] = "[unsupported event]".into();
+        TimelineItemContent::FailedToParseMessageLike { event_type, .. } => {
+            if *event_type == MessageLikeEventType::Reaction {
+                fill_hidden_event(&mut out, "m.reaction");
+            } else {
+                out["msgtype"] = "unsupported".into();
+                out["body"] = "[unsupported event]".into();
+            }
         }
         TimelineItemContent::FailedToParseState { event_type, error, .. } => {
             let actor = event.sender().to_string();
             let event_type = event_type.to_string();
-            match failed_state_sentence(&event_type, &error.to_string()) {
-                Some(sentence) => {
-                    out["msgtype"] = "state".into();
-                    out["state_kind"] = event_type.into();
-                    out["state_sentence"] = sentence.into();
-                    out["body"] = state_sentence_english(sentence, &actor, "").into();
-                }
-                None => {
-                    out["msgtype"] = "unsupported".into();
-                    out["body"] = "[unsupported event]".into();
+            if event_type == "m.reaction" {
+                fill_hidden_event(&mut out, "m.reaction");
+            } else {
+                match failed_state_sentence(&event_type, &error.to_string()) {
+                    Some(sentence) => {
+                        out["msgtype"] = "state".into();
+                        out["state_kind"] = event_type.into();
+                        out["state_sentence"] = sentence.into();
+                        out["body"] = state_sentence_english(sentence, &actor, "").into();
+                    }
+                    None => {
+                        out["msgtype"] = "unsupported".into();
+                        out["body"] = "[unsupported event]".into();
+                    }
                 }
             }
         }
@@ -15669,6 +15682,52 @@ mod hidden_event_tests {
             "origin_server_ts": 1u64, "redacts": "$r:hidden.example",
             "content": { "redacts": "$r:hidden.example" } } });
         assert!(!shown_by_filter(&parsed(reaction), &rules, true));
+    }
+
+    #[test]
+    fn a_reaction_is_never_shown_by_the_filter_even_with_hidden_events_on() {
+        let rules = RoomVersionRules::V11;
+        let reaction = wire("$r:hidden.example", "m.reaction",
+            json!({ "m.relates_to": { "rel_type": "m.annotation",
+                "event_id": ROOT, "key": "mxc://hidden.example/emoji" } }));
+        assert!(!shown_by_filter(&parsed(reaction.clone()), &rules, false));
+        assert!(!shown_by_filter(&parsed(reaction), &rules, true));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_malformed_mxc_reaction_never_becomes_an_unsupported_row() {
+        let mxc = "mxc://hidden.example/T22SMILE";
+        let malformed = wire("$badreact:hidden.example", "m.reaction",
+            json!({ "m.relates_to": { "type": "m.annotation",
+                "event_id": ROOT, "key": mxc } }));
+        let valid = wire("$goodreact:hidden.example", "m.reaction",
+            json!({ "m.relates_to": { "rel_type": "m.annotation",
+                "event_id": ROOT, "key": mxc } }));
+        for show_hidden in [false, true] {
+            let (_timeline, rows) = live_timeline_of(vec![
+                wire(ROOT, "m.room.message", json!({ "msgtype": "m.text", "body": "root" })),
+                malformed.clone(),
+                valid.clone(),
+                wire("$after:hidden.example", "m.room.message",
+                     json!({ "msgtype": "m.text", "body": "after" })),
+            ], show_hidden).await;
+            for (id, row) in &rows {
+                assert_ne!(row["body"], "[unsupported event]",
+                           "show_hidden={show_hidden} {id} became an unsupported row: {row}");
+            }
+            if let Some((_, bad)) = rows.iter().find(|(id, _)| id == "$badreact:hidden.example") {
+                assert_eq!(bad["msgtype"], "state", "{bad}");
+                assert_eq!(bad["state_kind"], "hidden_event", "{bad}");
+                assert_eq!(bad["state_target"], "m.reaction", "{bad}");
+            }
+            let root_row = &rows.iter().find(|(id, _)| id == ROOT)
+                .unwrap_or_else(|| panic!("root row missing: {rows:?}")).1;
+            let reactions = root_row["reactions"].as_array()
+                .unwrap_or_else(|| panic!("valid mxc reaction did not fold: {root_row}"));
+            assert_eq!(reactions.len(), 1, "{root_row}");
+            assert_eq!(reactions[0]["key"], mxc, "{root_row}");
+            assert_eq!(reactions[0]["senders"], json!(["@bob:hidden.example"]), "{root_row}");
+        }
     }
 
     async fn live_timeline(show_hidden: bool) -> (Timeline, Vec<(String, Value)>) {
