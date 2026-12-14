@@ -1113,7 +1113,7 @@ private Q_SLOTS:
         auto *menu = root->findChild<QObject *>(
             QStringLiteral("callFormatMenu"));
         QVERIFY(menu);
-        QVERIFY(QMetaObject::invokeMethod(button, QStringLiteral("clicked")));
+        QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
         QTRY_VERIFY_WITH_TIMEOUT(menu->property("opened").toBool(), 3000);
 
         const auto disabledItem = [&menu](const char *name) {
