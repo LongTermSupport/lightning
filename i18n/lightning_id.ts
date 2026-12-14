@@ -13905,7 +13905,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Enkripsi perlu perhatian</translation>
     </message>
     <message>
-        <location line="+217"/>
+        <location line="+218"/>
         <source>Remove account %1</source>
         <translation>Hapus akun %1</translation>
     </message>
@@ -17906,7 +17906,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
 <context>
     <name>MessageComposerBar</name>
     <message>
-        <location filename="../qml/MessageComposerBar.qml" line="+1114"/>
+        <location filename="../qml/MessageComposerBar.qml" line="+1116"/>
         <location line="+33"/>
         <source>Add link</source>
         <translation>Tambahkan tautan</translation>
@@ -18476,7 +18476,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Rekaman sedang berlangsung.</translation>
     </message>
     <message>
-        <location line="-82"/>
+        <location line="-84"/>
         <source>This room has been replaced.</source>
         <translation>Ruang ini telah diganti.</translation>
     </message>
@@ -18486,7 +18486,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Anda tidak memiliki izin untuk mengirim pesan di ruang ini.</translation>
     </message>
     <message>
-        <location line="+81"/>
+        <location line="+83"/>
         <source>Voice recording is unavailable.</source>
         <translation>Perekaman suara tidak tersedia.</translation>
     </message>

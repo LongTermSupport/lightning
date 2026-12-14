@@ -13957,7 +13957,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Verschlüsselung braucht Aufmerksamkeit</translation>
     </message>
     <message>
-        <location line="+217"/>
+        <location line="+218"/>
         <source>Remove account %1</source>
         <translation>Konto %1 entfernen</translation>
     </message>
@@ -17984,7 +17984,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Du hast keine Berechtigung, in diesem Raum zu schreiben.</translation>
     </message>
     <message>
-        <location line="+79"/>
+        <location line="+81"/>
         <source>A recording is already in progress.</source>
         <translation>Es läuft bereits eine Aufnahme.</translation>
     </message>

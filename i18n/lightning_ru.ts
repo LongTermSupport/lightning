@@ -14009,7 +14009,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>Шифрование требует внимания</translation>
     </message>
     <message>
-        <location line="+217"/>
+        <location line="+218"/>
         <source>Remove account %1</source>
         <translation>Удалить учётную запись %1</translation>
     </message>
@@ -18042,7 +18042,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>MessageComposerBar</name>
     <message>
-        <location filename="../qml/MessageComposerBar.qml" line="+1114"/>
+        <location filename="../qml/MessageComposerBar.qml" line="+1116"/>
         <location line="+33"/>
         <source>Add link</source>
         <translation>Добавить ссылку</translation>
@@ -18612,7 +18612,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>Запись уже идёт.</translation>
     </message>
     <message>
-        <location line="-82"/>
+        <location line="-84"/>
         <source>This room has been replaced.</source>
         <translation>Эта комната заменена.</translation>
     </message>
@@ -18622,7 +18622,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>У вас нет прав писать в этой комнате.</translation>
     </message>
     <message>
-        <location line="+81"/>
+        <location line="+83"/>
         <source>Voice recording is unavailable.</source>
         <translation>Запись голоса недоступна.</translation>
     </message>

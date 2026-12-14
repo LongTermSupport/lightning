@@ -13957,7 +13957,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>एन्क्रिप्शन पर ध्यान देना ज़रूरी है</translation>
     </message>
     <message>
-        <location line="+217"/>
+        <location line="+218"/>
         <source>Remove account %1</source>
         <translation>खाता %1 हटाएं</translation>
     </message>
@@ -17974,7 +17974,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>MessageComposerBar</name>
     <message>
-        <location filename="../qml/MessageComposerBar.qml" line="+1114"/>
+        <location filename="../qml/MessageComposerBar.qml" line="+1116"/>
         <location line="+33"/>
         <source>Add link</source>
         <translation>लिंक जोड़ें</translation>
@@ -18544,7 +18544,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>एक रिकॉर्डिंग पहले से चल रही है।</translation>
     </message>
     <message>
-        <location line="-82"/>
+        <location line="-84"/>
         <source>This room has been replaced.</source>
         <translation>यह रूम बदल दिया गया है।</translation>
     </message>
@@ -18554,7 +18554,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>आपको इस रूम में पोस्ट करने की अनुमति नहीं है।</translation>
     </message>
     <message>
-        <location line="+81"/>
+        <location line="+83"/>
         <source>Voice recording is unavailable.</source>
         <translation>वॉइस रिकॉर्डिंग उपलब्ध नहीं है।</translation>
     </message>
