@@ -11073,6 +11073,21 @@ mod tests {
             .expect("bridge drop");
     }
 
+    async fn stable_test_client(
+        server: &matrix_sdk::test_utils::mocks::MatrixMockServer,
+        user: &str,
+        device: &str,
+    ) -> matrix_sdk::Client {
+        let user: matrix_sdk::ruma::OwnedUserId =
+            user.try_into().expect("stable test user");
+        let device: matrix_sdk::ruma::OwnedDeviceId = device.into();
+        server
+            .client_builder()
+            .logged_in_with_token("token".to_owned(), user, device)
+            .build()
+            .await
+    }
+
     async fn captured_sends(
         server: &matrix_sdk::test_utils::mocks::MatrixMockServer,
     ) -> Vec<(String, serde_json::Value)> {
@@ -11094,7 +11109,8 @@ mod tests {
     async fn stable_publish_sends_sticky_join_refresh_rejoin_and_leave() {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         let server = MatrixMockServer::new().await;
-        let client = server.client_builder().build().await;
+        let client = stable_test_client(
+            &server, "@stable-joinrefresh:localhost", "JRDEV1").await;
         server
             .mock_versions()
             .with_sticky_events()
@@ -11102,7 +11118,12 @@ mod tests {
             .mount()
             .await;
         client.reset_supported_versions().await.expect("versions reset");
-        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_state_encryption()
+            .expect_any_access_token()
+            .plain()
+            .mount()
+            .await;
         server.sync_joined_room(
             &client,
             matrix_sdk::ruma::RoomId::parse("!stable-live:localhost")
@@ -11195,9 +11216,15 @@ mod tests {
     async fn stable_publish_without_capability_sends_nothing() {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         let server = MatrixMockServer::new().await;
-        let client = server.client_builder().build().await;
+        let client = stable_test_client(
+            &server, "@stable-capab:localhost", "CAPABDEV").await;
         server.mock_versions().ok().mount().await;
-        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_state_encryption()
+            .expect_any_access_token()
+            .plain()
+            .mount()
+            .await;
         server.sync_joined_room(
             &client,
             matrix_sdk::ruma::RoomId::parse("!stable-absent:localhost")
@@ -11242,7 +11269,8 @@ mod tests {
     async fn stable_publish_unknown_outcome_reuses_the_reserved_id() {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         let server = MatrixMockServer::new().await;
-        let client = server.client_builder().build().await;
+        let client = stable_test_client(
+            &server, "@stable-unknown:localhost", "UNKDEV1").await;
         server
             .mock_versions()
             .with_sticky_events()
@@ -11250,7 +11278,12 @@ mod tests {
             .mount()
             .await;
         client.reset_supported_versions().await.expect("versions reset");
-        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_state_encryption()
+            .expect_any_access_token()
+            .plain()
+            .mount()
+            .await;
         server.sync_joined_room(
             &client,
             matrix_sdk::ruma::RoomId::parse("!stable-unknown:localhost")
@@ -11309,7 +11342,8 @@ mod tests {
     async fn stable_superseded_capability_failure_keeps_the_reserved_id() {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         let server = MatrixMockServer::new().await;
-        let client = server.client_builder().build().await;
+        let client = stable_test_client(
+            &server, "@stable-supersede:localhost", "SUPDEV1").await;
         server
             .mock_versions()
             .with_sticky_events()
@@ -11325,7 +11359,12 @@ mod tests {
             .mount()
             .await;
         client.reset_supported_versions().await.expect("versions reset");
-        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_state_encryption()
+            .expect_any_access_token()
+            .plain()
+            .mount()
+            .await;
         server.sync_joined_room(
             &client,
             matrix_sdk::ruma::RoomId::parse("!stable-supersede:localhost")
@@ -11413,10 +11452,16 @@ mod tests {
     async fn stable_publish_versions_failure_is_sticky_unsupported() {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         let server = MatrixMockServer::new().await;
-        let client = server.client_builder().build().await;
+        let client = stable_test_client(
+            &server, "@stable-capfail:localhost", "CAPFAILDEV").await;
         server.mock_versions().error500().mount().await;
         client.reset_supported_versions().await.expect("versions reset");
-        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_state_encryption()
+            .expect_any_access_token()
+            .plain()
+            .mount()
+            .await;
         server.sync_joined_room(
             &client,
             matrix_sdk::ruma::RoomId::parse("!stable-capfail:localhost")
@@ -11460,7 +11505,8 @@ mod tests {
     async fn stable_publish_succeeds_after_superseded_legacy_and_failed_retract() {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         let server = MatrixMockServer::new().await;
-        let client = server.client_builder().build().await;
+        let client = stable_test_client(
+            &server, "@stable-legacysup:localhost", "LEGSUPDEV").await;
         server
             .mock_versions()
             .with_sticky_events()
@@ -11468,7 +11514,12 @@ mod tests {
             .mount()
             .await;
         client.reset_supported_versions().await.expect("versions reset");
-        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_state_encryption()
+            .expect_any_access_token()
+            .plain()
+            .mount()
+            .await;
         server.sync_joined_room(
             &client,
             matrix_sdk::ruma::RoomId::parse("!legacy-supersede:localhost")
@@ -11478,6 +11529,7 @@ mod tests {
         .await;
         server
             .mock_room_send_state()
+            .expect_any_access_token()
             .respond_with_code_and_json(
                 403,
                 json!({ "errcode": "M_FORBIDDEN", "error": "Forbidden" }),
@@ -11486,6 +11538,7 @@ mod tests {
             .await;
         server
             .mock_room_send_state()
+            .expect_any_access_token()
             .with_delay(std::time::Duration::from_secs(3))
             .ok(matrix_sdk::ruma::event_id!("$legacy-event"))
             .mock_once()
@@ -11566,11 +11619,16 @@ mod tests {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         let server = MatrixMockServer::new().await;
         server.mock_crypto_endpoints_preset().await;
-        server.mock_send_to_device().ok().mount().await;
-        let user = matrix_sdk::ruma::UserId::parse("@alice:localhost")
+        server
+            .mock_send_to_device()
+            .expect_any_access_token()
+            .ok()
+            .mount()
+            .await;
+        let user = matrix_sdk::ruma::UserId::parse("@stable-enc:localhost")
             .expect("user")
             .to_owned();
-        let device = matrix_sdk::ruma::OwnedDeviceId::from("TESTDEVICE");
+        let device = matrix_sdk::ruma::OwnedDeviceId::from("STABLEENCDEV");
         let client = server
             .client_builder_for_crypto_end_to_end(&user, &device)
             .build()
@@ -11582,7 +11640,16 @@ mod tests {
             .mount()
             .await;
         client.reset_supported_versions().await.expect("versions reset");
-        server.mock_room_state_encryption().encrypted().mount().await;
+        client
+            .encryption()
+            .wait_for_e2ee_initialization_tasks()
+            .await;
+        server
+            .mock_room_state_encryption()
+            .expect_any_access_token()
+            .encrypted()
+            .mount()
+            .await;
         server.sync_joined_room(
             &client,
             matrix_sdk::ruma::RoomId::parse("!stable-enc:localhost")
@@ -11595,8 +11662,8 @@ mod tests {
         >::from_json_string(
             json!({
                 "type": "m.room.member",
-                "state_key": "@alice:localhost",
-                "sender": "@alice:localhost",
+                "state_key": "@stable-enc:localhost",
+                "sender": "@stable-enc:localhost",
                 "room_id": "!stable-enc:localhost",
                 "event_id": "$member-alice",
                 "origin_server_ts": 1_700_000_000_000_u64,
@@ -11655,7 +11722,8 @@ mod tests {
     async fn stable_publication_conflict_refuses_the_second_lane() {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         let server = MatrixMockServer::new().await;
-        let client = server.client_builder().build().await;
+        let client = stable_test_client(
+            &server, "@stable-conflict:localhost", "CONFDEV1").await;
         server
             .mock_versions()
             .with_sticky_events()
@@ -11663,7 +11731,12 @@ mod tests {
             .mount()
             .await;
         client.reset_supported_versions().await.expect("versions reset");
-        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_state_encryption()
+            .expect_any_access_token()
+            .plain()
+            .mount()
+            .await;
         for room in ["!conflict-a:localhost", "!conflict-b:localhost"] {
             server.sync_joined_room(
                 &client,

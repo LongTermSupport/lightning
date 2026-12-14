@@ -914,11 +914,6 @@ private Q_SLOTS:
                                 quint64 callGeneration,
                                 const QString &sender,
                                 const QString &deviceId);
-    void onMediaKeyReceived(const QString &roomId, const QString &sender,
-                            const QString &senderDeviceId, int keyIndex,
-                            const QString &keyBase64,
-                            const QString &protocol,
-                            const QString &memberInstance);
     void onMembershipRetracted(quint64 opId, bool ok, const QString &category);
     void refreshMembership();
     void reconcileKeyLane();
