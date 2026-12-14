@@ -72,6 +72,7 @@ Dialog {
         Label {
             Layout.fillWidth: true
             visible: app.messageSearch.backlinksTruncated
+                     || app.messageSearch.backlinkState === "results"
             text: qsTr("Showing the newest references only.")
             color: AppTheme.stormTextMuted
             font.pixelSize: AppTheme.textMeta

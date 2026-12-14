@@ -69,17 +69,32 @@ bool bodyLinksToEvent(const QString &body, const QString &roomId,
                       const QString &eventId)
 {
     static const QRegularExpression link(
-        QStringLiteral("(?:https?://)?matrix\\.to/#/([^\\s<>\"'?#]+)"));
+        QStringLiteral("(?:https?://)?matrix\\.to/#/?([^\\s<>\"'?#]+)"));
     auto it = link.globalMatch(body);
     while (it.hasNext()) {
         const QString fragment = it.next().captured(1);
         const QStringList parts = fragment.split(QLatin1Char('/'));
         if (parts.size() < 2)
             continue;
-        const QString linkedRoom = QUrl::fromPercentEncoding(parts.at(0).toUtf8());
-        const QString linkedEvent = QUrl::fromPercentEncoding(parts.at(1).toUtf8());
-        if (linkedRoom == roomId && linkedEvent == eventId)
-            return true;
+        for (int split = 1; split < parts.size(); ++split) {
+            const QString linkedRoom = QUrl::fromPercentEncoding(
+                parts.mid(0, split).join(QLatin1Char('/')).toUtf8());
+            // Joined prefixes only grow, so a longer room cannot match later.
+            if (linkedRoom.size() > roomId.size())
+                break;
+            if (linkedRoom != roomId)
+                continue;
+            QString linkedEvent = QUrl::fromPercentEncoding(
+                parts.mid(split).join(QLatin1Char('/')).toUtf8());
+            while (!linkedEvent.isEmpty()) {
+                if (linkedEvent == eventId)
+                    return true;
+                const QChar last = linkedEvent.at(linkedEvent.size() - 1);
+                if (!QStringLiteral(".,;:!?)]}").contains(last))
+                    break;
+                linkedEvent.chop(1);
+            }
+        }
     }
     return false;
 }
