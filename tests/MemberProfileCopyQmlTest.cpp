@@ -176,6 +176,14 @@ private:
         return findItem(m_window->contentItem(), QLatin1String(name));
     }
 
+    QColor themeUserColor(const QString &userId) const
+    {
+        QQmlExpression expr(qmlContext(m_window), m_window,
+                            QStringLiteral("AppTheme.userColor(\"%1\")")
+                                .arg(userId));
+        return expr.evaluate().value<QColor>();
+    }
+
     void selectUser(const QString &userId, const QString &displayName)
     {
         auto *picker = m_window->findChild<QObject *>(
@@ -579,6 +587,54 @@ private slots:
 
         settings->setShowProfileColors(true);
         QTRY_COMPARE(banner->property("c1").value<QColor>(), card);
+    }
+    void aPeersCustomNameColourFollowsTheProfileColoursToggle()
+    {
+        auto *settings = m_controller->settings();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        auto *names = m_controller->nameColors();
+        QVERIFY(mock && names);
+        const QString peer = QStringLiteral("@colourpeer157:mock.local");
+        const bool original = settings->showProfileColors();
+        const auto restore = qScopeGuard([=] {
+            mock->mockNameColors.remove(peer);
+            settings->setShowProfileColors(original);
+        });
+        mock->mockNameColors.insert(peer, QStringLiteral("#a4b926"));
+        settings->setShowProfileColors(true);
+
+        // First ask primes the fetch and falls back to the hash colour.
+        const QColor hashColour = themeUserColor(peer);
+        QTRY_COMPARE(names->colorFor(peer), QStringLiteral("#a4b926"));
+        const QColor customColour = themeUserColor(peer);
+        QVERIFY(customColour != hashColour);
+        QVERIFY(customColour.hsvHue() >= 60 && customColour.hsvHue() <= 78);
+
+        // Off: the timeline colour source falls back to the hash colour.
+        settings->setShowProfileColors(false);
+        QCoreApplication::processEvents();
+        QCOMPARE(themeUserColor(peer), hashColour);
+
+        settings->setShowProfileColors(true);
+        QCoreApplication::processEvents();
+        QCOMPARE(themeUserColor(peer), customColour);
+
+        // The profile card's name follows the same source.
+        QVERIFY(QMetaObject::invokeMethod(m_dialog, "close"));
+        QTRY_VERIFY(!m_dialog->property("visible").toBool());
+        QVariantMap member;
+        member.insert(QStringLiteral("userId"), peer);
+        QVERIFY(QMetaObject::invokeMethod(m_dialog, "openFor",
+                                          Q_ARG(QVariant, QVariant(member)),
+                                          Q_ARG(QVariant, QVariant())));
+        QTRY_VERIFY(m_dialog->property("opened").toBool());
+        auto *name = item("profileDisplayName");
+        QVERIFY(name);
+        QTRY_COMPARE(name->property("color").value<QColor>(), customColour);
+        settings->setShowProfileColors(false);
+        QTRY_COMPARE(name->property("color").value<QColor>(), hashColour);
+        settings->setShowProfileColors(true);
+        QTRY_COMPARE(name->property("color").value<QColor>(), customColour);
     }
     void anElidedStatusShowsItsFullTextOnHover()
     {

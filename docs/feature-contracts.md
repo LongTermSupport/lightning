@@ -2317,7 +2317,9 @@ advice) by `rust/src/profilefields.rs` and `ProfileFieldsManager`
   (`chat.commet.profile_color_scheme.color`) tints the banner strip, which
   carries no text, so its `brightness` is not needed; animal identity
   (`pet.plz.me`/`my`/`gib`) is one plain line. "Show profile colours from other
-  users" (Appearance, default on) turns both colours off.
+  users" (Appearance, default on) turns both colours off, and with it off
+  `AppTheme.userColor()` ignores `org.lightning.name_color` too, so timeline
+  names use the theme/hash colour.
 - Editing is offered when the `m.profile_fields` capability does not refuse
   the key; a server without the capability is tried and a refusal closes the
   editor. Everything is plain text, bounded, with control and bidi characters

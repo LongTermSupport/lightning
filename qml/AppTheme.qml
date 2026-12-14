@@ -1644,7 +1644,10 @@ QtObject {
         if (!key || key.length === 0)
             return textPrimary
         const floor = nameColorMinContrast
-        if (typeof app !== "undefined" && app.nameColors
+        // Read here so bindings calling userColor() re-evaluate on toggle.
+        const showProfileColors = typeof app === "undefined" || !app
+            || !app.settings ? true : app.settings.showProfileColors !== false
+        if (showProfileColors && typeof app !== "undefined" && app.nameColors
                 && app.nameColors.available) {
             // `revision` is read so this binding re-evaluates when an answer
             // lands; colorFor() dispatches the fetch on first call.
