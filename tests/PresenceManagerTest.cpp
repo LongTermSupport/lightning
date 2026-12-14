@@ -125,6 +125,7 @@ private Q_SLOTS:
     void flatOfflineServerNeverLatchesOrReportsUnavailable();
     void singleForbiddenErasesTheCachedState();
     void watchIsRefCountedPerHolder();
+    void watchByAnotherHolderRepollsWhenTheCacheIsStale();
     void watchesQueuedBeforeSyncingWaitForTheSyncingEdge();
     void stayingInSyncingDoesNotRepoll();
     void replayedAnswerForTheSameRoundIsDropped();
@@ -918,6 +919,49 @@ void PresenceManagerTest::watchIsRefCountedPerHolder()
     reconnect(client);
     QTest::qWait(50);
     QCOMPARE(client.requests.size(), 2);
+}
+
+void PresenceManagerTest::watchByAnotherHolderRepollsWhenTheCacheIsStale()
+{
+    FakePresenceClient client;
+    PresenceManager presence;
+    presence.setClient(&client);
+    presence.setFreshWatchForTest(1);
+    goSyncing(client);
+    const QString alice = QStringLiteral("@alice:example.org");
+
+    presence.watch(alice);
+    QTRY_COMPARE(client.requests.size(), 1);
+    Q_EMIT client.presenceReceived(
+        client.requests.first().opId,
+        { okEntry(alice, QStringLiteral("online")) });
+    QCOMPARE(presence.stateFor(alice), QStringLiteral("online"));
+
+    // A second dot for the same user must not inherit the first holder's
+    // stale answer: past the freshness window its watch repolls, and each
+    // answer reaches every holder through the revision bump.
+    QTest::qWait(5);
+    presence.watch(alice);
+    QTRY_COMPARE(client.requests.size(), 2);
+    QCOMPARE(client.requests.last().userIds, QStringList{ alice });
+    Q_EMIT client.presenceReceived(
+        client.requests.last().opId,
+        { okEntry(alice, QStringLiteral("unavailable"), false) });
+    QCOMPARE(presence.stateFor(alice), QStringLiteral("unavailable"));
+
+    QTest::qWait(5);
+    presence.watch(alice);
+    QTRY_COMPARE(client.requests.size(), 3);
+    Q_EMIT client.presenceReceived(
+        client.requests.last().opId,
+        { okEntry(alice, QStringLiteral("offline"), false) });
+    QCOMPARE(presence.stateFor(alice), QStringLiteral("offline"));
+
+    // Inside the freshness window a further holder does not repoll.
+    presence.setFreshWatchForTest(60000);
+    presence.watch(alice);
+    QTest::qWait(600);
+    QCOMPARE(client.requests.size(), 3);
 }
 
 void PresenceManagerTest::watchesQueuedBeforeSyncingWaitForTheSyncingEdge()

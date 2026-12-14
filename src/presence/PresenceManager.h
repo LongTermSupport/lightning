@@ -86,6 +86,7 @@ public:
     int retryChainForTest() const { return m_retryChain; }
     static constexpr int maxRetryChain() { return kMaxRetryChain; }
     void setTypingEvidenceWindowForTest(qint64 ms) { m_typingWindowMs = ms; }
+    void setFreshWatchForTest(qint64 ms) { m_freshWatchMs = ms; }
     void setAutoGiveUpForTest(qint64 ms) { m_autoGiveUpMs = ms; }
 
 Q_SIGNALS:
@@ -242,6 +243,7 @@ private:
     qint64 m_inactiveSinceMs = 0;
     qint64 m_idleAfterMs = kIdleAfterMs;
     qint64 m_typingWindowMs = kTypingEvidenceMs;
+    qint64 m_freshWatchMs = kFreshWatchMs;
     int m_lastPublished = -1;
     bool m_servedEvidence = false;
     bool m_autoGaveUp = false;
