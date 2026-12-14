@@ -321,27 +321,6 @@ private:
                                    voice.readAll(), QStringLiteral("audio/wav"));
     }
 
-    void showLoaders()
-    {
-        m_engine = std::make_unique<QQmlApplicationEngine>();
-        m_engine->rootContext()->setContextProperty(QStringLiteral("app"),
-                                                    m_controller.get());
-        m_engine->loadFromModule(QStringLiteral("MatrixClient"),
-                                 QStringLiteral("LocalAiResultLoaders"));
-        QVERIFY(!m_engine->rootObjects().isEmpty());
-        m_root = qobject_cast<QQuickItem *>(m_engine->rootObjects().first());
-        QVERIFY(m_root);
-        m_root->setProperty("roomId", kRoomId);
-        m_root->setProperty("eventId", kVoiceEvent);
-        m_root->setProperty("mediaKey", QStringLiteral("mk-voice"));
-        m_window = std::make_unique<QQuickWindow>();
-        m_window->resize(520, 480);
-        m_root->setParentItem(m_window->contentItem());
-        m_root->setSize(QSizeF(520, 480));
-        m_window->show();
-        QVERIFY(QTest::qWaitForWindowExposed(m_window.get()));
-    }
-
     void appendModelEvent(const QString &eventId, TimelineEvent::Type type,
                           const QString &body, const QString &mediaKey,
                           bool voice)
