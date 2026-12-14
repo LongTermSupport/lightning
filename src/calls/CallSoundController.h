@@ -48,6 +48,9 @@ public:
     /// still rings.
     bool ringerAvailable() const;
     void startIncomingRing(const QString &callId);
+    // The desktop card rings instead of ours; the prompt's silence control
+    // must still name this call, with no loop of ours to stop.
+    void noteAnnouncedRing(const QString &callId);
     void stopIncomingRing();
     QString ringingCallId() const { return m_ringCallId; }
     /// Silence the ring for `callId` only; false unless it is the call ringing

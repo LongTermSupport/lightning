@@ -703,11 +703,12 @@ private Q_SLOTS:
         QVERIFY(!controller.auth()->logoutPending());
     }
 
-    void thePromptHidesSilenceWhenTheDesktopRings()
+    void thePromptOffersSilenceWhenTheDesktopRings()
     {
         AppController controller(AppController::MockBackend);
         QVERIFY(login(controller));
-        install(controller,false);
+        auto log = install(controller,false);
+        auto *notices = controller.notificationsForTest();
         QQmlApplicationEngine engine;
         engine.rootContext()->setContextProperty("app", &controller);
         QSignalSpy created(&engine, &QQmlApplicationEngine::objectCreated);
@@ -718,11 +719,34 @@ private Q_SLOTS:
         auto *root = qobject_cast<QQuickItem *>(
             created.at(0).at(0).value<QObject *>());
         QVERIFY(root);
+        auto *button =
+            root->findChild<QQuickItem *>(QStringLiteral(
+                "incomingCallPromptSilence"));
+        QVERIFY(button);
         mock(controller)->emitCallSignalForTest(
             invite(QStringLiteral("call-1")));
         QTRY_VERIFY_WITH_TIMEOUT(root->property("shouldShow").toBool(),
                                  kSignalTimeoutMs);
-        QVERIFY(!root->property("silenceOffered").toBool());
+        QCOMPARE(log->loop, QString());
+        QTRY_VERIFY_WITH_TIMEOUT(notices->callRingActiveForTest(),
+                                 kSignalTimeoutMs);
+        QCOMPARE(controller.callSounds()->ringingCallId(),
+                 QStringLiteral("call-1"));
+        QVERIFY(root->property("silenceOffered").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+        QVERIFY(controller.callSounds()->isRingSilenced(
+            QStringLiteral("call-1")));
+        QCOMPARE(controller.callSounds()->ringingCallId(), QString());
+        QCOMPARE(log->loop, QString());
+        QVERIFY(!notices->callRingActiveForTest());
+        QVERIFY(!notices->callSoundActiveForTest());
+        QTRY_VERIFY_WITH_TIMEOUT(!root->property("silenceOffered").toBool(),
+                                 kSignalTimeoutMs);
+        QVERIFY(root->property("shouldShow").toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
+                                  CallController::State::Ringing,
+                                  kSignalTimeoutMs);
         QVERIFY(controller.calls()->rejectIncoming());
     }
 
