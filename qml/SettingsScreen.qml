@@ -928,6 +928,12 @@ Item {
           keywords: QT_TR_NOOP("verify verification sas cross-signing"),
           section: "sessions", breadcrumb: qsTr("Sessions"),
           anchor: "verificationStatusCard" },
+        { title: qsTr("Get set up on this device"),
+          keywords: QT_TR_NOOP("get set up step 1 of 2 trust onboarding "
+                         + "verify setup this device"),
+          section: "privacy",
+          breadcrumb: qsTr("Privacy & security · Device trust"),
+          anchor: "trustOnboardingCard" },
 
         { title: qsTr("Microphone noise suppression"),
           keywords: QT_TR_NOOP("noise suppression cancellation microphone background "

@@ -173,6 +173,25 @@ private Q_SLOTS:
         QVERIFY(!h.onboarding.backupUsable());
     }
 
+    void aFreshAccountWithoutCrossSigningIsAtTheVerifyStep()
+    {
+        Harness h;
+        QVariantMap fresh = snapshot(false, false);
+        fresh.insert(QStringLiteral("own_identity_available"), false);
+        fresh.insert(QStringLiteral("own_identity_verified"), false);
+        fresh.insert(QStringLiteral("has_master"), false);
+        fresh.insert(QStringLiteral("has_self_signing"), false);
+        fresh.insert(QStringLiteral("has_user_signing"), false);
+        h.apply(fresh);
+        QVERIFY(h.onboarding.available());
+        QCOMPARE(h.onboarding.step(), QStringLiteral("verify"));
+        QCOMPARE(h.onboarding.nextAction(), QStringLiteral("verify"));
+        QCOMPARE(h.onboarding.remainingText(), QStringLiteral("Step 1 of 2"));
+        QVERIFY(!h.onboarding.sessionVerified());
+        QVERIFY(h.onboarding.statusText().contains(
+            QStringLiteral("not verified")));
+    }
+
     void switchingAccountKeepsEachAccountsProgress()
     {
         Harness h(QStringLiteral("@alice:example.org"));
