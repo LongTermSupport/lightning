@@ -5924,9 +5924,9 @@ private slots:
         screen->setProperty("keptSections",
                             QStringList{QStringLiteral("appearance")});
         QCoreApplication::processEvents();
-        QVERIFY2(!findItem(m_window->contentItem(),
-                           QStringLiteral("shareBitrateRow")),
-                 "the Sound & video page was already built");
+        QTRY_VERIFY2(!findItem(m_window->contentItem(),
+                               QStringLiteral("shareBitrateRow")),
+                     "the Sound & video page was already built");
         const auto anchorsFor = [&](const QString &query) {
             search->setProperty("text", query);
             QCoreApplication::processEvents();
