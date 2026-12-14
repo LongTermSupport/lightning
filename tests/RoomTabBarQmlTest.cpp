@@ -228,12 +228,12 @@ private Q_SLOTS:
         QVERIFY(focusTab(1));
         QQuickItem *before = tab(1);
         QVERIFY(before);
-        m_mock->setRoomNameForTest(kDevs, QStringLiteral("Renamed Devs"));
+        m_mock->setRoomNameForTest(kDevs, QStringLiteral("Renamed Devs Again"));
         QTRY_VERIFY_WITH_TIMEOUT(
             tab(1) && tab(1) != before && tab(1)->hasActiveFocus(), 5000);
         QAccessibleInterface *iface = QAccessible::queryAccessibleInterface(tab(1));
         QVERIFY(iface);
-        QVERIFY2(iface->text(QAccessible::Name).contains(QStringLiteral("Renamed Devs")),
+        QVERIFY2(iface->text(QAccessible::Name).contains(QStringLiteral("Renamed Devs Again")),
                  qPrintable(iface->text(QAccessible::Name)));
     }
 };

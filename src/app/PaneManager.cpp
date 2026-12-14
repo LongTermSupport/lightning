@@ -676,6 +676,12 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
     Q_EMIT countChanged();
     m_suppressRefresh = false;
     refreshAvailability();
+    qCInfo(lcPanes) << "TEMP applyWorkspace focus oldRoom=" << oldFocusedRoom
+                    << "newRoom=" << focusedRoom() << "oldFocus=" << oldFocus
+                    << "newFocus=" << m_focusedId
+                    << "emit=" << (oldFocusedPane != focusedPane()
+                                   || oldFocus != m_focusedId
+                                   || oldFocusedRoom != focusedRoom());
     if (oldFocusedPane != focusedPane() || oldFocus != m_focusedId
         || oldFocusedRoom != focusedRoom())
         Q_EMIT focusedPaneChanged();

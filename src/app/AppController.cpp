@@ -8881,6 +8881,10 @@ void AppController::onFocusedPaneChanged()
 {
     ConversationPane *previous = m_lastFocusedPane;
     ConversationPane *pane = focusedPane();
+    qCInfo(lcApp) << "TEMP onFocusedPaneChanged paneRoom="
+                  << (pane ? pane->roomId() : QStringLiteral("<null>"))
+                  << "loading=" << m_workspaceLoading
+                  << "currentRoom=" << m_currentRoomId;
     if (previous && previous != pane && previous->thread())
         previous->thread()->closeList();
     m_lastFocusedPane = pane;
@@ -12006,6 +12010,9 @@ void AppController::refreshTrayUnread()
 
 void AppController::onLoggedOut()
 {
+    qCInfo(lcApp) << "TEMP onLoggedOut switching=" << m_accountSwitching
+                  << "currentRoom=" << m_currentRoomId
+                  << "generation=" << m_paneLifecycleGeneration;
     retireMatrixLinkNavigation();
     dropStoreProtectionState();
     if (!m_accountSwitching) {
