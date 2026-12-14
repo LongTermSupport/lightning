@@ -617,12 +617,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+7"/>
-        <location line="+283"/>
+        <location line="+292"/>
         <source>Sign out</source>
         <translation>साइन आउट</translation>
     </message>
     <message>
-        <location line="-341"/>
+        <location line="-350"/>
         <source>Edit status…</source>
         <translation>स्टेटस संपादित करें…</translation>
     </message>
@@ -718,9 +718,14 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>खाता हटाएँ?</translation>
     </message>
     <message>
-        <location line="+29"/>
+        <location line="+32"/>
+        <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer, and this device is signed out on the server. Messages stay on the server, and other accounts are not affected.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer only. Messages stay on the server, and other accounts are not affected.</source>
-        <translation>%1 को इस डिवाइस से हटाएँ? इसका स्थानीय Lightning डेटा, एन्क्रिप्शन स्टोर और साइन-इन केवल इसी कंप्यूटर से मिटाए जाएँगे। संदेश सर्वर पर बने रहेंगे, और दूसरे खातों पर कोई असर नहीं पड़ेगा।</translation>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+15"/>
@@ -1590,7 +1595,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12328"/>
+        <location filename="../src/app/AppController.cpp" line="+12329"/>
         <source>Room invitation</source>
         <translation>रूम का आमंत्रण</translation>
     </message>
@@ -1766,12 +1771,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <location line="+1"/>
         <location line="+44"/>
         <location line="+7576"/>
-        <location line="+1300"/>
+        <location line="+1299"/>
         <source>Not connected</source>
         <translation>कनेक्ट नहीं है</translation>
     </message>
     <message>
-        <location line="-8917"/>
+        <location line="-8916"/>
         <source>Connecting…</source>
         <translation>कनेक्ट हो रहा है…</translation>
     </message>
@@ -2351,14 +2356,15 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+598"/>
-        <location line="+1279"/>
-        <location line="+944"/>
+        <location line="+1278"/>
+        <location line="+953"/>
+        <location line="+24"/>
         <location line="+20"/>
         <source>Removal did not finish: the account&apos;s data is still in use. Nothing was deleted.</source>
         <translation>हटाना पूरा नहीं हुआ: खाते का डेटा अभी उपयोग में है। कुछ भी नहीं हटाया गया।</translation>
     </message>
     <message>
-        <location line="-1956"/>
+        <location line="-1988"/>
         <source>This backend cannot change your display name.</source>
         <translation>यह बैकएंड आपका प्रदर्शित नाम नहीं बदल सकता।</translation>
     </message>
@@ -2386,13 +2392,13 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="-7111"/>
         <location line="+7273"/>
-        <location line="+983"/>
-        <location line="+568"/>
+        <location line="+982"/>
+        <location line="+572"/>
         <source>That account is not signed in on this device.</source>
         <translation>वह खाता इस डिवाइस पर साइन इन नहीं है।</translation>
     </message>
     <message>
-        <location line="-1526"/>
+        <location line="-1529"/>
         <source>That account&apos;s sign-in has expired. Sign in to it again.</source>
         <translation>उस खाते का साइन-इन समाप्त हो चुका है। उसमें दोबारा साइन इन करें।</translation>
     </message>
@@ -2402,18 +2408,18 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>आपकी सिस्टम कीरिंग अब उस खाते का सहेजा हुआ साइन-इन नहीं लौटाती। कुछ भी हटाया नहीं गया: इस डिवाइस पर जारी रखने के लिए उसमें दोबारा साइन इन करें।</translation>
     </message>
     <message>
-        <location line="+642"/>
-        <location line="+957"/>
+        <location line="+641"/>
+        <location line="+961"/>
         <source>This account can&apos;t be removed while the system keyring can&apos;t be read: its saved sign-in is there and would be left behind. Unlock the keyring, or start it, and try again.</source>
         <translation>जब तक सिस्टम कीरिंग पढ़ी नहीं जा सकती, यह खाता हटाया नहीं जा सकता: उसका सहेजा हुआ साइन-इन वहीं है और पीछे रह जाएगा। कीरिंग अनलॉक करें या शुरू करें, और फिर कोशिश करें।</translation>
     </message>
     <message>
-        <location line="-652"/>
+        <location line="-656"/>
         <source>Up to %1 accounts can keep running. Turn one off first.</source>
         <translation>अधिकतम %1 खाते चालू रह सकते हैं। पहले किसी एक को बंद करें।</translation>
     </message>
     <message>
-        <location line="+300"/>
+        <location line="+304"/>
         <source>That account is being removed from this device.</source>
         <translation>वह खाता इस डिवाइस से हटाया जा रहा है।</translation>
     </message>
@@ -2434,7 +2440,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+232"/>
+        <location line="+261"/>
         <source>The account was removed from this device, but signing it out on the server did not finish. It may still be listed among your sessions on other devices.</source>
         <translation>खाता इस डिवाइस से हटा दिया गया, लेकिन सर्वर पर उसका साइन आउट पूरा नहीं हुआ। वह अब भी आपके दूसरे डिवाइस के सेशन में दिख सकता है।</translation>
     </message>
@@ -2450,7 +2456,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+441"/>
-        <location filename="../src/app/AppController.cpp" line="-3082"/>
+        <location filename="../src/app/AppController.cpp" line="-3114"/>
         <location line="+25"/>
         <location line="+782"/>
         <location line="+560"/>
@@ -16171,12 +16177,12 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="-184"/>
         <location line="+193"/>
-        <location line="+551"/>
+        <location line="+561"/>
         <source>Cancel</source>
         <translation>रद्द करें</translation>
     </message>
     <message>
-        <location line="-549"/>
+        <location line="-559"/>
         <source>Cancel browser sign-in</source>
         <translation>ब्राउज़र से साइन इन रद्द करें</translation>
     </message>
@@ -16566,9 +16572,14 @@ Signing out and signing in again is the only fix.</source>
         <translation>खाता हटाएं?</translation>
     </message>
     <message>
-        <location line="+36"/>
+        <location line="+40"/>
+        <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer, and this device is signed out on the server. Messages stay on the server, and other accounts are not affected.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer only. Messages stay on the server, and other accounts are not affected.</source>
-        <translation>%1 को इस डिवाइस से हटाएं? इसका लोकल Lightning डेटा, एन्क्रिप्शन स्टोर और साइन-इन सिर्फ़ इसी कंप्यूटर से मिटाए जाएंगे। संदेश सर्वर पर बने रहते हैं, और दूसरे खातों पर कोई असर नहीं पड़ता।</translation>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+22"/>

@@ -1664,11 +1664,21 @@ Item {
                             lineHeight: AppTheme.lineHeightBody
                             lineHeightMode: Text.ProportionalHeight
                             text: confirmState.kind === "remove"
-                                ? qsTr("Remove %1 from this device? Its local Lightning "
-                                       + "data, encryption store, and sign-in are deleted "
-                                       + "from this computer only. Messages stay on the "
-                                       + "server, and other accounts are not affected.")
-                                  .arg(confirmState.userId)
+                                ? ((app.liveAccountsActive
+                                    && app.accounts
+                                    && confirmState.userId
+                                       !== app.accounts.activeUserId)
+                                   ? qsTr("Remove %1 from this device? Its local Lightning "
+                                          + "data, encryption store, and sign-in are deleted "
+                                          + "from this computer, and this device is signed "
+                                          + "out on the server. Messages stay on the "
+                                          + "server, and other accounts are not affected.")
+                                     .arg(confirmState.userId)
+                                   : qsTr("Remove %1 from this device? Its local Lightning "
+                                          + "data, encryption store, and sign-in are deleted "
+                                          + "from this computer only. Messages stay on the "
+                                          + "server, and other accounts are not affected.")
+                                     .arg(confirmState.userId))
                                 : (confirmState.info ? confirmState.info.confirmBody : "")
                             color: AppTheme.textPrimary
                         }

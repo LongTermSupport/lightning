@@ -711,19 +711,24 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
     </message>
     <message>
         <location line="+7"/>
-        <location line="+283"/>
+        <location line="+292"/>
         <source>Sign out</source>
         <translation>Wyloguj się</translation>
     </message>
     <message>
-        <location line="-252"/>
+        <location line="-261"/>
         <source>Remove account?</source>
         <translation>Usunąć konto?</translation>
     </message>
     <message>
-        <location line="+29"/>
+        <location line="+32"/>
+        <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer, and this device is signed out on the server. Messages stay on the server, and other accounts are not affected.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer only. Messages stay on the server, and other accounts are not affected.</source>
-        <translation>Usunąć %1 z tego urządzenia? Lokalne dane aplikacji Lightning, magazyn szyfrowania i logowanie zostaną usunięte tylko z tego komputera. Wiadomości pozostaną na serwerze, a inne konta nie zostaną naruszone.</translation>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+15"/>
@@ -1602,7 +1607,7 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
     <name>AppController</name>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+441"/>
-        <location filename="../src/app/AppController.cpp" line="+11055"/>
+        <location filename="../src/app/AppController.cpp" line="+11056"/>
         <location line="+25"/>
         <location line="+782"/>
         <location line="+560"/>
@@ -1684,12 +1689,12 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
         <location line="+1"/>
         <location line="+44"/>
         <location line="+7576"/>
-        <location line="+1300"/>
+        <location line="+1299"/>
         <source>Not connected</source>
         <translation>Brak połączenia</translation>
     </message>
     <message>
-        <location line="-8917"/>
+        <location line="-8916"/>
         <source>Connecting…</source>
         <translation>Łączenie…</translation>
     </message>
@@ -2173,14 +2178,15 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
     </message>
     <message>
         <location line="+598"/>
-        <location line="+1279"/>
-        <location line="+944"/>
+        <location line="+1278"/>
+        <location line="+953"/>
+        <location line="+24"/>
         <location line="+20"/>
         <source>Removal did not finish: the account&apos;s data is still in use. Nothing was deleted.</source>
         <translation>Usuwanie nie zostało ukończone: dane konta są nadal w użyciu. Niczego nie usunięto.</translation>
     </message>
     <message>
-        <location line="-1956"/>
+        <location line="-1988"/>
         <source>This backend cannot change your display name.</source>
         <translation>Ten backend nie może zmienić Twojej nazwy wyświetlanej.</translation>
     </message>
@@ -2213,13 +2219,13 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
     <message>
         <location line="-7219"/>
         <location line="+7273"/>
-        <location line="+983"/>
-        <location line="+568"/>
+        <location line="+982"/>
+        <location line="+572"/>
         <source>That account is not signed in on this device.</source>
         <translation>To konto nie jest zalogowane na tym urządzeniu.</translation>
     </message>
     <message>
-        <location line="-8838"/>
+        <location line="-8841"/>
         <source>That notification&apos;s account is not available, so nothing was sent. Open that account and try again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2299,18 +2305,18 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
         <translation>Nie udało się aktywować wybranego konta.</translation>
     </message>
     <message>
-        <location line="+558"/>
-        <location line="+957"/>
+        <location line="+557"/>
+        <location line="+961"/>
         <source>This account can&apos;t be removed while the system keyring can&apos;t be read: its saved sign-in is there and would be left behind. Unlock the keyring, or start it, and try again.</source>
         <translation>Nie można usunąć tego konta, dopóki nie da się odczytać systemowego pęku kluczy: jest w nim zapisane logowanie, które by tam pozostało. Odblokuj lub uruchom pęk kluczy i spróbuj ponownie.</translation>
     </message>
     <message>
-        <location line="-652"/>
+        <location line="-656"/>
         <source>Up to %1 accounts can keep running. Turn one off first.</source>
         <translation>Jednocześnie może działać najwyżej %1 kont. Najpierw wyłącz jedno z nich.</translation>
     </message>
     <message>
-        <location line="+300"/>
+        <location line="+304"/>
         <source>That account is being removed from this device.</source>
         <translation>To konto jest właśnie usuwane z tego urządzenia.</translation>
     </message>
@@ -2331,7 +2337,7 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+232"/>
+        <location line="+261"/>
         <source>The account was removed from this device, but signing it out on the server did not finish. It may still be listed among your sessions on other devices.</source>
         <translation>Konto zostało usunięte z tego urządzenia, ale wylogowanie na serwerze nie zostało ukończone. Może nadal widnieć na liście sesji na innych urządzeniach.</translation>
     </message>
@@ -16367,12 +16373,12 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     <message>
         <location line="-171"/>
         <location line="+193"/>
-        <location line="+551"/>
+        <location line="+561"/>
         <source>Cancel</source>
         <translation>Anuluj</translation>
     </message>
     <message>
-        <location line="-742"/>
+        <location line="-752"/>
         <source>Cancel sign-in</source>
         <translation>Anuluj logowanie</translation>
     </message>
@@ -16628,9 +16634,14 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Usunąć konto?</translation>
     </message>
     <message>
-        <location line="+36"/>
+        <location line="+40"/>
+        <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer, and this device is signed out on the server. Messages stay on the server, and other accounts are not affected.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer only. Messages stay on the server, and other accounts are not affected.</source>
-        <translation>Usunąć %1 z tego urządzenia? Lokalne dane aplikacji Lightning, magazyn szyfrowania i logowanie zostaną usunięte tylko z tego komputera. Wiadomości pozostaną na serwerze, a inne konta nie zostaną naruszone.</translation>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+22"/>

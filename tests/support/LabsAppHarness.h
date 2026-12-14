@@ -104,6 +104,11 @@ public:
         QMutexLocker lock(&m_mutex);
         m_logoutResult = result;
     }
+    void setRevokeCategory(const QString &category)
+    {
+        QMutexLocker lock(&m_mutex);
+        m_revokeCategory = category;
+    }
     void setLogoutHook(std::function<void(const QString &userId)> hook)
     {
         QMutexLocker lock(&m_mutex);
@@ -208,7 +213,17 @@ public:
         delay();
         return true;
     }
-    QString pollEvent(void *) override { return QString(); }
+    QString pollEvent(void *h) override
+    {
+        QMutexLocker lock(&m_mutex);
+        auto it = m_handles.find(quintptr(h));
+        if (it == m_handles.end() || !it->revokePending)
+            return QString();
+        it->revokePending = false;
+        return QString::fromUtf8(QJsonDocument(QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("refused_sign_in_revoked")},
+            {QStringLiteral("category"), m_revokeCategory}}).toJson(QJsonDocument::Compact));
+    }
     QString pollCommandEvent(void *) override { return QString(); }
     bool bgPoll(void *h, lightning::accounts::BgStatus *out) override
     {
@@ -306,6 +321,55 @@ public:
         markLoggedOut(h);
         return QString();
     }
+    void *createBootstrap() override
+    {
+        QMutexLocker lock(&m_mutex);
+        Handle h;
+        h.id = m_nextHandle++;
+        m_handles.insert(h.id, h);
+        m_log.append(Call{ QStringLiteral("createBootstrap"), QString(),
+                           m_clock.elapsed(), onGui() });
+        return reinterpret_cast<void *>(h.id);
+    }
+    QString revokeSignIn(void *h, const QString &, const QString &flow, const QString &,
+                         const QString &userId, const QString &deviceId,
+                         const QString &, const QString &) override
+    {
+        {
+            QMutexLocker lock(&m_mutex);
+            auto it = m_handles.find(quintptr(h));
+            if (it != m_handles.end()) {
+                it->userId = userId;
+                it->deviceId = deviceId;
+                it->revokeFlow = flow;
+            }
+        }
+        record(QStringLiteral("revokeSignIn"), h);
+        runLogoutHook(h);
+        delay();
+        QMutexLocker lock(&m_mutex);
+        auto it = m_handles.find(quintptr(h));
+        if (it != m_handles.end())
+            it->revokePending = true;
+        return QString();
+    }
+    void destroyHandle(void *h) override
+    {
+        record(QStringLiteral("destroyHandle"), h);
+        QMutexLocker lock(&m_mutex);
+        auto it = m_handles.find(quintptr(h));
+        if (it != m_handles.end())
+            it->destroyed = true;
+    }
+    QString setNetworkRoute(void *h, const QByteArray &json) override
+    {
+        record(QStringLiteral("setNetworkRoute"), h);
+        QMutexLocker lock(&m_mutex);
+        auto it = m_handles.find(quintptr(h));
+        if (it != m_handles.end())
+            it->networkRouteJson = json;
+        return QString();
+    }
     QString shutdownTasks(void *h) override
     {
         record(QStringLiteral("shutdownTasks"), h);
@@ -370,6 +434,9 @@ private:
         QString deviceId;
         bool restored = false;
         bool destroyed = false;
+        bool revokePending = false;
+        QByteArray networkRouteJson;
+        QString revokeFlow;
         QString loggedOutResult;
         quint64 version = 0;
         quint64 tokenGeneration = 1;
@@ -440,6 +507,7 @@ private:
     QSet<QString> m_closedStores;
     QHash<QString, QString> m_tokens;
     QString m_logoutResult = QStringLiteral("ok");
+    QString m_revokeCategory = QStringLiteral("revoked");
     QList<Call> m_log;
     std::function<void(const QString &)> m_logoutHook;
 };

@@ -224,6 +224,16 @@ private:
         return m_controller->findChild<MockMatrixClient *>();
     }
 
+    QString removeDialogBodyText(QObject *dialog) const
+    {
+        for (QObject *candidate : dialog->findChildren<QObject *>()) {
+            const QString text = candidate->property("text").toString();
+            if (text.contains(QStringLiteral("from this device?")))
+                return text;
+        }
+        return {};
+    }
+
     void openProfile(const QString &userId, const QString &displayName,
                      bool isOwn = false)
     {
@@ -588,6 +598,15 @@ private slots:
                      "the click on the X did not open the confirm dialog");
         QCOMPARE(requested.count(), 1);
         QCOMPARE(removeDialog->property("targetUserId").toString(), kBob);
+        const QString bodyText = removeDialogBodyText(removeDialog);
+        QVERIFY2(!bodyText.isEmpty(), "the remove dialog body was not found");
+        if (m_controller->liveAccountsActive()) {
+            QVERIFY2(bodyText.contains(QStringLiteral("signed out on the server")),
+                     qPrintable(bodyText));
+        } else {
+            QVERIFY2(bodyText.contains(QStringLiteral("computer only")),
+                     qPrintable(bodyText));
+        }
         QTest::qWait(600);
         QVERIFY2(removeDialog->property("opened").toBool(),
                  "the confirm dialog did not stay open");
@@ -601,6 +620,34 @@ private slots:
         QTRY_VERIFY(!removeDialog->property("opened").toBool());
         QVERIFY(m_controller->settings()->hasSavedAccount(kBob));
         QTest::mouseMove(m_window, QPoint(1, 1));
+    }
+
+    void removeDialogSpeaksLocalOnlyWhenLabsAreOff()
+    {
+        const bool wasActive = m_controller->liveAccountsActive();
+        m_controller->settings()->setLabsConcurrentAccounts(false);
+        QTRY_VERIFY(!m_controller->liveAccountsActive());
+
+        openMenu();
+        auto *bobCard = findCard(kBob);
+        QVERIFY(bobCard);
+        QVERIFY(!bobCard->property("active").toBool());
+        QMetaObject::invokeMethod(bobCard, "removeRequested");
+        auto *removeDialog = find(QStringLiteral("removeAccountConfirmDialog"));
+        QVERIFY(removeDialog);
+        QTRY_VERIFY(removeDialog->property("opened").toBool());
+        QCOMPARE(removeDialog->property("targetUserId").toString(), kBob);
+        const QString bodyText = removeDialogBodyText(removeDialog);
+        QVERIFY2(bodyText.contains(QStringLiteral("computer only")), qPrintable(bodyText));
+        QVERIFY2(!bodyText.contains(QStringLiteral("signed out on the server")),
+                 qPrintable(bodyText));
+        QMetaObject::invokeMethod(removeDialog, "close");
+        QTRY_VERIFY(!removeDialog->property("opened").toBool());
+        QVERIFY(m_controller->settings()->hasSavedAccount(kBob));
+
+        m_controller->settings()->setLabsConcurrentAccounts(true);
+        if (wasActive)
+            QTRY_VERIFY(m_controller->liveAccountsActive());
     }
 
     // Every row is one height and the list viewport equals its content, so a

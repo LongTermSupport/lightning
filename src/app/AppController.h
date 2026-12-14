@@ -1594,7 +1594,7 @@ private:
     void finishLiveBackgroundRemoval(
         const QString &userId,
         const matrix::app_data::AccountIdentity &identity, bool resolved,
-        bool storeFree, int serverSignOut);
+        bool storeFree, int serverSignOut, const QString &expectedDeviceId);
     void onLiveSwitchReleased(const QString &target, int result);
     void abandonLiveRelease(const QString &userId);
     void endLiveSwitchWithoutSession();
