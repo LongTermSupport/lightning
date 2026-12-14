@@ -40,6 +40,17 @@ pub(crate) fn is_start(event: &AnySyncTimelineEvent) -> bool {
     )
 }
 
+/// A threaded stable poll must stay out even with hidden events shown: the SDK
+/// never marks its "other" row threaded, so the row would leak into main (§8).
+pub(crate) fn is_threaded_start(event: &AnySyncTimelineEvent) -> bool {
+    matches!(
+        event,
+        AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::PollStart(
+            SyncMessageLikeEvent::Original(start),
+        )) if matches!(start.content.relates_to, Some(Relation::Thread(_)))
+    )
+}
+
 pub(crate) fn parse_start(raw: &Raw<AnySyncTimelineEvent>) -> Option<PollStartEventContent> {
     if raw.get_field::<String>("type").ok().flatten().as_deref() != Some(START_TYPE) {
         return None;
@@ -340,7 +351,10 @@ mod tests {
         threaded["content"]["m.relates_to"] = json!({"rel_type": "m.thread", "event_id": "$root"});
         let event: AnySyncTimelineEvent = raw(threaded).deserialize().unwrap();
         assert!(!is_start(&event), "a threaded stable poll would leak into main");
+        assert!(is_threaded_start(&event));
         assert!(!crate::timeline::lightning_event_filter(&event, &rules));
+        assert!(!crate::timeline::shown_by_filter(&event, &rules, true),
+                "show-hidden must not admit a threaded stable poll");
         let response: AnySyncTimelineEvent =
             raw(response("$v", "@bob:x", 2000, &["a"], true)).deserialize().unwrap();
         assert!(!crate::timeline::lightning_event_filter(&response, &rules));
