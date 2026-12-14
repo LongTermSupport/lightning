@@ -58,6 +58,8 @@
 #include "app/AboutController.h"
 #include "app/PolicyListController.h"
 #include "app/RoomCardsController.h"
+#include "models/PollDecision.h"
+#include "models/PollCloseController.h"
 #include "app/ModerationQueueController.h"
 #include "crypto/QrLoginController.h"
 #include "crypto/OwnDeviceKeyWatch.h"
@@ -428,6 +430,8 @@ class AppController : public QObject
     Q_PROPERTY(QrLoginController* qrLogin READ qrLogin CONSTANT)
     Q_PROPERTY(PolicyListController* policy READ policy CONSTANT)
     Q_PROPERTY(RoomCardsController* roomCards READ roomCards CONSTANT)
+    Q_PROPERTY(PollDecision* pollDecision READ pollDecision CONSTANT)
+    Q_PROPERTY(PollCloseController* pollClose READ pollClose CONSTANT)
     Q_PROPERTY(ModerationQueueController* moderationQueue READ moderationQueue CONSTANT)
     Q_PROPERTY(AboutController* about READ about CONSTANT)
     Q_PROPERTY(CryptoHealthModel* cryptoHealth READ cryptoHealth CONSTANT)
@@ -758,6 +762,8 @@ public:
     QrLoginController *qrLogin() const { return m_qrLogin.get(); }
     PolicyListController *policy() const { return m_policy.get(); }
     RoomCardsController *roomCards() const { return m_roomCards.get(); }
+    PollDecision *pollDecision() const { return m_pollDecision.get(); }
+    PollCloseController *pollClose() const { return m_pollClose.get(); }
     ModerationQueueController *moderationQueue() const { return m_moderationQueue.get(); }
     AboutController *about() const { return m_about.get(); }
     CryptoHealthModel *cryptoHealth() const { return m_cryptoHealth.get(); }
@@ -1144,6 +1150,14 @@ public:
     QString ownDisplayNameError() const { return m_displayNameError; }
     Q_INVOKABLE int ownDisplayNameMaxLength() const { return 255; }
     Q_INVOKABLE int displayNameLength(const QString &name) const;
+    // {answerId, answerText, voters:[{userId, name}]} in poll answer order.
+    Q_INVOKABLE QVariantList pollVoters(const QString &roomId,
+                                       const QString &threadRootId,
+                                       const QString &pollEventId) const;
+    static QVariantList pollVoterRows(MatrixClient *client,
+                                      const QString &roomId,
+                                      const QString &threadRootId,
+                                      const QString &pollEventId);
     Q_INVOKABLE bool submitOwnDisplayName(const QString &name);
     Q_INVOKABLE bool clearOwnDisplayName();
     Q_INVOKABLE void dismissOwnDisplayNameError();
@@ -2090,6 +2104,8 @@ private:
     std::unique_ptr<QrLoginController> m_qrLogin;
     std::unique_ptr<PolicyListController> m_policy;
     std::unique_ptr<RoomCardsController> m_roomCards;
+    std::unique_ptr<PollDecision> m_pollDecision;
+    std::unique_ptr<PollCloseController> m_pollClose;
     std::unique_ptr<ModerationQueueController> m_moderationQueue;
     std::unique_ptr<AboutController> m_about;
     StagedImageStore m_stagedImages;

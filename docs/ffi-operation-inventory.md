@@ -56,9 +56,9 @@ case (`ffi-wrapper-contract`) unless a runtime suite already owns the row (`oper
 
 ## Totals
 
-- Exported declarations: **415** (370 string/buffer-returning `char*`/`unsigned char*`, 45 handle/status/void/number returns).
-- Kinds: accepted 177, send 68, auth 35, sub 36, sync 58, control 27, job 14.
-- Asynchronous rows without a usable correlation key: **131** (recorded per row in the residual block below).
+- Exported declarations: **418** (373 string/buffer-returning `char*`/`unsigned char*`, 45 handle/status/void/number returns).
+- Kinds: accepted 177, send 69, auth 35, sub 36, sync 59, control 28, job 14.
+- Asynchronous rows without a usable correlation key: **132** (recorded per row in the residual block below).
 - Ignored-return call sites in `src/matrix/RustSdkMatrixClient.cpp`: **56**
   (32 legacy-contract, 24 fire-and-forget).
 - Every row names `ffi-wrapper-contract` as its structural test. Runtime evidence per family is
@@ -292,6 +292,9 @@ mx_rust_timeline_retry_send	send	retryFailedSend	transaction_id	checked (error s
 mx_rust_timeline_cancel_send	send	cancelSend	transaction_id	checked (error string)	SDK timeline_diff; timeline_send_failed (cancel_*)	lifecycle+room	handleRustEvent	ffi-wrapper-contract	SDK-owned send path; completion is the SDK timeline/attachment result.
 mx_rust_timeline_poll_response	send	sendPollResponse	SDK transaction/timeline identity (no bridge op id)	checked (error string)	timeline_diff; timeline_send_failed	lifecycle+room	handleRustEvent	ffi-wrapper-contract	SDK-owned send path; completion is the SDK timeline/attachment result.
 mx_rust_timeline_poll_end	send	endPoll	SDK transaction/timeline identity (no bridge op id)	checked (error string)	timeline_diff; timeline_send_failed	lifecycle+room	handleRustEvent	ffi-wrapper-contract	SDK-owned send path; completion is the SDK timeline/attachment result.
+mx_rust_poll_reconcile	control	reconcilePollSettles	none (bridge-global; single-flight per lifecycle)	checked (error string)	n/a (control; settles emit poll_create_settled)	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	Synchronous trigger; queued poll settles are reported per poll as poll_create_settled.
+mx_rust_poll_end_in_background	send	endPollInBackground	op_id	checked (error string)	poll_end_background_result	lifecycle+room	handleRoomCommandEvent	ffi-wrapper-contract	Background poll end without the active timeline; completion is poll_end_background_result.
+mx_rust_timeline_poll_voters	sync	pollVoters	none	n/a (synchronous value)	n/a (synchronous value)	lifecycle+room	none (no poll event)	ffi-wrapper-contract	Synchronous JSON voter map for the open room; no operation identity or poll event.
 mx_rust_timeline_poll_create	send	createPoll	op_id	checked (error string)	acked_send_result	lifecycle+room	handleRoomCommandEvent	ffi-wrapper-contract	SDK-owned send path; completion is the SDK timeline/attachment result.
 mx_rust_search_users	accepted	searchUsers	op_id	checked (error string)	user_search_result	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_get_user_profile	accepted	fetchUserProfile	op_id	checked (error string)	user_profile_result	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
@@ -747,6 +750,7 @@ mx_rust_timeline_redact	send	SDK transaction/timeline identity (no bridge op id)
 mx_rust_timeline_redact_other	send	SDK transaction/timeline identity (no bridge op id)	sdk-send
 mx_rust_timeline_poll_response	send	SDK transaction/timeline identity (no bridge op id)	sdk-send
 mx_rust_timeline_poll_end	send	SDK transaction/timeline identity (no bridge op id)	sdk-send
+mx_rust_poll_reconcile	control	none (bridge-global; single-flight per lifecycle)	control
 mx_rust_set_presence	sub	none	subscription
 mx_rust_account_pref_read	accepted	none (bridge-global; additive entry point required)	blocking-follow-up
 mx_rust_account_pref_write	accepted	none (bridge-global; additive entry point required)	blocking-follow-up

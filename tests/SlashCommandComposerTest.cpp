@@ -208,10 +208,12 @@ public:
     QStringList polls;
     quint64 createPoll(const QString &roomId, const QString &threadRootId,
                        const QString &question, const QStringList &answers,
-                       bool, int maxSelections) override
+                       const QStringList &answerIds, bool,
+                       int maxSelections) override
     {
-        polls.append(QStringLiteral("%1|%2|%3|%4|%5").arg(
+        polls.append(QStringLiteral("%1|%2|%3|%4|%5|%6").arg(
             roomId, threadRootId, question, answers.join(QLatin1Char(',')))
+                         .arg(answerIds.join(QLatin1Char(',')))
                          .arg(maxSelections));
         return pollOp;
     }
@@ -356,13 +358,15 @@ private Q_SLOTS:
                                          true, 2),
                  "a second poll was offered while the first was pending");
         QCOMPARE(m_client->polls,
-                 QStringList{ QStringLiteral("!room:example.org||Lunch?|a,b|2") });
+                 QStringList{ QStringLiteral("!room:example.org||Lunch?|a,b||2") });
         Q_EMIT m_client->roomSendFinished(99, kRoom, true, QString());
         QCOMPARE(finished.count(), 0);
+        Q_EMIT m_client->pollCreateQueued(7, QStringLiteral("txn-seven"));
         Q_EMIT m_client->roomSendFinished(7, kRoom, false,
                                           QStringLiteral("poll_create_rejected"));
         QCOMPARE(finished.count(), 1);
         QCOMPARE(finished.first().first().toBool(), false);
+        QCOMPARE(finished.first().at(1).toString(), QStringLiteral("txn-seven"));
         Q_EMIT m_client->roomSendFinished(7, kRoom, true, QString());
         QCOMPARE(finished.count(), 1);
     }
@@ -375,7 +379,32 @@ private Q_SLOTS:
                                        { QStringLiteral("a"), QStringLiteral("b") },
                                        false, 1));
         QCOMPARE(m_client->polls,
-                 QStringList{ QStringLiteral("!room:example.org|$root|Q|a,b|1") });
+                 QStringList{ QStringLiteral("!room:example.org|$root|Q|a,b||1") });
+    }
+
+    void aDatePollCarriesItsAnswerIds()
+    {
+        m_client->pollOp = 4;
+        QVERIFY(m_composer->createPollWithIds(
+            QStringLiteral("Q"),
+            { QStringLiteral("Tue 1 Dec"), QStringLiteral("Wed 2 Dec") },
+            { QStringLiteral("ltdt1.1.0"), QStringLiteral("ltdt1.2.60") },
+            false, 1));
+        QCOMPARE(m_client->polls,
+                 QStringList{ QStringLiteral(
+                     "!room:example.org||Q|Tue 1 Dec,Wed 2 Dec|"
+                     "ltdt1.1.0,ltdt1.2.60|1") });
+    }
+
+    void aPollWithMismatchedAnswerIdsIsRefusedBeforeTheBackend()
+    {
+        m_client->pollOp = 4;
+        QVERIFY2(!m_composer->createPollWithIds(
+                     QStringLiteral("Q"),
+                     { QStringLiteral("a"), QStringLiteral("b") },
+                     { QStringLiteral("ltdt1.1.0") }, false, 1),
+                 "a mismatched id list reached the backend");
+        QVERIFY(m_client->polls.isEmpty());
     }
 
     void aRoomSwitchKeepsThePendingPollsAnswerAndALostBackendEndsIt()

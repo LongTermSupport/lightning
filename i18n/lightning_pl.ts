@@ -1602,31 +1602,31 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
     <name>AppController</name>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+441"/>
-        <location filename="../src/app/AppController.cpp" line="+11042"/>
+        <location filename="../src/app/AppController.cpp" line="+11055"/>
         <location line="+25"/>
         <location line="+782"/>
-        <location line="+499"/>
+        <location line="+560"/>
         <source>Lightning can&apos;t read this device&apos;s saved sign-ins right now — the system keyring is locked or unavailable. Unlock it and try again.</source>
         <translation>Lightning nie może teraz odczytać zapisanych logowań tego urządzenia — systemowy pęk kluczy jest zablokowany lub niedostępny. Odblokuj go i spróbuj ponownie.</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-10966"/>
-        <location line="+3699"/>
+        <location filename="../src/app/AppController.cpp" line="-11038"/>
+        <location line="+3710"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3698"/>
+        <location line="-3709"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>To jest powiadomienie testowe. Jeśli je widzisz, powiadomienia na pulpicie działają.</translation>
     </message>
     <message>
-        <location line="+725"/>
+        <location line="+730"/>
         <source>New mentions</source>
         <translation>Nowe wzmianki</translation>
     </message>
     <message>
-        <location line="+792"/>
+        <location line="+798"/>
         <source>Call started</source>
         <translation>Rozpoczęto połączenie</translation>
     </message>
@@ -1684,12 +1684,12 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
         <location line="+1"/>
         <location line="+44"/>
         <location line="+7576"/>
-        <location line="+1239"/>
+        <location line="+1300"/>
         <source>Not connected</source>
         <translation>Brak połączenia</translation>
     </message>
     <message>
-        <location line="-8856"/>
+        <location line="-8917"/>
         <source>Connecting…</source>
         <translation>Łączenie…</translation>
     </message>
@@ -1770,12 +1770,12 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
     <message>
         <location line="-6007"/>
         <location line="+6008"/>
-        <location line="+1240"/>
+        <location line="+1301"/>
         <source>Not signed in.</source>
         <translation>Nie zalogowano.</translation>
     </message>
     <message>
-        <location line="-7246"/>
+        <location line="-7307"/>
         <source>The room-key import stopped because the account changed.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2173,7 +2173,7 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
     </message>
     <message>
         <location line="+598"/>
-        <location line="+1218"/>
+        <location line="+1279"/>
         <location line="+944"/>
         <location line="+20"/>
         <source>Removal did not finish: the account&apos;s data is still in use. Nothing was deleted.</source>
@@ -2211,15 +2211,15 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
         <translation>Zaproszenie do pokoju</translation>
     </message>
     <message>
-        <location line="-7158"/>
-        <location line="+7212"/>
+        <location line="-7219"/>
+        <location line="+7273"/>
         <location line="+983"/>
         <location line="+568"/>
         <source>That account is not signed in on this device.</source>
         <translation>To konto nie jest zalogowane na tym urządzeniu.</translation>
     </message>
     <message>
-        <location line="-8777"/>
+        <location line="-8838"/>
         <source>That notification&apos;s account is not available, so nothing was sent. Open that account and try again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2279,7 +2279,7 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+4916"/>
+        <location line="+4977"/>
         <source>That account&apos;s sign-in has expired. Sign in to it again.</source>
         <translation>Logowanie tego konta wygasło. Zaloguj się do niego ponownie.</translation>
     </message>
@@ -8212,7 +8212,7 @@ Orientacja EXIF: %4</translation>
 <context>
     <name>CreateCardDialog</name>
     <message>
-        <location filename="../qml/CreateCardDialog.qml" line="+121"/>
+        <location filename="../qml/CreateCardDialog.qml" line="+138"/>
         <source>This could not be sent. Try again.</source>
         <translation>Nie udało się tego wysłać. Spróbuj ponownie.</translation>
     </message>
@@ -8338,7 +8338,27 @@ Orientacja EXIF: %4</translation>
 <context>
     <name>CreatePollDialog</name>
     <message>
-        <location filename="../qml/CreatePollDialog.qml" line="+137"/>
+        <location filename="../qml/CreatePollDialog.qml" line="+177"/>
+        <source>This date and time does not exist in the selected time zone.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Choose a start between one day ago and five years from now.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Add at least two dates and times.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Each date option must be different.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+115"/>
         <source>Discard this poll draft?</source>
         <translation>Odrzucić ten szkic ankiety?</translation>
     </message>
@@ -8363,28 +8383,63 @@ Orientacja EXIF: %4</translation>
         <translation>Zamknij tworzenie ankiety</translation>
     </message>
     <message>
+        <location line="+13"/>
+        <source>Text options</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Text poll answers</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Date and time options</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Date and time poll options</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <location line="+83"/>
         <source>Question</source>
         <translation>Pytanie</translation>
     </message>
     <message>
         <location line="+6"/>
-        <location line="+213"/>
+        <location line="+376"/>
         <source>Ask a question…</source>
         <translation>Zadaj pytanie…</translation>
     </message>
     <message>
-        <location line="-212"/>
+        <location line="-375"/>
         <source>Poll question</source>
         <translation>Pytanie ankiety</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>Dates and times</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Options</source>
         <translation>Opcje</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+8"/>
+        <source>Time zone</source>
+        <translation type="unfinished">Strefa czasowa</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Search time zones</source>
+        <translation type="unfinished">Szukaj stref czasowych</translation>
+    </message>
+    <message>
+        <location line="+35"/>
         <source>Answer %1</source>
         <translation>Odpowiedź %1</translation>
     </message>
@@ -8394,7 +8449,38 @@ Orientacja EXIF: %4</translation>
         <translation>Odpowiedź ankiety %1</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+14"/>
+        <source>YYYY-MM-DD</source>
+        <translation type="unfinished">RRRR-MM-DD</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Date option %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <location line="+233"/>
+        <source>HH:mm</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-231"/>
+        <source>Start time for option %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>Duration for option %1, minutes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>Remove date option %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Remove answer %1</source>
         <translation>Usuń odpowiedź %1</translation>
     </message>
@@ -8404,29 +8490,65 @@ Orientacja EXIF: %4</translation>
         <translation>Dodaj kolejną odpowiedź ankiety</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+15"/>
         <source>Add answer</source>
         <translation>Dodaj odpowiedź</translation>
     </message>
     <message>
-        <location line="+39"/>
-        <location line="+21"/>
+        <location line="+54"/>
+        <location line="+22"/>
         <source>Hide results until the poll ends</source>
         <translation>Ukryj wyniki do zakończenia ankiety</translation>
     </message>
     <message>
         <location line="-12"/>
-        <source>Voters see the tallies only after you end the poll.</source>
-        <translation>Głosujący zobaczą wyniki dopiero po zakończeniu ankiety.</translation>
+        <source>Votes are still visible to everyone&apos;s apps in this room. This is not an anonymous poll.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+212"/>
+        <source>0 votes · results hidden until the poll ends</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-189"/>
         <location line="+11"/>
         <source>Allow choosing multiple answers</source>
         <translation>Pozwól wybrać wiele odpowiedzi</translation>
     </message>
     <message>
         <location line="+14"/>
+        <location line="+23"/>
+        <source>Close the poll at a set time</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-13"/>
+        <source>The close time is added to the question, because polls have no close field.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+30"/>
+        <source>Close date YYYY-MM-DD</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Poll close date</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Poll close time</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Enter a close date and time in the future.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+17"/>
         <source>Preview · as sent</source>
         <translation>Podgląd · tak, jak zostanie wysłana</translation>
     </message>
@@ -8436,12 +8558,7 @@ Orientacja EXIF: %4</translation>
         <translation>Opcje pojawią się tutaj w miarę wpisywania.</translation>
     </message>
     <message>
-        <location line="+15"/>
-        <source>0 votes · anonymous</source>
-        <translation>0 głosów · anonimowa</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+16"/>
         <source>0 votes</source>
         <translation>0 głosów</translation>
     </message>
@@ -17973,7 +18090,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
 <context>
     <name>MessageComposer</name>
     <message>
-        <location filename="../src/models/MessageComposer.cpp" line="+389"/>
+        <location filename="../src/models/MessageComposer.cpp" line="+402"/>
         <location line="+13"/>
         <source>Attachments are not supported on this backend.</source>
         <translation>Załączniki nie są obsługiwane w tym backendzie.</translation>
@@ -19220,12 +19337,12 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <location line="+15"/>
         <location line="+3206"/>
         <location line="+1324"/>
-        <location line="+1282"/>
+        <location line="+1390"/>
         <source>Retry</source>
         <translation>Ponów</translation>
     </message>
     <message>
-        <location line="-5793"/>
+        <location line="-5901"/>
         <source>Verify this session</source>
         <translation type="unfinished">Zweryfikuj tę sesję</translation>
     </message>
@@ -19371,12 +19488,12 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     </message>
     <message>
         <location line="+69"/>
-        <location line="+5181"/>
+        <location line="+5390"/>
         <source>Replies (%1)</source>
         <translation>Odpowiedzi (%1)</translation>
     </message>
     <message>
-        <location line="-5169"/>
+        <location line="-5378"/>
         <location line="+1206"/>
         <source>View replies</source>
         <translation>Pokaż odpowiedzi</translation>
@@ -20129,33 +20246,43 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Nie udało się odczytać tej lokalizacji.</translation>
     </message>
     <message>
-        <location line="+92"/>
-        <location line="+296"/>
+        <location line="+58"/>
+        <source>Your time: %1</source>
+        <translation type="unfinished">Twój czas: %1</translation>
+    </message>
+    <message>
+        <location line="+116"/>
+        <location line="+322"/>
         <source>Recording your vote…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-291"/>
+        <location line="-317"/>
         <location line="+39"/>
         <location line="+9"/>
-        <location line="+258"/>
+        <location line="+284"/>
         <source>Your vote may not have been sent.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-279"/>
-        <location line="+261"/>
+        <location line="-305"/>
+        <location line="+287"/>
         <source>Your vote was recorded.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-206"/>
-        <location line="+208"/>
+        <location line="-232"/>
+        <location line="+234"/>
         <source>Your vote is still being sent.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-125"/>
+        <location line="-189"/>
+        <source>Poll</source>
+        <translation type="unfinished">Ankieta</translation>
+    </message>
+    <message>
+        <location line="+41"/>
         <source>Results are revealed when the poll ends</source>
         <translation>Wyniki zostaną ujawnione po zakończeniu ankiety</translation>
     </message>
@@ -20165,7 +20292,12 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>%1, głosy: %2</translation>
     </message>
     <message>
-        <location line="+126"/>
+        <location line="+69"/>
+        <source>Create event from this time…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+80"/>
         <source>Retry sending your vote</source>
         <translation type="unfinished"></translation>
     </message>
@@ -20179,8 +20311,29 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
             <numerusform>Możesz wybrać najwyżej %n odpowiedzi</numerusform>
         </translation>
     </message>
+    <message>
+        <location line="+16"/>
+        <source>Best times: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Planned close: %1. Your app closes it when it is running; it may close late.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Copy results</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <location line="+53"/>
+        <source>Who voted</source>
+        <translation type="unfinished"></translation>
+    </message>
     <message numerus="yes">
-        <location line="+13"/>
+        <location line="-42"/>
         <source>Final result • %n vote(s)</source>
         <comment>closed poll tally</comment>
         <translation>
@@ -20593,7 +20746,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
 <context>
     <name>MockMatrixClient</name>
     <message>
-        <location filename="../src/matrix/MockMatrixClient.cpp" line="+377"/>
+        <location filename="../src/matrix/MockMatrixClient.cpp" line="+378"/>
         <location line="+33"/>
         <location line="+28"/>
         <location line="+46"/>
@@ -20623,7 +20776,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Starsza wiadomość nr %1 (strona %2)</translation>
     </message>
     <message>
-        <location line="+1549"/>
+        <location line="+1684"/>
         <source>You joined the room.</source>
         <translation>Dołączono do pokoju.</translation>
     </message>
@@ -23155,6 +23308,121 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <location line="+9"/>
         <source>Done</source>
         <translation>Gotowe</translation>
+    </message>
+</context>
+<context>
+    <name>PollDecision</name>
+    <message>
+        <location filename="../src/models/PollDecision.cpp" line="+85"/>
+        <source>%1 (%2)</source>
+        <translation type="unfinished">%1 (%2)</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>%1, all day</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>%1, %2–%3 (%4)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>%1, %2 – %3 (%4)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source> — closes %1 %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <location line="+11"/>
+        <source>Results hidden until the poll ends. %n voter(s) have voted.</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>%n vote(s)</source>
+        <translation type="unfinished">
+            <numerusform>%n głos</numerusform>
+            <numerusform>%n głosy</numerusform>
+            <numerusform>%n głosów</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+3"/>
+        <source>Poll, %1 options, %n voter(s), ended. No votes.</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>Poll, %1 options, %n voter(s), ended. Leading: %2, %3.</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>Poll, %1 options, %n voter(s). No votes yet.</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2"/>
+        <source>Poll, %1 options, %n voter(s). Leading: %2, %3.</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Results hidden until the poll ends.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <location line="+6"/>
+        <source>%1 — %n vote(s) (%2%)</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+5"/>
+        <source>%n voter(s)</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Ended</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Open</source>
+        <translation type="unfinished">Otwórz</translation>
     </message>
 </context>
 <context>
@@ -30517,7 +30785,7 @@ Te powiązania zostają w stanie pokoju. Jeśli chcesz kontynuować w następcy,
     <name>RustSdkMatrixClient</name>
     <message>
         <location filename="../src/accounts/BackgroundSessionHost.cpp" line="+504"/>
-        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="+9802"/>
+        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="+9855"/>
         <location line="+36"/>
         <source>[unable to decrypt yet]</source>
         <translation>[nie można jeszcze odszyfrować]</translation>
@@ -30588,7 +30856,7 @@ Te powiązania zostają w stanie pokoju. Jeśli chcesz kontynuować w następcy,
         <translation>Logowanie nie powiodło się. Sprawdź dane i adres serwera, a potem spróbuj ponownie.</translation>
     </message>
     <message>
-        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="-9342"/>
+        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="-9395"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation>Dane tego konta są nadal używane przez sesję w tle. Poczekaj chwilę i spróbuj ponownie.</translation>
     </message>
@@ -30766,12 +31034,12 @@ Te powiązania zostają w stanie pokoju. Jeśli chcesz kontynuować w następcy,
         <location line="+7"/>
         <location line="+10"/>
         <location line="+51"/>
-        <location line="+3476"/>
+        <location line="+3529"/>
         <source>Lightning could not completely reset the local session for this account. Check the application logs and filesystem permissions, then try again.</source>
         <translation>Lightning nie może całkowicie zresetować lokalnej sesji tego konta. Sprawdź logi aplikacji i uprawnienia systemu plików, a potem spróbuj ponownie.</translation>
     </message>
     <message>
-        <location line="-3490"/>
+        <location line="-3543"/>
         <source>Local Lightning session rebuilt. The previous encryption store was moved aside, not deleted, and is still in this account&apos;s data directory. You can sign in again.</source>
         <translation>Odbudowano lokalną sesję Lightning. Poprzedni magazyn szyfrowania został odłożony, a nie usunięty, i nadal jest w katalogu danych tego konta. Możesz zalogować się ponownie.</translation>
     </message>
@@ -30784,7 +31052,7 @@ Te powiązania zostają w stanie pokoju. Jeśli chcesz kontynuować w następcy,
         <location line="+199"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+6724"/>
+        <location line="+6777"/>
         <location line="+161"/>
         <location line="+48"/>
         <location line="+27"/>
@@ -30793,22 +31061,22 @@ Te powiązania zostają w stanie pokoju. Jeśli chcesz kontynuować w następcy,
         <translation>Nie zalogowano.</translation>
     </message>
     <message>
-        <location line="-7227"/>
+        <location line="-7280"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+7022"/>
+        <location line="+7075"/>
         <source>Unknown room: %1</source>
         <translation>Nieznany pokój: %1</translation>
     </message>
     <message>
-        <location line="-7229"/>
+        <location line="-7282"/>
         <location line="+59"/>
         <location line="+152"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
         <translation>Nie można jeszcze wysyłać do zaszyfrowanych pokojów: szyfrowane wysyłanie w Rust SDK nie jest zweryfikowane.</translation>
     </message>
     <message>
-        <location line="+910"/>
+        <location line="+963"/>
         <location line="+4189"/>
         <location line="+98"/>
         <source>The sticker could not be sent.</source>
@@ -47006,7 +47274,7 @@ Proponowani odbiorcy
 <context>
     <name>ThreadController</name>
     <message>
-        <location filename="../src/threads/ThreadController.cpp" line="+824"/>
+        <location filename="../src/threads/ThreadController.cpp" line="+846"/>
         <location line="+13"/>
         <source>Attachments are not supported on this backend.</source>
         <translation>Załączniki nie są obsługiwane w tym backendzie.</translation>

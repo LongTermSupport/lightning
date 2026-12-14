@@ -1835,7 +1835,7 @@ QtObject {
         const QString room = QStringLiteral("!general:mock.local");
         mock->createPoll(room, {}, QStringLiteral("Lunch?"),
                          { QStringLiteral("Pizza"), QStringLiteral("Salad") },
-                         true, 1);
+                         {}, true, 1);
         auto *timeline = controller.timeline();
         QString pollId;
         for (int row = 0; row < timeline->rowCount(); ++row) {
