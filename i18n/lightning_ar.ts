@@ -14598,7 +14598,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+2"/>
-        <location filename="../qml/MessageDelegate.qml" line="+6943"/>
+        <location filename="../qml/MessageDelegate.qml" line="+6939"/>
         <source>Image %1 of %2</source>
         <translation>الصورة %1 من %2</translation>
     </message>
@@ -18346,6 +18346,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+91"/>
+        <location filename="../src/threads/ThreadController.cpp" line="+733"/>
         <source>An edit cannot be empty. Delete the message instead.</source>
         <translation>لا يمكن أن يكون التعديل فارغًا. احذف الرسالة بدلًا من ذلك.</translation>
     </message>
@@ -18355,7 +18356,8 @@ Signing out and signing in again is the only fix.</source>
         <translation>هذه الرسالة أطول من أن تُرسل (%1 كيلوبايت؛ الحد نحو %2 كيلوبايت). اختصرها أو قسّمها إلى عدة رسائل.</translation>
     </message>
     <message>
-        <location line="+907"/>
+        <location line="+828"/>
+        <location filename="../src/threads/ThreadController.cpp" line="+622"/>
         <source>Part of this message is hidden as a spoiler, so it cannot be edited here.</source>
         <translation>جزء من هذه الرسالة مخفي كحرق، لذا لا يمكن تعديلها هنا.</translation>
     </message>
@@ -19070,7 +19072,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>MessageDelegate</name>
     <message>
-        <location filename="../qml/MessageDelegate.qml" line="-5129"/>
+        <location filename="../qml/MessageDelegate.qml" line="-5117"/>
         <source>Today</source>
         <translation>اليوم</translation>
     </message>
@@ -19119,13 +19121,13 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+108"/>
         <location line="+1137"/>
+        <location line="+1625"/>
         <location line="+1633"/>
-        <location line="+1637"/>
         <source>Reply</source>
         <translation>رد</translation>
     </message>
     <message>
-        <location line="-4391"/>
+        <location line="-4379"/>
         <source>(original message not loaded)</source>
         <translation>(الرسالة الأصلية غير محمّلة)</translation>
     </message>
@@ -19179,17 +19181,17 @@ Signing out and signing in again is the only fix.</source>
         <translation>إعدادات الأمان</translation>
     </message>
     <message>
-        <location line="-2295"/>
+        <location line="-2303"/>
         <source>Link</source>
         <translation>رابط</translation>
     </message>
     <message>
-        <location line="+3341"/>
+        <location line="+3344"/>
         <source>Open this thread</source>
         <translation>فتح هذا الخيط</translation>
     </message>
     <message>
-        <location line="-976"/>
+        <location line="-971"/>
         <source>Show the link preview again</source>
         <translation>إظهار معاينة الرابط مرة أخرى</translation>
     </message>
@@ -19225,71 +19227,71 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+15"/>
-        <location line="+3206"/>
+        <location line="+3194"/>
         <location line="+1324"/>
         <location line="+1390"/>
         <source>Retry</source>
         <translation>إعادة المحاولة</translation>
     </message>
     <message>
-        <location line="-5858"/>
-        <location line="+1648"/>
+        <location line="-5846"/>
+        <location line="+1640"/>
         <source>Cancel</source>
         <translation>إلغاء</translation>
     </message>
     <message>
-        <location line="-1643"/>
+        <location line="-1635"/>
         <source>Cancel sending this message</source>
         <translation>إلغاء إرسال هذه الرسالة</translation>
     </message>
     <message>
         <location line="+224"/>
-        <location line="+2119"/>
+        <location line="+2107"/>
         <source>Hide image</source>
         <translation>إخفاء الصورة</translation>
     </message>
     <message>
-        <location line="-2115"/>
+        <location line="-2103"/>
         <source>Hide</source>
         <translation>إخفاء</translation>
     </message>
     <message>
         <location line="+16"/>
-        <location line="+3286"/>
+        <location line="+3274"/>
         <source>React to message</source>
         <translation>التفاعل مع الرسالة</translation>
     </message>
     <message>
-        <location line="-3282"/>
-        <location line="+3283"/>
+        <location line="-3270"/>
+        <location line="+3271"/>
         <source>React</source>
         <translation>تفاعل</translation>
     </message>
     <message>
-        <location line="-3260"/>
-        <location line="+3273"/>
+        <location line="-3248"/>
+        <location line="+3261"/>
         <source>Reply to message</source>
         <translation>الرد على الرسالة</translation>
     </message>
     <message>
-        <location line="-3227"/>
+        <location line="-3215"/>
         <source>Edit message</source>
         <translation>تعديل الرسالة</translation>
     </message>
     <message>
-        <location line="+25"/>
-        <location line="+3215"/>
+        <location line="+20"/>
+        <location line="+3208"/>
         <source>More message actions</source>
         <translation>إجراءات أخرى للرسالة</translation>
     </message>
     <message>
-        <location line="-3211"/>
-        <location line="+3212"/>
+        <location line="-3204"/>
+        <location line="+3205"/>
         <source>More</source>
         <translation>المزيد</translation>
     </message>
     <message>
-        <location line="-3077"/>
+        <location line="-3070"/>
         <source>%1 and %2</source>
         <translation>%1 و%2</translation>
     </message>
@@ -19345,14 +19347,14 @@ Signing out and signing in again is the only fix.</source>
         <translation>قرأها %1 و%2 و%3 آخرون</translation>
     </message>
     <message>
-        <location line="+816"/>
+        <location line="+813"/>
         <source>Message · %1 · %2</source>
         <translation>رسالة · %1 · %2</translation>
     </message>
     <message>
-        <location line="-1416"/>
+        <location line="-1408"/>
         <location line="+4"/>
-        <location line="+1621"/>
+        <location line="+1613"/>
         <source>Reply in thread</source>
         <translation>الرد في خيط</translation>
     </message>
@@ -19450,18 +19452,18 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+126"/>
         <location line="+30"/>
-        <location line="+2894"/>
+        <location line="+2902"/>
         <source>Review identity</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-2131"/>
+        <location line="-2139"/>
         <location line="+10"/>
         <source>Copied</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1192"/>
+        <location line="+1200"/>
         <source>Your message, replied to by %1</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19542,12 +19544,12 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+204"/>
-        <location line="+2119"/>
+        <location line="+2107"/>
         <source>Hidden image limit reached</source>
         <translation>تم بلوغ حد الصور المخفية</translation>
     </message>
     <message numerus="yes">
-        <location line="-1866"/>
+        <location line="-1859"/>
         <source>%1 and %n other(s)</source>
         <translation>
             <numerusform>%1 و%n آخرون</numerusform>
@@ -19560,23 +19562,23 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+238"/>
-        <location line="+5390"/>
+        <location line="+5383"/>
         <source>Replies (%1)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-5378"/>
-        <location line="+1206"/>
+        <location line="-5371"/>
+        <location line="+1203"/>
         <source>View replies</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-1126"/>
+        <location line="-1123"/>
         <source>thread (%1)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+824"/>
+        <location line="+821"/>
         <source>Reason (optional)</source>
         <translation type="unfinished">السبب (اختياري)</translation>
     </message>
@@ -19611,7 +19613,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>فتح في الغرفة</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+19"/>
         <source>Pin message</source>
         <translation>تثبيت الرسالة</translation>
     </message>
@@ -19953,8 +19955,8 @@ Signing out and signing in again is the only fix.</source>
         <translation>لم يُستلم أي موقع بعد.</translation>
     </message>
     <message>
-        <location line="-5010"/>
-        <location line="+1673"/>
+        <location line="-4998"/>
+        <location line="+1665"/>
         <source>Edit</source>
         <translation>تحرير</translation>
     </message>
@@ -19975,45 +19977,45 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+19"/>
-        <location line="+720"/>
+        <location line="+728"/>
         <source>Sticker</source>
         <translation>ملصق</translation>
     </message>
     <message>
-        <location line="-717"/>
+        <location line="-725"/>
         <source>Voice message</source>
         <translation>رسالة صوتية</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+714"/>
+        <location line="+722"/>
         <source>Audio</source>
         <translation>صوت</translation>
     </message>
     <message>
-        <location line="-712"/>
-        <location line="+710"/>
-        <location line="+4667"/>
+        <location line="-720"/>
+        <location line="+718"/>
+        <location line="+4655"/>
         <location line="+468"/>
         <location line="+805"/>
         <source>GIF</source>
         <translation>GIF</translation>
     </message>
     <message>
-        <location line="-6650"/>
+        <location line="-6646"/>
         <location line="+53"/>
-        <location line="+656"/>
-        <location line="+5560"/>
+        <location line="+664"/>
+        <location line="+5548"/>
         <source>Image</source>
         <translation>صورة</translation>
     </message>
     <message>
-        <location line="-6267"/>
+        <location line="-6263"/>
         <source>Attachment</source>
         <translation>مرفق</translation>
     </message>
     <message numerus="yes">
-        <location line="+693"/>
+        <location line="+701"/>
         <source>%n image(s)</source>
         <translation>
             <numerusform>لا صور</numerusform>
@@ -20047,13 +20049,13 @@ Signing out and signing in again is the only fix.</source>
         <translation>فتح الخيط</translation>
     </message>
     <message>
-        <location line="+2258"/>
+        <location line="+2253"/>
         <source>Back to the room</source>
         <translation>العودة إلى الغرفة</translation>
     </message>
     <message>
-        <location line="-3866"/>
-        <location line="+3898"/>
+        <location line="-3869"/>
+        <location line="+3901"/>
         <source>in thread</source>
         <translation>في خيط</translation>
     </message>
@@ -20063,7 +20065,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>خيط</translation>
     </message>
     <message>
-        <location line="-1473"/>
+        <location line="-1468"/>
         <source>Message deleted</source>
         <translation>حُذفت الرسالة</translation>
     </message>
@@ -20078,13 +20080,13 @@ Signing out and signing in again is the only fix.</source>
         <translation>%1 • لم تُرسل: رفضها الخادوم</translation>
     </message>
     <message>
-        <location line="-2964"/>
-        <location line="+2986"/>
+        <location line="-2972"/>
+        <location line="+2994"/>
         <source>(edited)</source>
         <translation>(معدّلة)</translation>
     </message>
     <message>
-        <location line="+2416"/>
+        <location line="+2404"/>
         <source>Add :%1: to my emoji</source>
         <translation>إضافة :%1: إلى رموزي التعبيرية</translation>
     </message>
@@ -20128,14 +20130,14 @@ Signing out and signing in again is the only fix.</source>
         <translation>الإبلاغ عن الرسالة</translation>
     </message>
     <message>
-        <location line="-2481"/>
-        <location line="+1279"/>
-        <location line="+1216"/>
+        <location line="-2469"/>
+        <location line="+1274"/>
+        <location line="+1209"/>
         <source>Delete</source>
         <translation>حذف</translation>
     </message>
     <message>
-        <location line="-1210"/>
+        <location line="-1203"/>
         <source>Remove message?</source>
         <translation>إزالة الرسالة؟</translation>
     </message>
@@ -20150,7 +20152,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>إزالة</translation>
     </message>
     <message>
-        <location line="+1279"/>
+        <location line="+1272"/>
         <source>Message details</source>
         <translation>تفاصيل الرسالة</translation>
     </message>
@@ -20227,12 +20229,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>هدف الرد</translation>
     </message>
     <message>
-        <location line="-2819"/>
+        <location line="-2807"/>
         <source>Show preview</source>
         <translation>إظهار المعاينة</translation>
     </message>
     <message>
-        <location line="+2657"/>
+        <location line="+2645"/>
         <source>Remove edits?</source>
         <translation>إزالة التعديلات؟</translation>
     </message>
@@ -20252,19 +20254,19 @@ Signing out and signing in again is the only fix.</source>
         <translation>يُغلق هذا التصويت وينشر النتيجة. لا يمكن إعادة فتح الاستطلاع.</translation>
     </message>
     <message>
-        <location line="-2437"/>
-        <location line="+1279"/>
+        <location line="-2425"/>
+        <location line="+1274"/>
         <source>Delete message?</source>
         <translation>حذف الرسالة؟</translation>
     </message>
     <message>
-        <location line="-1278"/>
-        <location line="+1279"/>
+        <location line="-1273"/>
+        <location line="+1274"/>
         <source>This removes the message for everyone in the room. It cannot be undone.</source>
         <translation>يزيل هذا الرسالة لدى كل من في الغرفة. لا يمكن التراجع عن ذلك.</translation>
     </message>
     <message>
-        <location line="+1480"/>
+        <location line="+1473"/>
         <source>Open link in browser</source>
         <translation>فتح الرابط في المتصفح</translation>
     </message>
@@ -20346,10 +20348,10 @@ Signing out and signing in again is the only fix.</source>
         <translation>فشل تحميل الملصق — انقر لإعادة المحاولة</translation>
     </message>
     <message>
-        <location line="-7071"/>
+        <location line="-7067"/>
         <location line="+57"/>
-        <location line="+659"/>
-        <location line="+5558"/>
+        <location line="+667"/>
+        <location line="+5546"/>
         <location line="+1076"/>
         <location line="+93"/>
         <source>Video</source>
@@ -20362,9 +20364,9 @@ Signing out and signing in again is the only fix.</source>
         <translation>فيديو</translation>
     </message>
     <message>
-        <location line="-7454"/>
-        <location line="+712"/>
-        <location line="+5662"/>
+        <location line="-7450"/>
+        <location line="+720"/>
+        <location line="+5650"/>
         <location line="+1279"/>
         <location line="+2"/>
         <location line="+29"/>
@@ -47918,7 +47920,7 @@ Proposed audience
 <context>
     <name>ThreadController</name>
     <message>
-        <location filename="../src/threads/ThreadController.cpp" line="+846"/>
+        <location filename="../src/threads/ThreadController.cpp" line="-434"/>
         <location line="+13"/>
         <source>Attachments are not supported on this backend.</source>
         <translation>المرفقات غير مدعومة على هذه الخلفية.</translation>
@@ -47970,7 +47972,7 @@ Proposed audience
 <context>
     <name>ThreadPanel</name>
     <message>
-        <location filename="../qml/ThreadPanel.qml" line="+631"/>
+        <location filename="../qml/ThreadPanel.qml" line="+640"/>
         <location line="+52"/>
         <source>Mark this thread read</source>
         <translation>تعليم هذا الخيط كمقروء</translation>
@@ -47993,7 +47995,7 @@ Proposed audience
         </translation>
     </message>
     <message>
-        <location line="-2235"/>
+        <location line="-2244"/>
         <source>This room has been replaced.</source>
         <translation>تم استبدال هذه الغرفة.</translation>
     </message>
@@ -48003,12 +48005,12 @@ Proposed audience
         <translation>ليس لديك إذن بالنشر في هذه الغرفة.</translation>
     </message>
     <message>
-        <location line="+310"/>
+        <location line="+313"/>
         <source>Yesterday</source>
         <translation>أمس</translation>
     </message>
     <message>
-        <location line="+203"/>
+        <location line="+209"/>
         <location line="+1"/>
         <source>Back to the room</source>
         <translation>العودة إلى الغرفة</translation>
@@ -48128,7 +48130,7 @@ Proposed audience
         <translation>فتح في الغرفة</translation>
     </message>
     <message>
-        <location line="-896"/>
+        <location line="-902"/>
         <source>Message deleted</source>
         <translation>حُذفت الرسالة</translation>
     </message>
@@ -48143,7 +48145,7 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+303"/>
+        <location line="+309"/>
         <location line="+106"/>
         <source>Open in new pane</source>
         <translation type="unfinished"></translation>
@@ -48321,7 +48323,18 @@ Proposed audience
         <translation>إلغاء الرد</translation>
     </message>
     <message>
-        <location line="+84"/>
+        <location line="+19"/>
+        <location line="+14"/>
+        <source>Editing message</source>
+        <translation type="unfinished">تحرير الرسالة</translation>
+    </message>
+    <message>
+        <location line="+27"/>
+        <source>Cancel editing</source>
+        <translation type="unfinished">إلغاء التحرير</translation>
+    </message>
+    <message>
+        <location line="+83"/>
         <source>Processing…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -48392,12 +48405,12 @@ Proposed audience
     </message>
     <message>
         <location line="+1"/>
-        <location line="+895"/>
+        <location line="+899"/>
         <source>Attach files</source>
         <translation>إرفاق ملفات</translation>
     </message>
     <message>
-        <location line="-894"/>
+        <location line="-898"/>
         <source>Attach</source>
         <translation>إرفاق</translation>
     </message>
@@ -48412,12 +48425,12 @@ Proposed audience
         <translation>إنشاء استطلاع…</translation>
     </message>
     <message>
-        <location line="+252"/>
+        <location line="+254"/>
         <source>Reply…</source>
         <translation>رد…</translation>
     </message>
     <message>
-        <location line="+383"/>
+        <location line="+385"/>
         <source>Dictate (on this device)</source>
         <translation type="unfinished"></translation>
     </message>
@@ -48507,14 +48520,14 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-1163"/>
-        <location line="+209"/>
+        <location line="-1167"/>
+        <location line="+211"/>
         <source>Press Enter again to send it as a message.</source>
         <translation>اضغط Enter مرة أخرى لإرسالها كرسالة.</translation>
     </message>
     <message>
-        <location line="-166"/>
-        <location line="+184"/>
+        <location line="-168"/>
+        <location line="+186"/>
         <source>Reply in thread</source>
         <translation>الرد في الخيط</translation>
     </message>
@@ -48549,7 +48562,7 @@ Proposed audience
         <translation>حدد الكل</translation>
     </message>
     <message>
-        <location line="+185"/>
+        <location line="+187"/>
         <source>Insert emoji</source>
         <translation>إدراج رمز تعبيري</translation>
     </message>
