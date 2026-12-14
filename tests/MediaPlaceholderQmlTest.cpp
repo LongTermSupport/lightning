@@ -2608,6 +2608,54 @@ QtObject {
         }
     }
 
+    void imageGridNarrowsWithTheRowOnResize()
+    {
+        AppController controller(AppController::MockBackend);
+        const auto restore = qScopeGuard([&controller] {
+            controller.settings()->setMessageLayout(0);
+        });
+        controller.settings()->setMessageLayout(0);
+        Delegate d;
+        QVERIFY(createDelegate(controller, gridLeaderFixture(controller), d));
+        auto *grid = d.root->findChild<QQuickItem *>(QStringLiteral("imageGrid"));
+        QVERIFY(grid);
+        QTRY_VERIFY(grid->width() > 300);
+        QCOMPARE(gridTiles(d.root).size(), 3);
+        QVERIFY(grid->property("implicitWidth").toReal() > 300);
+
+        // No event processing below: the polished row width still holds the wide row.
+        d.root->setWidth(320);
+        const qreal cap320 = d.root->property("contentInnerCap").toReal();
+        const qreal grid320 = grid->property("implicitWidth").toReal();
+        QVERIFY2(cap320 > 0 && cap320 < 360,
+                 qPrintable(QStringLiteral("cap at 320px row: %1").arg(cap320)));
+        QVERIFY2(grid320 <= cap320 + 0.5,
+                 qPrintable(QStringLiteral("grid %1 wider than cap %2 at 320px")
+                                .arg(grid320).arg(cap320)));
+
+        d.root->setWidth(260);
+        const qreal cap260 = d.root->property("contentInnerCap").toReal();
+        const qreal grid260 = grid->property("implicitWidth").toReal();
+        QVERIFY2(cap260 > 0 && cap260 < cap320,
+                 qPrintable(QStringLiteral("cap at 260px row: %1").arg(cap260)));
+        QVERIFY2(grid260 <= cap260 + 0.5,
+                 qPrintable(QStringLiteral("grid %1 wider than cap %2 at 260px")
+                                .arg(grid260).arg(cap260)));
+
+        d.root->setWidth(320);
+        bool settled = false;
+        for (int i = 0; i < 50 && !settled; ++i) {
+            QCoreApplication::processEvents();
+            const QRectF r = grid->mapRectToItem(
+                d.root, QRectF(0, 0, grid->width(), grid->height()));
+            settled = r.left() >= 0 && r.right() <= d.root->width() + 0.5
+                      && r.width() > 0 && r.width() < 360;
+        }
+        QVERIFY2(settled,
+                 qPrintable(QStringLiteral("grid still outside its 320px row")));
+        QCOMPARE(d.warnings, QStringList{});
+    }
+
     void aGridMembersRowCollapsesUnlessEmbedsCollapse()
     {
         AppController controller(AppController::MockBackend);
