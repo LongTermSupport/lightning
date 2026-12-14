@@ -2039,12 +2039,12 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     <message>
         <location line="+312"/>
         <source>The security check did not match, so nothing was verified. Someone may be intercepting the connection: do not trust it until you know why.</source>
-        <translation type="unfinished">A verificação de segurança não coincidiu, por isso nada foi verificado. Alguém pode estar a intercetar a ligação: não confie nela até saber porquê.</translation>
+        <translation>A verificação de segurança não coincidiu, por isso nada foi verificado. Alguém pode estar a intercetar a ligação: não confie nela até saber porquê.</translation>
     </message>
     <message>
         <location line="+4"/>
         <source>Verification timed out. Start it again to try once more.</source>
-        <translation type="unfinished">A verificação expirou. Inicie-a novamente para tentar outra vez.</translation>
+        <translation>A verificação expirou. Inicie-a novamente para tentar outra vez.</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -2084,7 +2084,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     <message>
         <location line="+3"/>
         <source>Verification cancelled.</source>
-        <translation type="unfinished">Verificação cancelada.</translation>
+        <translation>Verificação cancelada.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -49872,32 +49872,12 @@ Público proposto
         <translation>Verificação concluída. O Lightning está a atualizar o estado de confiança e a pedir chaves de encriptação.</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>The security check did not match, so nothing was verified. Someone may be intercepting the connection: do not trust it until you know why.</source>
-        <translation>A verificação de segurança não coincidiu, por isso nada foi verificado. Alguém pode estar a intercetar a ligação: não confie nela até saber porquê.</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Verification timed out. Start it again to try once more.</source>
-        <translation>A verificação expirou. Inicie-a novamente para tentar outra vez.</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Verification cancelled.</source>
-        <translation>Verificação cancelada.</translation>
-    </message>
-    <message>
         <location line="+7"/>
-        <source>Verification failed: %1</source>
-        <translation>A verificação falhou: %1</translation>
-    </message>
-    <message>
-        <location line="+3"/>
         <source>Verification failed.</source>
         <translation>A verificação falhou.</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+1"/>
         <source>Waiting…</source>
         <translation>À espera…</translation>
     </message>

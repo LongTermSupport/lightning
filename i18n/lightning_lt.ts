@@ -2051,12 +2051,12 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
     <message>
         <location line="+312"/>
         <source>The security check did not match, so nothing was verified. Someone may be intercepting the connection: do not trust it until you know why.</source>
-        <translation type="unfinished">Saugumo patikra nesutapo, todėl niekas nebuvo patvirtinta. Kažkas gali perimti ryšį: nepasitikėkite juo, kol nesužinosite kodėl.</translation>
+        <translation>Saugumo patikra nesutapo, todėl niekas nebuvo patvirtinta. Kažkas gali perimti ryšį: nepasitikėkite juo, kol nesužinosite kodėl.</translation>
     </message>
     <message>
         <location line="+4"/>
         <source>Verification timed out. Start it again to try once more.</source>
-        <translation type="unfinished">Patvirtinimas baigėsi per ilgai. Pradėkite iš naujo, kad pabandytumėte dar kartą.</translation>
+        <translation>Patvirtinimas baigėsi per ilgai. Pradėkite iš naujo, kad pabandytumėte dar kartą.</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -2096,7 +2096,7 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
     <message>
         <location line="+3"/>
         <source>Verification cancelled.</source>
-        <translation type="unfinished">Patvirtinimas atšauktas.</translation>
+        <translation>Patvirtinimas atšauktas.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -50104,32 +50104,12 @@ Siūloma auditorija
         <translation>Patvirtinimas baigtas. Lightning atnaujina pasitikėjimo būseną ir prašo šifravimo raktų.</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>The security check did not match, so nothing was verified. Someone may be intercepting the connection: do not trust it until you know why.</source>
-        <translation>Saugumo patikra nesutapo, todėl niekas nebuvo patvirtinta. Kažkas gali perimti ryšį: nepasitikėkite juo, kol nesužinosite kodėl.</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Verification timed out. Start it again to try once more.</source>
-        <translation>Patvirtinimas baigėsi per ilgai. Pradėkite iš naujo, kad pabandytumėte dar kartą.</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Verification cancelled.</source>
-        <translation>Patvirtinimas atšauktas.</translation>
-    </message>
-    <message>
         <location line="+7"/>
-        <source>Verification failed: %1</source>
-        <translation>Patvirtinimas nepavyko: %1</translation>
-    </message>
-    <message>
-        <location line="+3"/>
         <source>Verification failed.</source>
         <translation>Patvirtinimas nepavyko.</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+1"/>
         <source>Waiting…</source>
         <translation>Laukiama…</translation>
     </message>

@@ -2027,12 +2027,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="+312"/>
         <source>The security check did not match, so nothing was verified. Someone may be intercepting the connection: do not trust it until you know why.</source>
-        <translation type="unfinished">安全校验不匹配，因此未验证任何内容。可能有人正在拦截连接：在弄清原因之前，请勿信任它。</translation>
+        <translation>安全校验不匹配，因此未验证任何内容。可能有人正在拦截连接：在弄清原因之前，请勿信任它。</translation>
     </message>
     <message>
         <location line="+4"/>
         <source>Verification timed out. Start it again to try once more.</source>
-        <translation type="unfinished">验证超时。请重新开始验证。</translation>
+        <translation>验证超时。请重新开始验证。</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -2072,7 +2072,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="+3"/>
         <source>Verification cancelled.</source>
-        <translation type="unfinished">验证已取消。</translation>
+        <translation>验证已取消。</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -49640,32 +49640,12 @@ Proposed audience
         <translation>验证完成。Lightning 正在刷新信任状态并请求加密密钥。</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>The security check did not match, so nothing was verified. Someone may be intercepting the connection: do not trust it until you know why.</source>
-        <translation>安全校验不匹配，因此未验证任何内容。可能有人正在拦截连接：在弄清原因之前，请勿信任它。</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Verification timed out. Start it again to try once more.</source>
-        <translation>验证超时。请重新开始验证。</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Verification cancelled.</source>
-        <translation>验证已取消。</translation>
-    </message>
-    <message>
         <location line="+7"/>
-        <source>Verification failed: %1</source>
-        <translation>验证失败：%1</translation>
-    </message>
-    <message>
-        <location line="+3"/>
         <source>Verification failed.</source>
         <translation>验证失败。</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+1"/>
         <source>Waiting…</source>
         <translation>等待中…</translation>
     </message>

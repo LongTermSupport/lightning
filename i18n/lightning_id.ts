@@ -2027,12 +2027,12 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     <message>
         <location line="+312"/>
         <source>The security check did not match, so nothing was verified. Someone may be intercepting the connection: do not trust it until you know why.</source>
-        <translation type="unfinished">Pemeriksaan keamanan tidak cocok, sehingga tidak ada yang diverifikasi. Seseorang mungkin menyadap koneksi: jangan percayai sampai Anda tahu penyebabnya.</translation>
+        <translation>Pemeriksaan keamanan tidak cocok, sehingga tidak ada yang diverifikasi. Seseorang mungkin menyadap koneksi: jangan percayai sampai Anda tahu penyebabnya.</translation>
     </message>
     <message>
         <location line="+4"/>
         <source>Verification timed out. Start it again to try once more.</source>
-        <translation type="unfinished">Verifikasi habis waktu. Mulai lagi untuk mencoba sekali lagi.</translation>
+        <translation>Verifikasi habis waktu. Mulai lagi untuk mencoba sekali lagi.</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -2072,7 +2072,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     <message>
         <location line="+3"/>
         <source>Verification cancelled.</source>
-        <translation type="unfinished">Verifikasi dibatalkan.</translation>
+        <translation>Verifikasi dibatalkan.</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -49640,32 +49640,12 @@ Audiens yang diusulkan
         <translation>Verifikasi selesai. Lightning sedang menyegarkan status kepercayaan dan meminta kunci enkripsi.</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>The security check did not match, so nothing was verified. Someone may be intercepting the connection: do not trust it until you know why.</source>
-        <translation>Pemeriksaan keamanan tidak cocok, sehingga tidak ada yang diverifikasi. Seseorang mungkin menyadap koneksi: jangan percayai sampai Anda tahu penyebabnya.</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Verification timed out. Start it again to try once more.</source>
-        <translation>Verifikasi habis waktu. Mulai lagi untuk mencoba sekali lagi.</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Verification cancelled.</source>
-        <translation>Verifikasi dibatalkan.</translation>
-    </message>
-    <message>
         <location line="+7"/>
-        <source>Verification failed: %1</source>
-        <translation>Verifikasi gagal: %1</translation>
-    </message>
-    <message>
-        <location line="+3"/>
         <source>Verification failed.</source>
         <translation>Verifikasi gagal.</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+1"/>
         <source>Waiting…</source>
         <translation>Menunggu…</translation>
     </message>

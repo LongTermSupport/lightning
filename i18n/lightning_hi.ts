@@ -2039,12 +2039,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="+312"/>
         <source>The security check did not match, so nothing was verified. Someone may be intercepting the connection: do not trust it until you know why.</source>
-        <translation type="unfinished">सुरक्षा जाँच मेल नहीं खाई, इसलिए कुछ भी सत्यापित नहीं हुआ। हो सकता है कोई कनेक्शन में दखल दे रहा हो: कारण पता चलने तक उस पर भरोसा न करें।</translation>
+        <translation>सुरक्षा जाँच मेल नहीं खाई, इसलिए कुछ भी सत्यापित नहीं हुआ। हो सकता है कोई कनेक्शन में दखल दे रहा हो: कारण पता चलने तक उस पर भरोसा न करें।</translation>
     </message>
     <message>
         <location line="+4"/>
         <source>Verification timed out. Start it again to try once more.</source>
-        <translation type="unfinished">सत्यापन का समय समाप्त हो गया। एक बार फिर कोशिश करने के लिए इसे दोबारा शुरू करें।</translation>
+        <translation>सत्यापन का समय समाप्त हो गया। एक बार फिर कोशिश करने के लिए इसे दोबारा शुरू करें।</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -2084,7 +2084,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="+3"/>
         <source>Verification cancelled.</source>
-        <translation type="unfinished">सत्यापन रद्द कर दिया गया।</translation>
+        <translation>सत्यापन रद्द कर दिया गया।</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -49872,32 +49872,12 @@ Proposed audience
         <translation>सत्यापन पूरा हुआ। Lightning विश्वास स्थिति ताज़ा कर रहा है और एन्क्रिप्शन कुंजियाँ माँग रहा है।</translation>
     </message>
     <message>
-        <location line="+6"/>
-        <source>The security check did not match, so nothing was verified. Someone may be intercepting the connection: do not trust it until you know why.</source>
-        <translation>सुरक्षा जाँच मेल नहीं खाई, इसलिए कुछ भी सत्यापित नहीं हुआ। हो सकता है कोई कनेक्शन में दखल दे रहा हो: कारण पता चलने तक उस पर भरोसा न करें।</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Verification timed out. Start it again to try once more.</source>
-        <translation>सत्यापन का समय समाप्त हो गया। एक बार फिर कोशिश करने के लिए इसे दोबारा शुरू करें।</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Verification cancelled.</source>
-        <translation>सत्यापन रद्द कर दिया गया।</translation>
-    </message>
-    <message>
         <location line="+7"/>
-        <source>Verification failed: %1</source>
-        <translation>सत्यापन विफल: %1</translation>
-    </message>
-    <message>
-        <location line="+3"/>
         <source>Verification failed.</source>
         <translation>सत्यापन विफल रहा।</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+1"/>
         <source>Waiting…</source>
         <translation>प्रतीक्षा…</translation>
     </message>
