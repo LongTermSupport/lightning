@@ -5761,6 +5761,7 @@ void SettingsManager::setFocusMode(bool v)
     if (focusMode() == v)
         return;
     setAppearanceValue(kFocusMode, v);
+    Q_EMIT focusModeToggled(v);
     Q_EMIT focusModeChanged();
 }
 
