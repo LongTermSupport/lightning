@@ -2315,6 +2315,28 @@ void SettingsManager::setAppearanceValue(const char *globalKey,
         m_store->setValue(global, value);
 }
 
+QVariant SettingsManager::appearanceValueStrictAccount(
+    const char *globalKey, const QVariant &fallback) const
+{
+    const QString slug = slugForSavedAccount(activeAccountUserId());
+    if (!slug.isEmpty()) {
+        const QString key = accountKey(slug, globalKey);
+        return m_store->contains(key) ? m_store->value(key) : fallback;
+    }
+    return m_store->value(QLatin1String(globalKey), fallback);
+}
+
+void SettingsManager::setAppearanceValueStrictAccount(const char *globalKey,
+                                                      const QVariant &value)
+{
+    const QString slug = slugForSavedAccount(activeAccountUserId());
+    if (slug.isEmpty()) {
+        m_store->setValue(QLatin1String(globalKey), value);
+        return;
+    }
+    m_store->setValue(accountKey(slug, globalKey), value);
+}
+
 QVariant SettingsManager::accountScopedValue(const char *globalKey,
                                              const QVariant &fallback) const
 {
@@ -2367,6 +2389,13 @@ SettingsManager::Theme SettingsManager::theme() const
     const int stored = appearanceValue(kTheme, SystemTheme).toInt();
     if (stored < 0 || stored > kMaxThemeId)
         return SystemTheme;
+    // An inherited Custom choice names another account's themes, which this account lacks.
+    if (stored == CustomTheme) {
+        const QString slug = slugForSavedAccount(activeAccountUserId());
+        if (!slug.isEmpty()
+            && !m_store->contains(accountKey(slug, kTheme)))
+            return SystemTheme;
+    }
     return static_cast<Theme>(stored);
 }
 
@@ -2377,7 +2406,10 @@ void SettingsManager::setTheme(Theme t)
         t = SystemTheme;
     if (theme() == t)
         return;
-    setAppearanceValue(kTheme, static_cast<int>(t));
+    if (t == CustomTheme)
+        setAppearanceValueStrictAccount(kTheme, static_cast<int>(t));
+    else
+        setAppearanceValue(kTheme, static_cast<int>(t));
     Q_EMIT themeChanged();
 }
 
@@ -6817,6 +6849,7 @@ bool SettingsManager::saveSession(const QString &homeserverUrl_,
     if (hsChanged)
         Q_EMIT homeserverUrlChanged();
     Q_EMIT sessionChanged();
+    Q_EMIT themeChanged();
     return true;
 }
 
