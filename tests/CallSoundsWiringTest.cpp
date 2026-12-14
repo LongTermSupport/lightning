@@ -733,11 +733,8 @@ private Q_SLOTS:
         QCOMPARE(controller.callSounds()->ringingCallId(),
                  QStringLiteral("call-1"));
         QVERIFY(root->property("silenceOffered").toBool());
-        QTRY_VERIFY_WITH_TIMEOUT(QQmlProperty::read(
-                                     button, QStringLiteral("visible"),
-                                     qmlContext(button))
-                                     .toBool(),
-                                 kSignalTimeoutMs);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            button->property("visible").toBool(), kSignalTimeoutMs);
 
         QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
         QVERIFY(controller.callSounds()->isRingSilenced(
