@@ -99,6 +99,7 @@ public:
     static constexpr int kMembershipRawEventCap = 512;
     static constexpr int kMembershipMemberCap = 128;
     Q_INVOKABLE bool hasLiveSession(const QString &roomId) const;
+    Q_INVOKABLE bool hasEndedSession(const QString &roomId) const;
     Q_INVOKABLE bool ownUserInSession(const QString &roomId) const;
     Q_INVOKABLE bool ownDeviceInSession(const QString &roomId) const;
     Q_INVOKABLE bool hasVideoIntent(const QString &roomId) const;

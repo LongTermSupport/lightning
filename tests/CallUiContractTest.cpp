@@ -76,6 +76,7 @@ public:
     using QObject::QObject;
 
     int count = 0;
+    bool ended = false;
     bool ownDevice = false;
     bool ownUser = false;
     QString block;
@@ -87,6 +88,7 @@ public:
 
     Q_INVOKABLE int participantCount(const QString &) const { return count; }
     Q_INVOKABLE bool hasLiveSession(const QString &) const { return count > 0; }
+    Q_INVOKABLE bool hasEndedSession(const QString &) const { return ended; }
     Q_INVOKABLE bool ownUserInSession(const QString &) const { return ownUser; }
     Q_INVOKABLE bool ownDeviceInSession(const QString &) const
     { return ownDevice; }
@@ -4936,6 +4938,37 @@ Item {
         settle();
         QVERIFY2(!join->property("visible").toBool(),
                  "Join stayed offered for a closed slot");
+    }
+
+    void closedSlotBannerShowsEndedWithoutJoinOrRetry()
+    {
+        QQmlEngine engine;
+        StubApp stub;
+        const QString room = QStringLiteral("!r:mock.local");
+        stub.rtcStub()->ended = true;
+        stub.rtcStub()->capability = QStringLiteral("closed_slot");
+
+        QQuickItem *banner = buildBanner(engine, stub, room);
+        QVERIFY(banner);
+        settle();
+        QVERIFY2(banner->property("visible").toBool(),
+                 "an ended call behind a closed slot lost its banner");
+        auto *join = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallJoinButton"));
+        auto *retry = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallRetryButton"));
+        auto *block = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallBlockText"));
+        QVERIFY(join && retry && block);
+        QVERIFY2(!join->property("visible").toBool(),
+                 "Join stayed offered for a closed slot");
+        QVERIFY2(!retry->property("visible").toBool(),
+                 "Try again stayed offered for a closed slot");
+        const QString text = block->property("text").toString();
+        QVERIFY2(text.contains(QStringLiteral("ended")),
+                 qPrintable(QStringLiteral(
+                     "a closed slot banner does not say the call ended: %1")
+                                .arg(text)));
     }
 
     void blockedCapabilitiesHideJoinWithoutLeakingDetails()
