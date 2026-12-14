@@ -2136,6 +2136,26 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_mutation_start_finish_with_no_previous_marker_stays_reportable() {
+        let store = test_store("mutation-start-failure-absent-previous");
+        let mut marker =
+            SetupMarker::begin(&store, SetupAction::Recover, RecoveryFacts::unknown()).unwrap();
+        let attempt = marker.attempt();
+        fail_write_number(&store, 1);
+        assert!(marker.mutation_started().is_err());
+        marker.finish_before_change();
+        match read_marker(&store) {
+            MarkerState::Recorded(record) => {
+                assert_eq!(record.attempt, attempt);
+                assert_eq!(record.phase, SetupPhase::Prepared);
+            }
+            other => panic!("expected the prepared attempt record, got {other:?}"),
+        }
+        assert!(interrupted_setup_to_report(&store, next_bridge_id(), 1));
+        let _ = fs::remove_dir_all(store);
+    }
+
+    #[test]
     fn a_failed_setup_keeps_the_marker_and_a_successful_one_clears_it() {
         let dir = std::env::temp_dir().join(format!(
             "lightning-recovery-marker-outcome-{}",
@@ -2939,6 +2959,49 @@ mod tests {
                 }
             }
             panic!("recover did not finish: {seen:?}");
+        }
+
+        #[test]
+        fn a_failed_malformed_recover_keeps_the_pending_saved_key_acknowledgable() {
+            let (test, _server, _data) = operation_bridge("pending-ack-survives-malformed-recover");
+            let action = CString::new("enable").unwrap();
+            let started =
+                take(unsafe { crate::mx_rust_backup_action(test.handle, action.as_ptr(), 41) });
+            assert!(started.is_empty(), "the enable must start");
+            let enabled = wait_for_result(test.handle, 41);
+            assert_eq!(enabled["ok"], true, "enable failed: {}", enabled["category"]);
+            let attempt = enabled["saved_key_attempt"].as_u64().expect("pending saved-key attempt");
+            let key_id = enabled["key_id"].as_str().expect("pending key id").to_owned();
+            assert_ne!(attempt, 0);
+            assert_eq!(unsafe { crate::mx_rust_pending_saved_recovery_key(test.handle) }, attempt);
+
+            let malformed = CString::new("wrong").unwrap();
+            let dispatched = take(unsafe {
+                crate::mx_rust_recover_from_backup(test.handle, malformed.as_ptr())
+            });
+            assert!(dispatched.is_empty(), "the recover must be dispatched");
+            let statuses = wait_for_recover_status(test.handle);
+            let failed = statuses
+                .iter()
+                .find(|event| event["state"] == "failed")
+                .expect("the malformed recover must fail");
+            assert_eq!(failed["category"], "recovery_key_malformed");
+
+            assert_eq!(
+                unsafe { crate::mx_rust_pending_saved_recovery_key(test.handle) },
+                attempt,
+                "a recover that changed nothing must not lose the pending saved key"
+            );
+            let refusal = take(unsafe {
+                crate::mx_rust_acknowledge_saved_recovery_key(test.handle, attempt, 42)
+            });
+            assert!(refusal.is_empty(), "the delayed acknowledgement must be accepted: {refusal}");
+            let ack = wait_for_result(test.handle, 42);
+            assert_eq!(ack["action"], "ack_recovery_key");
+            assert_eq!(ack["ok"], true, "acknowledgement failed: {}", ack["category"]);
+            assert_eq!(acknowledged_key(&test.store), SsssKeyId::public(&key_id));
+            assert_eq!(unsafe { crate::mx_rust_pending_saved_recovery_key(test.handle) }, 0);
+            assert!(matches!(read_marker(&test.store), MarkerState::Absent));
         }
 
         #[test]
