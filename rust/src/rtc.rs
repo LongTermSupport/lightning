@@ -11401,6 +11401,7 @@ mod tests {
         let server = MatrixMockServer::new().await;
         let client = stable_test_client(
             &server, "@stable-supersede:localhost", "SUPDEV1").await;
+        server.mock_versions().ok().mount().await;
         server
             .mock_room_state_encryption()
             .expect_any_access_token()
