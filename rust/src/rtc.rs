@@ -24,6 +24,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::rooms::{classify_room_error, joined_room, public_ip, require_client};
+use crate::sticky::{StickyMember, StickyView};
 use crate::{enqueue, RustClient};
 
 pub(crate) const EV_MEMBER_LEGACY: &str = "org.matrix.msc3401.call.member";
@@ -788,9 +789,17 @@ pub(crate) struct RtcMember {
     pub foci: Vec<LivekitTransport>,
     pub focus_selection: FocusSelection,
     pub kind: MembershipKind,
+    pub member_id: String,
     pub display_name: String,
     pub avatar_mxc: String,
     pub event_id: String,
+    /// Wire protocol that produced this row. Stable and legacy rows are
+    /// merged only when the same device is proven on both.
+    pub protocol: RtcProtocol,
+    /// Opaque member instance (stable `member.id`, legacy `membershipID`).
+    pub member_instance: String,
+    /// SDK-proven sending device. Content device claims never fill this.
+    pub authenticated_device: Option<String>,
 }
 
 impl RtcMember {
@@ -808,6 +817,10 @@ impl RtcMember {
             "expires_at_ms": self.expires_at_ms,
             "event_id": self.event_id,
             "kind": self.kind.as_str(),
+            "protocol_member_id": self.member_id,
+            "protocol": self.protocol.as_str(),
+            "member_instance": self.member_instance,
+            "authenticated_device": self.authenticated_device,
             "foci": self.foci.iter().map(LivekitTransport::to_json)
                 .collect::<Vec<_>>(),
             "focus_selection": self.focus_selection.as_str(),
@@ -907,9 +920,13 @@ pub(crate) fn parse_session_membership(
         foci: parse_transport_list(object.get("foci_preferred")),
         focus_selection,
         kind: MembershipKind::Session,
+        member_id: member_id.clone(),
         display_name: String::new(),
         avatar_mxc: String::new(),
         event_id: String::new(),
+        protocol: RtcProtocol::Legacy3401,
+        member_instance: member_id,
+        authenticated_device: None,
     })
 }
 
@@ -920,6 +937,15 @@ pub(crate) enum RtcProtocol {
     #[allow(dead_code)]
     Legacy3401,
     Stable4143,
+}
+
+impl RtcProtocol {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Legacy3401 => "legacy3401",
+            Self::Stable4143 => "stable4143",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -962,6 +988,8 @@ pub(crate) struct StableCallMembership {
     pub transports: Vec<RtcTransport>,
     pub sticky_key: String,
     pub authenticated: Option<AuthenticatedDevice>,
+    pub event_id: String,
+    pub origin_server_ts_ms: u64,
 }
 
 impl StableCallMembership {
@@ -1161,6 +1189,8 @@ pub(crate) fn parse_stable_call_membership(
         transports,
         sticky_key: sticky_key.to_owned(),
         authenticated,
+        event_id: String::new(),
+        origin_server_ts_ms: 0,
     })
 }
 
@@ -1451,6 +1481,163 @@ pub(crate) fn aggregate_session(
     });
     out.truncate(MAX_MEMBERS);
     out
+}
+
+fn legacy_focus(transport: &RtcTransport) -> Option<LivekitTransport> {
+    match transport {
+        RtcTransport::LegacyServiceUrl(transport) => Some(transport.clone()),
+        // The stable m.livekit lane is gated off; its wss URL is not a focus.
+        RtcTransport::Livekit { .. } => None,
+    }
+}
+
+fn stable_member_row(
+    member_id: &str,
+    sender: &str,
+    slot_id: &str,
+    intent: Option<CallIntent>,
+    transports: &[RtcTransport],
+    authenticated_device: Option<String>,
+    event_id: &str,
+    created_ts: u64,
+    expires_at_ms: u64,
+) -> RtcMember {
+    RtcMember {
+        user_id: sender.to_owned(),
+        device_id: authenticated_device.clone().unwrap_or_default(),
+        rtc_identity: member_id.to_owned(),
+        hashed_rtc_identity: None,
+        slot_id: slot_id.to_owned(),
+        intent: match intent {
+            Some(CallIntent::Video) => "video",
+            _ => "audio",
+        },
+        created_ts,
+        expires_at_ms,
+        foci: transports.iter().filter_map(legacy_focus).collect(),
+        focus_selection: FocusSelection::MultiSfu,
+        kind: MembershipKind::Rtc,
+        member_id: member_id.to_owned(),
+        display_name: String::new(),
+        avatar_mxc: String::new(),
+        event_id: event_id.to_owned(),
+        protocol: RtcProtocol::Stable4143,
+        member_instance: member_id.to_owned(),
+        authenticated_device,
+    }
+}
+
+fn sticky_member_row(member: &StickyMember) -> RtcMember {
+    stable_member_row(
+        &member.member_id,
+        &member.sender,
+        &member.slot_id,
+        member.intent,
+        &member.transports,
+        member
+            .authenticated
+            .as_ref()
+            .map(|auth| auth.device_id.clone()),
+        &member.event_id,
+        member.received_at_ms,
+        member.expires_at_ms,
+    )
+}
+
+fn stable_state_row(member: &StableCallMembership) -> RtcMember {
+    stable_member_row(
+        &member.member_id,
+        &member.sender,
+        &member.slot_id,
+        member.intent,
+        &member.transports,
+        member
+            .authenticated
+            .as_ref()
+            .map(|auth| auth.device_id.clone()),
+        &member.event_id,
+        member.origin_server_ts_ms,
+        u64::MAX,
+    )
+}
+
+/// Merges legacy session rows, stable state memberships and an optional
+/// sticky view for one room call. A stable row aliases a legacy row only when
+/// SDK decryption proved the same sending device; an unresolved stable row
+/// stays its own unknown member. Rows from another room or call slot are
+/// stale projections and are dropped.
+pub(crate) fn project_mixed_members(
+    room_id: &str,
+    legacy: Vec<RtcMember>,
+    stable: Vec<StableCallMembership>,
+    sticky: Option<StickyView>,
+    now_ms: u64,
+) -> (Vec<RtcMember>, bool) {
+    let mut legacy_rows: Vec<Option<RtcMember>> = legacy
+        .into_iter()
+        .filter(|member| member.slot_id == SLOT_KEY_LEGACY)
+        .map(Some)
+        .collect();
+    let mut stable_rows: Vec<RtcMember> = Vec::new();
+    let mut incomplete = false;
+    if let Some(view) = sticky {
+        incomplete = view.incomplete;
+        for member in view.members.iter().filter(|member| {
+            member.room_id == room_id && member.slot_id == SLOT_ID_STABLE_ROOM
+        }) {
+            let device = member
+                .authenticated
+                .as_ref()
+                .map(|auth| auth.device_id.clone());
+            if let Some(device) = device.as_ref() {
+                let alias = legacy_rows.iter().position(|row| {
+                    row.as_ref().is_some_and(|legacy| {
+                        legacy.user_id == member.sender
+                            && legacy.device_id == *device
+                    })
+                });
+                if let Some(index) = alias {
+                    let mut existing =
+                        legacy_rows[index].take().expect("alias row is present");
+                    existing.protocol = RtcProtocol::Stable4143;
+                    existing.member_instance = member.member_id.clone();
+                    existing.authenticated_device = Some(device.clone());
+                    if existing.foci.is_empty() {
+                        existing.foci = member
+                            .transports
+                            .iter()
+                            .filter_map(legacy_focus)
+                            .collect();
+                    }
+                    stable_rows.push(existing);
+                    continue;
+                }
+            }
+            if stable_rows.iter().any(|row| {
+                row.user_id == member.sender
+                    && row.member_instance == member.member_id
+            }) {
+                continue;
+            }
+            stable_rows.push(sticky_member_row(member));
+        }
+    }
+    for member in stable.iter().filter(|member| {
+        member.action == MembershipAction::Join
+    }) {
+        let same_instance = |row: &RtcMember| {
+            row.user_id == member.sender
+                && row.member_instance == member.member_id
+        };
+        if stable_rows.iter().any(&same_instance) {
+            continue;
+        }
+        stable_rows.push(stable_state_row(member));
+    }
+    let mut members: Vec<RtcMember> =
+        legacy_rows.into_iter().flatten().collect();
+    members.extend(stable_rows);
+    (aggregate_session(members, now_ms), incomplete)
 }
 
 fn room_call_members(members: Vec<RtcMember>, now_ms: u64) -> Vec<RtcMember> {
@@ -2771,6 +2958,7 @@ pub(crate) fn request_transports(
     Ok(())
 }
 
+
 pub(crate) fn send_notification(
     bridge: &RustClient,
     room_id: String,
@@ -2811,33 +2999,43 @@ pub(crate) fn send_notification(
         call_intent: Some(intent.to_owned()),
     };
 
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
-    bridge.spawn_room_action(async move {
-        let result =
-            tokio::time::timeout(DISCOVERY_TIMEOUT, room.send(content)).await;
-        if !timelines.lifecycle_current(lifecycle) {
-            return;
-        }
-        let (ok, category, event_id) = match result {
-            Ok(Ok(response)) => (true, String::new(), response.response.event_id.to_string()),
-            Ok(Err(err)) => (
-                false,
-                classify_room_error(&err.to_string()).to_owned(),
-                String::new(),
-            ),
-            Err(_) => (false, "network".to_owned(), String::new()),
-        };
-        enqueue(&events, json!({
-            "type": "rtc_send_result",
-            "op_id": op_id,
-            "lifecycle": lifecycle,
-            "ok": ok,
-            "category": category,
-            "event_id": event_id,
-        }));
-    });
+    if !bridge.spawn_correlated_action_emitting(
+        crate::opoutcome::Family::Calls,
+        op_id,
+        async move {
+            let result =
+                tokio::time::timeout(DISCOVERY_TIMEOUT, room.send(content)).await;
+            if !timelines.lifecycle_current(lifecycle) {
+                return;
+            }
+            let (ok, category, event_id) = match result {
+                Ok(Ok(response)) => (
+                    true,
+                    String::new(),
+                    response.response.event_id.to_string(),
+                ),
+                Ok(Err(err)) => (
+                    false,
+                    classify_room_error(&err.to_string()).to_owned(),
+                    String::new(),
+                ),
+                Err(_) => (false, "network".to_owned(), String::new()),
+            };
+            crate::enqueue_terminal_routed(&terminal, None, None, json!({
+                "type": "rtc_send_result",
+                "op_id": op_id,
+                "lifecycle": lifecycle,
+                "ok": ok,
+                "category": category,
+                "event_id": event_id,
+            }));
+        },
+    ) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -3021,6 +3219,12 @@ impl MembershipOperations {
         true
     }
 
+    fn rollback(&mut self, key: &str, operation: u64) -> bool {
+        if !self.is_current(key, operation) { return false; }
+        self.latest.remove(key);
+        true
+    }
+
     #[cfg(test)]
     fn fresh_pending(&self, key: &str) -> bool {
         self.latest.get(key).is_some_and(|latest| latest.fresh_pending)
@@ -3098,6 +3302,14 @@ impl MembershipOperations {
     #[cfg(test)]
     fn fresh_instance_floor(&self, key: &str) -> Option<u64> {
         self.latest.get(key).and_then(|latest| latest.fresh_origin_ms)
+    }
+}
+
+fn rollback_membership_operation(
+    operations: &Mutex<MembershipOperations>, key: &str, operation: u64,
+) {
+    if let Ok(mut map) = operations.lock() {
+        map.rollback(key, operation);
     }
 }
 
@@ -3517,6 +3729,10 @@ pub(crate) fn publish_membership(
     // op ids are ordered the way C++ submitted them even if the runtime starts
     // the workers in a different order.
     let lifecycle = bridge.timelines.lifecycle();
+    let Some(mut action) = bridge.admit_correlated_action(
+        crate::opoutcome::Family::Calls, op_id) else {
+        return Err("the operation queue is busy".to_owned());
+    };
     let published_before = membership_published_in_this_process(&publish_key);
     let write_seen = bridge
         .rtc_membership_operations
@@ -3533,11 +3749,9 @@ pub(crate) fn publish_membership(
     if !accept_membership_operation(
         &bridge.rtc_membership_operations, &publish_key, op_id, write)
     {
-        if !bridge.emit_correlated_terminal(
-            crate::opoutcome::Family::Calls, op_id,
-            cancelled_publish_event(lifecycle, &room_id, op_id)) {
-            return Err("the operation queue is busy".to_owned());
-        }
+        crate::enqueue_terminal_routed(&bridge.command_events, None, None,
+            cancelled_publish_event(lifecycle, &room_id, op_id));
+        action.finish_emitted();
         return Ok(());
     }
 
@@ -3545,9 +3759,10 @@ pub(crate) fn publish_membership(
     let operations = Arc::clone(&bridge.rtc_membership_operations);
     let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
+    let rollback_key = publish_key.clone();
 
-    if !bridge.spawn_correlated_action_emitting(
-        crate::opoutcome::Family::Calls, op_id, async move {
+    if !bridge.spawn_admitted_correlated_action(
+        action, async move {
         if !timelines.lifecycle_current(lifecycle) { return; }
         let selection = if multi_sfu {
             FocusSelection::MultiSfu
@@ -3615,36 +3830,71 @@ pub(crate) fn publish_membership(
                         cancelled_publish_event(lifecycle, &room_id, op_id));
                     return;
                 }
-            }
-        } else if let Some(fresh_id) = fresh_event_id.as_deref() {
-            let caught_up = existing_state
-                .as_ref()
-                .and_then(|state| state.event_id.as_deref()) == Some(fresh_id);
-            if caught_up {
-                if fresh_origin.is_none() {
-                    fresh_origin = existing_state
-                        .as_ref()
-                        .and_then(|state| state.created_ts);
+            };
+            if reusable_delay.is_empty() { registry.delays.remove(&publish_key); }
+
+            let existing_state = if is_refresh && !fresh_session {
+                read_own_membership_state(&room, &state_key).await
+            } else {
+                None
+            };
+            let (fresh_event_id, mut fresh_origin, fresh_unresolved) =
+                if is_refresh && !fresh_session {
+                    membership_fresh_identity(&operations, &publish_key)
+                } else {
+                    (None, None, false)
+                };
+            let mut reconciled_identity: Option<Option<u64>> = None;
+            if fresh_unresolved {
+                let fetched =
+                    fetch_server_membership_identity(&client, &room, &state_key)
+                        .await;
+                match reconcile_indeterminate_fresh(
+                    &operations, &publish_key, op_id, fetched)
+                {
+                    Ok(identity) => reconciled_identity = Some(identity),
+                    Err(()) => {
+                        // The server state could not be established, so neither
+                        // the old local echo nor the fresh identity is safe to
+                        // write.
+                        if !timelines.lifecycle_current(lifecycle) { return; }
+                        enqueue_membership_result(
+                            &operations, &terminal, &publish_key, op_id,
+                            cancelled_publish_event(lifecycle, &room_id, op_id),
+                            cancelled_publish_event(lifecycle, &room_id, op_id));
+                        return;
+                    }
+                }
+            } else if let Some(fresh_id) = fresh_event_id.as_deref() {
+                let caught_up = existing_state
+                    .as_ref()
+                    .and_then(|state| state.event_id.as_deref()) == Some(fresh_id);
+                if caught_up {
+                    if fresh_origin.is_none() {
+                        fresh_origin = existing_state
+                            .as_ref()
+                            .and_then(|state| state.created_ts);
+                        if let Some(origin) = fresh_origin {
+                            note_fresh_membership_origin(
+                                &operations, &publish_key, op_id, origin);
+                        }
+                    }
+                } else if fresh_origin.is_none() {
+                    fresh_origin = fetch_event_origin_ts_ms(&room, fresh_id).await;
                     if let Some(origin) = fresh_origin {
                         note_fresh_membership_origin(
                             &operations, &publish_key, op_id, origin);
+                    } else {
+                        // The accepted fresh event is not in the local state and
+                        // the server did not answer: writing the stale echo would
+                        // restore the identity the repair replaced.
+                        if !timelines.lifecycle_current(lifecycle) { return; }
+                        enqueue_membership_result(
+                            &operations, &terminal, &publish_key, op_id,
+                            cancelled_publish_event(lifecycle, &room_id, op_id),
+                            cancelled_publish_event(lifecycle, &room_id, op_id));
+                        return;
                     }
-                }
-            } else if fresh_origin.is_none() {
-                fresh_origin = fetch_event_origin_ts_ms(&room, fresh_id).await;
-                if let Some(origin) = fresh_origin {
-                    note_fresh_membership_origin(
-                        &operations, &publish_key, op_id, origin);
-                } else {
-                    // The accepted fresh event is not in the local state and
-                    // the server did not answer: writing the stale echo would
-                    // restore the identity the repair replaced.
-                    if !timelines.lifecycle_current(lifecycle) { return; }
-                    enqueue_membership_result(
-                        &operations, &terminal, &publish_key, op_id,
-                        cancelled_publish_event(lifecycle, &room_id, op_id),
-                        cancelled_publish_event(lifecycle, &room_id, op_id));
-                    return;
                 }
             }
         }
@@ -3827,6 +4077,8 @@ pub(crate) fn publish_membership(
                 &delay_id, &delayed_category, indeterminate),
             cancelled_publish_event(lifecycle, &room_id, op_id));
     }) {
+        rollback_membership_operation(
+            &bridge.rtc_membership_operations, &rollback_key, op_id);
         return Err("the operation queue is busy".to_owned());
     }
     Ok(())
@@ -3962,8 +4214,8 @@ where
 
 async fn restart_membership_delay(client: &Client, id: String) -> Result<(), String> {
     use matrix_sdk::ruma::api::client::delayed_events::update_delayed_event;
-    let request = update_delayed_event::unstable::Request::new(
-        id, update_delayed_event::unstable::UpdateAction::Restart);
+    let request = update_delayed_event::msc4140_v2::Request::new(
+        id, update_delayed_event::UpdateAction::Restart);
     match tokio::time::timeout(DISCOVERY_TIMEOUT, client.send(request)).await {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(err)) => Err(classify_room_error(&err.to_string()).to_owned()),
@@ -3974,8 +4226,8 @@ async fn restart_membership_delay(client: &Client, id: String) -> Result<(), Str
 async fn cancel_membership_delay(client: &Client, id: &str) -> bool {
     use matrix_sdk::ruma::api::client::delayed_events::update_delayed_event;
     if id.is_empty() { return true; }
-    let request = update_delayed_event::unstable::Request::new(
-        id.to_owned(), update_delayed_event::unstable::UpdateAction::Cancel);
+    let request = update_delayed_event::msc4140_v2::Request::new(
+        id.to_owned(), update_delayed_event::UpdateAction::Cancel);
     match tokio::time::timeout(DISCOVERY_TIMEOUT, client.send(request)).await {
         Ok(Ok(_)) => true,
         Ok(Err(err)) => classify_room_error(&err.to_string()) == "not_found",
@@ -3997,7 +4249,7 @@ async fn schedule_delayed_leave(
     };
     let room_id = matrix_sdk::ruma::RoomId::parse(room_id)
         .map_err(|_| "invalid".to_owned())?;
-    let request = delayed_state_event::unstable::Request::new_raw(
+    let request = delayed_state_event::msc4140::Request::new_raw(
         room_id,
         state_key.to_owned(),
         StateEventType::from(EV_MEMBER_LEGACY),
@@ -4101,15 +4353,17 @@ pub(crate) fn retract_membership(
         membership_publish_key(room.room_id().as_str(), &state_key);
 
     let lifecycle = bridge.timelines.lifecycle();
+    let Some(mut action) = bridge.admit_correlated_action(
+        crate::opoutcome::Family::Calls, op_id) else {
+        return Err("the operation queue is busy".to_owned());
+    };
     if !accept_membership_operation(
         &bridge.rtc_membership_operations, &publish_key, op_id,
         MembershipWrite::Leave)
     {
-        if !bridge.emit_correlated_terminal(
-            crate::opoutcome::Family::Calls, op_id,
-            cancelled_retract_event(lifecycle, &room_id, op_id)) {
-            return Err("the operation queue is busy".to_owned());
-        }
+        crate::enqueue_terminal_routed(&bridge.command_events, None, None,
+            cancelled_retract_event(lifecycle, &room_id, op_id));
+        action.finish_emitted();
         return Ok(());
     }
 
@@ -4117,9 +4371,10 @@ pub(crate) fn retract_membership(
     let operations = Arc::clone(&bridge.rtc_membership_operations);
     let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
+    let rollback_key = publish_key.clone();
 
-    if !bridge.spawn_correlated_action_emitting(
-        crate::opoutcome::Family::Calls, op_id, async move {
+    if !bridge.spawn_admitted_correlated_action(
+        action, async move {
         let mut registry = delays.lock().await;
         if !membership_operation_current(&operations, &publish_key, op_id) {
             crate::enqueue_terminal_routed(&terminal, None, None,
@@ -4169,6 +4424,8 @@ pub(crate) fn retract_membership(
             }),
             cancelled_retract_event(lifecycle, &room_id, op_id));
     }) {
+        rollback_membership_operation(
+            &bridge.rtc_membership_operations, &rollback_key, op_id);
         return Err("the operation queue is busy".to_owned());
     }
     Ok(())
@@ -4181,7 +4438,7 @@ fn update_delayed(
     op_id: u64,
 ) -> Result<(), String> {
     use matrix_sdk::ruma::api::client::delayed_events::update_delayed_event;
-    use update_delayed_event::unstable::UpdateAction;
+    use update_delayed_event::UpdateAction;
     let client = require_client(bridge)?;
     if sane(&delay_id, MAX_WIRE_LEN).is_none() {
         return Err("invalid delay id".to_owned());
@@ -4197,7 +4454,7 @@ fn update_delayed(
     if !bridge.spawn_correlated_action_emitting(
         crate::opoutcome::Family::Calls, op_id, async move {
         let request =
-            update_delayed_event::unstable::Request::new(delay_id, action);
+            update_delayed_event::msc4140_v2::Request::new(delay_id, action);
         let result =
             tokio::time::timeout(DISCOVERY_TIMEOUT, client.send(request)).await;
         if !timelines.lifecycle_current(lifecycle) {
@@ -4340,78 +4597,84 @@ pub(crate) fn read_raised_hands(
 
     let client = require_client(bridge)?;
     let room = joined_room(&client, &room_id)?;
-    let events = Arc::clone(&bridge.events);
+    let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let lifecycle = timelines.lifecycle();
     let now_ms = now_ms();
-    bridge.spawn_room_action(async move {
-        let session = read_session(&room, now_ms, false).await;
-        if !timelines.lifecycle_current(lifecycle) {
-            return;
-        }
-        let mut hands = Vec::new();
-        for member in session.members.iter().take(MAX_HAND_PROBES) {
-            let Some(id) = sane(&member.event_id, MAX_WIRE_LEN) else {
-                continue;
-            };
-            let Ok(event_id) = EventId::parse(id) else { continue };
-            let loaded = room
-                .load_or_fetch_event_with_relations(
-                    &event_id,
-                    Some(vec![RelationType::Annotation]),
-                    None,
-                )
-                .await;
+    if !bridge.spawn_correlated_action_emitting(
+        crate::opoutcome::Family::Calls,
+        op_id,
+        async move {
+            let session = read_session(&room, now_ms, false).await;
             if !timelines.lifecycle_current(lifecycle) {
                 return;
             }
-            let Ok((_target, relations)) = loaded else { continue };
-            for relation in &relations {
-                let Ok(parsed) = relation.raw().deserialize() else { continue };
-                if parsed.sender().as_str() != member.user_id {
-                    continue;
-                }
-                let Ok(value) =
-                    serde_json::from_str::<serde_json::Value>(relation.raw().json().get())
-                else {
+            let mut hands = Vec::new();
+            for member in session.members.iter().take(MAX_HAND_PROBES) {
+                let Some(id) = sane(&member.event_id, MAX_WIRE_LEN) else {
                     continue;
                 };
-                if value.get("type").and_then(|t| t.as_str())
-                    != Some("m.reaction")
-                {
-                    continue;
+                let Ok(event_id) = EventId::parse(id) else { continue };
+                let loaded = room
+                    .load_or_fetch_event_with_relations(
+                        &event_id,
+                        Some(vec![RelationType::Annotation]),
+                        None,
+                    )
+                    .await;
+                if !timelines.lifecycle_current(lifecycle) {
+                    return;
                 }
-                let key = value
-                    .get("content")
-                    .and_then(|c| c.get("m.relates_to"))
-                    .and_then(|r| r.get("key"))
-                    .and_then(|k| k.as_str());
-                if key != Some(HAND_RAISED_KEY) {
-                    continue;
+                let Ok((_target, relations)) = loaded else { continue };
+                for relation in &relations {
+                    let Ok(parsed) = relation.raw().deserialize() else { continue };
+                    if parsed.sender().as_str() != member.user_id {
+                        continue;
+                    }
+                    let Ok(value) =
+                        serde_json::from_str::<serde_json::Value>(relation.raw().json().get())
+                    else {
+                        continue;
+                    };
+                    if value.get("type").and_then(|t| t.as_str())
+                        != Some("m.reaction")
+                    {
+                        continue;
+                    }
+                    let key = value
+                        .get("content")
+                        .and_then(|c| c.get("m.relates_to"))
+                        .and_then(|r| r.get("key"))
+                        .and_then(|k| k.as_str());
+                    if key != Some(HAND_RAISED_KEY) {
+                        continue;
+                    }
+                    let Some(reaction_id) =
+                        value.get("event_id").and_then(|v| v.as_str())
+                    else {
+                        continue;
+                    };
+                    hands.push(json!({
+                        "user_id": member.user_id,
+                        "device_id": member.device_id,
+                        "rtc_identity": member.rtc_identity,
+                        "membership_event_id": member.event_id,
+                        "reaction_event_id": reaction_id,
+                    }));
+                    break;
                 }
-                let Some(reaction_id) =
-                    value.get("event_id").and_then(|v| v.as_str())
-                else {
-                    continue;
-                };
-                hands.push(json!({
-                    "user_id": member.user_id,
-                    "device_id": member.device_id,
-                    "rtc_identity": member.rtc_identity,
-                    "membership_event_id": member.event_id,
-                    "reaction_event_id": reaction_id,
-                }));
-                break;
             }
-        }
-        enqueue(&events, json!({
-            "type": "rtc_hands",
-            "op_id": op_id,
-            "lifecycle": lifecycle,
-            "room_id": room_id,
-            "hands": hands,
-        }));
-    });
+            crate::enqueue_terminal_routed(&terminal, None, None, json!({
+                "type": "rtc_hands",
+                "op_id": op_id,
+                "lifecycle": lifecycle,
+                "room_id": room_id,
+                "hands": hands,
+            }));
+        },
+    ) {
+        return Err("the operation queue is busy".to_owned());
+    }
     Ok(())
 }
 
@@ -5003,6 +5266,7 @@ where
     }
     Ok(())
 }
+
 
 const MAX_KEY_TARGET_ROWS: usize = 4 * MAX_MEMBERS;
 
@@ -6990,7 +7254,7 @@ mod tests {
                 .find("accept_membership_operation(")
                 .expect("admission");
             let spawn = body
-                .find("spawn_correlated_action_emitting(")
+                .find("spawn_admitted_correlated_action(")
                 .expect("worker spawn");
             assert!(
                 accept < spawn,
@@ -7589,6 +7853,72 @@ mod tests {
     }
 
     #[test]
+    fn simultaneous_lanes_admit_only_their_authenticated_keys_in_any_order() {
+        let mut table = MediaKeyAdmissionTable::default();
+        let room = "!r:x";
+        assert!(matches!(
+            table.admit(
+                1,
+                stable_media_key(room, "member-1", 0),
+                olm_origin("@a:x", "STA", true),
+                1_000,
+            ),
+            MediaKeyAdmission::Quarantine
+        ));
+        let legacy_only = vec![bound_media_member(room, "@a:x", "LEG", Some("@a:x:LEG"))];
+        assert!(
+            table
+                .sync_members(1, room, legacy_only, true, 2_000)
+                .is_empty(),
+            "the legacy lane must not admit the quarantined stable key"
+        );
+        assert!(matches!(
+            table.admit(
+                1,
+                legacy_media_key(room, Some("@a:x:LEG"), "LEG", 17),
+                olm_origin("@a:x", "LEG", true),
+                3_000,
+            ),
+            MediaKeyAdmission::Install(_)
+        ));
+        let both = vec![
+            bound_media_member(room, "@a:x", "LEG", Some("@a:x:LEG")),
+            bound_stable_member(room, "@a:x", "STA", "member-1"),
+        ];
+        let admitted = table.sync_members(1, room, both, true, 4_000);
+        assert_eq!(admitted.len(), 1);
+        assert_eq!(admitted[0].device_id, "STA");
+        assert_eq!(admitted[0].envelope.index(), 0);
+        for index in 17u8..=40 {
+            assert!(
+                matches!(
+                    table.admit(
+                        1,
+                        stable_media_key(room, "member-1", index),
+                        olm_origin("@a:x", "STA", true),
+                        5_000,
+                    ),
+                    MediaKeyAdmission::Install(_)
+                ),
+                "stable rotation {index} was not admitted"
+            );
+        }
+        table.leave_member(1, room, "@a:x", "STA", MediaKeyLane::Stable, 6_000);
+        assert_eq!(
+            match table.admit(
+                1,
+                stable_media_key(room, "member-1", 41),
+                olm_origin("@a:x", "STA", true),
+                7_000,
+            ) {
+                MediaKeyAdmission::Reject(reason) => reason,
+                other => panic!("expected rejection, got {other:?}"),
+            },
+            "member has left"
+        );
+    }
+
+    #[test]
     fn a_member_arriving_after_the_grace_cannot_admit_an_expired_key() {
         let mut table = MediaKeyAdmissionTable::default();
         let room = "!r:x";
@@ -7942,6 +8272,8 @@ mod tests {
         let member = parse_session_membership(&content, "@alice:example.com", 1_000)
             .expect("valid");
         assert_eq!(member.rtc_identity, "@alice:example.com:DEVICE");
+        assert_eq!(member.member_id, "memberABC");
+        assert_eq!(member.to_json()["protocol_member_id"], "memberABC");
         assert_eq!(member.hashed_rtc_identity.as_deref(),
                    Some("M3VnsLXrkbxIDINXO64u8PZzFyD9ZYFiQULR2dshWYs"));
     }
@@ -8577,9 +8909,13 @@ mod tests {
             foci: Vec::new(),
             focus_selection: FocusSelection::OldestMembership,
             kind: MembershipKind::Session,
+            member_id: format!("{user}:{device}"),
             display_name: String::new(),
             avatar_mxc: String::new(),
             event_id: String::new(),
+            protocol: RtcProtocol::Legacy3401,
+            member_instance: format!("{user}:{device}"),
+            authenticated_device: None,
         }
     }
 

@@ -8,6 +8,7 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -17,6 +18,88 @@
 #include <QVariantMap>
 
 #include <memory>
+
+enum class CallHandoffOp { Request, Ready, Complete, Cancel, Reject };
+
+enum class CallHandoffReason {
+    None,
+    Timeout,
+    Cancelled,
+    Quiescence,
+    Untrusted,
+    Busy,
+    Failed,
+    Unsupported,
+    Closed,
+};
+
+// Typed call-handoff transport. The caller names one selected own-device
+// candidate and the exact membership instances; the bridge owns the bounded
+// v1 wire envelope, so no caller-supplied JSON reaches Rust.
+struct CallHandoffCommand
+{
+    QString role; // "source" or "target"
+    QString handoffId;
+    QString roomId;
+    QString slotId;
+    QString sourceDevice;
+    QString targetDevice;
+    RtcMembershipHandle sourceMember;
+    RtcMembershipHandle targetMember;
+    CallHandoffOp op = CallHandoffOp::Request;
+    QString sourceEpoch;
+    CallHandoffReason reason = CallHandoffReason::None;
+    bool microphone = false;
+    bool camera = false;
+};
+
+// One validated inbound handoff control. `accountGeneration` is the bridge
+// session generation; the remaining fields are the operation and call
+// identity a state machine matches an operation on. The call generation is
+// not carried here: the owning call controller stamps it when it builds its
+// state machine and its outbound envelopes.
+struct CallHandoffControl
+{
+    quint64 accountGeneration = 0;
+    quint64 lifecycle = 0;
+    CallHandoffOp op = CallHandoffOp::Request;
+    QString handoffId;
+    QString roomId;
+    QString slotId;
+    QString sourceDevice;
+    QString targetDevice;
+    RtcMembershipHandle sourceMember;
+    RtcMembershipHandle targetMember;
+    QString sourceEpoch;
+    CallHandoffReason reason = CallHandoffReason::None;
+    bool hasPreviousIntent = false;
+    bool microphone = false;
+    bool camera = false;
+};
+
+struct CallHandoffOutcome
+{
+    quint64 opId = 0;
+    CallHandoffOp op = CallHandoffOp::Request;
+    bool ok = false;
+    // The message may have reached the peer (timeout or transport error);
+    // a source must not resume publishing automatically.
+    bool indeterminate = false;
+    QString category;
+};
+
+Q_DECLARE_METATYPE(CallHandoffControl)
+Q_DECLARE_METATYPE(CallHandoffOutcome)
+
+// Outcome of releasing one event's media. `keys` counts the event's media
+// source entries dropped, including gallery items and edited-file keys;
+// payload bytes stay in the backend store under the SDK retention policy
+// (no targeted pin-safe delete exists); `failures` is an immediate refusal.
+struct MediaEvictionReport {
+    int keys = 0;
+    int queued = 0;
+    int failures = 0;
+};
 
 // Backend interface for Matrix operations. UI and models depend only on this,
 // never on a concrete backend: MockMatrixClient (--mock), CppHttpMatrixClient
@@ -264,6 +347,27 @@ public:
         closeThread();
     }
     virtual QStringList openRoomViews() const { return m_defaultOpenRoomViews; }
+    // Both re-fetch the identity and compare its public master-key fingerprint
+    // with the reviewed one before any SDK write; a mismatch is refused.
+    virtual bool pinIdentity(const QString &userId, const QString &fingerprint,
+                             quint64 lifecycle, quint64 opId)
+    {
+        Q_UNUSED(userId);
+        Q_UNUSED(fingerprint);
+        Q_UNUSED(lifecycle);
+        Q_UNUSED(opId);
+        return false;
+    }
+    virtual bool withdrawIdentityVerification(const QString &userId,
+                                              const QString &fingerprint,
+                                              quint64 lifecycle, quint64 opId)
+    {
+        Q_UNUSED(userId);
+        Q_UNUSED(fingerprint);
+        Q_UNUSED(lifecycle);
+        Q_UNUSED(opId);
+        return false;
+    }
     virtual void setThreadRepliesInLiveTimeline(bool inLive) { Q_UNUSED(inLive); }
     virtual void setUnthreadedReadReceipts(bool on) { Q_UNUSED(on); }
     // Admits event types the timeline otherwise hides; applies to timelines built afterwards.
@@ -915,6 +1019,9 @@ public:
     }
     virtual quint64 requestBackupProgress() { return 0; }
     virtual void acknowledgeInterruptedSetup() {}
+    virtual quint64 pendingSavedRecoveryKey() const { return 0; }
+    virtual quint64 acknowledgeSavedRecoveryKey(quint64 attempt)
+    { Q_UNUSED(attempt); return 0; }
 
     virtual bool supportsAccountPrefs() const { return false; }
     virtual void readAccountPref(const QString &prefType)
@@ -1021,6 +1128,32 @@ public:
         Q_UNUSED(heads); Q_UNUSED(viewGeneration);
         return 0;
     }
+    // Named-version snapshot for one captured document root. Returns false
+    // when no document with that identity is active (not authoritative);
+    // true with *versions holding the authoritative list, possibly empty.
+    virtual bool namedDocumentVersions(const QString &roomId,
+                                       const QString &documentEventId,
+                                       QVariantList *versions)
+    {
+        Q_UNUSED(roomId); Q_UNUSED(documentEventId);
+        if (versions)
+            versions->clear();
+        return false;
+    }
+    // Exact historical text for one named version; false with a category
+    // when the version or its history is unavailable.
+    virtual bool documentVersionText(const QString &roomId,
+                                     const QString &documentEventId,
+                                     const QString &versionEventId,
+                                     QString *text, QString *category)
+    {
+        Q_UNUSED(roomId); Q_UNUSED(documentEventId); Q_UNUSED(versionEventId);
+        if (text)
+            text->clear();
+        if (category)
+            *category = QStringLiteral("unavailable");
+        return false;
+    }
     virtual quint64 startPlaybackSession(const QString &roomId,
                                          const QString &sourceEventId,
                                          const QString &sourceRevision,
@@ -1053,9 +1186,10 @@ public:
     }
     // Scopes incoming product events to one account view. Empty document or
     // session selects that family for the view; the returned generation must
-    // be passed back to unsubscribe and rejects late events after it changes.
-    // A product_event producer stamps this value as view_generation; the bridge
-    // drops events whose stamp does not match the active subscription.
+    // be passed back to unsubscribe. Producers may stamp view_generation:
+    // stamped events whose stamp does not match the active subscription are
+    // dropped as late; unstamped events are accepted for the active view
+    // and filtered by room/document/session.
     virtual quint64 subscribeProductEvents(const QString &roomId,
                                            const QString &documentEventId,
                                            const QString &sessionEventId)
@@ -1081,6 +1215,53 @@ public:
     }
     virtual void cancelRoomExport(quint64 opId) { Q_UNUSED(opId); }
     virtual bool supportsRoomExportWalk() const { return false; }
+
+    // Offline archive writer (age/tar container in rust/src/archive.rs).
+    // Handle 0 is failure; every step returns false instead of guessing.
+    virtual quint64 archiveWriterBegin(const QString &path,
+                                       const QString &passphrase,
+                                       const QString &accountRecordId,
+                                       const QByteArray &formatJson)
+    {
+        Q_UNUSED(path); Q_UNUSED(passphrase); Q_UNUSED(accountRecordId);
+        Q_UNUSED(formatJson);
+        return 0;
+    }
+    virtual bool archiveWriterRecord(quint64 handle, int ordinal,
+                                     const QByteArray &lineJson)
+    {
+        Q_UNUSED(handle); Q_UNUSED(ordinal); Q_UNUSED(lineJson);
+        return false;
+    }
+    virtual bool archiveWriterMediaBegin(quint64 handle, int ordinal,
+                                         qint64 declaredSize)
+    {
+        Q_UNUSED(handle); Q_UNUSED(ordinal); Q_UNUSED(declaredSize);
+        return false;
+    }
+    virtual bool archiveWriterMediaChunk(quint64 handle, const QByteArray &chunk)
+    {
+        Q_UNUSED(handle); Q_UNUSED(chunk);
+        return false;
+    }
+    virtual bool archiveWriterMediaFinish(quint64 handle)
+    {
+        Q_UNUSED(handle);
+        return false;
+    }
+    virtual bool archiveWriterSettings(quint64 handle, const QByteArray &bytes)
+    {
+        Q_UNUSED(handle); Q_UNUSED(bytes);
+        return false;
+    }
+    virtual bool archiveWriterFinish(quint64 handle,
+                                     const QByteArray &manifestExtraJson)
+    {
+        Q_UNUSED(handle); Q_UNUSED(manifestExtraJson);
+        return false;
+    }
+    virtual void archiveWriterAbort(quint64 handle) { Q_UNUSED(handle); }
+    virtual bool supportsArchiveWriter() const { return false; }
 
     virtual quint64 setRoomDisplayName(const QString &roomId,
                                        const QString &name)
@@ -1230,6 +1411,12 @@ public:
     // m.rtc.notification/decline). SDP strings are opaque inputs from the media
     // backend, never logged or echoed. Non-capable backends return 0.
     virtual bool supportsCallSignaling() const { return false; }
+    // Store-migration maintenance admission for this account only. Enabling
+    // refuses while a call is live; disabling restores ordinary admission
+    // without cancelling queued SDK payloads. False means unsupported/refused.
+    virtual bool setStoreMaintenance(bool on)
+    { Q_UNUSED(on); return false; }
+    virtual bool storeMaintenance() const { return false; }
     virtual bool networkRouteActive() const { return false; }
     virtual quint64 callInvite(const QString &roomId, const QString &callId,
                                const QString &partyId,
@@ -1310,6 +1497,8 @@ public:
     { Q_UNUSED(roomId); Q_UNUSED(preferServer); return 0; }
     virtual quint64 rtcTransports(const QString &roomId)
     { Q_UNUSED(roomId); return 0; }
+    virtual quint64 rtcStickyView(const QString &roomId)
+    { Q_UNUSED(roomId); return 0; }
     /// protocol is "legacy3401" (empty means legacy) or "stable4143"; the
     /// stable writer is not implemented and is refused. freshSession asks for
     /// a new membership instance instead of inheriting created_ts.
@@ -1338,6 +1527,16 @@ public:
         Q_UNUSED(roomId); Q_UNUSED(keyBase64); Q_UNUSED(keyIndex);
         Q_UNUSED(targetsJson); return 0;
     }
+    /// Handoff v1 transport. begin installs the one binding for this account
+    /// (the selected candidate and both member instances), send returns an
+    /// operation id whose single outcome is callHandoffSendOutcome, and
+    /// finish tombstones it. A refused call returns false or 0.
+    virtual bool callHandoffBegin(const CallHandoffCommand &command)
+    { Q_UNUSED(command); return false; }
+    virtual quint64 callHandoffSend(const CallHandoffCommand &command)
+    { Q_UNUSED(command); return 0; }
+    virtual void callHandoffFinish(const QString &handoffId)
+    { Q_UNUSED(handoffId); }
 
     virtual bool supportsSfu() const { return false; }
     virtual quint64 sfuConnect(const QString &serviceUrl,
@@ -1437,6 +1636,28 @@ public:
         Q_UNUSED(logoutDevices); return 0;
     }
     virtual quint64 probePasswordChange() { return 0; }
+    virtual bool supportsAccountManagement() const { return false; }
+    virtual quint64 probeAccountManagement() { return 0; }
+    virtual quint64 listAccountEmails() { return 0; }
+    virtual quint64 requestEmailToken(const QString &email,
+                                      const QString &clientSecret,
+                                      quint64 sendAttempt)
+    {
+        Q_UNUSED(email); Q_UNUSED(clientSecret); Q_UNUSED(sendAttempt);
+        return 0;
+    }
+    virtual quint64 addEmail(const QString &clientSecret, const QString &sid)
+    {
+        Q_UNUSED(clientSecret); Q_UNUSED(sid); return 0;
+    }
+    virtual quint64 deleteEmail(const QString &email)
+    {
+        Q_UNUSED(email); return 0;
+    }
+    virtual quint64 deactivateAccount(bool erase)
+    {
+        Q_UNUSED(erase); return 0;
+    }
     virtual bool supportsRoomKeyExport() const { return false; }
     virtual quint64 exportRoomKeys(const QString &filePath,
                                    const QString &passphrase)
@@ -1708,6 +1929,14 @@ public:
         return 0;
     }
     virtual void cancelMediaFetch(quint64 opId) { Q_UNUSED(opId); }
+    // Releases event-owned media keys. Store eviction requires proven exclusive
+    // ownership and a pin-preserving storage operation.
+    virtual MediaEvictionReport evictEventMedia(const QString &roomId,
+                                                const QString &eventId)
+    {
+        Q_UNUSED(roomId); Q_UNUSED(eventId);
+        return {};
+    }
 
     virtual qint64 maxUploadSize() const { return 0; }
     // Identifies the backend handle an attachment send was dispatched under.
@@ -1831,6 +2060,12 @@ Q_SIGNALS:
     // remove an entry and are never a trust value. "ready" with an empty
     // warnings list is the completed initial snapshot.
     void identityWarningsChanged(const QVariantMap &event);
+    // One correlated answer per accepted pin/withdraw. A refused start does not
+    // emit; the caller sees pinIdentity()/withdraw...() return false.
+    void identityActionFinished(quint64 opId, const QString &userId,
+                                const QString &action, bool ok,
+                                const QString &category, bool factsKnown,
+                                bool verified, bool verificationViolation);
 
     void roomNotificationModeChanged(const QString &roomId, int mode,
                                      bool userDefined);
@@ -1919,6 +2154,8 @@ Q_SIGNALS:
     void roomBackgroundReceived(quint64 opId, const QString &roomId,
                                 const QVariantMap &content, bool canSet,
                                 bool unsupportedVersion);
+    // A successful read confirmed the scope has no background event.
+    void roomBackgroundAbsent(quint64 opId, const QString &roomId, bool canSet);
     void roomBackgroundSet(quint64 opId, const QString &roomId, bool ok,
                            const QVariantMap &content,
                            const QString &category);
@@ -1985,7 +2222,8 @@ Q_SIGNALS:
     void backupActionFinished(quint64 opId, const QString &action, bool ok,
                               const QString &recoveryKey,
                               const QString &category,
-                              const QString &keyId = QString());
+                              const QString &keyId = QString(),
+                              quint64 savedKeyAttempt = 0);
     void crossSigningApprovalRequired(quint64 opId, const QString &url);
     void backupProgress(const QString &backupState, const QString &uploadState,
                         qint64 backedUp, qint64 total, quint64 requestId = 0,
@@ -2044,6 +2282,9 @@ Q_SIGNALS:
                             const QString &outcome);
     void mediaKeepStateChanged();
     void searchIndexStatsReceived(quint64 opId, qint64 messages, qint64 rooms);
+    void searchIndexStatusReceived(quint64 opId, bool ok, qint64 messages,
+                                   qint64 rooms, const QString &rebuild,
+                                   const QString &category);
     void searchIndexSwept(quint64 opId, int rooms, int written,
                           qint64 messages, qint64 indexedRooms);
     void roomSearchCoverageReceived(quint64 opId, const QString &roomId, const QVariantMap &coverage);
@@ -2173,6 +2414,9 @@ Q_SIGNALS:
     // The accepted read ended without a session payload; release its interest.
     void rtcSessionReadFinished(quint64 opId, bool ok, const QString &category);
     void rtcSessionChanged(const QString &roomId);
+    void rtcStickyViewReceived(quint64 opId, const QString &roomId,
+                               const QJsonObject &view);
+    void rtcStickySupport(const QString &roomId, bool supported);
     void rtcTransportsReceived(quint64 opId, bool serverAnswered,
                                const QString &category,
                                const QStringList &serverServiceUrls,
@@ -2189,6 +2433,10 @@ Q_SIGNALS:
                                  const QString &emoji);
     void rtcHandsReceived(quint64 opId, const QString &roomId,
                           const QVariantList &hands);
+    void rtcHandsReadFailed(quint64 opId, const QString &roomId,
+                            const QString &category);
+    void rtcSessionReadFailed(quint64 opId, const QString &roomId,
+                              const QString &category);
     void rtcMembershipPublished(quint64 opId, bool ok, const QString &category,
                                 const QString &eventId,
                                 const QString &delayId,
@@ -2209,7 +2457,14 @@ Q_SIGNALS:
     /// base64 raw bytes: C++ memory only, never QML or logs.
     void rtcMediaKeyReceived(const QString &roomId, const QString &sender,
                              const QString &claimedDeviceId, int keyIndex,
-                             const QString &keyBase64);
+                             const QString &keyBase64,
+                             const QString &protocol,
+                             const QString &memberInstance);
+    /// One validated inbound handoff control; malformed or stale events are
+    /// dropped at the Qt boundary.
+    void callHandoffControl(const CallHandoffControl &control);
+    /// The single outcome of an accepted handoff send.
+    void callHandoffSendOutcome(const CallHandoffOutcome &outcome);
     /// The SDK refused a decrypted call media key because the authenticated
     /// sender device failed strict trust. `roomId` is the key's call room and
     /// `callGeneration` the live SFU producer registration that observed it;
@@ -2244,6 +2499,15 @@ Q_SIGNALS:
     void passwordChangeProbed(quint64 opId, bool known, bool canChange,
                               const QString &managementUrl);
     void passwordChangeFinished(quint64 opId, bool ok, const QString &category);
+    void accountManagementProbed(quint64 opId, bool known, bool canChange3pid,
+                                 bool isOAuth, const QString &managementUrl);
+    void accountEmailsReceived(quint64 opId, bool ok, const QVariantList &emails,
+                               const QString &category);
+    void emailTokenFinished(quint64 opId, bool ok, const QString &sid,
+                            const QString &category);
+    void emailAddFinished(quint64 opId, bool ok, const QString &category);
+    void emailDeleteFinished(quint64 opId, bool ok, const QString &category);
+    void accountDeactivateFinished(quint64 opId, bool ok, const QString &category);
     void roomKeyExportProgress(quint64 opId, int collected);
     void roomKeyExportFinished(quint64 opId, bool ok, int exported,
                                const QString &category);

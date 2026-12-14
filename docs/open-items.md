@@ -1,5 +1,73 @@
 # Open items and the NOT TESTED inventory
 
+<## 2026-12-01 — OPEN CONTRACT: call media-key repair needs a fresh membership; no key request exists
+
+- No explicit repair action exists. The per-peer row for an undecryptable peer
+  offers only Copy diagnostics, and there is no user-triggered fresh publish or
+  key resend. The Rust `publish_membership` bridge and
+  `MatrixClient::rtcPublishMembership` accept a fresh-session flag, but every
+  call site leaves it false. The 2026-11-02 entry below still stands.
+- No MatrixRTC key-request event and no `m.room_key_request` for call media
+  keys is sent; no public SDK Olm reset is forced. The SDK exposes an
+  undecryptable to-device envelope, not its contents or precise failure. The
+  `rtc_key_discarded` diagnostic is paced per sender (60 s when a report mark
+  is retained); it is not proof that the envelope carried a call key
+  (`rust/src/rtc.rs`). This handler does not trigger a retry.
+- A fresh membership is what can make a matrix-js-sdk peer resend: a clean
+  leave retracts the membership and forgets the publish mark, and the next
+  join omits `created_ts`; the 60 s refresh inherits it. The 2026-09-16 record
+  in `docs/live-validation.md` is live evidence of rejoining against Element
+  Web, not of repair on the same SFU connection. Lightning's sender keys a
+  peer by its SFU sid plus membership instance (`mediaKeyTargets`,
+  `keyTargetSession`), so a rejoin or instance change is re-sent the current
+  key once and a refresh is not.
+- A requested fresh write is a new instance: it omits `created_ts`, and later
+  refreshes inherit the server-assigned origin. One fresh write is pending at
+  a time (a refresh is refused while it is), a join or leave supersedes it,
+  and writes are keyed by room + `(userId, deviceId)`, so a peer-leave or
+  account-switch completion cannot settle another write. An indeterminate
+  fresh write is not retried: the next refresh reads the server identity or
+  is cancelled, never restoring the old `created_ts`. A new `created_ts`
+  reorders `oldest_membership`; no oldest-focus guard exists.
+- Retained rings (`pruneDepartedInboundRings`) and the 64-ring budget keep
+  keys that arrived; they cannot recover a key that never did. At capacity a
+  new sender is refused with `ring_capacity`.
+- Success is authenticated frames resuming (the received track decrypts,
+  `dropped= 0`), never an accepted membership write. No in-call repair has
+  been measured; it is **NOT TESTED**. The bridge enforces one pending fresh
+  write and fails closed on an unresolvable indeterminate one, but the D17
+  cooldown (once per 60 s), three-per-generation budget, user action and
+  oldest-focus guard belong to the unlanded repair controller. The 60 s
+  membership refresh and per-sender diagnostic do not repair.
+- For unresolved media loss, copy diagnostics; a clean leave/rejoin is a
+  possible fallback, not a guarantee or an in-call fix. For a suspected
+  identity/trust failure, check device identity and use the SDK-backed
+  verification flow as appropriate. Do not retry repeatedly, force an Olm
+  reset, delete the crypto store, or permit plaintext fallback.
+- The integrated live gate remains open: record actual membership refresh
+  and oldest-focus safety, observed cooldown and attempt limit, authenticated
+  media resumption and unchanged SFU connection, fail-closed trust failure,
+  and peer-leave/account-switch isolation. See the boundary section in
+  `docs/matrixrtc.md`. Do not replace historical rejoin evidence with an
+  unmeasured repair result.
+## 2026-12-11 — OPEN: Local AI package lanes PKG-AI-04..14 (lai-7)
+
+The Nix package requires the whisper, tesseract and llama runtimes on
+Linux and Bergamot on Linux x86_64 (lai-7b), and `--ai-status` plus the
+`ai_status_check` validator hook exist (lai-7a/7c). No other format
+stages a runtime yet, so Labs shows "not installed in this build" there
+by design and the validators judge the transcript in warn mode. Open:
+PKG-AI-04/05 Flatpak, PKG-AI-06/07 AppImage/deb/rpm, PKG-AI-08/09
+Windows (recipe change counts only once the runner image is rebuilt),
+PKG-AI-10/11 macOS (Bergamot unsupported; excluded from its expected
+set), PKG-AI-13/14 Snap, and PKG-AI-12's cross-platform ledger. Promote
+each lane warn -> required only after a rehearsal pipeline passes with
+the runtimes staged (CLAUDE.md §16). Every capability — transcription,
+OCR, translation, dictation, summarization — is LIVE: NOT TESTED on an
+installed package until a real model runs through it; a model test skip
+is not inference evidence. R1 (Bergamot source build off Linux x86_64)
+stays open behind PKG-AI-02/03.
+
 ## 2026-11-25 — KNOWN LIMIT: the catch-up card leaves out pin changes
 
 A pinned-message change carries no event id the card could open, so it is not listed.
@@ -2675,15 +2743,19 @@ ruma models as a TUPLE variant and which therefore lands on `Inconclusive` —
 bounded at 32 minutes and self-correcting once the SDK refreshes the version —
 so the `Forbidden` lever rarely fires on this endpoint.
 
-**KNOWN LIMITATION:** the hook is on the ROOM and THREAD timelines only.
-`retry_decryption_after_import` now also retries the OPEN thread's own
-timeline, so a key imported for the room decrypts that thread's replies
-without a further retry. A thread that is not open when the key arrives still
-decrypts only on its next retry.
+**KNOWN LIMITATION:** the automatic hook runs on the room, open-thread and
+context (jump-to-event) timelines. `retry_decryption_after_import` asks each
+open room and thread timeline for that room, and its context view, to retry.
+A closed view reads the SDK cache on reopening.
 
-**LIVE VALIDATION: PASS** (2026-09-15, on `e72d97d`). What it does NOT cover:
-Element interoperability, recovery across a room switch, and the THREAD
-timeline hook — the room hook is what was exercised.
+**EVIDENCE:** the registered automated cases for room, thread, context and
+backup-epoch recovery are listed under E2EE in `docs/feature-contracts.md`.
+**LIVE VALIDATION: PASS for the room hook only** (2026-09-15, on `e72d97d`).
+On `78a1ab00`, Element and Lightning exchanged encrypted text and media, and
+the room row recovered in place. The open thread failed to display the
+recovered reply until restart (`thread_reply_out_of_view`); the thread retry
+was already present in that build. Context recovery and wrong-session denial
+remain unverified on a live server.
 
 The mechanism this fix closes, recorded when it was still open: A user reported
 undecryptable messages that re-entering the recovery passphrase fixed. An

@@ -70,6 +70,8 @@ void RtcController::setClient(MatrixClient *client)
                 &RtcController::onSessionReceived);
         connect(m_client, &MatrixClient::rtcSessionReadFinished, this,
                 &RtcController::onSessionReadFinished);
+        connect(m_client, &MatrixClient::rtcSessionReadFailed, this,
+                &RtcController::onSessionReadFailed);
         connect(m_client, &MatrixClient::rtcSessionChanged, this,
                 &RtcController::onSessionPoked);
         connect(m_client, &MatrixClient::rtcTransportsReceived, this,
@@ -109,6 +111,7 @@ void RtcController::clearForNewSession()
     m_discoveryOp = 0;
     m_encryptedRooms.clear();
     m_canPublishMembership.clear();
+    m_stableQualified = false;
     m_permissionStale.clear();
     m_membershipRefusedAtMs.clear();
     m_permissionReads.clear();
@@ -211,6 +214,12 @@ void RtcController::setEncryptionResolver(EncryptionResolver resolver)
 void RtcController::setDeviceTrustResolver(DeviceTrustResolver resolver)
 {
     m_deviceTrustResolver = std::move(resolver);
+}
+
+void RtcController::notifyDeviceTrustChanged()
+{
+    if (!m_currentRoom.isEmpty())
+        Q_EMIT sessionChanged(m_currentRoom);
 }
 
 bool RtcController::roomEncrypted(const QString &roomId) const
@@ -531,6 +540,19 @@ void RtcController::flushPokes()
         m_pokeTimer.start(m_pokeCoalesceMs);
 }
 
+void RtcController::onSessionReadFailed(quint64 opId, const QString &roomId,
+                                        const QString &category)
+{
+    Q_UNUSED(roomId)
+    Q_UNUSED(category)
+    const auto pending = m_pendingReads.find(opId);
+    if (pending != m_pendingReads.end()) {
+        const QString pendingRoom = pending->roomId;
+        m_pendingReads.erase(pending);
+        m_roomsBeingRead.remove(pendingRoom);
+    }
+}
+
 void RtcController::onSessionReceived(quint64 opId,
                                       const RtcSessionData &session)
 {
@@ -557,6 +579,7 @@ void RtcController::onSessionReceived(quint64 opId,
         || previous.slotClosed != session.slotClosed
         || previous.slotPresent != session.slotPresent
         || previous.focusServiceUrl != session.focusServiceUrl
+        || previous.incompleteMembership != session.incompleteMembership
         || !std::equal(previous.participants.cbegin(),
                        previous.participants.cend(),
                        session.participants.cbegin(),
@@ -571,6 +594,9 @@ void RtcController::onSessionReceived(quint64 opId,
                                && a.intent == b.intent
                                && a.displayName == b.displayName
                                && a.avatarMxc == b.avatarMxc
+                               && a.protocol == b.protocol
+                               && a.memberInstance == b.memberInstance
+                               && a.authenticatedDevice == b.authenticatedDevice
                                && a.joinedAtMs == b.joinedAtMs
                                && a.authenticated == b.authenticated
                                && a.encrypted == b.encrypted;
@@ -686,7 +712,16 @@ int RtcController::authoritativeParticipantCount(const QString &roomId) const
         && it->source != QLatin1String("server")
         && it->source != QLatin1String("server-none"))
         return -1;
+    if (it->rawMembershipCapped || it->incompleteMembership)
+        return -1;
     return it->slotClosed ? 0 : int(it->participants.size());
+}
+
+bool RtcController::membershipIncomplete(const QString &roomId) const
+{
+    const auto it = m_sessions.constFind(roomId);
+    return it != m_sessions.cend()
+        && (it->incompleteMembership || it->rawMembershipCapped);
 }
 
 bool RtcController::membershipViewComplete(const QString &roomId) const
@@ -703,6 +738,7 @@ bool RtcController::membershipViewComplete(const QString &roomId) const
     // Rust truncates the read and the aggregated member list at these caps;
     // at either cap a missing member cannot be told apart from truncation.
     return !it->rawMembershipCapped
+        && !it->incompleteMembership
         && it->rawMembershipEvents < kMembershipRawEventCap
         && it->participants.size() < kMembershipMemberCap;
 }
@@ -862,7 +898,6 @@ QVariantMap RtcController::participantForIdentity(
         noteUnresolvedIdentity(identity, QStringLiteral("no live session"));
         return out;
     }
-    const RtcParticipant *matched = nullptr;
     int plainTried = 0;
     int sessionHashTried = 0;
     int stickyHashTried = 0;
@@ -873,17 +908,52 @@ QVariantMap RtcController::participantForIdentity(
             ++plainTried;
         if (!participant.hashedRtcIdentity.isEmpty())
             ++sessionHashTried;
-        if (participant.rtcIdentity != identity
-            && participant.hashedRtcIdentity != identity)
-            continue;
+    }
+
+    // A salted hash is bound to the sender, so it outranks an event-content
+    // rtcIdentity/memberInstance claim. Within the winning class a row with
+    // SDK-proven device identity cannot be made ambiguous by an unproven one.
+    const auto proven = [](const RtcParticipant &participant) {
+        return !participant.authenticatedDevice.isEmpty();
+    };
+    const auto consider = [&proven](const RtcParticipant *&matched,
+                                    const RtcParticipant &candidate) {
+        if (!matched) {
+            matched = &candidate;
+            return true;
+        }
+        if (proven(*matched) != proven(candidate)) {
+            if (!proven(*matched))
+                matched = &candidate;
+            return true;
+        }
         // A duplicate member id under two devices can produce the same hash.
         // Do not bind a key ring to whichever membership happened to sort first.
-        if (matched && (matched->userId != participant.userId
-                        || matched->deviceId != participant.deviceId)) {
-            noteUnresolvedIdentity(identity, QStringLiteral("ambiguous membership match"));
-            return {};
+        return matched->userId == candidate.userId
+            && matched->deviceId == candidate.deviceId;
+    };
+    const auto ambiguous = [&]() {
+        noteUnresolvedIdentity(identity,
+                               QStringLiteral("ambiguous membership match"));
+        return QVariantMap{};
+    };
+
+    const RtcParticipant *matched = nullptr;
+    for (const RtcParticipant &participant : it->participants) {
+        if (participant.hashedRtcIdentity != identity)
+            continue;
+        if (!consider(matched, participant))
+            return ambiguous();
+    }
+    if (!matched) {
+        for (const RtcParticipant &participant : it->participants) {
+            if (participant.rtcIdentity != identity
+                && (participant.memberInstance.isEmpty()
+                    || participant.memberInstance != identity))
+                continue;
+            if (!consider(matched, participant))
+                return ambiguous();
         }
-        matched = &participant;
     }
     if (matched) {
         out.insert(QStringLiteral("userId"), matched->userId);
@@ -895,6 +965,8 @@ QVariantMap RtcController::participantForIdentity(
         out.insert(QStringLiteral("focusServiceUrl"), matched->focusServiceUrl);
         out.insert(QStringLiteral("joinedAtMs"), matched->joinedAtMs);
         out.insert(QStringLiteral("wireFormat"), matched->wireFormat);
+        out.insert(QStringLiteral("protocol"), matched->protocol);
+        out.insert(QStringLiteral("memberInstance"), matched->memberInstance);
         out.insert(QStringLiteral("rtcIdentity"), matched->rtcIdentity);
         out.insert(QStringLiteral("hashedRtcIdentity"),
                    matched->hashedRtcIdentity);
@@ -1056,8 +1128,8 @@ QVariantList RtcController::ownOtherDeviceCandidates(const QString &roomId) cons
         candidate.userId = participant.userId;
         candidate.deviceId = participant.deviceId;
         candidate.displayName = participant.displayName;
-        candidate.trusted = participant.encrypted && participant.authenticated
-            && m_deviceTrustResolver
+        // Content-claimed device ids never authenticate; Rust rechecks the Olm sender and cross-signing on every handoff send/receive.
+        candidate.trusted = m_deviceTrustResolver
             && m_deviceTrustResolver(participant.userId, participant.deviceId);
         newest.insert(key, candidate);
     }
@@ -1094,6 +1166,34 @@ QVariantList RtcController::ownOtherDeviceCandidates(const QString &roomId) cons
     return out;
 }
 
+QVariantMap RtcController::ownMembership(const QString &roomId) const
+{
+    QVariantMap out;
+    const auto it = m_sessions.constFind(roomId);
+    if (it == m_sessions.cend() || it->slotClosed)
+        return out;
+    std::optional<RtcMembershipHandle> best;
+    QString bestDevice;
+    for (const RtcParticipant &participant : it->participants) {
+        if (!participant.ownDevice)
+            continue;
+        const auto handle = membershipHandleFor(participant);
+        if (!handle)
+            continue;
+        if (best && best->joinedAtMs >= handle->joinedAtMs)
+            continue;
+        best = handle;
+        bestDevice = participant.deviceId;
+    }
+    if (!best)
+        return out;
+    out.insert(QStringLiteral("protocol"), best->protocol);
+    out.insert(QStringLiteral("memberId"), best->memberId);
+    out.insert(QStringLiteral("joinedAtMs"), best->joinedAtMs);
+    out.insert(QStringLiteral("deviceId"), bestDevice);
+    return out;
+}
+
 QString RtcController::focusUrlFor(const QString &roomId) const
 {
     const QString oldest = sessionFocusFor(roomId);
@@ -1124,6 +1224,24 @@ bool RtcController::usesLegacyFocusFor(const QString &roomId) const
             return true;
     }
     return false;
+}
+
+bool RtcController::legacyFocusAllowsFreshMembership(const QString &roomId) const
+{
+    if (!usesLegacyFocusFor(roomId))
+        return true;
+    const auto session = m_sessions.constFind(roomId);
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const auto &members = session->participants;
+    const auto isLive = [now](const RtcParticipant &member) {
+        return member.expiresAtMs == 0 || member.expiresAtMs > now;
+    };
+    const auto oldest = std::find_if(members.cbegin(), members.cend(), isLive);
+    return oldest != members.cend() && !oldest->ownDevice
+        && std::any_of(std::next(oldest), members.cend(),
+                       [&](const RtcParticipant &member) {
+                           return member.ownDevice && isLive(member);
+                       });
 }
 
 QStringList RtcController::subscriberFocusUrlsFor(const QString &roomId) const
@@ -1194,6 +1312,18 @@ RtcController::JoinBlock RtcController::joinBlock(const QString &roomId) const
         return JoinBlock::NoMediaTransport;
     if (publishRefused(roomId))
         return JoinBlock::NoPermission;
+    if (it != m_sessions.cend() && roomEncrypted(roomId)) {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        for (const RtcParticipant &participant : it->participants) {
+            if (participant.expiresAtMs > 0 && participant.expiresAtMs <= now)
+                continue;
+            const bool stableMember =
+                participant.protocol == QLatin1String("stable4143")
+                || participant.wireFormat == QLatin1String("rtc");
+            if (stableMember && participant.authenticatedDevice.isEmpty())
+                return JoinBlock::UnresolvedTrust;
+        }
+    }
     return JoinBlock::None;
 }
 
@@ -1210,6 +1340,72 @@ QString RtcController::joinBlockReason(const QString &roomId) const
     case JoinBlock::NetworkRoute:     return QStringLiteral("network_route");
     case JoinBlock::NoPermission:      return QStringLiteral("no_permission");
     case JoinBlock::MediaEncryptionUnavailable:
+        return QStringLiteral("media_encryption_unavailable");
+    case JoinBlock::UnresolvedTrust:
+        return QStringLiteral("unresolved_trust");
+    }
+    return QStringLiteral("unsupported");
+}
+
+void RtcController::setStableQualified(bool qualified)
+{
+    if (m_stableQualified == qualified)
+        return;
+    m_stableQualified = qualified;
+    Q_EMIT availabilityChanged();
+}
+
+RtcController::Capability RtcController::capabilityFor(const QString &roomId) const
+{
+    switch (joinBlock(roomId)) {
+    case JoinBlock::Unsupported:      return Capability::Unsupported;
+    case JoinBlock::Undiscovered:     return Capability::Undiscovered;
+    case JoinBlock::NoTransport:      return Capability::NoTransport;
+    case JoinBlock::DiscoveryFailed:  return Capability::DiscoveryFailed;
+    case JoinBlock::SessionClosed:    return Capability::ClosedSlot;
+    case JoinBlock::NoMediaTransport: return Capability::NoMediaTransport;
+    case JoinBlock::NetworkRoute:     return Capability::NetworkRoute;
+    case JoinBlock::NoPermission:     return Capability::NoPermission;
+    case JoinBlock::MediaEncryptionUnavailable:
+        return Capability::MediaEncryptionUnavailable;
+    case JoinBlock::UnresolvedTrust:  return Capability::UnresolvedTrust;
+    case JoinBlock::None:             break;
+    }
+    const auto it = m_sessions.constFind(roomId);
+    if (it == m_sessions.cend())
+        return Capability::LegacyAvailable;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    bool hasStable = false;
+    for (const RtcParticipant &participant : it->participants) {
+        if (participant.expiresAtMs > 0 && participant.expiresAtMs <= now)
+            continue;
+        const bool stableMember =
+            participant.protocol == QLatin1String("stable4143")
+            || participant.wireFormat == QLatin1String("rtc");
+        if (!stableMember)
+            continue;
+        hasStable = true;
+    }
+    if (hasStable && m_stableQualified)
+        return Capability::StableAvailable;
+    return Capability::LegacyAvailable;
+}
+
+QString RtcController::capabilityReason(const QString &roomId) const
+{
+    switch (capabilityFor(roomId)) {
+    case Capability::LegacyAvailable: return QStringLiteral("legacy_available");
+    case Capability::StableAvailable: return QStringLiteral("stable_available");
+    case Capability::DiscoveryFailed: return QStringLiteral("discovery_failed");
+    case Capability::Unsupported:     return QStringLiteral("unsupported");
+    case Capability::ClosedSlot:      return QStringLiteral("closed_slot");
+    case Capability::UnresolvedTrust: return QStringLiteral("unresolved_trust");
+    case Capability::Undiscovered:    return QStringLiteral("undiscovered");
+    case Capability::NoTransport:     return QStringLiteral("no_transport");
+    case Capability::NoMediaTransport: return QStringLiteral("no_media_transport");
+    case Capability::NetworkRoute:    return QStringLiteral("network_route");
+    case Capability::NoPermission:    return QStringLiteral("no_permission");
+    case Capability::MediaEncryptionUnavailable:
         return QStringLiteral("media_encryption_unavailable");
     }
     return QStringLiteral("unsupported");

@@ -366,7 +366,7 @@ pub(crate) async fn run_membership_reconciler(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+    use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
     use matrix_sdk::ruma::{room_id, user_id, RoomId};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use matrix_sdk_base::RequestedRequiredStates;
@@ -487,7 +487,7 @@ mod tests {
         let request = confirm_request(&rooms);
         assert!(request.since.is_some(), "a since-less v3 /sync consumes to-device messages");
         assert_eq!(request.since.as_deref(), Some("0"));
-        use matrix_sdk::ruma::api::{auth_scheme::SendAccessToken, OutgoingRequest, SupportedVersions};
+        use matrix_sdk::ruma::api::{auth_scheme::SendAccessToken, OutgoingRequestExt, SupportedVersions};
         let versions = SupportedVersions::from_parts(&["v1.11".to_owned()], &BTreeMap::new());
         let http = request
             .try_into_http_request::<Vec<u8>>(

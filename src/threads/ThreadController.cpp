@@ -42,7 +42,7 @@ ThreadController::ThreadController(QObject *parent)
         [this](const QString &tag) -> AttachmentQueueModel::Entry * {
             for (auto &entries : m_parkedAttachments)
                 for (auto &entry : entries)
-                    if (entry.posterTag == tag)
+                    if (entry.posterTag == tag || entry.variantTag == tag)
                         return &entry;
             return nullptr;
         });
@@ -50,7 +50,8 @@ ThreadController::ThreadController(QObject *parent)
         [this](const QString &id) -> AttachmentQueueModel::Entry * {
             for (auto &entries : m_parkedAttachments)
                 for (auto &entry : entries)
-                    if (entry.artifactId == id)
+                    if (entry.artifactId == id
+                        || entry.preVariantArtifactId == id)
                         return &entry;
             return nullptr;
         });
@@ -787,6 +788,12 @@ int ThreadController::insertMention(const QString &userId,
     return res.cursorPos;
 }
 
+void ThreadController::requestQuote(const QString &text)
+{
+    if (!text.isEmpty())
+        Q_EMIT quoteInsertRequested(text);
+}
+
 bool ThreadController::pollsSupported() const
 {
     return m_client && m_client->supportsPolls() && supported();
@@ -910,6 +917,7 @@ bool ThreadController::dispatchAttachments()
         if (entries[row].state != QLatin1String("queued"))
             continue;
         entries[row].sendRequested = true;
+        m_attachments->prioritizeSendPreparation(entries[row]);
         if (!m_replyToEventId.isEmpty())
             entries[row].replyToEventId = m_replyToEventId;
         any = true;
@@ -932,11 +940,13 @@ void ThreadController::pumpAttachments()
             return;
         if (state != QLatin1String("queued") || !entries[row].sendRequested)
             continue;
-        if (entries[row].posterPending || entries[row].artifactPending)
+        if (entries[row].posterPending || entries[row].artifactPending
+            || entries[row].variantApplyRequest != 0)
             return;
         dispatchAttachment(row);
         if (entries[row].state == QLatin1String("dispatching")
-            || entries[row].posterPending)
+            || entries[row].posterPending || entries[row].artifactPending
+            || entries[row].variantApplyRequest != 0)
             return;
     }
 }
@@ -954,7 +964,8 @@ void ThreadController::dispatchEntry(AttachmentQueueModel::Entry &entry,
 {
     if (!m_client || roomId.isEmpty() || rootEventId.isEmpty()
         || entry.state != QLatin1String("queued") || !entry.sendRequested
-        || entry.posterPending || entry.artifactPending)
+        || entry.posterPending || entry.artifactPending
+        || entry.variantApplyRequest != 0)
         return;
     quint64 opId = 0;
     // The same metadata policy as the room composer, at this send path's own
@@ -974,6 +985,12 @@ void ThreadController::dispatchEntry(AttachmentQueueModel::Entry &entry,
                          "Settings, Privacy.");
         return;
     }
+    if (prepared == AttachmentQueueModel::SendImage::Stale) {
+        entry.state = QStringLiteral("failed");
+        entry.error = tr("The file changed since it was attached. Remove it "
+                         "and attach the current version again.");
+        return;
+    }
     if (entry.spoiler) {
         opId = entry.isSvg ? 0 : m_client->sendSpoilerMedia(
             roomId, rootEventId,
@@ -983,7 +1000,7 @@ void ThreadController::dispatchEntry(AttachmentQueueModel::Entry &entry,
             entry.posterHeight, entry.replyToEventId);
     } else if (entry.localPath.isEmpty() && !entry.caption.isEmpty()) {
         opId = m_client->sendCaptionedAttachmentBytes(
-            m_roomId, m_rootEventId, sendData, entry.fileName, entry.mime,
+            roomId, rootEventId, sendData, entry.fileName, entry.mime,
             entry.caption, entry.width, entry.height, entry.replyToEventId);
     } else if (entry.localPath.isEmpty()) {
         opId = m_client->sendThreadAttachmentBytes(
@@ -1169,10 +1186,12 @@ void ThreadController::pumpParked(const QString &key)
             return;
         if (entry.state != QLatin1String("queued") || !entry.sendRequested)
             continue;
-        if (entry.posterPending || entry.artifactPending)
+        if (entry.posterPending || entry.artifactPending
+            || entry.variantApplyRequest != 0)
             return;
         dispatchEntry(entry, roomId, rootEventId);
-        if (entry.state == QLatin1String("dispatching") || entry.posterPending)
+        if (entry.state == QLatin1String("dispatching") || entry.posterPending
+            || entry.artifactPending || entry.variantApplyRequest != 0)
             return;
     }
 }

@@ -277,7 +277,7 @@ mod tests {
 
     use matrix_sdk::{
         authentication::matrix::MatrixSession,
-        ruma::{api::client::sync::sync_events::v5, room_id, OwnedDeviceId, OwnedUserId},
+        ruma::{api::client::sync::sync_events::msc4186 as v5, room_id, OwnedDeviceId, OwnedUserId},
         store::RoomLoadSettings,
         Client, SessionMeta, SessionTokens,
     };

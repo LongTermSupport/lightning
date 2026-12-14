@@ -350,7 +350,7 @@ mod tests {
 
     use matrix_sdk::ruma::api::{
         auth_scheme::SendAccessToken, client::uiaa::AuthFlow, OutgoingRequest,
-        SupportedVersions,
+        OutgoingRequestExt, SupportedVersions,
     };
 
     use super::*;
