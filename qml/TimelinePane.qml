@@ -6742,18 +6742,36 @@ Rectangle {
                 if (app.forward.selectedCount === 0 || !pane.timeline)
                     return false
                 const ids = app.forward.selectedEventIds()
-                const model = pane.timeline
+                if (ids.length === 0)
+                    return false
+                const threadModel = pane.thread ? pane.thread.model : null
+                const models = [pane.timeline, threadModel]
                 let roomId = ""
                 for (let i = 0; i < ids.length; ++i) {
                     const id = ids[i]
-                    const idRoom = model.realRoomIdForEvent(id)
-                    if (idRoom === "")
+                    let model = null
+                    let idRoom = ""
+                    for (let m = 0; m < models.length; ++m) {
+                        const candidate = models[m]
+                        if (!candidate
+                                || (candidate.roomId || "").indexOf("\u001fctx\u001f") >= 0)
+                            continue
+                        const candidateRoom = candidate.realRoomIdForEvent(id)
+                        if (candidateRoom !== "") {
+                            model = candidate
+                            idRoom = candidateRoom
+                            break
+                        }
+                    }
+                    if (!model)
                         return false
                     if (roomId === "")
                         roomId = idRoom
                     else if (roomId !== idRoom)
                         return false
-                    const threadRoot = model.messageDetails(id).threadRootId || ""
+                    const threadRoot = threadModel && model === threadModel
+                          ? (pane.thread.rootEventId || "")
+                          : (model.messageDetails(id).threadRootId || "")
                     if (!app.messageExpiry.canSchedule(idRoom, id, threadRoot))
                         return false
                 }
@@ -6770,8 +6788,21 @@ Rectangle {
                                 ? app.accounts.activeUserId
                                 : (app.messageExpiry
                                    ? app.messageExpiry.accountUserId : "")
-                expiryDialogItem.openFor(
-                    pane.timeline.realRoomIdForEvent(ids[0]), ids, "", account)
+                const threadModel = pane.thread ? pane.thread.model : null
+                let explicitRoot = ""
+                if (threadModel) {
+                    for (let i = 0; i < ids.length; ++i) {
+                        if (pane.timeline.realRoomIdForEvent(ids[i]) === ""
+                                && threadModel.realRoomIdForEvent(ids[i]) !== "") {
+                            explicitRoot = pane.thread.rootEventId || ""
+                            break
+                        }
+                    }
+                }
+                const roomId = pane.timeline.realRoomIdForEvent(ids[0])
+                               || (threadModel
+                                   ? threadModel.realRoomIdForEvent(ids[0]) : "")
+                expiryDialogItem.openFor(roomId, ids, explicitRoot, account)
             }
             color: AppTheme.surface
             RowLayout {
@@ -6805,7 +6836,7 @@ Rectangle {
                     onClicked: app.forward.cancelSelecting()
                 }
                 AppButton {
-                    objectName: "selectionRemoveLaterButton"
+                    objectName: "bulkRedactionRemoveLater"
                     visible: selectionBar.expiryEligible
                     text: qsTr("Remove later…")
                     kind: "secondary"

@@ -47804,12 +47804,12 @@ Proposed audience
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
         <location filename="../qml/TimelinePane.qml" line="+391"/>
-        <location line="+6070"/>
+        <location line="+6101"/>
         <source>Space</source>
         <translation>空间</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7045"/>
+        <location filename="../qml/TimelinePane.qml" line="-7076"/>
         <location line="+976"/>
         <source>Home</source>
         <translation>主页</translation>
@@ -48316,7 +48316,7 @@ Proposed audience
         <translation>返回最新消息</translation>
     </message>
     <message numerus="yes">
-        <location line="+323"/>
+        <location line="+354"/>
         <source>%n message(s) selected</source>
         <translation>
             <numerusform>已选中 %n 条消息</numerusform>
@@ -48629,9 +48629,9 @@ Proposed audience
     </message>
     <message>
         <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-7543"/>
+        <location filename="../qml/TimelinePane.qml" line="-7574"/>
         <location line="+5"/>
-        <location line="+7715"/>
+        <location line="+7746"/>
         <source>Room</source>
         <translation>房间</translation>
     </message>
@@ -48687,21 +48687,21 @@ Proposed audience
         <translation>这些房间会继续存在，你也仍在其中 —— 它们只是离开这个空间的列表。</translation>
     </message>
     <message>
-        <location line="-1573"/>
-        <location line="+258"/>
+        <location line="-1604"/>
+        <location line="+289"/>
         <location line="+1329"/>
         <location line="+77"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location line="-6672"/>
+        <location line="-6703"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation>查看个人资料</translation>
     </message>
     <message>
-        <location line="+5889"/>
+        <location line="+5920"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
         <translation>图片 (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>
@@ -48778,7 +48778,7 @@ Proposed audience
         <translation>拖放文件以添加附件</translation>
     </message>
     <message>
-        <location line="-5852"/>
+        <location line="-5883"/>
         <source>Join space</source>
         <translation>加入空间</translation>
     </message>

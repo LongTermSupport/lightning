@@ -47973,12 +47973,12 @@ Proposed audience
 <context>
     <name>TimelinePane</name>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="+7817"/>
+        <location filename="../qml/TimelinePane.qml" line="+7848"/>
         <source>Only Space admins can change this.</source>
         <translation>Only Space admins can change this.</translation>
     </message>
     <message>
-        <location line="-6749"/>
+        <location line="-6780"/>
         <source>Seen by 1 person</source>
         <translation type="unfinished"></translation>
     </message>
@@ -47998,12 +47998,12 @@ Proposed audience
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
         <location filename="../qml/TimelinePane.qml" line="+391"/>
-        <location line="+6070"/>
+        <location line="+6101"/>
         <source>Space</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7045"/>
+        <location filename="../qml/TimelinePane.qml" line="-7076"/>
         <location line="+976"/>
         <source>Home</source>
         <translation type="unfinished"></translation>
@@ -48510,7 +48510,7 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
-        <location line="+323"/>
+        <location line="+354"/>
         <source>%n message(s) selected</source>
         <translation>
             <numerusform>%n message selected</numerusform>
@@ -48828,9 +48828,9 @@ Proposed audience
     </message>
     <message>
         <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-7543"/>
+        <location filename="../qml/TimelinePane.qml" line="-7574"/>
         <location line="+5"/>
-        <location line="+7715"/>
+        <location line="+7746"/>
         <source>Room</source>
         <translation type="unfinished"></translation>
     </message>
@@ -48889,21 +48889,21 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-1573"/>
-        <location line="+258"/>
+        <location line="-1604"/>
+        <location line="+289"/>
         <location line="+1329"/>
         <location line="+77"/>
         <source>Cancel</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-6672"/>
+        <location line="-6703"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+5889"/>
+        <location line="+5920"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
         <translation type="unfinished"></translation>
     </message>
@@ -48975,7 +48975,7 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-5852"/>
+        <location line="-5883"/>
         <source>Join space</source>
         <translation type="unfinished"></translation>
     </message>

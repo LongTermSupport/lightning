@@ -48020,7 +48020,7 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location line="+21"/>
-        <location filename="../qml/TimelinePane.qml" line="+8138"/>
+        <location filename="../qml/TimelinePane.qml" line="+8169"/>
         <source>Remove</source>
         <translation>Entfernen</translation>
     </message>
@@ -48064,8 +48064,8 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location line="+29"/>
-        <location filename="../qml/TimelinePane.qml" line="-6565"/>
-        <location line="+6070"/>
+        <location filename="../qml/TimelinePane.qml" line="-6596"/>
+        <location line="+6101"/>
         <source>Space</source>
         <translation>Space</translation>
     </message>
@@ -48089,9 +48089,9 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location filename="../qml/SpaceLobby.qml" line="+142"/>
-        <location filename="../qml/TimelinePane.qml" line="-7073"/>
+        <location filename="../qml/TimelinePane.qml" line="-7104"/>
         <location line="+5"/>
-        <location line="+7715"/>
+        <location line="+7746"/>
         <source>Room</source>
         <translation>Raum</translation>
     </message>
@@ -48145,7 +48145,7 @@ Vorgeschlagene Zielgruppe
         <translation>%1 auswählen</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7247"/>
+        <location filename="../qml/TimelinePane.qml" line="-7278"/>
         <source>Seen by 1 person</source>
         <translation>Von 1 Person gesehen</translation>
     </message>
@@ -48677,7 +48677,7 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location line="+81"/>
-        <location line="+258"/>
+        <location line="+289"/>
         <location line="+1329"/>
         <location line="+77"/>
         <source>Cancel</source>
@@ -49008,7 +49008,7 @@ Vorgeschlagene Zielgruppe
         <translation>Dateien zum Anhängen hier ablegen</translation>
     </message>
     <message>
-        <location line="-5852"/>
+        <location line="-5883"/>
         <source>Join space</source>
         <translation>Space beitreten</translation>
     </message>

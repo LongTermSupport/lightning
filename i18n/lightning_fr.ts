@@ -48026,12 +48026,12 @@ Audience proposée
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
         <location filename="../qml/TimelinePane.qml" line="+391"/>
-        <location line="+6070"/>
+        <location line="+6101"/>
         <source>Space</source>
         <translation>Espace</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7045"/>
+        <location filename="../qml/TimelinePane.qml" line="-7076"/>
         <location line="+976"/>
         <source>Home</source>
         <translation>Accueil</translation>
@@ -48538,7 +48538,7 @@ Audience proposée
         <translation>Revenir au message le plus récent</translation>
     </message>
     <message numerus="yes">
-        <location line="+323"/>
+        <location line="+354"/>
         <source>%n message(s) selected</source>
         <translation>
             <numerusform>%n message sélectionné</numerusform>
@@ -48856,9 +48856,9 @@ Audience proposée
     </message>
     <message>
         <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-7543"/>
+        <location filename="../qml/TimelinePane.qml" line="-7574"/>
         <location line="+5"/>
-        <location line="+7715"/>
+        <location line="+7746"/>
         <source>Room</source>
         <translation>Salon</translation>
     </message>
@@ -48917,21 +48917,21 @@ Audience proposée
         <translation>Les salons continuent d&apos;exister et vous y restez — ils quittent seulement la liste de cet espace.</translation>
     </message>
     <message>
-        <location line="-1573"/>
-        <location line="+258"/>
+        <location line="-1604"/>
+        <location line="+289"/>
         <location line="+1329"/>
         <location line="+77"/>
         <source>Cancel</source>
         <translation>Annuler</translation>
     </message>
     <message>
-        <location line="-6672"/>
+        <location line="-6703"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation>Voir le profil</translation>
     </message>
     <message>
-        <location line="+5889"/>
+        <location line="+5920"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
         <translation>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>
@@ -49008,7 +49008,7 @@ Audience proposée
         <translation>Déposez des fichiers pour les joindre</translation>
     </message>
     <message>
-        <location line="-5852"/>
+        <location line="-5883"/>
         <source>Join space</source>
         <translation>Rejoindre l&apos;espace</translation>
     </message>

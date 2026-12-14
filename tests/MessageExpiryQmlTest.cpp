@@ -1050,7 +1050,7 @@ ApplicationWindow {
         QCOMPARE(controller.forward()->selectedCount(), 2);
 
         auto *button = waitChild<QObject>(
-            bar, QStringLiteral("selectionRemoveLaterButton"));
+            bar, QStringLiteral("bulkRedactionRemoveLater"));
         QVERIFY(button);
         QTRY_VERIFY(button->property("visible").toBool());
         click(button);
@@ -1105,7 +1105,7 @@ ApplicationWindow {
                                           QStringLiteral("messageSelectionBar"));
         QVERIFY(bar);
         auto *button = waitChild<QObject>(
-            bar, QStringLiteral("selectionRemoveLaterButton"));
+            bar, QStringLiteral("bulkRedactionRemoveLater"));
         QVERIFY(button);
 
         controller.forward()->beginSelecting(roomId);
@@ -1115,6 +1115,76 @@ ApplicationWindow {
         controller.forward()->toggleSelected(peer.eventId, {});
         QCOMPARE(controller.forward()->selectedCount(), 2);
         QTRY_VERIFY(!button->property("visible").toBool());
+    }
+
+    void selectionBarOffersRemoveLaterForOwnThreadReply()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller, QStringLiteral("alice-selthread")));
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString roomId = firstRoomId(controller);
+        QVERIFY(!roomId.isEmpty());
+        const QString rootId = QStringLiteral("$root:selthread");
+        const QString replyId = QStringLiteral("$reply:selthread");
+        const TimelineEvent rootEvent = message(
+            roomId, rootId, QStringLiteral("@peer:mock.local"),
+            TimelineEvent::Sent);
+        TimelineEvent reply = message(roomId, replyId, mock->currentUserId(),
+                                      TimelineEvent::Sent);
+        reply.threadRootId = rootId;
+        seed(controller, roomId, {rootEvent});
+        seed(controller, roomId, {rootEvent, reply},
+             MatrixClient::threadTimelineId(roomId, rootId));
+        enableExpiry(controller, mock);
+
+        controller.thread()->openThread(roomId, rootId);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            controller.thread()->model()->realRoomIdForEvent(replyId) == roomId,
+            kSignalTimeoutMs);
+        QVERIFY(controller.timeline()->realRoomIdForEvent(replyId).isEmpty());
+
+        Scene scene;
+        const QString sceneText = QStringLiteral(R"QML(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+ApplicationWindow {
+    width: 900
+    height: 700
+    visible: true
+    color: AppTheme.background
+    TimelinePane { anchors.fill: parent }
+}
+)QML");
+        QVERIFY(buildScene(controller, sceneText, scene));
+        auto *bar = waitChild<QQuickItem>(
+            scene.window.get(), QStringLiteral("messageSelectionBar"));
+        QVERIFY(bar);
+        auto *button = waitChild<QObject>(
+            bar, QStringLiteral("bulkRedactionRemoveLater"));
+        QVERIFY(button);
+
+        controller.forward()->beginSelecting(roomId);
+        controller.forward()->toggleSelected(replyId, {});
+        QCOMPARE(controller.forward()->selectedCount(), 1);
+        QTRY_VERIFY(button->property("visible").toBool());
+        click(button);
+        QObject *dialog = waitChild<QObject>(
+            bar, QStringLiteral("messageExpiryDialog"));
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QCOMPARE(dialog->property("messageCount").toInt(), 1);
+        auto *schedule = dialog->findChild<QObject *>(
+            QStringLiteral("messageExpirySchedule"));
+        QVERIFY(schedule);
+        click(schedule);
+        QTRY_COMPARE(dialog->property("resultStatus").toString(),
+                     QStringLiteral("ok"));
+        QCOMPARE(controller.messageExpiry()->pending().size(), 1);
+        QCOMPARE(controller.messageExpiry()->pending().first().toMap()
+                     .value(QStringLiteral("threadRootId")).toString(),
+                 rootId);
     }
 
     void noVisibleStringPromisesMoreThanTheServerRemoval()
