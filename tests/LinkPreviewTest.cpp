@@ -424,6 +424,39 @@ false);
         QCOMPARE(client.requestedUrls.size(), 0);
     }
 
+    void freshEventRowFetchesOnlyAfterShowWhenAutoLoadIsOff()
+    {
+        FakeClient client;
+        LinkPreviewController controller;
+        controller.setClient(&client);
+        controller.setAutoLoadUnencrypted(false);
+        controller.setAllowEncrypted(false);
+
+        const QString room = QStringLiteral("!room:example.org");
+        const QString event = QStringLiteral("$stable");
+        const QString body = QStringLiteral("see https://example.org/small.png");
+
+        QVariantMap state = controller.previewForEvent(room, event, body, false);
+        QCOMPARE(state.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("requires_action"));
+        QCOMPARE(client.requestedUrls.size(), 0);
+
+        state = controller.previewForEvent(room, event, body, false);
+        QCOMPARE(state.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("requires_action"));
+        QCOMPARE(client.requestedUrls.size(), 0);
+
+        controller.requestPreviewForEvent(room, event);
+        QCOMPARE(client.requestedUrls.size(), 1);
+        QCOMPARE(client.requestedUrls.first(),
+                 QStringLiteral("https://example.org/small.png"));
+
+        state = controller.previewForEvent(room, event, body, false);
+        QCOMPARE(state.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("loading"));
+        QCOMPARE(client.requestedUrls.size(), 1);
+    }
+
     void encryptedRoomNeverAutoLoads()
     {
         FakeClient client;
