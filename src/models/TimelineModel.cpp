@@ -1071,7 +1071,8 @@ bool isOmittedStateRow(const TimelineEvent &e)
 {
     return isRtcMembershipKind(e.stateKind)
         || (e.stateKind == QLatin1String("hidden_event")
-            && !e.threadRootId.isEmpty());
+            && (!e.threadRootId.isEmpty()
+                || e.stateTarget == QLatin1String("m.reaction")));
 }
 }
 

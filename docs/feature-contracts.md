@@ -2372,8 +2372,9 @@ advice) by `rust/src/profilefields.rs` and `ProfileFieldsManager`
   room-activity group, italic, never their content. They stay visible when
   room activity is hidden.
 - Still hidden: MatrixRTC membership (a call room carries thousands);
-  redacted reactions. State events already show as room activity under their
-  own toggles.
+  redacted reactions; reactions whose content fails to parse (the SDK adds
+  those items past the filter, so the model omits them). State events already
+  show as room activity under their own toggles.
 - Reactions, edits and redactions are folded by the SDK and never get rows of
   their own.
 - §8 holds: hidden events inside threads are not shown anywhere, in either
