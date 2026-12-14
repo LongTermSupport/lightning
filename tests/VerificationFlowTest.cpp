@@ -1137,6 +1137,9 @@ private Q_SLOTS:
 
         sdk("unknown");
         snapshot(false, false);
+        QCOMPARE(app.sessionTrustState(),
+                 QStringLiteral("Cross-signing unavailable"));
+        snapshot(true, false);
         QCOMPARE(app.sessionTrustState(), QStringLiteral("Unknown"));
 
         sdk("verified");

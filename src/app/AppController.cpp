@@ -8145,10 +8145,10 @@ QString AppController::sessionTrustStateFor(const QString &sdkVerificationState,
     if (sdkVerificationState == QLatin1String("verified"))
         return deviceCrossSigned ? QStringLiteral("Verified")
                                  : QStringLiteral("Not verified");
-    if (sdkVerificationState == QLatin1String("unknown"))
-        return QStringLiteral("Unknown");
     if (!ownIdentityAvailable)
         return QStringLiteral("Cross-signing unavailable");
+    if (sdkVerificationState == QLatin1String("unknown"))
+        return QStringLiteral("Unknown");
     if (sdkVerificationState == QLatin1String("unverified") || !deviceCrossSigned)
         return QStringLiteral("Not verified");
     return QStringLiteral("Verified");
