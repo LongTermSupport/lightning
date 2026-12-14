@@ -330,6 +330,7 @@ Popup {
 
         Flickable {
             id: menuScroll
+            objectName: "accountMenuScroll"
             anchors.fill: parent
             anchors.bottomMargin: accountFooter.height + AppTheme.spacing10
             clip: true

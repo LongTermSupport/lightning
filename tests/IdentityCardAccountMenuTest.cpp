@@ -1661,13 +1661,34 @@ Item {
         QTRY_VERIFY_WITH_TIMEOUT(
             popupItem->height() <= m_window->height() - 24 + 1, 3000);
 
-        QQuickItem *flick = nullptr;
-        for (QQuickItem *child : content->childItems())
-            if (child->inherits("QQuickFlickable"))
-                flick = child;
-        QVERIFY(flick);
+        auto *flick = qobject_cast<QQuickItem *>(
+            find(QStringLiteral("accountMenuScroll")));
+        QVERIFY2(flick, "the switcher scroll surface was not found by name");
+        QTest::qWait(200);
+        auto *flickContent = flick->property("contentItem").value<QQuickItem *>();
+        QQuickItem *column = flickContent && !flickContent->childItems().isEmpty()
+                                 ? flickContent->childItems().first()
+                                 : nullptr;
+        auto *cards = qobject_cast<QQuickItem *>(
+            find(QStringLiteral("identityCardList")));
+        qWarning() << "DIAG popupH=" << popupItem->height()
+                   << "contentH=" << content->height()
+                   << "flickH=" << flick->height()
+                   << "flickContentH="
+                   << flick->property("contentHeight").toReal()
+                   << "flickContentItemH="
+                   << (flickContent ? flickContent->height() : -1)
+                   << "columnH=" << (column ? column->height() : -1)
+                   << "columnImplicitH="
+                   << (column ? column->property("implicitHeight").toReal() : -1)
+                   << "hasActive="
+                   << menu->property("hasActiveAccount").toBool()
+                   << "cards=" << (cards ? cards->property("count").toInt() : -1)
+                   << "cardListH=" << (cards ? cards->height() : -1);
         QTRY_VERIFY_WITH_TIMEOUT(
-            flick->property("contentHeight").toReal() > flick->height() + 1, 3000);
+            flick->property("contentHeight").toReal() > flick->height() + 1
+                && flick->height() > 0,
+            3000);
 
         QQuickItem *bar = nullptr;
         for (QQuickItem *child : flick->childItems())
