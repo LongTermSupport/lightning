@@ -11548,18 +11548,18 @@ mod tests {
         server
             .mock_room_send_state()
             .expect_any_access_token()
-            .respond_with_code_and_json(
-                403,
-                json!({ "errcode": "M_FORBIDDEN", "error": "Forbidden" }),
-            )
+            .with_delay(std::time::Duration::from_secs(3))
+            .ok(matrix_sdk::ruma::event_id!("$legacy-event"))
+            .mock_once()
             .mount()
             .await;
         server
             .mock_room_send_state()
             .expect_any_access_token()
-            .with_delay(std::time::Duration::from_secs(3))
-            .ok(matrix_sdk::ruma::event_id!("$legacy-event"))
-            .mock_once()
+            .respond_with_code_and_json(
+                403,
+                json!({ "errcode": "M_FORBIDDEN", "error": "Forbidden" }),
+            )
             .mount()
             .await;
         server
@@ -11769,6 +11769,7 @@ mod tests {
             .await;
         server
             .mock_room_send_state()
+            .expect_any_access_token()
             .ok(matrix_sdk::ruma::event_id!("$legacy-event"))
             .mount()
             .await;
