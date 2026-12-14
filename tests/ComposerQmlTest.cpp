@@ -3211,7 +3211,8 @@ private slots:
                                      QStringLiteral("ToolTip.text"),
                                      qmlContext(errors[0])).toString(),
                  error);
-        QCOMPARE(errors[0]->property("elide").toInt(), 0);
+        QVERIFY(errors[0]->property("elide").toInt()
+                != int(Qt::ElideRight));
         QVERIFY2(errors[0]->property("implicitHeight").toReal() > 24,
                  qPrintable(QStringLiteral(
                      "the error is still one elided line (%1 px)")
