@@ -401,7 +401,27 @@ void StoreUnlockControllerTest::failureReasonsAreSurfacedInTheMessage()
     QVERIFY(StoreUnlockController::describe(
                 QStringLiteral("the passphrase vault is not available"),
                 QStringLiteral("enroll"))
-                .contains(QStringLiteral("storage location")));
+                .contains(QStringLiteral("temporarily unavailable")));
+    QVERIFY(!StoreUnlockController::describe(
+                 QStringLiteral("the passphrase vault is not available"),
+                 QStringLiteral("enroll"))
+                 .contains(QStringLiteral("storage location")));
+    QVERIFY(StoreUnlockController::describe(
+                QStringLiteral("the passphrase vault returned no answer"),
+                QStringLiteral("enroll"))
+                .contains(QStringLiteral("temporarily unavailable")));
+    QVERIFY(!StoreUnlockController::describe(
+                 QStringLiteral("the passphrase vault returned no answer"),
+                 QStringLiteral("enroll"))
+                 .contains(QStringLiteral("storage location")));
+    QVERIFY(StoreUnlockController::describe(
+                QStringLiteral("the passphrase vault is not available in this build or account"),
+                QStringLiteral("enroll"))
+                .contains(QStringLiteral("temporarily unavailable")));
+    QVERIFY(!StoreUnlockController::describe(
+                 QStringLiteral("the passphrase vault is not available in this build or account"),
+                 QStringLiteral("enroll"))
+                 .contains(QStringLiteral("storage location")));
     QVERIFY(StoreUnlockController::describe(QStringLiteral("account-mismatch"),
                                             QStringLiteral("enroll"))
                 .contains(QStringLiteral("identity does not match")));
@@ -791,7 +811,7 @@ void StoreUnlockControllerTest::realCodecEnrollCreatesVaultAndUnlocks()
     QTemporaryDir root;
     QVERIFY(root.isValid());
     const QString user = QStringLiteral("@t31-a:127.0.0.1:18008");
-    const QString path = QDir(root.path()).filePath(QStringLiteral("passphrase-vault.age"));
+    const QString path = QDir(root.path()).filePath(QStringLiteral("vault-dir/passphrase-vault.age"));
     PassphraseVaultCodec::Account account{
         QStringLiteral("t31-a_127.0.0.1_18008"),
         QStringLiteral("http://127.0.0.1:18008"), user,

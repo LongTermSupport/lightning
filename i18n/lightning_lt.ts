@@ -45442,8 +45442,13 @@ Siūloma auditorija
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+4"/>
         <source>The passphrase vault is not available at its storage location. Check free space and folder permissions, then try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>The passphrase vault is temporarily unavailable. Nothing was changed; try again, and report it if it persists.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

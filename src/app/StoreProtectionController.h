@@ -76,7 +76,8 @@ public:
     {
         if (!m_blocker.isEmpty())
             return m_blocker;
-        if (!m_storeRootDir.isEmpty() && (!m_backend || !m_backend->isAvailable()))
+        if (!m_storeRootDir.isEmpty() && (!m_backend || !m_backend->isAvailable())
+            && (m_phase == QLatin1String("none") || m_phase == QLatin1String("planned")))
             return QStringLiteral("driver_unavailable");
         return m_blocker;
     }

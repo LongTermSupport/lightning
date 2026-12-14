@@ -405,13 +405,18 @@ QString StoreUnlockController::describe(const QString &category,
         return tr("This account already has a passphrase vault. Unlock it, "
                   "or change its passphrase instead.");
     if (category.contains(QStringLiteral("vault-unavailable"))
-        || category.contains(QStringLiteral("not available"))
-        || category.contains(QStringLiteral("returned no answer"))
-        || category.contains(QStringLiteral("unreadable answer"))
-        || category.contains(QStringLiteral("refused the operation")))
+        || category.contains(QStringLiteral("could not be removed")))
         return tr("The passphrase vault is not available at its storage "
                   "location. Check free space and folder permissions, "
                   "then try again.");
+    if (category.contains(QStringLiteral("returned no answer"))
+        || category.contains(QStringLiteral("unreadable answer"))
+        || category.contains(QStringLiteral("refused the operation"))
+        || category.contains(QStringLiteral("not available"))
+        || category.contains(QStringLiteral("unavailable")))
+        return tr("The passphrase vault is temporarily unavailable. "
+                  "Nothing was changed; try again, and report it if "
+                  "it persists.");
     if (category.contains(QStringLiteral("account-mismatch"))
         || category.contains(QStringLiteral("provider-mismatch"))
         || category.contains(QStringLiteral("belongs to another account"))

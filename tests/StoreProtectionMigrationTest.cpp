@@ -118,6 +118,7 @@ private Q_SLOTS:
     void cleanupAdvancesOnlyFromCleanupPhases();
     void unavailableDriverRefusesHonestly();
     void unavailableBackendReportsBlockerBeforeAnyAttempt();
+    void synthesizedBlockerStaysOutOfLaterPhases();
     void journalPhasesDriveTheUiState();
     void midOperationJournalRefreshEnablesOneCancel();
     void switchBackSharesTheInFlightOperation();
@@ -242,6 +243,37 @@ void StoreProtectionMigrationTest::unavailableBackendReportsBlockerBeforeAnyAtte
     QVERIFY(!controller.available());
     QCOMPARE(controller.blocker(), QStringLiteral("driver_unavailable"));
     QCOMPARE(controller.phase(), QStringLiteral("none"));
+}
+
+void StoreProtectionMigrationTest::synthesizedBlockerStaysOutOfLaterPhases()
+{
+    StoreProtectionController controller;
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    controller.setBackend(std::make_unique<UnavailableStoreMigrationBackend>());
+    controller.setAccount(QStringLiteral("@alice:example.org"), 1, dir.path());
+    QVERIFY(!controller.available());
+
+    QVERIFY(writeFile(dir.path() + QStringLiteral("/lightning-store-migration.json"),
+                      journalJson(QStringLiteral("planned"))));
+    QVERIFY(writeMarker(dir.path()));
+    controller.refresh();
+    QCOMPARE(controller.phase(), QStringLiteral("planned"));
+    QCOMPARE(controller.blocker(), QStringLiteral("driver_unavailable"));
+
+    QVERIFY(writeFile(dir.path() + QStringLiteral("/lightning-store-migration.json"),
+                      journalJson(QStringLiteral("copied"))));
+    QVERIFY(writeMarker(dir.path()));
+    controller.refresh();
+    QCOMPARE(controller.phase(), QStringLiteral("copied"));
+    QCOMPARE(controller.blocker(), QString());
+
+    QVERIFY(writeFile(dir.path() + QStringLiteral("/lightning-store-migration.json"),
+                      journalJson(QStringLiteral("activated"))));
+    QVERIFY(writeMarker(dir.path(), QStringLiteral("gen-2")));
+    controller.refresh();
+    QCOMPARE(controller.phase(), QStringLiteral("activated"));
+    QCOMPARE(controller.blocker(), QString());
 }
 
 void StoreProtectionMigrationTest::journalPhasesDriveTheUiState()
