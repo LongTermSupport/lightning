@@ -5784,7 +5784,7 @@ EXIF orientation: %4</source>
         <translation>مكالمة صوتية</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>Video call</source>
         <translation>مكالمة فيديو</translation>
     </message>
@@ -48913,14 +48913,14 @@ Proposed audience
     </message>
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
-        <location filename="../qml/TimelinePane.qml" line="+391"/>
-        <location line="+6017"/>
+        <location filename="../qml/TimelinePane.qml" line="+394"/>
+        <location line="+6047"/>
         <source>Space</source>
         <translation>فضاء</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-6992"/>
-        <location line="+976"/>
+        <location filename="../qml/TimelinePane.qml" line="-7025"/>
+        <location line="+979"/>
         <source>Home</source>
         <translation>الرئيسية</translation>
     </message>
@@ -48950,32 +48950,32 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+70"/>
-        <location line="+2"/>
+        <location line="+79"/>
         <source>Start a voice call</source>
         <translation>ابدأ مكالمة صوتية</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+0"/>
+        <location line="+38"/>
         <location line="+1"/>
-        <location line="+202"/>
+        <location line="+203"/>
         <source>Call options</source>
         <translation>خيارات المكالمة</translation>
     </message>
     <message>
-        <location line="-169"/>
+        <location line="-170"/>
         <location line="+2"/>
         <source>Pinned messages</source>
         <translation>الرسائل المثبّتة</translation>
     </message>
     <message>
         <location line="+20"/>
-        <location line="+368"/>
+        <location line="+369"/>
         <source>Show thread replies</source>
         <translation>إظهار ردود الخيوط</translation>
     </message>
     <message>
-        <location line="-367"/>
+        <location line="-368"/>
         <source>Hide thread replies</source>
         <translation>إخفاء ردود الخيوط</translation>
     </message>
@@ -49032,18 +49032,18 @@ Proposed audience
     <message>
         <location line="+16"/>
         <location line="+2"/>
-        <location line="+4376"/>
+        <location line="+4377"/>
         <source>Room information</source>
         <translation>معلومات الغرفة</translation>
     </message>
     <message>
-        <location line="-4365"/>
+        <location line="-4366"/>
         <location line="+1"/>
         <source>More room actions</source>
         <translation>المزيد من إجراءات الغرفة</translation>
     </message>
     <message>
-        <location line="+71"/>
+        <location line="+72"/>
         <source>Summarize unread… (experimental)</source>
         <translation type="unfinished"></translation>
     </message>
@@ -49754,9 +49754,9 @@ Proposed audience
     </message>
     <message>
         <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-7490"/>
+        <location filename="../qml/TimelinePane.qml" line="-7523"/>
         <location line="+5"/>
-        <location line="+7662"/>
+        <location line="+7695"/>
         <source>Room</source>
         <translation>غرفة</translation>
     </message>
@@ -49835,13 +49835,13 @@ Proposed audience
         <translation>إلغاء</translation>
     </message>
     <message>
-        <location line="-6619"/>
+        <location line="-6649"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation>عرض الملف الشخصي</translation>
     </message>
     <message>
-        <location line="+5836"/>
+        <location line="+5866"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
         <translation>الصور (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>

@@ -5692,7 +5692,7 @@ EXIF-Ausrichtung: %4</translation>
         <translation>Sprachanruf</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>Video call</source>
         <translation>Videoanruf</translation>
     </message>
@@ -48020,7 +48020,7 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location line="+21"/>
-        <location filename="../qml/TimelinePane.qml" line="+8085"/>
+        <location filename="../qml/TimelinePane.qml" line="+8118"/>
         <source>Remove</source>
         <translation>Entfernen</translation>
     </message>
@@ -48064,8 +48064,8 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location line="+29"/>
-        <location filename="../qml/TimelinePane.qml" line="-6512"/>
-        <location line="+6017"/>
+        <location filename="../qml/TimelinePane.qml" line="-6542"/>
+        <location line="+6047"/>
         <source>Space</source>
         <translation>Space</translation>
     </message>
@@ -48089,9 +48089,9 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location filename="../qml/SpaceLobby.qml" line="+142"/>
-        <location filename="../qml/TimelinePane.qml" line="-7020"/>
+        <location filename="../qml/TimelinePane.qml" line="-7053"/>
         <location line="+5"/>
-        <location line="+7662"/>
+        <location line="+7695"/>
         <source>Room</source>
         <translation>Raum</translation>
     </message>
@@ -48145,7 +48145,7 @@ Vorgeschlagene Zielgruppe
         <translation>%1 auswählen</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7194"/>
+        <location filename="../qml/TimelinePane.qml" line="-7227"/>
         <source>Seen by 1 person</source>
         <translation>Von 1 Person gesehen</translation>
     </message>
@@ -48163,14 +48163,14 @@ Vorgeschlagene Zielgruppe
         </translation>
     </message>
     <message>
-        <location line="+354"/>
+        <location line="+357"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation>Profil ansehen</translation>
     </message>
     <message>
-        <location line="-1003"/>
-        <location line="+976"/>
+        <location line="-1006"/>
+        <location line="+979"/>
         <source>Home</source>
         <translation>Start</translation>
     </message>
@@ -48200,32 +48200,32 @@ Vorgeschlagene Zielgruppe
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+70"/>
-        <location line="+2"/>
+        <location line="+79"/>
         <source>Start a voice call</source>
         <translation>Sprachanruf starten</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+0"/>
+        <location line="+38"/>
         <location line="+1"/>
-        <location line="+202"/>
+        <location line="+203"/>
         <source>Call options</source>
         <translation>Anrufoptionen</translation>
     </message>
     <message>
-        <location line="-169"/>
+        <location line="-170"/>
         <location line="+2"/>
         <source>Pinned messages</source>
         <translation>Angepinnte Nachrichten</translation>
     </message>
     <message>
         <location line="+20"/>
-        <location line="+368"/>
+        <location line="+369"/>
         <source>Show thread replies</source>
         <translation>Thread-Antworten anzeigen</translation>
     </message>
     <message>
-        <location line="-367"/>
+        <location line="-368"/>
         <source>Hide thread replies</source>
         <translation>Thread-Antworten ausblenden</translation>
     </message>
@@ -48282,18 +48282,18 @@ Vorgeschlagene Zielgruppe
     <message>
         <location line="+16"/>
         <location line="+2"/>
-        <location line="+4376"/>
+        <location line="+4377"/>
         <source>Room information</source>
         <translation>Rauminformationen</translation>
     </message>
     <message>
-        <location line="-4365"/>
+        <location line="-4366"/>
         <location line="+1"/>
         <source>More room actions</source>
         <translation>Weitere Raumaktionen</translation>
     </message>
     <message>
-        <location line="+71"/>
+        <location line="+72"/>
         <source>Summarize unread… (experimental)</source>
         <translation type="unfinished"></translation>
     </message>

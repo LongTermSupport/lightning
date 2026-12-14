@@ -56,6 +56,8 @@ AppMenu {
         objectName: "callFormatMenuVoice"
         iconName: "call"
         text: qsTr("Voice call")
+        enabled: root.formats.matrixrtc === true
+                 || root.formats.legacy === true
         onTriggered: app.startCall(root.roomId, false)
     }
     AppMenuItem {

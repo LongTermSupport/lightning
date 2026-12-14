@@ -1484,6 +1484,9 @@ Rectangle {
                     var budget = width
                                  - (roomHeaderAvatar.visible
                                     ? roomHeaderAvatar.size + spacing : 0)
+                                 - (startVoiceCallButton.offered
+                                    ? spacing + callFormatChevron.implicitWidth
+                                      - AppTheme.spacing4 : 0)
                                  - 2 * spacing
                                  - identityFloor
                     return Math.max(
@@ -1726,7 +1729,10 @@ Rectangle {
                     readonly property var foldedActions: {
                         var live = []
                         for (var i = 0; i < actionButtons.length; ++i)
-                            if (actionButtons[i].available)
+                            if (actionButtons[i].available
+                                || (actionButtons[i].objectName
+                                    === "startVoiceCallButton"
+                                    && actionButtons[i].offered))
                                 live.push(actionButtons[i].objectName)
                         var keep = Math.max(0, header.actionSlots - 1)
                         if (live.length <= keep)
@@ -1746,7 +1752,7 @@ Rectangle {
                         property bool folded:
                             roomHeaderActions.foldedActions
                                 .indexOf(objectName) >= 0
-                        visible: available && !folded
+                        visible: offered && !folded
                         // The revision is read first: a clause after a false
                         // canStartCall() would never be read, so never bound.
                         property bool available:
@@ -1757,13 +1763,39 @@ Rectangle {
                             && (app.calls.state === CallController.Idle
                                 || app.calls.state === CallController.Ended)
                         enabled: true
+                        property bool offered:
+                            pane.roomId !== ""
+                            && !app.groupCall.active
+                            && (app.calls.state === CallController.Idle
+                                || app.calls.state === CallController.Ended)
                         iconName: "call"
-                        property string actionLabel: qsTr("Start a voice call")
+                        property string actionLabel: available
+                            ? qsTr("Start a voice call") : qsTr("Call options")
                         Accessible.name: actionLabel
-                        ToolTip.text: qsTr("Start a voice call")
+                        ToolTip.text: actionLabel
                         ToolTip.visible: hovered
                         ToolTip.delay: 500
-                        onClicked: app.startCall(pane.roomId, false)
+                        onClicked: {
+                            if (app.canStartCall(pane.roomId)) {
+                                app.startCall(pane.roomId, false)
+                            } else if (startVoiceCallButton.folded) {
+                                Qt.callLater(function () {
+                                    callFormatMenu.popup(
+                                        roomHeaderOverflowButton,
+                                        roomHeaderOverflowButton.width
+                                        - callFormatMenu.width,
+                                        roomHeaderOverflowButton.height
+                                        + AppTheme.spacing4)
+                                })
+                            } else {
+                                callFormatMenu.popup(
+                                    startVoiceCallButton,
+                                    startVoiceCallButton.width
+                                    - callFormatMenu.width,
+                                    startVoiceCallButton.height
+                                    + AppTheme.spacing4)
+                            }
+                        }
                     }
                     AbstractButton {
                         id: callFormatChevron
@@ -1978,6 +2010,7 @@ Rectangle {
                         AppMenuItem {
                             objectName: "overflowCallOptions"
                             visible: startVoiceCallButton.folded
+                                     && startVoiceCallButton.available
                             iconName: "videocam"
                             text: qsTr("Call options")
                             onTriggered: Qt.callLater(function () {
