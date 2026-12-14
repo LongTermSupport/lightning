@@ -1621,7 +1621,11 @@ fn stable_state_row(member: &StableCallMembership) -> RtcMember {
             .map(|auth| auth.device_id.clone()),
         &member.event_id,
         member.origin_server_ts_ms,
-        u64::MAX,
+        if member.origin_server_ts_ms == 0 {
+            0
+        } else {
+            member.origin_server_ts_ms.saturating_add(STABLE_MEMBERSHIP_TTL_MS)
+        },
     )
 }
 
@@ -4467,6 +4471,8 @@ pub(crate) fn publish_membership(
     let lifecycle = bridge.timelines.lifecycle();
     let Some(mut action) = bridge.admit_correlated_action(
         crate::opoutcome::Family::Calls, op_id) else {
+        note_legacy_settled(
+            &room_id, &user_id, &device_id, op_id, false, false, now_ms());
         return Err("the operation queue is busy".to_owned());
     };
     let published_before = membership_published_in_this_process(&publish_key);
@@ -4616,7 +4622,15 @@ pub(crate) fn publish_membership(
                         // The server state could not be established, so neither
                         // the old local echo nor the fresh identity is safe to
                         // write.
-                        if !timelines.lifecycle_current(lifecycle) { return; }
+                        if !timelines.lifecycle_current(lifecycle) {
+                            note_legacy_settled(
+                                &room_id, &user_id, &device_id, op_id,
+                                false, false, now_ms());
+                            return;
+                        }
+                        note_legacy_settled(
+                                &room_id, &user_id, &device_id, op_id,
+                                false, false, now_ms());
                         enqueue_membership_result(
                             &operations, &terminal, &publish_key, op_id,
                             cancelled_publish_event(lifecycle, &room_id, op_id),
@@ -4647,7 +4661,15 @@ pub(crate) fn publish_membership(
                         // The accepted fresh event is not in the local state and
                         // the server did not answer: writing the stale echo would
                         // restore the identity the repair replaced.
-                        if !timelines.lifecycle_current(lifecycle) { return; }
+                        if !timelines.lifecycle_current(lifecycle) {
+                            note_legacy_settled(
+                                &room_id, &user_id, &device_id, op_id,
+                                false, false, now_ms());
+                            return;
+                        }
+                        note_legacy_settled(
+                                &room_id, &user_id, &device_id, op_id,
+                                false, false, now_ms());
                         enqueue_membership_result(
                             &operations, &terminal, &publish_key, op_id,
                             cancelled_publish_event(lifecycle, &room_id, op_id),
@@ -4855,6 +4877,8 @@ pub(crate) fn publish_membership(
     }) {
         rollback_membership_operation(
             &bridge.rtc_membership_operations, &rollback_key, op_id);
+        note_legacy_settled(
+            &room_id, &user_id, &device_id, op_id, false, false, now_ms());
         return Err("the operation queue is busy".to_owned());
     }
     Ok(())
@@ -10325,10 +10349,12 @@ mod tests {
         let mut second = first.clone();
         second["member"]["id"] = json!("member-2");
         second["sticky_key"] = json!("member-2");
-        let first = parse_stable_call_membership(&first, "@a:x", None)
+        let mut first = parse_stable_call_membership(&first, "@a:x", None)
             .expect("first state membership");
-        let second = parse_stable_call_membership(&second, "@a:x", None)
+        let mut second = parse_stable_call_membership(&second, "@a:x", None)
             .expect("second state membership");
+        first.origin_server_ts_ms = 1_000;
+        second.origin_server_ts_ms = 1_000;
 
         let (members, incomplete) = project_mixed_members(
             "!r:x", vec![], vec![first, second], None, 1_000);
@@ -10366,9 +10392,10 @@ mod tests {
         let content = sticky_content("member-1");
         apply_sticky(&mut store, 1, "!r:x", "@a:x", "$sticky-1",
                      &content, Some("DEVICE"), 1_000, Some(60_000));
-        let state = parse_stable_call_membership(
+        let mut state = parse_stable_call_membership(
             &stable_membership_content(), "@a:x", None)
             .expect("state membership");
+        state.origin_server_ts_ms = 1_000;
 
         let (members, _) = project_mixed_members(
             "!r:x", vec![], vec![state], Some(store.view(1_000)), 1_000);
@@ -11375,21 +11402,6 @@ mod tests {
         let client = stable_test_client(
             &server, "@stable-supersede:localhost", "SUPDEV1").await;
         server
-            .mock_versions()
-            .with_sticky_events()
-            .ok()
-            .mount()
-            .await;
-        // First fetch outlasts the 15 s capability timeout; op712 then fetches the persistent sticky mock.
-        server
-            .mock_versions()
-            .with_delay(std::time::Duration::from_secs(20))
-            .ok()
-            .mock_once()
-            .mount()
-            .await;
-        client.reset_supported_versions().await.expect("versions reset");
-        server
             .mock_room_state_encryption()
             .expect_any_access_token()
             .plain()
@@ -11402,6 +11414,28 @@ mod tests {
                 .to_owned(),
         )
         .await;
+        server.reset().await;
+        // First fetch outlasts the 15 s capability timeout; op712 then fetches the persistent sticky mock.
+        server
+            .mock_versions()
+            .with_delay(std::time::Duration::from_secs(20))
+            .ok()
+            .mock_once()
+            .mount()
+            .await;
+        server
+            .mock_versions()
+            .with_sticky_events()
+            .ok()
+            .mount()
+            .await;
+        client.reset_supported_versions().await.expect("versions reset");
+        server
+            .mock_room_state_encryption()
+            .expect_any_access_token()
+            .plain()
+            .mount()
+            .await;
         server
             .mock_room_send()
             .ok(matrix_sdk::ruma::event_id!("$stable-event"))
