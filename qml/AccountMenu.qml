@@ -9,7 +9,7 @@ Popup {
     objectName: "accountSwitcherPopover"
     modal: true
     width: 352
-    height: Math.min(implicitHeight, windowRoom)
+    height: Math.min(implicitHeight, Math.max(0, windowRoom - 2 * margins))
     margins: 0
     padding: AppTheme.spacing12
     // `CloseOnEscape` needs `focus: true`: QQuickPopup only handles Escape with
@@ -337,7 +337,11 @@ Popup {
             contentHeight: contentColumn.implicitHeight
             boundsBehavior: Flickable.StopAtBounds
             interactive: contentHeight > height
-            ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: AppScrollBar {
+                policy: menuScroll.contentHeight > menuScroll.height + 1
+                        ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+            }
+            SmoothWheelArea {}
         }
     }
 
@@ -390,6 +394,7 @@ Popup {
             }
             // At height 0 (before the layout runs) every row but the first is incubated late.
             height: Layout.preferredHeight
+            interactive: contentHeight > height
             Keys.onPressed: (event) => {
                 var to = -1
                 var cur = root.focusedRow()
@@ -600,6 +605,7 @@ Popup {
                     workspaceList.count * AppTheme.menuItemHeight,
                     3 * AppTheme.menuItemHeight)
                 height: Layout.preferredHeight
+                interactive: contentHeight > height
                 clip: true
                 model: app.workspaces ? app.workspaces.workspaces : []
                 activeFocusOnTab: true
