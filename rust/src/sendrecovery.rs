@@ -36,11 +36,7 @@ fn redact(id: &str) -> String {
 }
 
 fn category(error: &matrix_sdk::Error) -> &'static str {
-    match error {
-        matrix_sdk::Error::Http(_) => "http",
-        matrix_sdk::Error::ConcurrentRequestFailed => "concurrent_request",
-        _ => "other",
-    }
+    crate::rooms::classify_send_error(error)
 }
 
 pub(crate) fn spawn(client: Client, policy: RecoveryPolicy) {
@@ -387,6 +383,21 @@ mod tests {
         send_queue::RoomSendQueueUpdate,
         test_utils::mocks::MatrixMockServer,
     };
+
+    #[test]
+    fn send_refusal_recovery_logs_the_policy_category() {
+        let wedge = matrix_sdk::Error::SendQueueWedgeError(Box::new(
+            matrix_sdk::QueueWedgeError::CrossVerificationRequired,
+        ));
+        assert_eq!(category(&wedge), "cross_verification_required");
+
+        let olm = matrix_sdk::Error::OlmError(Box::new(
+            matrix_sdk_base::crypto::OlmError::SessionRecipientCollectionError(
+                matrix_sdk_base::crypto::SessionRecipientCollectionError::CrossSigningNotSetup,
+            ),
+        ));
+        assert_eq!(category(&olm), "cross_signing_missing");
+    }
 
     #[test]
     fn the_delay_doubles_and_is_capped() {
