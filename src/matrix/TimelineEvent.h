@@ -166,6 +166,8 @@ struct TimelineEvent {
     // "checklist" or "event" for a Lightning card message; its body is the fallback text.
     QString cardKind;
 
+    // A poll response/end surfaced as a row (failed to parse, or decrypted after UTD).
+    bool pollRelation = false;
     QString pollQuestion;
     QString pollKind;
     int pollMaxSelections = 1;
