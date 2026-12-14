@@ -125,6 +125,64 @@ Rectangle {
             app.rtc.refresh(root.callRoomId);
     }
 
+    property Item focusReturnTo: null
+    function _insidePrompt(item) {
+        for (var it = item; it; it = it.parent) {
+            if (it === root)
+                return true
+        }
+        return false
+    }
+    function focusPromptPrimary() {
+        if (!root.ringing || !root.shouldShow || !root.visible)
+            return
+        // Locked, the card sits under the lock screen and the keys stay there.
+        if (typeof app !== "undefined" && app && app.appLock && app.appLock.locked)
+            return
+        var targets = [joinButton, acceptButton, acceptAudioButton,
+                       dismissButton, declineButton]
+        for (var i = 0; i < targets.length; ++i) {
+            var target = targets[i]
+            if (target.visible && target.enabled) {
+                if (!root._insidePrompt(Window.activeFocusItem))
+                    root.focusReturnTo = Window.activeFocusItem
+                target.forceActiveFocus(Qt.TabFocusReason)
+                return
+            }
+        }
+    }
+    function restorePromptFocus() {
+        var target = root.focusReturnTo
+        root.focusReturnTo = null
+        if (target && target.visible && target.enabled
+                && root._insidePrompt(Window.activeFocusItem))
+            target.forceActiveFocus(Qt.TabFocusReason)
+    }
+    onVisibleChanged: {
+        if (visible && ringing)
+            Qt.callLater(root.focusPromptPrimary)
+    }
+    onShouldShowChanged: {
+        if (shouldShow && ringing)
+            Qt.callLater(root.focusPromptPrimary)
+        else if (!shouldShow)
+            root.restorePromptFocus()
+    }
+    Keys.onEscapePressed: (event) => {
+        if (root.ringing) {
+            root.dismiss()
+            event.accepted = true
+        }
+    }
+    Connections {
+        target: (typeof app !== "undefined" && app && app.appLock) ? app.appLock : null
+        ignoreUnknownSignals: true
+        function onLockedChanged() {
+            if (!app.appLock.locked && root.ringing)
+                Qt.callLater(root.focusPromptPrimary)
+        }
+    }
+
     Connections {
         enabled: root.rtcReachable
         target: (typeof app !== "undefined" && app) ? app.rtc : null
@@ -261,6 +319,7 @@ Rectangle {
             Layout.fillWidth: true
             spacing: AppTheme.spacing8
             AppButton {
+                id: joinButton
                 objectName: "incomingCallPromptJoin"
                 visible: root.canJoinRtc
                 storm: true
@@ -270,6 +329,7 @@ Rectangle {
                 onClicked: app.groupCall.join(root.callRoomId, false)
             }
             AppButton {
+                id: acceptButton
                 objectName: "incomingCallPromptAccept"
                 visible: root.legacyAcceptOffered
                 storm: true
@@ -284,6 +344,7 @@ Rectangle {
                 }
             }
             AppButton {
+                id: acceptAudioButton
                 objectName: "incomingCallPromptAcceptAudio"
                 visible: root.legacyAcceptOffered && app.calls.videoCall
                 storm: true
@@ -297,6 +358,7 @@ Rectangle {
                 }
             }
             AppButton {
+                id: declineButton
                 objectName: "incomingCallPromptDecline"
                 visible: root.ringing
                 storm: true
@@ -315,6 +377,7 @@ Rectangle {
                 onClicked: app.calls.hangup()
             }
             AppButton {
+                id: dismissButton
                 objectName: "incomingCallPromptDismiss"
                 visible: root.ringing
                 storm: true
