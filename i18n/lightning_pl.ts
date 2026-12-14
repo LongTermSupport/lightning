@@ -14446,7 +14446,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location filename="../qml/MessageDelegate.qml" line="+6943"/>
+        <location filename="../qml/MessageDelegate.qml" line="+6944"/>
         <source>Image %1 of %2</source>
         <translation>Obraz %1 z %2</translation>
     </message>
@@ -18566,19 +18566,19 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     <message>
         <location line="+30"/>
         <location line="+1"/>
-        <location line="+1278"/>
+        <location line="+1279"/>
         <source>Underline</source>
         <translation>Podkreślenie</translation>
     </message>
     <message>
-        <location line="-1263"/>
+        <location line="-1264"/>
         <location line="+1"/>
-        <location line="+1271"/>
+        <location line="+1272"/>
         <source>Numbered list</source>
         <translation>Lista numerowana</translation>
     </message>
     <message>
-        <location line="-1256"/>
+        <location line="-1257"/>
         <source>Heading</source>
         <translation>Nagłówek</translation>
     </message>
@@ -18594,13 +18594,13 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+1220"/>
+        <location line="+1221"/>
         <source>Switch to Markdown composing</source>
         <translation>Przełącz na pisanie w Markdown</translation>
     </message>
     <message>
-        <location line="-1219"/>
-        <location line="+1220"/>
+        <location line="-1220"/>
+        <location line="+1221"/>
         <source>Switch to rich-text composing</source>
         <translation>Przełącz na pisanie z formatowaniem</translation>
     </message>
@@ -18870,7 +18870,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
 <context>
     <name>MessageDelegate</name>
     <message>
-        <location filename="../qml/MessageDelegate.qml" line="-6542"/>
+        <location filename="../qml/MessageDelegate.qml" line="-6543"/>
         <source>sending…</source>
         <translation>wysyłanie…</translation>
     </message>
@@ -18881,18 +18881,18 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+2986"/>
+        <location line="+2987"/>
         <source>(edited)</source>
         <translation>(edytowano)</translation>
     </message>
     <message>
-        <location line="-2984"/>
-        <location line="+3898"/>
+        <location line="-2985"/>
+        <location line="+3899"/>
         <source>in thread</source>
         <translation>w wątku</translation>
     </message>
     <message>
-        <location line="-3454"/>
+        <location line="-3455"/>
         <source>%1 B</source>
         <translation>%1 B</translation>
     </message>
@@ -18916,14 +18916,14 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <location line="-719"/>
         <location line="+57"/>
         <location line="+659"/>
-        <location line="+5558"/>
+        <location line="+5559"/>
         <location line="+1076"/>
         <location line="+93"/>
         <source>Video</source>
         <translation>Wideo</translation>
     </message>
     <message>
-        <location line="-7441"/>
+        <location line="-7442"/>
         <source>Voice message</source>
         <translation>Wiadomość głosowa</translation>
     </message>
@@ -18936,24 +18936,24 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     <message>
         <location line="-712"/>
         <location line="+710"/>
-        <location line="+4667"/>
+        <location line="+4668"/>
         <location line="+468"/>
         <location line="+805"/>
         <source>GIF</source>
         <translation>GIF</translation>
     </message>
     <message>
-        <location line="-6650"/>
+        <location line="-6651"/>
         <location line="+53"/>
         <location line="+656"/>
-        <location line="+5560"/>
+        <location line="+5561"/>
         <source>Image</source>
         <translation>Obraz</translation>
     </message>
     <message>
-        <location line="-6268"/>
+        <location line="-6269"/>
         <location line="+712"/>
-        <location line="+5662"/>
+        <location line="+5663"/>
         <location line="+1279"/>
         <location line="+2"/>
         <location line="+29"/>
@@ -18961,7 +18961,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Plik</translation>
     </message>
     <message>
-        <location line="-7683"/>
+        <location line="-7684"/>
         <source>Attachment</source>
         <translation>Załącznik</translation>
     </message>
@@ -19048,7 +19048,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Nadawca: %1</translation>
     </message>
     <message>
-        <location line="+1812"/>
+        <location line="+1813"/>
         <source>Back to the room</source>
         <translation>Wróć do pokoju</translation>
     </message>
@@ -19063,7 +19063,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>wątek</translation>
     </message>
     <message>
-        <location line="-1779"/>
+        <location line="-1780"/>
         <source>Go to message from %1</source>
         <translation>Przejdź do wiadomości od %1</translation>
     </message>
@@ -19151,12 +19151,12 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     <message>
         <location line="+438"/>
         <location line="+30"/>
-        <location line="+2894"/>
+        <location line="+2895"/>
         <source>Review identity</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-929"/>
+        <location line="-930"/>
         <source>Your message, replied to by %1</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19172,14 +19172,14 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     </message>
     <message>
         <location line="+108"/>
-        <location line="+1137"/>
+        <location line="+1138"/>
         <location line="+1633"/>
         <location line="+1637"/>
         <source>Reply</source>
         <translation>Odpowiedz</translation>
     </message>
     <message>
-        <location line="-4393"/>
+        <location line="-4394"/>
         <source>Original message removed</source>
         <translation>Oryginalna wiadomość usunięta</translation>
     </message>
@@ -19319,12 +19319,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>%1 • failed</source>
-        <translation>%1 • niepowodzenie</translation>
-    </message>
-    <message>
-        <location line="+14"/>
+        <location line="+17"/>
         <source>You&apos;re no longer in this room. It may have been deleted on the server. Use Leave room to remove it from your list.</source>
         <translation>Nie jesteś już w tym pokoju. Mógł zostać usunięty na serwerze. Użyj Opuść pokój, aby usunąć go z listy.</translation>
     </message>
@@ -19893,7 +19888,12 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Usunięto treść</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="-2723"/>
+        <source>%1 • not sent: an unknown error occurred</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2723"/>
         <source>Reply target</source>
         <translation>Cel odpowiedzi</translation>
     </message>

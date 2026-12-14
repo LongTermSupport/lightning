@@ -246,6 +246,8 @@ private Q_SLOTS:
     void multipleIdentityTargetsAndStaleSelections();
     void nonPolicyFailuresOfferNoPolicyAction_data();
     void nonPolicyFailuresOfferNoPolicyAction();
+    void anUnclassifiedFailureStillNamesTheFailure_data();
+    void anUnclassifiedFailureStillNamesTheFailure();
 
 private:
     QTemporaryDir m_configHome;
@@ -622,6 +624,39 @@ void SendPolicyFailureQmlTest::nonPolicyFailuresOfferNoPolicyAction()
                             QStringLiteral("sendPolicyActionLink"));
     QVERIFY2(!link || !link->isVisible(),
              "a non-policy failure offered a trust-policy action");
+}
+
+void SendPolicyFailureQmlTest::anUnclassifiedFailureStillNamesTheFailure_data()
+{
+    QTest::addColumn<QString>("category");
+    QTest::newRow("unknown") << "unknown";
+    QTest::newRow("empty") << "";
+}
+
+void SendPolicyFailureQmlTest::anUnclassifiedFailureStillNamesTheFailure()
+{
+    QFETCH(QString, category);
+
+    AppController app(AppController::MockBackend, false, memoryKeyring);
+    CountingClient client;
+    TimelineModel model;
+    model.setClient(&client);
+    client.resetTimelineForTest(kRoom, { failedEvent(category, {}) }, 0);
+    model.setRoomId(kRoom);
+
+    Harness harness;
+    QVERIFY(load(app, model, failedEcho(app, category), harness));
+
+    auto *status = findVisual(harness.root, QStringLiteral("messageStatusText"));
+    QVERIFY(status && status->isVisible());
+    const QString text = status->property("text").toString();
+    QVERIFY2(text.contains(QStringLiteral("not sent")),
+             qPrintable(text));
+    QVERIFY2(text.contains(QStringLiteral("unknown error")),
+             qPrintable(text));
+    auto *retry = findVisual(harness.root, QStringLiteral("retrySendLink"));
+    QVERIFY2(retry && retry->isVisible(),
+             "the reason must sit beside Retry, not instead of it");
 }
 
 QTEST_MAIN(SendPolicyFailureQmlTest)

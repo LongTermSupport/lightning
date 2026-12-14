@@ -3060,7 +3060,8 @@ Item {
                         mxc: root.activeAccount
                              ? (root.activeAccount.avatarUrl || "") : ""
                         name: root.activeAccount
-                              ? (root.activeAccount.displayName || "") : ""
+                              ? (root.activeAccount.displayName
+                                 || (app.accounts.activeUserId || "")) : ""
                         size: 22
                         Accessible.role: Accessible.StaticText
                         Accessible.name: qsTr("Sending as %1")

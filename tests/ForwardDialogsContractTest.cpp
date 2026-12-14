@@ -116,6 +116,9 @@ private slots:
                  "the cue does not key on the account count");
         QVERIFY2(src.contains(QStringLiteral("Sending as")),
                  "the cue has no accessible name");
+        QVERIFY2(src.contains(QRegularExpression(QStringLiteral(
+                     "composerAccountCue[\\s\\S]*?\\|\\| \\(app\\.accounts\\.activeUserId"))),
+                 "an account with no display name reads as a bare ?, not its id");
     }
     void eventSourceScrollsByMouseAndKeyboard()
     {
