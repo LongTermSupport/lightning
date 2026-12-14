@@ -1186,7 +1186,7 @@ QStringList findCaseVariantStoreSlugs(const AccountIdentity &identity)
     return out;
 }
 
-QString delegatedHomeserverStoreSlug(const AccountIdentity &identity)
+QString delegatedHomeserverUserId(const AccountIdentity &identity)
 {
     if (identity.slug.isEmpty() || identity.homeserver.isEmpty())
         return {};
@@ -1201,9 +1201,15 @@ QString delegatedHomeserverStoreSlug(const AccountIdentity &identity)
         || !validLocalpart(localpart)) {
         return {};
     }
-    const QString slug = safeUserSlug(
-        QStringLiteral("@%1:%2").arg(localpart, urlServer));
-    return slug == identity.slug ? QString{} : slug;
+    const QString candidate =
+        QStringLiteral("@%1:%2").arg(localpart, urlServer);
+    return safeUserSlug(candidate) == identity.slug ? QString{} : candidate;
+}
+
+QString delegatedHomeserverStoreSlug(const AccountIdentity &identity)
+{
+    const QString candidate = delegatedHomeserverUserId(identity);
+    return candidate.isEmpty() ? QString{} : safeUserSlug(candidate);
 }
 
 bool bindStoreSlug(AccountIdentity *identity, const QString &storeSlug)

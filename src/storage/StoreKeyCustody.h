@@ -38,6 +38,8 @@ struct AccountBinding {
 struct Resolution {
     ResolutionState state = ResolutionState::Unreadable;
     bool created = false;
+    // The key was held under another owner id and now also under this one.
+    bool adopted = false;
     QByteArray key;
 };
 
@@ -74,6 +76,19 @@ const char *describe(ResolutionState state);
 
 Resolution read(SecretStore *store, const AccountBinding &account,
                 StoreKeyKind kind);
+
+// Read under `account`; only on a confirmed miss, read under `alternate` and,
+// when that key is present, store it under `account` and verify the read-back
+// before dropping the alternate copy. Any other state is returned untouched:
+// a locked or unreadable provider is never converted into an adoption.
+Resolution readOrAdopt(SecretStore *store, const AccountBinding &account,
+                       const AccountBinding &alternate, StoreKeyKind kind);
+
+// Adopt every kind held under `from` into `to` (each kind independently, so
+// one kind already under `to` never blocks the others). Returns the count
+// adopted; keys already under `to` are left alone.
+int adoptKeys(SecretStore *store, const AccountBinding &from,
+              const AccountBinding &to);
 
 // freshOwnership is the caller's proof that no store of this kind exists yet.
 // It is necessary, never sufficient: only a confirmed miss can create.

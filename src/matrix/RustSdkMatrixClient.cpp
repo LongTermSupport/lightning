@@ -842,6 +842,48 @@ QString RustSdkMatrixClient::storeProtectionState() const
     return takeRustString(mx_rust_store_protection_state(m_rustHandle));
 }
 
+namespace {
+
+// Keys for a store opened under a divergent slug were created under the
+// user id the typed sign-in derived; that owner is the alternate binding.
+matrix::store_key::AccountBinding delegatedStoreBinding(
+    SettingsManager *settings, const QString &slug, const QString &owner)
+{
+    namespace stk = matrix::store_key;
+    if (!settings || slug.trimmed().isEmpty() || owner.trimmed().isEmpty())
+        return {};
+    matrix::app_data::AccountIdentity saved;
+    if (!settings->resolveSavedIdentity(owner, &saved)
+        || saved.effectiveStoreSlug() != slug
+        || matrix::app_data::delegatedHomeserverStoreSlug(saved) != slug)
+        return {};
+    const QString alternate =
+        matrix::app_data::delegatedHomeserverUserId(saved);
+    if (alternate.isEmpty() || alternate == owner)
+        return {};
+    return stk::AccountBinding{ slug, alternate };
+}
+
+} // namespace
+
+void RustSdkMatrixClient::adoptOpeningStoreKeys()
+{
+    namespace stk = matrix::store_key;
+    if (!m_settings || !m_storePathOverride.isEmpty())
+        return;
+    const QString from = m_openingIdentity.userId.trimmed();
+    const QString to = m_userId.trimmed();
+    if (from.isEmpty() || to.isEmpty() || from == to)
+        return;
+    const QString slug = m_openingIdentity.effectiveStoreSlug();
+    const int adopted = stk::adoptKeys(m_settings->secretStore(),
+                                       stk::AccountBinding{ slug, from },
+                                       stk::AccountBinding{ slug, to });
+    if (adopted > 0)
+        qCInfo(lcRust) << "store keys adopted for the canonical account"
+                       << "count=" << adopted;
+}
+
 void RustSdkMatrixClient::applyStoreProtection(const QString &slug)
 {
     namespace stk = matrix::store_key;
@@ -885,11 +927,19 @@ void RustSdkMatrixClient::applyStoreProtection(const QString &slug)
         stk::StoreKeyKind::EventCache,
         stk::StoreKeyKind::Crypto,
     };
+    const stk::AccountBinding alternate =
+        create ? stk::AccountBinding{}
+               : delegatedStoreBinding(m_settings, slug, owner);
     QStringList delivered;
     for (const stk::StoreKeyKind kind : kinds) {
         stk::Resolution resolution = create
             ? stk::resolve(store, account, kind, true)
-            : stk::read(store, account, kind);
+            : alternate.isBound()
+                ? stk::readOrAdopt(store, account, alternate, kind)
+                : stk::read(store, account, kind);
+        if (resolution.adopted)
+            qCInfo(lcRust) << "store key adopted for the canonical account"
+                           << "kind=" << stk::secretName(kind);
         const auto *bytes = resolution.key.isEmpty()
             ? nullptr
             : reinterpret_cast<const unsigned char *>(resolution.key.constData());
@@ -961,9 +1011,14 @@ void RustSdkMatrixClient::applySearchStoreKey(const QString &slug,
     if (account.isBound()) {
         const bool provenOwner = (m_settings && m_settings->hasSavedAccount(owner))
             || (m_openingIdentity.isValid() && m_openingIdentity.userId == owner);
+        const stk::AccountBinding alternate =
+            delegatedStoreBinding(m_settings, slug, owner);
         search = plan == QLatin1String("fresh") && m_storeProtectionRequested && provenOwner
             ? stk::resolve(store, account, stk::StoreKeyKind::Search, true)
-            : stk::read(store, account, stk::StoreKeyKind::Search);
+            : alternate.isBound()
+                ? stk::readOrAdopt(store, account, alternate,
+                                   stk::StoreKeyKind::Search)
+                : stk::read(store, account, stk::StoreKeyKind::Search);
     }
     stk::SearchKeyDecision decision = stk::decideSearchKey(
         account, search, store && store->isAvailable(), protection);
@@ -8226,6 +8281,7 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
                 return;
             }
             m_persistedAccessDigest = accessTokenDigest(accessToken);
+            adoptOpeningStoreKeys();
             m_settings->setSyncToken({});
             if (matrix::network_route::pendingConfigured(m_settings)
                 && !matrix::network_route::adoptPending(m_settings,

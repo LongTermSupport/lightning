@@ -1660,6 +1660,200 @@ private Q_SLOTS:
         QVERIFY(head != QByteArray("SQLite format 3\0", 16));
     }
 
+    void divergentSignInAdoptsItsStoreKeysToTheCanonicalAccount()
+    {
+        namespace stk = matrix::store_key;
+        SettingsManager settings;
+        SecureMemorySecrets secrets;
+        settings.setSecretStore(&secrets);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+
+        matrix::app_data::AccountIdentity typed;
+        QVERIFY(matrix::app_data::resolveAccountIdentity(
+            QStringLiteral("http://127.0.0.1:18008"),
+            QStringLiteral("mod"), &typed));
+        const QString canonicalUser = QStringLiteral("@mod:gui.pilot");
+        const QString slug = typed.effectiveStoreSlug();
+        const stk::AccountBinding typedBinding{ slug, typed.userId };
+        const stk::AccountBinding canonicalBinding{ slug, canonicalUser };
+        const stk::StoreKeyKind kinds[] = {
+            stk::StoreKeyKind::State, stk::StoreKeyKind::EventCache,
+            stk::StoreKeyKind::Crypto, stk::StoreKeyKind::Search,
+        };
+        const QString path = QDir(root.path()).filePath(
+            slug + QStringLiteral("/matrix-rust-sdk-store"));
+
+        QHash<QString, QByteArray> created;
+        {
+            RustSdkMatrixClient client(&settings);
+            QVERIFY(createHandle(client, path));
+            client.m_storePath = path;
+            client.m_openingIdentity = typed;
+            client.m_storeProtectionRequested = true;
+            client.applyStoreProtection(slug);
+            client.applySearchStoreKey(slug, path);
+            for (const stk::StoreKeyKind kind : kinds) {
+                const stk::Resolution made =
+                    stk::read(&secrets, typedBinding, kind);
+                QCOMPARE(made.state, stk::ResolutionState::Present);
+                created.insert(QLatin1String(stk::secretName(kind)), made.key);
+                QCOMPARE(stk::read(&secrets, canonicalBinding, kind).state,
+                         stk::ResolutionState::AbsentConfirmed);
+            }
+
+            deliver(client, QJsonObject{
+                { QStringLiteral("type"), QStringLiteral("login_ok") },
+                { QStringLiteral("homeserver"),
+                  QStringLiteral("http://127.0.0.1:18008") },
+                { QStringLiteral("user_id"), canonicalUser },
+                { QStringLiteral("device_id"), QStringLiteral("DEV1") },
+                { QStringLiteral("access_token"), QStringLiteral("tok-mod") },
+            });
+            QCOMPARE(client.currentUserId(), canonicalUser);
+            client.releaseRustHandle();
+            QVERIFY(RustSdkMatrixClient::waitForRustRetirement(
+                RustSdkMatrixClient::kStoreCloseBudgetMs));
+        }
+
+        for (const stk::StoreKeyKind kind : kinds) {
+            const QString name = QLatin1String(stk::secretName(kind));
+            const stk::Resolution adopted =
+                stk::read(&secrets, canonicalBinding, kind);
+            QCOMPARE(adopted.state, stk::ResolutionState::Present);
+            QCOMPARE(adopted.key, created.value(name));
+            QCOMPARE(stk::read(&secrets, typedBinding, kind).state,
+                     stk::ResolutionState::AbsentConfirmed);
+        }
+
+        RustSdkMatrixClient restarted(&settings);
+        QVERIFY(createHandle(restarted, path));
+        const auto cleanup = qScopeGuard([&] {
+            restarted.releaseRustHandle();
+            QVERIFY(RustSdkMatrixClient::waitForRustRetirement(
+                RustSdkMatrixClient::kStoreCloseBudgetMs));
+        });
+        matrix::app_data::AccountIdentity saved;
+        QVERIFY(settings.resolveSavedIdentity(canonicalUser, &saved));
+        QCOMPARE(saved.effectiveStoreSlug(), slug);
+        restarted.m_openingIdentity = saved;
+        restarted.m_storeProtectionRequested = true;
+        restarted.applyStoreProtection(slug);
+        restarted.applySearchStoreKey(slug, path);
+        for (const stk::StoreKeyKind kind : kinds) {
+            const QString name = QLatin1String(stk::secretName(kind));
+            const stk::Resolution reread =
+                stk::read(&secrets, canonicalBinding, kind);
+            QCOMPARE(reread.state, stk::ResolutionState::Present);
+            QCOMPARE(reread.key, created.value(name));
+        }
+    }
+
+    void brickedProtectedAccountIsHealedByTheRestorePathAlone()
+    {
+        namespace stk = matrix::store_key;
+        SettingsManager settings;
+        SecureMemorySecrets secrets;
+        settings.setSecretStore(&secrets);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+
+        matrix::app_data::AccountIdentity typed;
+        QVERIFY(matrix::app_data::resolveAccountIdentity(
+            QStringLiteral("http://127.0.0.1:18008"),
+            QStringLiteral("mod"), &typed));
+        const QString canonicalUser = QStringLiteral("@mod:gui.pilot");
+        const QString slug = typed.effectiveStoreSlug();
+        const stk::AccountBinding typedBinding{ slug, typed.userId };
+        const stk::AccountBinding canonicalBinding{ slug, canonicalUser };
+        const stk::StoreKeyKind kinds[] = {
+            stk::StoreKeyKind::State, stk::StoreKeyKind::EventCache,
+            stk::StoreKeyKind::Crypto, stk::StoreKeyKind::Search,
+        };
+        const QString path = QDir(root.path()).filePath(
+            slug + QStringLiteral("/matrix-rust-sdk-store"));
+
+        QHash<QString, QByteArray> created;
+        {
+            RustSdkMatrixClient client(&settings);
+            QVERIFY(createHandle(client, path));
+            client.m_storePath = path;
+            client.m_openingIdentity = typed;
+            client.m_storeProtectionRequested = true;
+            client.applyStoreProtection(slug);
+            client.applySearchStoreKey(slug, path);
+            for (const stk::StoreKeyKind kind : kinds) {
+                const stk::Resolution made =
+                    stk::read(&secrets, typedBinding, kind);
+                QCOMPARE(made.state, stk::ResolutionState::Present);
+                created.insert(QLatin1String(stk::secretName(kind)), made.key);
+                QCOMPARE(stk::read(&secrets, canonicalBinding, kind).state,
+                         stk::ResolutionState::AbsentConfirmed);
+            }
+            // Build the SDK client directly through the FFI so the Rust side
+            // opens the keyed stores and persists the protection marker,
+            // without the C++ login-ok handler adopting the keys: this is
+            // the exact pre-fix state a bricked profile is in.
+            const QByteArray hs =
+                QStringLiteral("http://127.0.0.1:18008").toUtf8();
+            const QByteArray user = canonicalUser.toUtf8();
+            const QByteArray device = QByteArrayLiteral("DEV1");
+            const QByteArray token = QByteArrayLiteral("tok-mod");
+            takeRust(mx_rust_restore(client.m_rustHandle, hs.constData(),
+                                     user.constData(), device.constData(),
+                                     token.constData(), ""));
+            const QString marker = QDir(path).filePath(
+                QStringLiteral("lightning-store-protection.json"));
+            QElapsedTimer wait;
+            wait.start();
+            while (!QFileInfo::exists(marker) && wait.elapsed() < 15000)
+                QTest::qWait(25);
+            QVERIFY2(QFileInfo::exists(marker),
+                     "the fresh build never persisted the protection marker");
+            QVERIFY(settings.saveSession(
+                QStringLiteral("http://127.0.0.1:18008"), canonicalUser,
+                QStringLiteral("DEV1"), QStringLiteral("tok-mod")));
+            settings.setStoreSlugFor(canonicalUser, slug);
+            client.releaseRustHandle();
+            QVERIFY(RustSdkMatrixClient::waitForRustRetirement(
+                RustSdkMatrixClient::kStoreCloseBudgetMs));
+        }
+
+        for (const stk::StoreKeyKind kind : kinds) {
+            QCOMPARE(stk::read(&secrets, typedBinding, kind).state,
+                     stk::ResolutionState::Present);
+            QCOMPARE(stk::read(&secrets, canonicalBinding, kind).state,
+                     stk::ResolutionState::AbsentConfirmed);
+        }
+
+        RustSdkMatrixClient restarted(&settings);
+        QVERIFY(createHandle(restarted, path));
+        const auto cleanup = qScopeGuard([&] {
+            restarted.releaseRustHandle();
+            QVERIFY(RustSdkMatrixClient::waitForRustRetirement(
+                RustSdkMatrixClient::kStoreCloseBudgetMs));
+        });
+        matrix::app_data::AccountIdentity saved;
+        QVERIFY(settings.resolveSavedIdentity(canonicalUser, &saved));
+        QCOMPARE(saved.effectiveStoreSlug(), slug);
+        restarted.m_openingIdentity = saved;
+        restarted.m_storeProtectionRequested = true;
+        restarted.applyStoreProtection(slug);
+        QCOMPARE(takeRust(mx_rust_store_protection_plan(
+                     restarted.m_rustHandle)),
+                 QStringLiteral("protected"));
+        restarted.applySearchStoreKey(slug, path);
+        for (const stk::StoreKeyKind kind : kinds) {
+            const QString name = QLatin1String(stk::secretName(kind));
+            const stk::Resolution adopted =
+                stk::read(&secrets, canonicalBinding, kind);
+            QCOMPARE(adopted.state, stk::ResolutionState::Present);
+            QCOMPARE(adopted.key, created.value(name));
+            QCOMPARE(stk::read(&secrets, typedBinding, kind).state,
+                     stk::ResolutionState::AbsentConfirmed);
+        }
+    }
+
     void refusedIndexControlsReturnZeroAfterTeardown()
     {
         SettingsManager settings;

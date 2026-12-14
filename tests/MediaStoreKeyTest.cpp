@@ -168,6 +168,8 @@ private Q_SLOTS:
     void searchDecisionNeverSelectsPlaintextWithoutAnAnswer();
     void protectionMarkerClassificationIsAccountScoped();
     void searchDecisionLeavesStoreFilesUntouched();
+    void keysCreatedUnderTheTypedOwnerAreAdoptedByTheCanonicalOwner();
+    void adoptionLeavesLockedAndMismatchedKeysAlone();
 
 private:
     QTemporaryDir m_configHome;
@@ -798,6 +800,82 @@ void MediaStoreKeyTest::searchDecisionLeavesStoreFilesUntouched()
     QCOMPARE(read(QStringLiteral("lightning-search.sqlite3")), main);
     QCOMPARE(read(QStringLiteral("lightning-search.sqlite3-wal")), wal);
     QCOMPARE(read(QStringLiteral("lightning-search.sqlite3-shm")), shm);
+}
+
+void MediaStoreKeyTest::keysCreatedUnderTheTypedOwnerAreAdoptedByTheCanonicalOwner()
+{
+    FakeStore store;
+    const stk::AccountBinding typed{ QStringLiteral("record-one"),
+                                     QStringLiteral("@mod:127.0.0.1:18008") };
+    const stk::AccountBinding canonical{ QStringLiteral("record-one"),
+                                         QStringLiteral("@mod:gui.pilot") };
+    const stk::StoreKeyKind kinds[] = {
+        stk::StoreKeyKind::State, stk::StoreKeyKind::EventCache,
+        stk::StoreKeyKind::Crypto, stk::StoreKeyKind::Media,
+        stk::StoreKeyKind::Search,
+    };
+    QHash<QString, QByteArray> created;
+    for (const stk::StoreKeyKind kind : kinds) {
+        const stk::Resolution made = stk::resolve(&store, typed, kind, true);
+        QCOMPARE(made.state, stk::ResolutionState::Present);
+        QVERIFY(made.created);
+        created.insert(QLatin1String(stk::secretName(kind)), made.key);
+        QCOMPARE(stk::read(&store, canonical, kind).state,
+                 stk::ResolutionState::AbsentConfirmed);
+    }
+
+    QCOMPARE(stk::adoptKeys(&store, typed, canonical), 5);
+
+    for (const stk::StoreKeyKind kind : kinds) {
+        const QString name = QLatin1String(stk::secretName(kind));
+        const stk::Resolution adopted = stk::read(&store, canonical, kind);
+        QCOMPARE(adopted.state, stk::ResolutionState::Present);
+        QCOMPARE(adopted.key, created.value(name));
+        QVERIFY(!adopted.created);
+        QCOMPARE(stk::read(&store, typed, kind).state,
+                 stk::ResolutionState::AbsentConfirmed);
+        QVERIFY2(store.get(typed.secretOwner, name).isEmpty(),
+                 "the typed owner's copy survives adoption");
+    }
+    QCOMPARE(stk::adoptKeys(&store, typed, canonical), 0);
+}
+
+void MediaStoreKeyTest::adoptionLeavesLockedAndMismatchedKeysAlone()
+{
+    const stk::AccountBinding typed{ QStringLiteral("record-one"),
+                                     QStringLiteral("@mod:127.0.0.1:18008") };
+    const stk::AccountBinding canonical{ QStringLiteral("record-one"),
+                                         QStringLiteral("@mod:gui.pilot") };
+    const QString stateName =
+        QLatin1String(stk::secretName(stk::StoreKeyKind::State));
+
+    FakeStore locked;
+    locked.put(typed.secretOwner, stateName, QString(64, QLatin1Char('a')));
+    locked.locked = true;
+    QCOMPARE(stk::adoptKeys(&locked, typed, canonical), 0);
+    QCOMPARE(locked.get(typed.secretOwner, stateName), QString(64, QLatin1Char('a')));
+    QVERIFY(locked.get(canonical.secretOwner, stateName).isEmpty());
+
+    FakeStore mangled;
+    mangled.put(typed.secretOwner, stateName, QString(64, QLatin1Char('a')));
+    mangled.answerSecondReadWith(canonical.secretOwner, stateName,
+                                 QString(64, QLatin1Char('b')));
+    const stk::Resolution refused =
+        stk::readOrAdopt(&mangled, canonical, typed, stk::StoreKeyKind::State);
+    QCOMPARE(refused.state, stk::ResolutionState::AbsentConfirmed);
+    QVERIFY(!refused.adopted);
+    QCOMPARE(mangled.get(typed.secretOwner, stateName),
+             QString(64, QLatin1Char('a')));
+
+    FakeStore both;
+    both.put(typed.secretOwner, stateName, QString(64, QLatin1Char('a')));
+    both.put(canonical.secretOwner, stateName, QString(64, QLatin1Char('c')));
+    const stk::Resolution kept =
+        stk::readOrAdopt(&both, canonical, typed, stk::StoreKeyKind::State);
+    QCOMPARE(kept.state, stk::ResolutionState::Present);
+    QVERIFY(!kept.adopted);
+    QCOMPARE(kept.key, QByteArray::fromHex(QString(64, QLatin1Char('c')).toLatin1()));
+    QCOMPARE(both.get(typed.secretOwner, stateName), QString(64, QLatin1Char('a')));
 }
 
 QTEST_GUILESS_MAIN(MediaStoreKeyTest)
