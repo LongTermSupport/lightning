@@ -5025,7 +5025,7 @@ EXIF orientacija: %4</translation>
 <context>
     <name>CallDeviceController</name>
     <message>
-        <location filename="../src/calls/CallDeviceController.cpp" line="+356"/>
+        <location filename="../src/calls/CallDeviceController.cpp" line="+376"/>
         <source>Your desktop picks the camera, and access was denied. Your camera is off.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -5165,6 +5165,11 @@ EXIF orientacija: %4</translation>
         <translation>Jūsų pasirinkta kamera neprijungta</translation>
     </message>
     <message>
+        <location line="+11"/>
+        <source>Your chosen output device isn&apos;t connected</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <location line="+32"/>
         <source>Input level</source>
         <translation>Įvesties lygis</translation>
@@ -5201,7 +5206,7 @@ EXIF orientacija: %4</translation>
         <translation>Triukšmo slopinimas</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+13"/>
         <source>Off</source>
         <translation>Išjungta</translation>
     </message>
@@ -5259,7 +5264,7 @@ EXIF orientacija: %4</translation>
 <context>
     <name>CallDeviceSettings</name>
     <message>
-        <location filename="../qml/CallDeviceSettings.qml" line="+80"/>
+        <location filename="../qml/CallDeviceSettings.qml" line="+82"/>
         <source>Chosen camera not connected</source>
         <translation>Pasirinkta kamera neprijungta</translation>
     </message>
@@ -5269,18 +5274,18 @@ EXIF orientacija: %4</translation>
         <translation>Pasirinktas mikrofonas neprijungtas</translation>
     </message>
     <message>
-        <location line="-61"/>
-        <location line="+64"/>
+        <location line="-63"/>
+        <location line="+66"/>
         <source>System default</source>
         <translation>Numatytasis sistemos</translation>
     </message>
     <message>
-        <location line="-58"/>
+        <location line="-60"/>
         <source>The chosen camera</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+61"/>
+        <location line="+63"/>
         <source>(default)</source>
         <translation>(numatytasis)</translation>
     </message>
@@ -5416,7 +5421,12 @@ EXIF orientacija: %4</translation>
         <translation>Išvesties įrenginys</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+20"/>
+        <source>Your chosen output device isn&apos;t connected. Calls use the system default until it&apos;s back.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>Playing…</source>
         <translation>Atkuriama…</translation>
     </message>
@@ -5807,13 +5817,13 @@ EXIF orientacija: %4</translation>
         <translation>Įjunkite fotoaparatą</translation>
     </message>
     <message>
-        <location line="+296"/>
+        <location line="+297"/>
         <location line="+28"/>
         <source>Choose camera</source>
         <translation>Pasirinkite fotoaparatą</translation>
     </message>
     <message>
-        <location line="-328"/>
+        <location line="-329"/>
         <source>Waiting for desktop camera permission. Click to cancel.</source>
         <translation>Laukiama darbalaukio leidimo naudoti kamerą. Spustelėkite, kad atšauktumėte.</translation>
     </message>
@@ -5853,7 +5863,7 @@ EXIF orientacija: %4</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+131"/>
+        <location line="+132"/>
         <source>Stop sharing your screen</source>
         <translation>Nustokite bendrinti ekraną</translation>
     </message>
@@ -5944,7 +5954,7 @@ EXIF orientacija: %4</translation>
         <translation>Iškelti skambutį į plaukiojantį langą</translation>
     </message>
     <message>
-        <location line="-414"/>
+        <location line="-415"/>
         <source>Unmute microphone</source>
         <translation>Įjungti mikrofono garsą</translation>
     </message>
@@ -5989,7 +5999,7 @@ EXIF orientacija: %4</translation>
         <translation>Išjungti klausymą</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+15"/>
         <source>Choose output device</source>
         <translation>Pasirinkite išvesties įrenginį</translation>
     </message>
@@ -39442,12 +39452,12 @@ Escape ir keli klavišai, kuriuos naudoja pati Lightning, yra rezervuoti. Klavi�
         <translation>Leidimas naudoti kamerą atmestas. Patikrinkite darbalaukio kameros privatumo nustatymus ir vėl įjunkite kamerą.</translation>
     </message>
     <message>
-        <location line="+519"/>
+        <location line="+521"/>
         <source>Calling isn&apos;t available on this homeserver.</source>
         <translation>Šiame namų serveryje skambinti negalima.</translation>
     </message>
     <message>
-        <location line="-607"/>
+        <location line="-609"/>
         <source>Too many attempts. Try again in a moment.</source>
         <translation>Per daug bandymų. Po akimirkos bandykite dar kartą.</translation>
     </message>
@@ -39563,13 +39573,13 @@ Escape ir keli klavišai, kuriuos naudoja pati Lightning, yra rezervuoti. Klavi�
     </message>
     <message>
         <location line="+8"/>
-        <location line="+564"/>
+        <location line="+566"/>
         <location line="+371"/>
         <source>Couldn&apos;t connect to the call.</source>
         <translation>Nepavyko prisijungti prie skambučio.</translation>
     </message>
     <message>
-        <location line="-933"/>
+        <location line="-935"/>
         <source>The calling service is having trouble.</source>
         <translation>Skambinimo tarnyba turi problemų.</translation>
     </message>
@@ -39697,7 +39707,7 @@ Escape ir keli klavišai, kuriuos naudoja pati Lightning, yra rezervuoti. Klavi�
         <translation>Skambinti dar neparengta.</translation>
     </message>
     <message>
-        <location line="+758"/>
+        <location line="+760"/>
         <source>You can share your screen once the call has reconnected.</source>
         <translation>Ekraną galėsite bendrinti, kai skambutis vėl prisijungs.</translation>
     </message>
@@ -39707,7 +39717,7 @@ Escape ir keli klavišai, kuriuos naudoja pati Lightning, yra rezervuoti. Klavi�
         <translation>Skambučio garsas sustojo: šio kompiuterio garso išvestis atsijungė. Jis tęsis, kai išvestis vėl bus prieinama; jei ne, išeikite iš skambučio ir prisijunkite iš naujo.</translation>
     </message>
     <message>
-        <location line="+3511"/>
+        <location line="+3696"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>Bendrinant ekraną garsas išjungtas: šiame pakete nėra reikiamų garso fiksavimo papildinių.</translation>
     </message>
@@ -39787,7 +39797,7 @@ Escape ir keli klavišai, kuriuos naudoja pati Lightning, yra rezervuoti. Klavi�
         <translation>Skambutis atmestas.</translation>
     </message>
     <message>
-        <location line="+544"/>
+        <location line="+583"/>
         <location line="+141"/>
         <location line="+5"/>
         <location line="+7"/>
@@ -39978,12 +39988,12 @@ Escape ir keli klavišai, kuriuos naudoja pati Lightning, yra rezervuoti. Klavi�
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7731"/>
+        <location line="-7957"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>Šis kambarys yra užšifruotas, o šifruoti skambučiai šioje versijoje dar nepasiekiami.</translation>
     </message>
     <message>
-        <location line="+287"/>
+        <location line="+289"/>
         <source>Couldn&apos;t announce you in the call.</source>
         <translation>Nepavyko jūsų paskelbti skambučio metu.</translation>
     </message>

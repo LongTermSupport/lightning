@@ -5002,7 +5002,7 @@ Orientation EXIF : %4</translation>
 <context>
     <name>CallDeviceController</name>
     <message>
-        <location filename="../src/calls/CallDeviceController.cpp" line="+356"/>
+        <location filename="../src/calls/CallDeviceController.cpp" line="+376"/>
         <source>Your desktop picks the camera, and access was denied. Your camera is off.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -5142,6 +5142,11 @@ Orientation EXIF : %4</translation>
         <translation>La caméra choisie n&apos;est pas connectée</translation>
     </message>
     <message>
+        <location line="+11"/>
+        <source>Your chosen output device isn&apos;t connected</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <location line="+32"/>
         <source>Input level</source>
         <translation>Niveau d&apos;entrée</translation>
@@ -5178,7 +5183,7 @@ Orientation EXIF : %4</translation>
         <translation>Suppression du bruit</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+13"/>
         <source>Off</source>
         <translation>Désactivée</translation>
     </message>
@@ -5236,7 +5241,7 @@ Orientation EXIF : %4</translation>
 <context>
     <name>CallDeviceSettings</name>
     <message>
-        <location filename="../qml/CallDeviceSettings.qml" line="+80"/>
+        <location filename="../qml/CallDeviceSettings.qml" line="+82"/>
         <source>Chosen camera not connected</source>
         <translation>Caméra choisie non connectée</translation>
     </message>
@@ -5246,18 +5251,18 @@ Orientation EXIF : %4</translation>
         <translation>Microphone choisi non connecté</translation>
     </message>
     <message>
-        <location line="-61"/>
-        <location line="+64"/>
+        <location line="-63"/>
+        <location line="+66"/>
         <source>System default</source>
         <translation>Valeur par défaut du système</translation>
     </message>
     <message>
-        <location line="-58"/>
+        <location line="-60"/>
         <source>The chosen camera</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+61"/>
+        <location line="+63"/>
         <source>(default)</source>
         <translation>(par défaut)</translation>
     </message>
@@ -5393,7 +5398,12 @@ Orientation EXIF : %4</translation>
         <translation>Périphérique de sortie</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+20"/>
+        <source>Your chosen output device isn&apos;t connected. Calls use the system default until it&apos;s back.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>Playing…</source>
         <translation>Lecture…</translation>
     </message>
@@ -5784,13 +5794,13 @@ Orientation EXIF : %4</translation>
         <translation>Allumer la caméra</translation>
     </message>
     <message>
-        <location line="+296"/>
+        <location line="+297"/>
         <location line="+28"/>
         <source>Choose camera</source>
         <translation>Choisir l&apos;appareil photo</translation>
     </message>
     <message>
-        <location line="-328"/>
+        <location line="-329"/>
         <source>Waiting for desktop camera permission. Click to cancel.</source>
         <translation>En attente de l’autorisation caméra du bureau. Cliquez pour annuler.</translation>
     </message>
@@ -5830,7 +5840,7 @@ Orientation EXIF : %4</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+131"/>
+        <location line="+132"/>
         <source>Stop sharing your screen</source>
         <translation>Arrêtez de partager votre écran</translation>
     </message>
@@ -5921,7 +5931,7 @@ Orientation EXIF : %4</translation>
         <translation>Détacher l&apos;appel dans une fenêtre flottante</translation>
     </message>
     <message>
-        <location line="-414"/>
+        <location line="-415"/>
         <source>Unmute microphone</source>
         <translation>Activer le microphone</translation>
     </message>
@@ -5966,7 +5976,7 @@ Orientation EXIF : %4</translation>
         <translation>Assourdir</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+15"/>
         <source>Choose output device</source>
         <translation>Choisir le périphérique de sortie</translation>
     </message>
@@ -39289,12 +39299,12 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
         <translation>L’autorisation caméra a été refusée. Vérifiez les paramètres de confidentialité de la caméra de votre bureau, puis réactivez la caméra.</translation>
     </message>
     <message>
-        <location line="+519"/>
+        <location line="+521"/>
         <source>Calling isn&apos;t available on this homeserver.</source>
         <translation>Les appels ne sont pas disponibles sur ce serveur domestique.</translation>
     </message>
     <message>
-        <location line="-607"/>
+        <location line="-609"/>
         <source>Too many attempts. Try again in a moment.</source>
         <translation>Trop de tentatives. Réessayez dans un instant.</translation>
     </message>
@@ -39410,13 +39420,13 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
     </message>
     <message>
         <location line="+8"/>
-        <location line="+564"/>
+        <location line="+566"/>
         <location line="+371"/>
         <source>Couldn&apos;t connect to the call.</source>
         <translation>Impossible de se connecter à l&apos;appel.</translation>
     </message>
     <message>
-        <location line="-933"/>
+        <location line="-935"/>
         <source>The calling service is having trouble.</source>
         <translation>Le service appelant rencontre des problèmes.</translation>
     </message>
@@ -39544,7 +39554,7 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
         <translation>L&apos;appel n&apos;est pas encore prêt.</translation>
     </message>
     <message>
-        <location line="+758"/>
+        <location line="+760"/>
         <source>You can share your screen once the call has reconnected.</source>
         <translation>Vous pourrez partager votre écran une fois l&apos;appel reconnecté.</translation>
     </message>
@@ -39554,7 +39564,7 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
         <translation>Le son de l&apos;appel s&apos;est arrêté : la sortie audio de cet ordinateur s&apos;est déconnectée. Il reprend lorsqu&apos;une sortie est à nouveau disponible ; sinon, quittez l&apos;appel et rejoignez-le.</translation>
     </message>
     <message>
-        <location line="+3511"/>
+        <location line="+3696"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>Le son du partage d&apos;écran est désactivé : les modules de capture audio nécessaires sont absents de ce paquet.</translation>
     </message>
@@ -39634,7 +39644,7 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
         <translation>L&apos;appel a été refusé.</translation>
     </message>
     <message>
-        <location line="+544"/>
+        <location line="+583"/>
         <location line="+141"/>
         <location line="+5"/>
         <location line="+7"/>
@@ -39825,12 +39835,12 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7731"/>
+        <location line="-7957"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>Cette salle est cryptée et les appels cryptés ne sont pas encore disponibles sur cette version.</translation>
     </message>
     <message>
-        <location line="+287"/>
+        <location line="+289"/>
         <source>Couldn&apos;t announce you in the call.</source>
         <translation>Je n&apos;ai pas pu vous annoncer lors de l&apos;appel.</translation>
     </message>

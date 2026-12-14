@@ -5025,7 +5025,7 @@ EXIF orientation: %4</source>
 <context>
     <name>CallDeviceController</name>
     <message>
-        <location filename="../src/calls/CallDeviceController.cpp" line="+356"/>
+        <location filename="../src/calls/CallDeviceController.cpp" line="+376"/>
         <source>Your desktop picks the camera, and access was denied. Your camera is off.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -5165,6 +5165,11 @@ EXIF orientation: %4</source>
         <translation>Выбранная камера не подключена</translation>
     </message>
     <message>
+        <location line="+11"/>
+        <source>Your chosen output device isn&apos;t connected</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <location line="+32"/>
         <source>Input level</source>
         <translation>Уровень входного сигнала</translation>
@@ -5201,7 +5206,7 @@ EXIF orientation: %4</source>
         <translation>Подавление шума</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+13"/>
         <source>Off</source>
         <translation>Выкл.</translation>
     </message>
@@ -5259,7 +5264,7 @@ EXIF orientation: %4</source>
 <context>
     <name>CallDeviceSettings</name>
     <message>
-        <location filename="../qml/CallDeviceSettings.qml" line="+80"/>
+        <location filename="../qml/CallDeviceSettings.qml" line="+82"/>
         <source>Chosen camera not connected</source>
         <translation>Выбранная камера не подключена</translation>
     </message>
@@ -5269,18 +5274,18 @@ EXIF orientation: %4</source>
         <translation>Выбранный микрофон не подключён</translation>
     </message>
     <message>
-        <location line="-61"/>
-        <location line="+64"/>
+        <location line="-63"/>
+        <location line="+66"/>
         <source>System default</source>
         <translation>Системная по умолчанию</translation>
     </message>
     <message>
-        <location line="-58"/>
+        <location line="-60"/>
         <source>The chosen camera</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+61"/>
+        <location line="+63"/>
         <source>(default)</source>
         <translation>(по умолчанию)</translation>
     </message>
@@ -5416,7 +5421,12 @@ EXIF orientation: %4</source>
         <translation>Устройство вывода</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+20"/>
+        <source>Your chosen output device isn&apos;t connected. Calls use the system default until it&apos;s back.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>Playing…</source>
         <translation>Воспроизведение…</translation>
     </message>
@@ -5807,13 +5817,13 @@ EXIF orientation: %4</source>
         <translation>Включите камеру</translation>
     </message>
     <message>
-        <location line="+296"/>
+        <location line="+297"/>
         <location line="+28"/>
         <source>Choose camera</source>
         <translation>Выберите камеру</translation>
     </message>
     <message>
-        <location line="-328"/>
+        <location line="-329"/>
         <source>Waiting for desktop camera permission. Click to cancel.</source>
         <translation>Ожидание разрешения рабочего стола на камеру. Нажмите, чтобы отменить.</translation>
     </message>
@@ -5853,7 +5863,7 @@ EXIF orientation: %4</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+131"/>
+        <location line="+132"/>
         <source>Stop sharing your screen</source>
         <translation>Прекратите делиться своим экраном</translation>
     </message>
@@ -5944,7 +5954,7 @@ EXIF orientation: %4</source>
         <translation>Вынести звонок в плавающее окно</translation>
     </message>
     <message>
-        <location line="-414"/>
+        <location line="-415"/>
         <source>Unmute microphone</source>
         <translation>Включить микрофон</translation>
     </message>
@@ -5989,7 +5999,7 @@ EXIF orientation: %4</source>
         <translation>оглушить</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+15"/>
         <source>Choose output device</source>
         <translation>Выберите устройство вывода</translation>
     </message>
@@ -39442,12 +39452,12 @@ Escape и несколько клавиш, которые использует �
         <translation>В разрешении на камеру отказано. Проверьте настройки конфиденциальности камеры рабочего стола и снова включите камеру.</translation>
     </message>
     <message>
-        <location line="+519"/>
+        <location line="+521"/>
         <source>Calling isn&apos;t available on this homeserver.</source>
         <translation>Вызовы недоступны на этом домашнем сервере.</translation>
     </message>
     <message>
-        <location line="-607"/>
+        <location line="-609"/>
         <source>Too many attempts. Try again in a moment.</source>
         <translation>Слишком много попыток. Повторите попытку через минуту.</translation>
     </message>
@@ -39563,13 +39573,13 @@ Escape и несколько клавиш, которые использует �
     </message>
     <message>
         <location line="+8"/>
-        <location line="+564"/>
+        <location line="+566"/>
         <location line="+371"/>
         <source>Couldn&apos;t connect to the call.</source>
         <translation>Не удалось подключиться к звонку.</translation>
     </message>
     <message>
-        <location line="-933"/>
+        <location line="-935"/>
         <source>The calling service is having trouble.</source>
         <translation>У службы вызовов возникли проблемы.</translation>
     </message>
@@ -39697,7 +39707,7 @@ Escape и несколько клавиш, которые использует �
         <translation>Звонок еще не готов.</translation>
     </message>
     <message>
-        <location line="+758"/>
+        <location line="+760"/>
         <source>You can share your screen once the call has reconnected.</source>
         <translation>Демонстрацию экрана можно начать, когда звонок переподключится.</translation>
     </message>
@@ -39707,7 +39717,7 @@ Escape и несколько клавиш, которые использует �
         <translation>Звук звонка остановлен: вывод звука на этом компьютере отключился. Он возобновится, когда вывод снова станет доступен; если нет — выйдите из звонка и присоединитесь снова.</translation>
     </message>
     <message>
-        <location line="+3511"/>
+        <location line="+3696"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>Звук демонстрации экрана отключён: в этом пакете отсутствуют необходимые плагины захвата звука.</translation>
     </message>
@@ -39787,7 +39797,7 @@ Escape и несколько клавиш, которые использует �
         <translation>Звонок был отклонён.</translation>
     </message>
     <message>
-        <location line="+544"/>
+        <location line="+583"/>
         <location line="+141"/>
         <location line="+5"/>
         <location line="+7"/>
@@ -39978,12 +39988,12 @@ Escape и несколько клавиш, которые использует �
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7731"/>
+        <location line="-7957"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>Эта комната зашифрована, и зашифрованные звонки в этой сборке пока недоступны.</translation>
     </message>
     <message>
-        <location line="+287"/>
+        <location line="+289"/>
         <source>Couldn&apos;t announce you in the call.</source>
         <translation>Не удалось объявить вас во время звонка.</translation>
     </message>
