@@ -38,6 +38,7 @@
 #include <QTextDocument>
 
 #include "app/AppController.h"
+#include "storage/InMemorySecretStore.h"
 #include "app/DraftStore.h"
 #include "app/RoomInfoController.h"
 #include "app/SnippetStore.h"
@@ -658,6 +659,65 @@ private slots:
     void loadsWithoutQmlWarnings()
     {
         QCOMPARE(m_warnings, QStringList{});
+    }
+
+    void accountCueFollowsSignedInCountAndSetting()
+    {
+        auto *settings = m_controller->settings();
+        auto *accounts = m_controller->accounts();
+        QVERIFY(settings && accounts);
+        InMemorySecretStore secrets;
+        auto *previous = settings->secretStore();
+        settings->setSecretStore(&secrets);
+        const QString alice = QStringLiteral("@alice:mock.local");
+        const QString bob = QStringLiteral("@bob:mock.local");
+        const bool oldSetting = settings->showAccountCue();
+        const auto restore = qScopeGuard([&] {
+            accounts->clearSessionRevoked(bob);
+            settings->setShowAccountCue(oldSetting);
+            if (settings->hasSavedAccount(bob))
+                settings->clearSessionForAccount(bob);
+            if (settings->hasSavedAccount(alice))
+                settings->clearSessionForAccount(alice);
+            settings->setSecretStore(previous);
+        });
+
+        QVERIFY(settings->saveSession(QStringLiteral("https://mock.local"),
+                                      alice, QStringLiteral("DEVICE"),
+                                      QStringLiteral("token-fixture")));
+        QVERIFY(settings->saveSession(QStringLiteral("https://mock.local"),
+                                      bob, QStringLiteral("BOBDEV"),
+                                      QString()));
+        settings->setActiveAccountUserId(alice);
+        QVERIFY(settings->hasSavedAccount(bob));
+        QCOMPARE(accounts->signedInUserIds(), QStringList({alice}));
+
+        QQuickItem *bar = item("composerBar");
+        QQuickItem *cue = item("composerAccountCue");
+        QVERIFY(bar && cue);
+        QTRY_VERIFY(!bar->property("showAccountCue").toBool());
+        QTRY_VERIFY(!cue->property("visible").toBool());
+
+        QVERIFY(settings->saveSession(QStringLiteral("https://mock.local"),
+                                      bob, QStringLiteral("BOBDEV"),
+                                      QStringLiteral("bob-token-fixture")));
+        settings->setActiveAccountUserId(alice);
+        QCOMPARE(accounts->signedInUserIds(), QStringList({alice, bob}));
+        QTRY_VERIFY(bar->property("showAccountCue").toBool());
+        QTRY_VERIFY(cue->property("visible").toBool());
+
+        accounts->markSessionRevoked(bob);
+        QTRY_VERIFY(!cue->isVisible());
+        accounts->clearSessionRevoked(bob);
+        QTRY_VERIFY(cue->isVisible());
+
+        settings->setShowAccountCue(false);
+        QTRY_VERIFY(!bar->property("showAccountCue").toBool());
+        QTRY_VERIFY(!cue->property("visible").toBool());
+
+        settings->setShowAccountCue(true);
+        QTRY_VERIFY(bar->property("showAccountCue").toBool());
+        QTRY_VERIFY(cue->property("visible").toBool());
     }
 
     void aRequestedQuoteIsInsertedAtTheCaret()

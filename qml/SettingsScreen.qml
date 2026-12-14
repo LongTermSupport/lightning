@@ -497,6 +497,12 @@ Item {
           section: "chat", breadcrumb: qsTr("Chat · Message box"),
           control: "vimShowModeBadge",
           anchor: "vimShowModeBadgeCheck" },
+        { title: qsTr("Show which account you're sending from"),
+          keywords: QT_TR_NOOP("account cue avatar sending from identity signed in "
+                         + "multiple accounts composer message box"),
+          section: "chat", breadcrumb: qsTr("Chat · Message box"),
+          control: "showAccountCue",
+          anchor: "showAccountCueCheck" },
         { title: qsTr("Send text with an attachment as its caption"),
           keywords: QT_TR_NOOP("caption attachment upload text description"),
           section: "chat", breadcrumb: qsTr("Chat · Message box"),
@@ -2839,6 +2845,14 @@ Item {
                                         Accessible.name: qsTr("Show the Vim mode badge")
                                         onToggled: app.settings.vimShowModeBadge =
                                             !app.settings.vimShowModeBadge
+                                    }
+                                    AppSwitch {
+                                        objectName: "settingsSearchInlineShowAccountCue_" + resultRow.index
+                                        visible: resultRow.modelData.control === "showAccountCue"
+                                        checked: app.settings.showAccountCue
+                                        Accessible.name: qsTr("Show which account you're sending from")
+                                        onToggled: app.settings.showAccountCue =
+                                            !app.settings.showAccountCue
                                     }
                                     AppSwitch {
                                         objectName: "settingsSearchInlineTextAsCaption_" + resultRow.index
@@ -5948,6 +5962,14 @@ Item {
                                     font.pixelSize: AppTheme.settingsHintSize
                                     text: qsTr("When the badge is hidden, the cursor is a bar "
                                                + "while typing and a coloured block in Normal mode.")
+                                }
+                                SettingsCheckBox {
+                                    palette.windowText: AppTheme.stormText
+                                    objectName: "showAccountCueCheck"
+                                    Layout.topMargin: AppTheme.spacing8
+                                    text: qsTr("Show which account you're sending from")
+                                    checked: app.settings.showAccountCue
+                                    onToggled: app.settings.showAccountCue = checked
                                 }
                                 SettingsCheckBox {
                                     palette.windowText: AppTheme.stormText
