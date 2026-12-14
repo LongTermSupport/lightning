@@ -3974,17 +3974,17 @@ Orientação EXIF: %4</translation>
 <context>
     <name>AuthManager</name>
     <message>
-        <location filename="../src/auth/AuthManager.cpp" line="+430"/>
+        <location filename="../src/auth/AuthManager.cpp" line="+442"/>
         <source>This build cannot perform browser sign-in.</source>
         <translation>Esta compilação não consegue efetuar o início de sessão pelo navegador.</translation>
     </message>
     <message>
-        <location line="+27"/>
+        <location line="+28"/>
         <source>This server does not create accounts from Lightning.</source>
         <translation>Este servidor não cria contas a partir do Lightning.</translation>
     </message>
     <message>
-        <location line="+58"/>
+        <location line="+80"/>
         <source>The server has not answered the cancelled sign-in yet. Try again in a moment.</source>
         <translation>O servidor ainda não respondeu ao início de sessão cancelado. Tente novamente dentro de instantes.</translation>
     </message>
@@ -4009,7 +4009,7 @@ Orientação EXIF: %4</translation>
         <translation>Esta compilação não pode executar logon único.</translation>
     </message>
     <message>
-        <location line="+54"/>
+        <location line="+55"/>
         <source>Lightning can&apos;t keep an account for this server on this device, so it did not open your browser.</source>
         <translation>O Lightning não consegue manter uma conta para este servidor neste dispositivo, por isso não abriu o seu navegador.</translation>
     </message>
@@ -16064,12 +16064,12 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+1189"/>
+        <location line="+1212"/>
         <source>Open %1</source>
         <translation>Abrir %1</translation>
     </message>
     <message>
-        <location line="-1074"/>
+        <location line="-1097"/>
         <source>Fix this account</source>
         <translation>Corrigir esta conta</translation>
     </message>
@@ -16134,12 +16134,12 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+184"/>
+        <location line="+207"/>
         <source>Waiting for your browser…</source>
         <translation>À espera do seu navegador…</translation>
     </message>
     <message>
-        <location line="-135"/>
+        <location line="-147"/>
         <source>Or continue with</source>
         <extracomment>Separates the password form from the sign-in-with-your-browser buttons below it. The longer form introduces a grid of provider names.</extracomment>
         <translation>Ou continue com</translation>
@@ -16157,13 +16157,13 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation>%1 inicia a sua sessão com %2, no seu navegador.</translation>
     </message>
     <message>
-        <location line="+57"/>
+        <location line="+69"/>
         <source>Finish signing in with the page that opened in your browser, then return to Lightning.</source>
         <translation>Termine o início de sessão na página que abriu no seu navegador e depois volte ao Lightning.</translation>
     </message>
     <message>
-        <location line="-184"/>
-        <location line="+193"/>
+        <location line="-207"/>
+        <location line="+216"/>
         <location line="+551"/>
         <source>Cancel</source>
         <translation>Cancelar</translation>
@@ -16174,12 +16174,12 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation>Cancelar o início de sessão pelo navegador</translation>
     </message>
     <message>
-        <location line="-158"/>
+        <location line="-170"/>
         <source>Or</source>
         <translation>Ou</translation>
     </message>
     <message>
-        <location line="-457"/>
+        <location line="-468"/>
         <location line="+25"/>
         <source>Server</source>
         <extracomment>Label above the field for the Matrix server the account is on, e.g. matrix.org.</extracomment>
@@ -16245,19 +16245,19 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
     <message>
         <location line="-267"/>
         <location line="+288"/>
-        <location line="+797"/>
+        <location line="+820"/>
         <location line="+9"/>
         <source>Try again</source>
         <translation>Tentar novamente</translation>
     </message>
     <message>
-        <location line="-757"/>
-        <location line="+277"/>
+        <location line="-780"/>
+        <location line="+288"/>
         <source>Opens %1&apos;s sign-in page in your browser.</source>
         <translation>Abre a página de início de sessão de %1 no seu navegador.</translation>
     </message>
     <message>
-        <location line="-247"/>
+        <location line="-258"/>
         <location line="+15"/>
         <source>Username</source>
         <translation>Nome de utilizador</translation>
@@ -16270,18 +16270,18 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
     </message>
     <message>
         <location line="-55"/>
-        <location line="+248"/>
+        <location line="+259"/>
         <location line="+8"/>
         <source>Continue with %1</source>
         <translation>Continue com %1</translation>
     </message>
     <message>
-        <location line="-255"/>
+        <location line="-266"/>
         <source>Continue</source>
         <translation>Continuar</translation>
     </message>
     <message>
-        <location line="+410"/>
+        <location line="+433"/>
         <location line="+2"/>
         <location line="+2"/>
         <source>This local session doesn&apos;t match this account</source>
@@ -16344,7 +16344,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation>Criar conta</translation>
     </message>
     <message>
-        <location line="-820"/>
+        <location line="-843"/>
         <source>Open offline archive…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16404,12 +16404,18 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation>Cancelar início de sessão</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+9"/>
+        <location line="+165"/>
+        <source>Retry browser sign-in</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-151"/>
         <source>Sign in with your browser instead</source>
         <translation>Iniciar sessão com o navegador</translation>
     </message>
     <message>
-        <location line="+204"/>
+        <location line="+216"/>
         <source>Opens %1&apos;s sign-up page in your browser.</source>
         <translation>Abre a página de criação de conta de %1 no seu navegador.</translation>
     </message>
@@ -16519,7 +16525,9 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation>O Lightning não conseguiu limpar completamente os ficheiros locais desta conta. Verifique se o Lightning tem permissão para modificar a sua pasta de dados e tente novamente.</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="-498"/>
+        <location line="+165"/>
+        <location line="+338"/>
         <source>Retry</source>
         <translation>Tentar novamente</translation>
     </message>
@@ -30660,7 +30668,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     </message>
     <message>
         <location line="-242"/>
-        <location line="+1007"/>
+        <location line="+1015"/>
         <source>This account&apos;s local storage name collides with a different account already saved on this device. Remove that account first if you want to sign in with this one.</source>
         <translation>O nome de armazenamento local desta conta colide com o de outra conta já guardada neste dispositivo. Remova essa conta primeiro se quiser iniciar sessão com esta.</translation>
     </message>
@@ -30670,16 +30678,16 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Não foi possível pôr de lado um armazenamento local inutilizável desta conta. Verifique as permissões do sistema de ficheiros e tente novamente.</translation>
     </message>
     <message>
-        <location line="-1102"/>
+        <location line="-1110"/>
         <location line="+149"/>
         <location line="+152"/>
-        <location line="+954"/>
+        <location line="+962"/>
         <location line="+84"/>
         <source>Rust SDK backend could not be initialized.</source>
         <translation>Não foi possível inicializar o backend Rust SDK.</translation>
     </message>
     <message>
-        <location line="-1198"/>
+        <location line="-1206"/>
         <location line="+153"/>
         <source>A homeserver is required.</source>
         <translation>É necessário um servidor.</translation>
@@ -30693,13 +30701,13 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     <message>
         <location line="-135"/>
         <location line="+154"/>
-        <location line="+159"/>
-        <location line="+45"/>
+        <location line="+162"/>
+        <location line="+50"/>
         <source>The sign-in could not be completed.</source>
         <translation>Não foi possível concluir o início de sessão.</translation>
     </message>
     <message>
-        <location line="-345"/>
+        <location line="-353"/>
         <location line="+38"/>
         <location line="+116"/>
         <location line="+41"/>
@@ -30743,7 +30751,27 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+35"/>
+        <source>The server took too long to answer while Lightning was starting browser sign-in. Try again in a moment.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Lightning couldn&apos;t reach the server to start sign-in in your browser. Check your connection and the server address, then try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Lightning couldn&apos;t start browser sign-in: this server doesn&apos;t offer one it can use.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Lightning couldn&apos;t start browser sign-in. Try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+18"/>
         <source>Wrong username or password.</source>
         <translation>Nome de utilizador ou palavra-passe errados.</translation>
     </message>
@@ -30773,7 +30801,8 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Não é possível contactar o servidor. Verifique a sua ligação e tente novamente.</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-63"/>
+        <location line="+72"/>
         <source>Can&apos;t reach a Matrix server at that address. Check the address and your connection, and try again.</source>
         <translation>Não é possível contactar um servidor Matrix nesse endereço. Verifique o endereço e a sua ligação e tente novamente.</translation>
     </message>
@@ -30798,7 +30827,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Isso não é um endereço de servidor. Introduza um como matrix.org.</translation>
     </message>
     <message>
-        <location line="+1030"/>
+        <location line="+1038"/>
         <source>This sign-in belongs to another copy of Lightning on this computer. Sign in again.</source>
         <translation>Esta sessão pertence a outra cópia do Lightning neste computador. Inicie sessão novamente.</translation>
     </message>
@@ -31013,7 +31042,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Não foi possível concluir a ação da sondagem.</translation>
     </message>
     <message>
-        <location line="-8630"/>
+        <location line="-8638"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation>Os dados desta conta ainda estão em uso por uma sessão em segundo plano. Aguarde um momento e tente novamente.</translation>
     </message>
@@ -31043,7 +31072,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Introduza a sua palavra-passe.</translation>
     </message>
     <message>
-        <location line="+7500"/>
+        <location line="+7508"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation>Não foi possível enviar a mensagem. Pode tentar de novo a partir da ação Tentar novamente da mensagem.</translation>
     </message>

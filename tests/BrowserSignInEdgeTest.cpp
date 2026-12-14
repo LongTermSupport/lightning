@@ -31,6 +31,7 @@ class DiscoveryHomeserver : public QObject
     Q_OBJECT
 public:
     bool offerSso = false;
+    bool offerOAuthMetadata = false;
     bool refuseTokenLogin = false;
     int loginDelayMs = 0;
     int logouts = 0;
@@ -83,7 +84,10 @@ private:
                 lines.value(0).trimmed().split(' ').value(1).split('?').value(0);
             const QByteArray body = buffer.mid(headerEnd + 4, length);
             buffer.remove(0, headerEnd + 4 + length);
-            if (path == "/_matrix/client/versions") {
+            if (path == "/_matrix/client/v1/auth_metadata" && offerOAuthMetadata) {
+                reply(socket, 200,
+                      R"({"issuer":"https://127.0.0.1:1/","authorization_endpoint":"https://127.0.0.1:1/authorize","token_endpoint":"https://127.0.0.1:1/token","registration_endpoint":"https://127.0.0.1:1/register","revocation_endpoint":"https://127.0.0.1:1/revoke","response_types_supported":["code"],"response_modes_supported":["query","fragment"],"grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["S256"]})");
+            } else if (path == "/_matrix/client/versions") {
                 reply(socket, 200, R"({"versions":["v1.1","v1.11"],"unstable_features":{}})");
             } else if (path == "/_matrix/client/v3/login") {
                 const QJsonObject request = QJsonDocument::fromJson(body).object();
@@ -236,6 +240,52 @@ private Q_SLOTS:
                                   30000);
         for (const QList<QVariant> &answer : std::as_const(discovered))
             QVERIFY(answer.at(1).toBool());
+    }
+
+    void aPasswordServerWithUnreachableOAuthEndpointsOffersNoBrowserLogin()
+    {
+        DiscoveryHomeserver homeserver;
+        homeserver.offerOAuthMetadata = true;
+        const quint16 port = homeserver.listen();
+        QVERIFY(port != 0);
+        const QString hs = QStringLiteral("http://127.0.0.1:%1").arg(port);
+
+        InMemorySecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        RustSdkMatrixClient client(&settings);
+        AuthManager auth(&client);
+        auth.discoverAuthMethods(hs);
+        QTRY_VERIFY_WITH_TIMEOUT(auth.discoveryState() == QLatin1String("done"), 30000);
+        QVERIFY(auth.serverOffersPassword());
+        QVERIFY2(!auth.serverOffersBrowserLogin(),
+                 "metadata naming unreachable endpoints still offered browser sign-in");
+        QVERIFY(!auth.serverOffersSso());
+        QVERIFY(!auth.serverCanCreateAccount());
+    }
+
+    void aBrowserSignInStoppedAtRegistrationShowsPlainWords()
+    {
+        DiscoveryHomeserver homeserver;
+        homeserver.offerOAuthMetadata = true;
+        const quint16 port = homeserver.listen();
+        QVERIFY(port != 0);
+        const QString hs = QStringLiteral("http://127.0.0.1:%1").arg(port);
+
+        InMemorySecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        RustSdkMatrixClient client(&settings);
+        AuthManager auth(&client);
+        auth.beginBrowserLogin(hs);
+        QVERIFY(auth.browserLoginInProgress());
+        QTRY_VERIFY_WITH_TIMEOUT(!auth.browserLoginInProgress(), 30000);
+        QVERIFY2(!auth.lastError().contains(
+                     QStringLiteral("Matrix OAuth authorization request failed")),
+                 qPrintable(auth.lastError()));
+        QVERIFY2(auth.lastError().contains(QStringLiteral("browser")),
+                 qPrintable(auth.lastError()));
+        QVERIFY(auth.browserLoginRetryable());
     }
 
     void theNamedSsoProvidersSurviveASignInStartedBeforeTheyArrive()
