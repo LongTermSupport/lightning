@@ -31,6 +31,9 @@ class CallController : public QObject
     Q_PROPERTY(QString callerUserId READ activeSenderId NOTIFY stateChanged)
     Q_PROPERTY(QString callerDisplayName READ callerDisplayName
                    NOTIFY callerDisplayNameChanged)
+    Q_PROPERTY(QString remoteUserId READ remoteUserId NOTIFY stateChanged)
+    Q_PROPERTY(QString remoteDisplayName READ remoteDisplayName
+                   NOTIFY callerDisplayNameChanged)
     Q_PROPERTY(QString activeCallId READ activeCallId NOTIFY stateChanged)
     Q_PROPERTY(int endReason READ endReasonInt NOTIFY endReasonChanged)
     Q_PROPERTY(bool mediaBackendAvailable READ mediaBackendAvailable
@@ -97,6 +100,8 @@ public:
     QString activeCallId() const;
     QString activeSenderId() const;
     QString callerDisplayName() const;
+    QString remoteUserId() const;
+    QString remoteDisplayName() const;
     static QString presentableCallerName(const QString &userId,
                                          const QString &displayName,
                                          bool ambiguous = false);

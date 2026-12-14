@@ -209,8 +209,8 @@ Window {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         local: false
-                        userId: app.calls.callerUserId
-                        displayName: app.calls.callerDisplayName
+                        userId: app.calls.remoteUserId
+                        displayName: app.calls.remoteDisplayName
                         micKnown: true
                         micMuted: app.calls.remoteMicrophoneMuted
                         cameraKnown: true

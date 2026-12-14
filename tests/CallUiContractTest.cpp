@@ -3166,13 +3166,15 @@ Item {
     QtObject {
         id: fakeCalls
         property int state: CallController.Active
-        property bool microphoneMuted: true
+        property bool microphoneMuted: false
         property bool deafened: true
         property bool remoteMicrophoneMuted: true
         property bool remoteVideoVisible: false
         property bool cameraOn: false
-        property string callerUserId: "@bob:mock.local"
-        property string callerDisplayName: "Bob"
+        property string callerUserId: ""
+        property string callerDisplayName: ""
+        property string remoteUserId: "@bob:mock.local"
+        property string remoteDisplayName: "Bob"
         property string activeRoomId: "!r:mock.local"
         function toggleMicrophoneMuted() {}
         function toggleDeafened() {}
@@ -3240,12 +3242,14 @@ Item {
                     && (remoteTile = pipHolder->findChild<QQuickItem *>(
                             QStringLiteral("pipLegacyRemoteTile")))
                            != nullptr);
-        QTRY_VERIFY(selfTile->property("micMuted").toBool());
+        QTRY_VERIFY(!selfTile->property("micMuted").toBool());
         QTRY_VERIFY(remoteTile->property("micMuted").toBool());
         QVERIFY(selfTile->property("local").toBool());
         QCOMPARE(remoteTile->property("userId").toString(),
                  QStringLiteral("@bob:mock.local"));
         QCOMPARE(remoteTile->property("displayName").toString(),
+                 QStringLiteral("Bob"));
+        QCOMPARE(remoteTile->property("_label").toString(),
                  QStringLiteral("Bob"));
     }
 
