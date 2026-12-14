@@ -48,9 +48,6 @@ bool paletteOnly(const QString &id)
         QStringLiteral("view.toggleLayoutPreset"),
         QStringLiteral("thread.togglePlacement"),
         QStringLiteral("thread.openRootInRoom"),
-        QStringLiteral("tabs.next"),
-        QStringLiteral("tabs.prev"),
-        QStringLiteral("tabs.openInNew"),
         QStringLiteral("thread.close"),
         QStringLiteral("composer.toggleHeight"),
         QStringLiteral("timeline.jumpToLatestAndCompose"),
@@ -116,36 +113,6 @@ private Q_SLOTS:
         QCOMPARE(reopened.sequenceFor(id), QStringLiteral("Ctrl+Alt+B"));
         QCOMPARE(reopened.sequenceFor(QStringLiteral("shell.toggleRoomList")),
                  QStringLiteral("Ctrl+B"));
-    }
-
-    void roomTabActionsAreRegisteredAndRebindable()
-    {
-        SettingsManager settings;
-        ShortcutRegistry registry(&settings);
-        const QString navNext = registry.defaultSequenceFor(
-            QStringLiteral("nav.nextRoom"));
-        const QString tabsNext = registry.defaultSequenceFor(
-            QStringLiteral("tabs.next"));
-        QCOMPARE(tabsNext, navNext == QStringLiteral("Ctrl+Tab")
-                               ? QString() : QStringLiteral("Ctrl+Tab"));
-        QCOMPARE(registry.defaultSequenceFor(QStringLiteral("tabs.prev")),
-                 registry.defaultSequenceFor(QStringLiteral("nav.previousRoom"))
-                         == QStringLiteral("Ctrl+Shift+Tab")
-                     ? QString() : QStringLiteral("Ctrl+Shift+Tab"));
-        QCOMPARE(registry.defaultSequenceFor(QStringLiteral("tabs.close")),
-                 QStringLiteral("Ctrl+W"));
-        QVERIFY(registry.defaultSequenceFor(
-                    QStringLiteral("tabs.openInNew")).isEmpty());
-        for (const char *id : { "tabs.next", "tabs.prev", "tabs.close",
-                                "tabs.openInNew" }) {
-            QVERIFY2(!roleFor(registry, QLatin1String(id),
-                              ShortcutRegistry::DescriptionRole).isEmpty(), id);
-        }
-        QCOMPARE(registry.setBinding(QStringLiteral("tabs.next"),
-                                     QStringLiteral("Ctrl+Alt+9")), QString());
-        QCOMPARE(registry.sequenceFor(QStringLiteral("tabs.next")),
-                 QStringLiteral("Ctrl+Alt+9"));
-        registry.resetToDefault(QStringLiteral("tabs.next"));
     }
 
     void streamInfoCanBeRebound()

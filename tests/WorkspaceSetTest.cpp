@@ -599,35 +599,6 @@ private Q_SLOTS:
         }
     }
 
-    void collapseKeepsOnlyTheFocusedPane()
-    {
-        const QJsonObject root{
-            { QStringLiteral("v"), 1 },
-            { QStringLiteral("active"), QStringLiteral("w1") },
-            { QStringLiteral("workspaces"), QJsonArray{ workspaceJson(
-                  QStringLiteral("w1"), QStringLiteral("One"),
-                  QJsonArray{
-                      paneJson(QStringLiteral("p1"), QStringLiteral("!a:x"),
-                               {}, false, 0.4),
-                      paneJson(QStringLiteral("p2"), QStringLiteral("!b:x"),
-                               QStringLiteral("$root:x"), true, 0.6),
-                  },
-                  QStringLiteral("p2")) } },
-        };
-        auto loaded = WorkspaceSet::fromJson(jsonOf(root), {});
-        QVERIFY(loaded.usable);
-        QVERIFY(loaded.set.collapseActiveToFocused());
-        const auto workspace = loaded.set.activeWorkspace();
-        QCOMPARE(workspace.panes.size(), 1);
-        QCOMPARE(workspace.panes.first().id, QStringLiteral("p2"));
-        QCOMPARE(workspace.panes.first().room, QStringLiteral("!b:x"));
-        QCOMPARE(workspace.panes.first().thread, QStringLiteral("$root:x"));
-        QVERIFY(workspace.panes.first().threadPanel);
-        QVERIFY(qAbs(workspace.panes.first().size - 1.0) < 0.001);
-        QCOMPARE(workspace.focus, QStringLiteral("p2"));
-        QVERIFY(!loaded.set.collapseActiveToFocused());
-    }
-
     void emptiedWorkspaceGetsAPane()
     {
         const QJsonObject root{

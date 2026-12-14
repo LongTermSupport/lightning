@@ -1341,15 +1341,6 @@ Rectangle {
                 root.stopAutoscroll()
             }
         }
-        function onRoomTabsRestoreFailed() {
-            timeline.releaseRestoreHold()
-            timeline.cancelWheelMotion()
-            root.stopAutoscroll()
-            timeline.stickToBottom = true
-            timeline.viewAnchorId = ""
-            timeline.viewAnchorLastY = 0
-            scrollToEndTimer.restart()
-        }
     }
     Connections {
         target: app.about
@@ -3229,11 +3220,6 @@ Rectangle {
                     var newest = viewRowAtContentY(Math.max(0, contentY))
                     viewportNewestRow = newest < 0 ? 0 : newest
                     viewportOldestRow = viewRowAtPhysicalTop()
-                    if (app.roomTabs) {
-                        var anchorId = atBottomEdge() ? ""
-                            : eventIdAtViewRow(viewportOldestRow)
-                        app.roomTabs.noteAnchorCandidate(anchorId, pane.roomId)
-                    }
                 }
                 function scheduleVisibleRowRange() {
                     visibleRowRangeTimer.restart()
@@ -5495,7 +5481,6 @@ Rectangle {
                     value: timeline.visible && timeline.presentationReady
                            && pane.visible && !root.paneUnavailable
                            && !root.paneLoading && pane.roomId !== ""
-                           && !app.roomTabsRestoringAnchor
                 }
                 Binding {
                     target: pane.readReceipts

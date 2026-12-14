@@ -44,8 +44,7 @@ Rectangle {
     }
     function toggleComposerHeight() { composerExpanded = !composerExpanded }
     function openThreadInNewPane() {
-        if (!pane.thread.active || !app.workspaces.canOpenPane
-                || app.settings.roomTabsEnabled)
+        if (!pane.thread.active || !app.workspaces.canOpenPane)
             return
         app.workspaces.openInNewPane(pane.thread.roomId,
                                      pane.thread.rootEventId)
@@ -532,9 +531,7 @@ Rectangle {
             closeLabel: qsTr("Close thread")
             closeButton.objectName: "threadCloseButton"
             onCloseClicked: panel.closeRequested()
-            readonly property bool canOpenInNewPane: pane.thread.active
-                && app.workspaces.canOpenPane
-                && !app.settings.roomTabsEnabled
+            readonly property bool canOpenInNewPane: pane.thread.active && app.workspaces.canOpenPane
             // Every visible part at its own width, the room name at none.
             readonly property real inlineWidth: leadingInset
                 + AppTheme.headerActionGutter + AppTheme.headerActionSize
@@ -708,7 +705,6 @@ Rectangle {
                         objectName: "threadOpenInNewPaneItem"
                         visible: threadHeader.foldActions
                                  && app.workspaces.canOpenPane
-                                 && !app.settings.roomTabsEnabled
                         iconName: "open_in_full"
                         text: qsTr("Open in new pane")
                         onTriggered: panel.openThreadInNewPane()

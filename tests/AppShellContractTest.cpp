@@ -79,60 +79,6 @@ private slots:
         QVERIFY(m.hasMatch());
         QVERIFY2(m.captured(1).toInt() >= 208, qPrintable(m.captured(1)));
     }
-    void roomTabsAreAnOptInLabWithAPersistentWorkspace()
-    {
-        const QString bar = readQml("RoomTabBar.qml");
-        QVERIFY2(!bar.isEmpty(), "RoomTabBar.qml is missing");
-        QVERIFY(bar.contains(QStringLiteral("objectName: \"roomTabList\"")));
-        QVERIFY(bar.contains(QStringLiteral("app.settings.roomTabsEnabled")));
-        QVERIFY(bar.contains(QStringLiteral("app.roomTabs.tabs")));
-        QVERIFY(bar.contains(QStringLiteral("app.roomTabs.activateTab")));
-        QVERIFY(bar.contains(QStringLiteral("app.roomTabs.closeTab")));
-        QVERIFY(bar.contains(QStringLiteral("Keys.onLeftPressed")));
-        QVERIFY(bar.contains(QStringLiteral("Keys.onRightPressed")));
-        QVERIFY(bar.contains(QStringLiteral("Accessible.role: Accessible.PageTab")));
-        QVERIFY(bar.contains(QStringLiteral("roomTabAvatar_")));
-        QVERIFY(bar.contains(QStringLiteral("roomTabUnread_")));
-        QVERIFY2(!bar.contains(QStringLiteral("findRoom")),
-                 "the tab strip must not resolve rooms through the room "
-                 "list in a binding; names go stale on rename");
-        QVERIFY(bar.contains(QStringLiteral("modelData.name")));
-        QVERIFY(bar.contains(QStringLiteral("modelData.avatarUrl")));
-        QVERIFY(bar.contains(QStringLiteral("modelData.unreadCount")));
-        QVERIFY(bar.contains(QStringLiteral("modelData.highlightCount")));
-        QVERIFY(readQml("MainScreen.qml").contains(QStringLiteral("RoomTabBar {")));
-        const QString settings = readQml("SettingsScreen.qml");
-        QVERIFY2(settings.contains(
-                     QStringLiteral("objectName: \"roomTabsLabSwitch\"")),
-                 "the Labs switch for room tabs is missing");
-        QVERIFY(settings.contains(
-            QStringLiteral("app.settings.roomTabsEnabled =")));
-        const QString switcher = readQml("QuickSwitcher.qml");
-        QVERIFY(switcher.contains(QStringLiteral("openRoomInNewTab")));
-        QVERIFY(switcher.contains(QStringLiteral("Qt.Key_Return")));
-        const QString menu = readQml("RoomActionsMenu.qml");
-        QVERIFY(menu.contains(QStringLiteral("roomOpenInNewTabItem")));
-        QFile header(QStringLiteral(LIGHTNING_SOURCE_DIR
-                                    "/src/app/WorkspaceState.h"));
-        QVERIFY(header.open(QIODevice::ReadOnly));
-        const QString state = QString::fromUtf8(header.readAll());
-        QVERIFY(state.contains(QStringLiteral("kMaxTabs")));
-        QVERIFY(state.contains(QStringLiteral("kMaxJsonBytes")));
-        QFile store(QStringLiteral(LIGHTNING_SOURCE_DIR
-                                   "/src/app/SettingsManager.cpp"));
-        QVERIFY(store.open(QIODevice::ReadOnly));
-        QVERIFY(QString::fromUtf8(store.readAll())
-                    .contains(QStringLiteral("kAccountWorkspace")));
-        QFile registry(QStringLiteral(LIGHTNING_SOURCE_DIR
-                                      "/src/app/ShortcutRegistry.cpp"));
-        QVERIFY(registry.open(QIODevice::ReadOnly));
-        const QString shortcuts = QString::fromUtf8(registry.readAll());
-        for (const char *id : { "tabs.next", "tabs.prev", "tabs.close",
-                                "tabs.openInNew" }) {
-            QVERIFY2(shortcuts.contains(QLatin1String(id)), id);
-        }
-    }
-
     void statusDialogBehaviours()
     {
         const QString s = readQml("StatusDialog.qml");

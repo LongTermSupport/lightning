@@ -530,10 +530,6 @@ void ShortcutRegistry::buildTables()
     const QString nextRoom = QStringLiteral("Ctrl+Tab");
     const QString previousRoom = QStringLiteral("Ctrl+Shift+Tab");
 #endif
-    const QString nextTab = nextRoom == QStringLiteral("Ctrl+Tab")
-        ? QString() : QStringLiteral("Ctrl+Tab");
-    const QString previousTab = previousRoom == QStringLiteral("Ctrl+Shift+Tab")
-        ? QString() : QStringLiteral("Ctrl+Shift+Tab");
 
     // Every row must be wired to a QML `Shortcut`: a registry entry whose QML
     // site was never migrated is a shortcut that reports a key and does
@@ -603,15 +599,6 @@ void ShortcutRegistry::buildTables()
           {}, GlobalContext },
         { QStringLiteral("thread.openRootInRoom"), navCat,
           tr("Open the current thread root in its room"), {}, GlobalContext },
-        { QStringLiteral("tabs.next"), navCat,
-          tr("Open the next room tab"), nextTab, GlobalContext },
-        { QStringLiteral("tabs.prev"), navCat,
-          tr("Open the previous room tab"), previousTab, GlobalContext },
-        { QStringLiteral("tabs.close"), navCat,
-          tr("Close the active room tab"), QStringLiteral("Ctrl+W"),
-          GlobalContext },
-        { QStringLiteral("tabs.openInNew"), navCat,
-          tr("Open the room in a new tab"), {}, GlobalContext },
         { QStringLiteral("thread.close"), navCat,
           tr("Close the thread"), {}, GlobalContext },
 

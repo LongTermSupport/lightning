@@ -681,25 +681,6 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   `appearanceValue`, which mirrors into a shared global fallback) and clears
   on verification, so it can never silence a later unverified session
 
-### Room tabs (opt-in workspace)
-
-- **One tab per room.** Opening a room from the list or switcher navigates the
-  active tab and replaces its room when the room is not already open in another
-  tab; only "Open in new tab" (room menu, Ctrl+Enter in the switcher) appends.
-  The list is capped at 8 and refuses another tab instead of evicting one.
-- **A tab owns its thread panel and reading anchor.** The thread is a real root
-  event id, never the composite internal timeline id. Leaving records the top
-  visible event (empty at the live edge); returning jumps there once the
-  timeline is ready. While a restore is in flight the read hold suppresses
-  marking; a failed restore lands at the live edge, releases the hold, shows
-  one notice line, and normal visibility rules decide marking from there.
-  Tab switches send no receipt of their own.
-- Stored per account as `accounts/<slug>/workspace` JSON v1, never exported or
-  synced and deleted with the account. Tabs for rooms no longer joined are
-  dropped only after initial sync. A newer version's JSON is never overwritten
-  before the user changes tabs. The lab is off by default and writes nothing
-  while off.
-
 ### Workspaces and side-by-side panes
 
 - **Model.** An account has 1-12 named workspaces; a workspace is an ordered

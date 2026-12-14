@@ -81,8 +81,6 @@ class SettingsManager : public QObject
                    READ labsConcurrentAccountsWarmSlot
                    WRITE setLabsConcurrentAccountsWarmSlot
                    NOTIFY labsConcurrentAccountsWarmSlotChanged)
-    Q_PROPERTY(bool roomTabsEnabled READ roomTabsEnabled
-                   WRITE setRoomTabsEnabled NOTIFY roomTabsEnabledChanged)
     Q_PROPERTY(bool labsProtectFreshStores READ labsProtectFreshStores
                    WRITE setLabsProtectFreshStores
                    NOTIFY labsProtectFreshStoresChanged)
@@ -565,8 +563,6 @@ public:
     void setLabsConcurrentAccounts(bool on);
     bool labsConcurrentAccountsWarmSlot() const;
     void setLabsConcurrentAccountsWarmSlot(bool on);
-    bool roomTabsEnabled() const;
-    void setRoomTabsEnabled(bool on);
     bool labsProtectFreshStores() const;
     void setLabsProtectFreshStores(bool on);
     // The request above never decides the reported state; only the last open does.
@@ -1099,8 +1095,6 @@ public:
     void setIndexAllOfferAnswer(const QString &userId, const QString &answer);
     QString lastOpenedRoom(const QString &userId) const;
     void setLastOpenedRoom(const QString &userId, const QString &roomId);
-    QString workspaceJson(const QString &userId) const;
-    void setWorkspaceJson(const QString &userId, const QString &json);
     QByteArray workspacesJson(const QString &userId) const;
     bool setWorkspacesJson(const QString &userId, const QByteArray &json);
     // The room last opened while one Space selection (scope) was active, kept
@@ -1305,7 +1299,6 @@ Q_SIGNALS:
     void activityReadHorizonDaysChanged();
     void labsConcurrentAccountsChanged();
     void labsConcurrentAccountsWarmSlotChanged();
-    void roomTabsEnabledChanged();
     void labsProtectFreshStoresChanged();
     void labsMessageExpiryChanged();
     void keepMediaOnDeviceChanged();
