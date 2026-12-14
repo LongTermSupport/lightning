@@ -130,14 +130,24 @@ QString mxcFromMediaDownloadUrl(const QString &rawUrl)
         return {};
     const QStringList parts = parsed.path(QUrl::FullyDecoded)
                                   .split(QLatin1Char('/'), Qt::SkipEmptyParts);
-    for (int i = 0; i + 4 < parts.size(); ++i) {
+    const auto isAction = [](const QString &part) {
+        const QString lowered = part.toLower();
+        return lowered == QLatin1String("download")
+            || lowered == QLatin1String("thumbnail");
+    };
+    for (int i = 0; i + 1 < parts.size(); ++i) {
         if (parts.at(i).compare(QLatin1String("media"), Qt::CaseInsensitive) != 0)
             continue;
-        const QString action = parts.at(i + 2).toLower();
-        if (action != QLatin1String("download") && action != QLatin1String("thumbnail"))
+        // /media/<version>/download/… and /client/<version>/media/download/…
+        const int action = isAction(parts.at(i + 1))
+            ? i + 1
+            : (i + 2 < parts.size() && isAction(parts.at(i + 2)) ? i + 2 : -1);
+        if (action < 0)
             continue;
-        const QString &server = parts.at(i + 3);
-        const QString &mediaId = parts.at(i + 4);
+        if (action + 2 >= parts.size())
+            return {};
+        const QString &server = parts.at(action + 1);
+        const QString &mediaId = parts.at(action + 2);
         if (validMxcParts(server, mediaId))
             return QStringLiteral("mxc://") + server + QLatin1Char('/') + mediaId;
         return {};
