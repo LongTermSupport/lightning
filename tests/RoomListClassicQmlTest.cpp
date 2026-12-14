@@ -341,6 +341,117 @@ RoomsPanel { width: 380; height: 700 }
         QCOMPARE(pointerOpen.count(), 0);
     }
 
+    void inviteRowClickAndEnterOpenItsPreview()
+    {
+        Fixture f;
+        QVERIFY(load(f, kPresenter, 320, 400));
+        auto *mock = f.controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString inviteId = QStringLiteral("!invite-row-click:mock.local");
+        mock->addRoomForTest(inviteId, RoomInfo::Invited);
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((row = [&] {
+            for (auto *r : rowsOf(f.item.get())) {
+                if (r->property("roomId").toString() == inviteId)
+                    return r;
+            }
+            return static_cast<QQuickItem *>(nullptr);
+        }()) != nullptr, kTimeoutMs);
+        QVERIFY(row->property("isInviteRow").toBool());
+
+        QSignalSpy activated(f.item.get(), SIGNAL(roomActivated(QString)));
+        QSignalSpy pointerOpen(f.item.get(), SIGNAL(roomOpenedByPointer(QString)));
+        auto *avatar = byName(row, QStringLiteral("roomAvatar"));
+        QVERIFY(avatar);
+        QTest::mouseClick(&f.window, Qt::LeftButton, Qt::NoModifier,
+                          avatar->mapToScene(QPointF(avatar->width() / 2,
+                                                     avatar->height() / 2)).toPoint());
+        QTRY_COMPARE_WITH_TIMEOUT(activated.count(), 1, kTimeoutMs);
+        QCOMPARE(activated.first().first().toString(), inviteId);
+        QCOMPARE(pointerOpen.count(), 1);
+
+        activated.clear();
+        pointerOpen.clear();
+        row->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(row->hasActiveFocus());
+        QTest::keyClick(&f.window, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(activated.count(), 1, kTimeoutMs);
+        QCOMPARE(activated.first().first().toString(), inviteId);
+        QCOMPARE(pointerOpen.count(), 0);
+
+        activated.clear();
+        auto *buttons = byName(row, QStringLiteral("roomInviteButtons"));
+        QVERIFY(buttons && buttons->isVisible());
+        QVERIFY(buttons->childItems().size() >= 2);
+        const QList<QQuickItem *> inviteButtons = buttons->childItems().mid(0, 2);
+        for (QQuickItem *button : inviteButtons) {
+            QTest::mouseClick(&f.window, Qt::LeftButton, Qt::NoModifier,
+                              button->mapToScene(QPointF(button->width() / 2,
+                                                         button->height() / 2)).toPoint());
+            QTest::qWait(100);
+            QCOMPARE(activated.count(), 0);
+        }
+    }
+
+    void compactInviteRowsOpenInsteadOfExpanding()
+    {
+        Fixture f;
+        QVERIFY(load(f, R"QML(
+import QtQuick
+import MatrixClient
+RoomListCompactPresenter { width: 64; height: 600 }
+)QML", 64, 600));
+        auto *mock = f.controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString inviteId = QStringLiteral("!invite-compact-row:mock.local");
+        mock->addRoomForTest(inviteId, RoomInfo::Invited);
+
+        auto compactRowFor = [&](const QString &listName) -> QQuickItem * {
+            auto *list = byName(f.item.get(), listName);
+            if (!list)
+                return nullptr;
+            QList<QQuickItem *> all;
+            visualTree(list, all);
+            for (auto *item : all) {
+                if (item->objectName() == QStringLiteral("compactRoomRow")
+                    && item->property("rowId").toString() == inviteId
+                    && item->isVisible())
+                    return item;
+            }
+            return nullptr;
+        };
+
+        QSignalSpy activated(f.item.get(), SIGNAL(roomActivated(QString)));
+        QSignalSpy expanded(f.item.get(), SIGNAL(expandRequested()));
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (row = compactRowFor(QStringLiteral("compactClassicList"))) != nullptr,
+            kTimeoutMs);
+        QTest::mouseClick(&f.window, Qt::LeftButton, Qt::NoModifier,
+                          row->mapToScene(QPointF(row->width() / 2,
+                                                  row->height() / 2)).toPoint());
+        QTRY_COMPARE_WITH_TIMEOUT(activated.count(), 1, kTimeoutMs);
+        QCOMPARE(activated.first().first().toString(), inviteId);
+        QCOMPARE(expanded.count(), 0);
+
+        auto *settings = f.controller->settings();
+        const int savedLayout = settings->roomNavigationLayout();
+        const auto restoreLayout = qScopeGuard(
+            [settings, savedLayout] { settings->setRoomNavigationLayout(savedLayout); });
+        settings->setRoomNavigationLayout(1);
+        activated.clear();
+        expanded.clear();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (row = compactRowFor(QStringLiteral("compactChannelsList"))) != nullptr,
+            kTimeoutMs);
+        QTest::mouseClick(&f.window, Qt::LeftButton, Qt::NoModifier,
+                          row->mapToScene(QPointF(row->width() / 2,
+                                                  row->height() / 2)).toPoint());
+        QTRY_COMPARE_WITH_TIMEOUT(activated.count(), 1, kTimeoutMs);
+        QCOMPARE(activated.first().first().toString(), inviteId);
+        QCOMPARE(expanded.count(), 0);
+    }
+
     void theScrollBarIsClearOfTheDividerGrabMask()
     {
         Fixture f;

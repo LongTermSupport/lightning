@@ -85,7 +85,7 @@ Item {
                 return app.settings.roomNotificationMode(model.roomId) === 2
             }
             onClicked: {
-                if (model.membership === "joined") root.roomActivated(model.roomId)
+                if (model.membership === "joined" || model.membership === "invited") root.roomActivated(model.roomId)
                 else root.expandRequested()
             }
             onContextMenuRequested: root.openRoomMenu(model, model.rawUnread === true)
@@ -141,8 +141,7 @@ Item {
                 app.spaceChannels.setRoomHovered(model.roomId, hovered)
             onClicked: {
                 if (kind === "room") {
-                    if (model.isInvite) root.expandRequested()
-                    else root.roomActivated(model.roomId)
+                    root.roomActivated(model.roomId)
                 }
                 else if (folder) app.spaceChannels.toggleCollapsed(model.roomId)
                 else if (kind === "lobby") root.lobbyActivated()
