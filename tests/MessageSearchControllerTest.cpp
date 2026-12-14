@@ -410,6 +410,49 @@ private Q_SLOTS:
                  "an unavailable room scope was silently widened to all rooms");
     }
 
+    void aSavedViewForALeftRoomReturnsNoIndexedHits()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("saved-searches.json"));
+        const QString room = QStringLiteral("!t10:mock.local");
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        client.addRoomForTest(room);
+        client.setRoomNameForTest(room, QStringLiteral("T10 Leaving"));
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$leavehit"),
+            QStringLiteral("leaveterm from bob"), 1700000001000));
+
+        MessageSearchController model;
+        model.setDebounceMs(0);
+        model.setClient(&client);
+        model.openSavedSearches(path);
+        model.setSource(QStringLiteral("local"));
+        model.setRoomId(room);
+        model.setQuery(QStringLiteral("leaveterm"));
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.rowAt(0).value(QStringLiteral("roomName")).toString(),
+                 QStringLiteral("T10 Leaving"));
+        QVERIFY(model.saveSearchView(QStringLiteral("T10 leave saved")));
+
+        // The timeline the mock searches stands in for the index, which keeps
+        // a left room's rows; leaving only drops the room from the room list.
+        client.removeRoomForTest(room);
+        QCOMPARE(model.rowCount(), 0);
+
+        QVERIFY(model.applySearchView(QStringLiteral("T10 leave saved")));
+        QCOMPARE(model.roomId(), room);
+        QTRY_COMPARE(model.state(), QStringLiteral("no_results"));
+        QCOMPARE(model.rowCount(), 0);
+
+        model.setRoomId(QString());
+        model.search();
+        QTRY_COMPARE(model.state(), QStringLiteral("no_results"));
+        QCOMPARE(model.rowCount(), 0);
+    }
+
     void aSavedViewFromAnotherAccountIsRefused()
     {
         QTemporaryDir dir;

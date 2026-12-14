@@ -2728,6 +2728,10 @@ for all rooms), the visible source (indexed or server) and the filter map in
 and 64 KiB. Applying a view restores that scope; a room that is no longer
 available keeps its exact room id, so an empty result can never become an
 all-rooms one, and a file belonging to another signed-in user is refused. The
+index keeps a departed room's rows, so indexed hits (saved view or global)
+whose room is no longer joined are not shown, and a result list on screen loses
+them when membership is lost; rows that are shown fall back to the room id when
+the room has no name yet. The
 index's newest-first order and the server's own result order are kept, so a
 view has no separate sort choice.
 
