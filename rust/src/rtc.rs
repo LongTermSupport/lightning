@@ -2554,6 +2554,40 @@ fn partition_slot_read_events(
     (slots, members)
 }
 
+fn fetched_slot_state_cache()
+-> &'static Mutex<std::collections::HashMap<String, Vec<serde_json::Value>>> {
+    static CACHE: std::sync::OnceLock<
+        Mutex<std::collections::HashMap<String, Vec<serde_json::Value>>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn store_fetched_slot_state(
+    user_id: &str,
+    room_id: &str,
+    events: &[serde_json::Value],
+) {
+    if let Ok(mut cache) = fetched_slot_state_cache().lock() {
+        let key = account_room_mark_key(user_id, room_id);
+        if events.is_empty() {
+            cache.remove(&key);
+            return;
+        }
+        if cache.len() >= MAX_ROOM_MARKS && !cache.contains_key(&key) {
+            cache.clear();
+        }
+        cache.insert(key, events.to_vec());
+    }
+}
+
+fn cached_slot_state(user_id: &str, room_id: &str) -> Vec<serde_json::Value> {
+    fetched_slot_state_cache()
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(&account_room_mark_key(user_id, room_id)).cloned())
+        .unwrap_or_default()
+}
+
 // Slots are not sliding-sync required state, so the store can miss a closing event.
 async fn fetch_slot_state_events(room: &Room) -> Vec<serde_json::Value> {
     let client = room.client();
@@ -2825,8 +2859,12 @@ async fn read_slot(
             Some(SLOT_KEY_LEGACY) | Some(SLOT_ID_STABLE_ROOM)
         )
     });
+    let own_user = room.own_user_id().as_str().to_owned();
     let fetched = match server_state {
-        Some(events) => events.to_vec(),
+        Some(events) => {
+            store_fetched_slot_state(&own_user, room.room_id().as_str(), events);
+            events.to_vec()
+        }
         None if !has_relevant_slot
             && has_live_members
             && claim_server_escalation(
@@ -2834,9 +2872,23 @@ async fn read_slot(
                 room.room_id().as_str(),
             ) =>
         {
-            fetch_slot_state_events(room).await
+            let fetched = fetch_slot_state_events(room).await;
+            if fetched.is_empty() {
+                cached_slot_state(&own_user, room.room_id().as_str())
+            } else {
+                note_server_escalation_found_live(
+                    &own_user,
+                    room.room_id().as_str(),
+                );
+                store_fetched_slot_state(
+                    &own_user,
+                    room.room_id().as_str(),
+                    &fetched,
+                );
+                fetched
+            }
         }
-        None => Vec::new(),
+        None => cached_slot_state(&own_user, room.room_id().as_str()),
     };
     if !fetched.is_empty() {
         let (fetched_slots, fetched_members) =
@@ -10933,6 +10985,11 @@ mod tests {
             "a server-only closed slot must close the stored session: {session:?}"
         );
         assert_eq!(session.members.len(), 1, "stored member lost: {session:?}");
+        let reread = read_session(&room, now, false).await;
+        assert!(
+            reread.slot_closed,
+            "an immediate reread inside the escalation cooldown lost the closed slot: {reread:?}"
+        );
     }
 
     #[test]
