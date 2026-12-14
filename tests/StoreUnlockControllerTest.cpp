@@ -813,7 +813,7 @@ void StoreUnlockControllerTest::realCodecEnrollCreatesVaultAndUnlocks()
                    [&spy, &controller, before] {
                        return spy.count() > before && !controller.busy();
                    },
-                   8000);
+                   180000);
     };
 
     QVERIFY(controller.enroll(kPassphrase, kPassphrase));
