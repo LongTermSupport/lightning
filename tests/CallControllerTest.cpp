@@ -305,7 +305,7 @@ public:
                                  const QString &protocol = QString()) override
     {
         Q_UNUSED(focusUrl); Q_UNUSED(intent);
-        Q_UNUSED(protocol);
+        publishedProtocols.append(protocol);
         publishedMultiSfu.append(multiSfu);
         freshSessions.append(freshSession);
         publishes.append(roomId);
@@ -317,6 +317,7 @@ public:
     QList<bool> publishedMultiSfu;
     QList<bool> freshSessions;
     bool publishDispatchFails = false;
+    QStringList publishedProtocols;
     quint64 rtcRestartDelayedLeave(const QString &delayId) override
     {
         delayedRestarts.append(delayId);
@@ -9607,6 +9608,100 @@ true);
         QVERIFY(QMetaObject::invokeMethod(&call, "refreshMembership",
                                           Qt::DirectConnection));
         QCOMPARE(client.publishes.size(), 1);
+    }
+
+    void publicationModeIsLatchedOncePerCall()
+    {
+        RecordingCallClient client;
+        RtcController rtc;
+        rtc.setClient(&client);
+        const QString room = QStringLiteral("!latched:example.org");
+        const QString focus = QStringLiteral("wss://livekit.example.org");
+        rtc.discover(room);
+        client.answerTransports({});
+        RtcSessionData session;
+        session.roomId = room;
+        session.focusServiceUrl = focus;
+        RtcParticipant stablePeer;
+        stablePeer.rtcIdentity = QStringLiteral("@peer:example.org:DEV");
+        stablePeer.protocol = QStringLiteral("stable4143");
+        stablePeer.protocolMemberId = QStringLiteral("peer-member");
+        stablePeer.focusServiceUrl = focus;
+        stablePeer.expiresAtMs = std::numeric_limits<qint64>::max();
+        session.participants = {stablePeer};
+        rtc.refresh(room);
+        client.answerSession(client.lastSessionOp, session);
+        QVERIFY(rtc.hasStableParticipants(room));
+
+        SfuCallController call;
+        call.setClient(&client);
+        call.setRtcController(&rtc);
+        const quint64 op = call.beginMembershipPublishForTest(room, focus);
+        QVERIFY(op != 0);
+        QCOMPARE(client.publishedProtocols,
+                 QStringList({QStringLiteral("stable4143")}));
+        client.answerPublish(op, true, QString());
+        QVERIFY(call.active());
+
+        call.setMembershipForTest(room, QString());
+        QVERIFY(QMetaObject::invokeMethod(&call, "refreshMembership",
+                                          Qt::DirectConnection));
+        QCOMPARE(client.publishedProtocols,
+                 QStringList({QStringLiteral("stable4143"),
+                              QStringLiteral("stable4143")}));
+        QCOMPARE(client.delayedRestarts.size(), 0);
+    }
+
+    void stickyUnsupportedAtJoinFallsBackToLegacyOnce()
+    {
+        RecordingCallClient client;
+        RtcController rtc;
+        rtc.setClient(&client);
+        const QString room = QStringLiteral("!stable-fallback:example.org");
+        const QString focus = QStringLiteral("wss://livekit.example.org");
+        rtc.discover(room);
+        client.answerTransports({});
+        RtcSessionData session;
+        session.roomId = room;
+        session.focusServiceUrl = focus;
+        RtcParticipant stablePeer;
+        stablePeer.rtcIdentity = QStringLiteral("@peer:example.org:DEV");
+        stablePeer.protocol = QStringLiteral("stable4143");
+        stablePeer.protocolMemberId = QStringLiteral("peer-member");
+        stablePeer.focusServiceUrl = focus;
+        stablePeer.expiresAtMs = std::numeric_limits<qint64>::max();
+        session.participants = {stablePeer};
+        rtc.refresh(room);
+        client.answerSession(client.lastSessionOp, session);
+
+        SfuCallController call;
+        call.setClient(&client);
+        call.setRtcController(&rtc);
+        const quint64 op = call.beginMembershipPublishForTest(room, focus);
+        QCOMPARE(client.publishedProtocols,
+                 QStringList({QStringLiteral("stable4143")}));
+        client.refusePublish(op, QStringLiteral("sticky_unsupported"));
+        QCOMPARE(client.publishedProtocols,
+                 QStringList({QStringLiteral("stable4143"),
+                              QStringLiteral("legacy3401")}));
+        QVERIFY(call.active());
+        QCOMPARE(static_cast<int>(call.state()),
+                 static_cast<int>(SfuCallController::State::Preparing));
+        client.answerPublish(client.lastPublishOp, true, QString());
+        QVERIFY(call.active());
+    }
+
+    void publicationModeDefaultsToLegacyWithoutStableParticipants()
+    {
+        RecordingCallClient client;
+        SfuCallController call;
+        call.setClient(&client);
+        const quint64 op = call.beginMembershipPublishForTest(
+            QStringLiteral("!legacy-default:example.org"),
+            QStringLiteral("wss://livekit.example.org"));
+        QVERIFY(op != 0);
+        QCOMPARE(client.publishedProtocols,
+                 QStringList({QStringLiteral("legacy3401")}));
     }
 
     void withADelayedRetractionTheHeartbeatOnlyRestartsIt()

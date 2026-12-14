@@ -2566,8 +2566,9 @@ char *mx_rust_rtc_sticky_view(void *client,
  * MSC4140 and cleanup falls back to `expires` alone.
  *
  * protocol is "legacy3401" (or "") for the active legacy lane; "stable4143"
- * is refused with category unsupported_protocol because the stable writer is
- * not implemented. fresh_session skips inheriting the previous created_ts,
+ * publishes an encrypted sticky membership when the homeserver advertises
+ * MSC4354, else refused with category sticky_unsupported. fresh_session
+ * skips inheriting the previous created_ts,
  * so the server assigns this device a new membership instance; a plain
  * refresh is refused while that repair is in flight, and a leave supersedes
  * it. An unjoined room is a known-session refusal queued with category
@@ -2594,8 +2595,10 @@ char *mx_rust_rtc_retract_membership(void *client,
  * The key is generated on the C++ side (OpenSSL) and handed here ONLY to be
  * Olm-encrypted per device; it is never logged, never enqueued back, and
  * never reaches QML. Inbound keys arrive as rtc_key_received {room_id,
- * sender, claimed_device_id, key_index, key} — `sender` is what the SDK
- * vouches for after Olm decryption; the claimed device id is a CLAIM. */
+ * sender, claimed_device_id, key_index, key, protocol, member_id} —
+ * `sender` and the device id are what the SDK vouches for after Olm
+ * decryption and membership admission; `protocol` is legacy3401|stable4143
+ * and `member_id` the authenticated protocol member instance. */
 char *mx_rust_rtc_send_media_key(void *client,
                                  const char *room_id,
                                  const char *key_base64,
