@@ -702,6 +702,7 @@ Popup {
                 return
             var kept = []
             var removedBefore = 0
+            var removedGlobals = []
             var currentRemoved = false
             for (var i = 0; i < viewer.entries.length; ++i) {
                 var entry = viewer.entries[i]
@@ -716,6 +717,8 @@ Popup {
                         ++removedBefore
                     if (i === viewer.currentIndex)
                         currentRemoved = true
+                    if (entry.imageIndex !== undefined)
+                        removedGlobals.push(entry.imageIndex)
                     continue
                 }
                 kept.push(entry)
@@ -725,6 +728,33 @@ Popup {
             if (kept.length === 0) {
                 viewer.close()
                 return
+            }
+            if (viewer.windowed && removedGlobals.length > 0) {
+                for (var k = 0; k < kept.length; ++k) {
+                    var keptEntry = kept[k]
+                    if (keptEntry.imageIndex === undefined)
+                        continue
+                    var shift = 0
+                    for (var g = 0; g < removedGlobals.length; ++g) {
+                        if (removedGlobals[g] < keptEntry.imageIndex)
+                            ++shift
+                    }
+                    if (shift > 0)
+                        kept[k] = Object.assign({}, keptEntry,
+                                                { "imageIndex": keptEntry.imageIndex - shift })
+                }
+                var firstShift = 0
+                var lastShift = 0
+                for (var r = 0; r < removedGlobals.length; ++r) {
+                    if (removedGlobals[r] < viewer.windowFirst)
+                        ++firstShift
+                    if (removedGlobals[r] <= viewer.windowLast)
+                        ++lastShift
+                }
+                viewer.windowFirst -= firstShift
+                viewer.windowLast -= lastShift
+                viewer.windowTotal = Math.max(
+                    0, viewer.windowTotal - removedGlobals.length)
             }
             var index = viewer.currentIndex - removedBefore
             if (currentRemoved)
