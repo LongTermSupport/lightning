@@ -976,7 +976,9 @@ fn validate_keyed_marker(
         if let Some(delivered) = delivered {
             let key = delivered.ok_or_else(|| {
                 set_protection_state(store_path, PROTECTION_LOCKED);
-                protection_refusal("the store key is unavailable")
+                protection_refusal(
+                    "the store key is unavailable; unlock this device's credential store and open the account again — the protected files were not changed",
+                )
             })?;
             let expected = store_key_id(kind, &key.0);
             if record.key_id.as_deref() != Some(expected.as_str()) {
@@ -991,7 +993,9 @@ fn validate_keyed_marker(
         if matches!(media.mode, StoreMode::SdkValuesV1) {
             let Some(key) = key_for(store_path).0 else {
                 set_protection_state(store_path, PROTECTION_LOCKED);
-                return Err(protection_refusal("the media store key is unavailable"));
+                return Err(protection_refusal(
+                    "the media store key is unavailable; unlock this device's credential store and open the account again — the protected files were not changed",
+                ));
             };
             if media.key_id.as_deref() != Some(key_id(&key.0).as_str()) {
                 set_protection_state(store_path, PROTECTION_INSPECTION);
