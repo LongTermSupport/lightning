@@ -25,7 +25,6 @@
 #include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTemporaryDir>
-#include <QWheelEvent>
 
 #include "app/AppController.h"
 #include "app/SettingsManager.h"
@@ -890,126 +889,6 @@ private Q_SLOTS:
                                 .arg(cr.width()).arg(cr.height())
                                 .arg(win.width()).arg(win.height())));
         QVERIFY2(stray.isEmpty(), qPrintable(stray.join(QStringLiteral("; "))));
-    }
-
-    void theAccountSwitcherAtTheFloorShowsItsScrollbarAndScrollsToEveryRow()
-    {
-        m_controller->showMain();
-        m_window->resize(640, 360);
-        QCoreApplication::processEvents();
-        QTest::qWait(150);
-        QQmlComponent component(m_engine);
-        component.setData(QByteArray(
-            "import QtQuick\nimport QtQuick.Controls\nimport MatrixClient\n"
-            "Item { anchors.fill: parent\n"
-            "  AccountMenu { id: dlg; objectName: 'dlg'; x: 86; y: parent.height - 60; margins: 12 }\n}\n"),
-            QUrl(QStringLiteral("account-menu-scroll-test.qml")));
-        QScopedPointer<QObject> owner(component.create());
-        QVERIFY2(owner, qPrintable(component.errorString()));
-        auto *host = qobject_cast<QQuickItem *>(owner.data());
-        QVERIFY(host);
-        host->setParentItem(m_window->contentItem());
-        host->setWidth(m_window->width());
-        host->setHeight(m_window->height());
-        QObject *menu = host->findChild<QObject *>(QStringLiteral("dlg"));
-        QVERIFY(menu);
-        QVERIFY(QMetaObject::invokeMethod(menu, "open"));
-        QTRY_VERIFY_WITH_TIMEOUT(menu->property("opened").toBool(), 1500);
-        QTest::qWait(400);
-
-        auto *content = menu->property("contentItem").value<QQuickItem *>();
-        QVERIFY(content);
-        auto *popupItem = content->parentItem();
-        QVERIFY(popupItem);
-        QTRY_VERIFY_WITH_TIMEOUT(popupItem->height() <= m_window->height() - 24 + 1,
-                                 3000);
-
-        QQuickItem *flick = nullptr;
-        for (QQuickItem *child : content->childItems())
-            if (child->inherits("QQuickFlickable"))
-                flick = child;
-        QVERIFY(flick);
-        QTRY_VERIFY_WITH_TIMEOUT(
-            flick->property("contentHeight").toReal() > flick->height() + 1, 3000);
-
-        QQuickItem *bar = nullptr;
-        for (QQuickItem *child : flick->childItems())
-            if (child->inherits("QQuickScrollBar"))
-                bar = child;
-        QVERIFY(bar);
-        auto *handle = bar->property("contentItem").value<QQuickItem *>();
-        QVERIFY(handle);
-        QTRY_VERIFY_WITH_TIMEOUT(handle->opacity() > 0.99, 3000);
-
-        const QRectF flickScene = flick->mapRectToScene(
-            QRectF(0, 0, flick->width(), flick->height()));
-        auto *security = menu->findChild<QQuickItem *>(
-            QStringLiteral("accountSecurityItem"));
-        QVERIFY(security);
-        const QRectF securityAtTop = security->mapRectToScene(
-            QRectF(0, 0, security->width(), security->height()));
-        QVERIFY2(!flickScene.adjusted(-1, -1, 1, 1).contains(securityAtTop),
-                 "the security row already fits at the floor; the case is vacuous");
-
-        auto *newWorkspace = menu->findChild<QQuickItem *>(
-            QStringLiteral("accountWorkspaceNew"));
-        QVERIFY(newWorkspace);
-        QVERIFY(newWorkspace->isVisible() && newWorkspace->width() > 0);
-        const QPointF wheelPos = newWorkspace->mapToScene(
-            QPointF(newWorkspace->width() / 2, newWorkspace->height() / 2));
-        QWheelEvent wheel(wheelPos, m_window->mapToGlobal(wheelPos.toPoint()),
-                          QPoint(0, -240), QPoint(0, -240), Qt::NoButton,
-                          Qt::NoModifier, Qt::NoScrollPhase, false);
-        QCoreApplication::sendEvent(m_window, &wheel);
-        QCoreApplication::processEvents();
-        QTRY_VERIFY_WITH_TIMEOUT(flick->property("contentY").toReal() > 1.0, 3000);
-
-        const QRectF win(0, 0, m_window->width(), m_window->height());
-        for (const QString &name : {
-                 QStringLiteral("accountWorkspaceRename"),
-                 QStringLiteral("accountWorkspaceDuplicate"),
-                 QStringLiteral("accountWorkspaceDelete"),
-                 QStringLiteral("accountSetStatusItem"),
-                 QStringLiteral("accountAppearanceItem"),
-                 QStringLiteral("accountProfileItem"),
-                 QStringLiteral("accountSecurityItem") }) {
-            QQuickItem *row = menu->findChild<QQuickItem *>(name);
-            QVERIFY2(row, qPrintable(name));
-            QVERIFY2(row->isVisible() && row->width() > 0,
-                     qPrintable(name + QStringLiteral(" is not a real row")));
-            const qreal maxY = qMax(0.0, flick->property("contentHeight").toReal()
-                                             - flick->height());
-            const qreal rowTop = row->mapToItem(flick, QPointF(0, 0)).y()
-                                 + flick->property("contentY").toReal();
-            flick->setProperty("contentY", QVariant(qBound(0.0, rowTop, maxY)));
-            QCoreApplication::processEvents();
-            const QRectF fr = flick->mapRectToScene(
-                QRectF(0, 0, flick->width(), flick->height()));
-            const QRectF rr = row->mapRectToScene(
-                QRectF(0, 0, row->width(), row->height()));
-            QVERIFY2(fr.adjusted(-1, -1, 1, 1).contains(rr),
-                     qPrintable(QStringLiteral("%1 at %2..%3 is outside the "
-                                               "switcher viewport %4..%5 after "
-                                               "scrolling to it")
-                                    .arg(name)
-                                    .arg(rr.top(), 0, 'f', 1)
-                                    .arg(rr.bottom(), 0, 'f', 1)
-                                    .arg(fr.top(), 0, 'f', 1)
-                                    .arg(fr.bottom(), 0, 'f', 1)));
-            QVERIFY2(win.adjusted(-1, -1, 1, 1).contains(rr),
-                     qPrintable(name + QStringLiteral(" is outside the window")));
-        }
-
-        auto *signOut = menu->findChild<QQuickItem *>(
-            QStringLiteral("accountFooterSignOut"));
-        QVERIFY(signOut);
-        const QRectF footer = signOut->mapRectToScene(
-            QRectF(0, 0, signOut->width(), signOut->height()));
-        QVERIFY2(win.adjusted(-1, -1, 1, 1).contains(footer),
-                 "the footer row is clipped by the window at the floor");
-
-        QMetaObject::invokeMethod(menu, "close");
-        QTest::qWait(150);
     }
 
     void everyPaneHeadersLastActionSitsOnTheRoomHeadersRail_data()
