@@ -168,7 +168,7 @@ private Q_SLOTS:
         QVERIFY(settingsUi.contains(QStringLiteral(
             "\"callDeviceSpeakerMissing\"")));
         QVERIFY(settingsUi.contains(QStringLiteral(
-            "return root.activated && app.callDevices.preferredSpeakerMissing;")));
+            "active: root.activated && app.callDevices.preferredSpeakerMissing")));
         QVERIFY(read("CallHeaderBar.qml").contains(QStringLiteral(
             "warn: app.callDevices.preferredSpeakerMissing")));
     }
