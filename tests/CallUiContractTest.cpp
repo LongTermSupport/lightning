@@ -3133,6 +3133,122 @@ ApplicationWindow {
                  "the call-ended handler does not actually drop the flag");
     }
 
+    void expandedLegacyCallShowsBothParticipants()
+    {
+        QQmlEngine engine;
+        QQmlComponent holderComponent(&engine);
+        holderComponent.setData(QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+
+Item {
+    QtObject {
+        id: fakeStageState
+        property bool pictureInPicture: true
+        property string spotlightShareId: ""
+        property string pinnedIdentity: ""
+        function setPictureInPicture(value) { pictureInPicture = value }
+    }
+    QtObject {
+        id: fakeGroupCall
+        property bool active: false
+        property var stageState: fakeStageState
+        property var participantModel: null
+        property var shareModel: null
+        property int participantsRevision: 0
+        property bool microphoneMuted: false
+        property bool deafened: false
+        property bool cameraOn: false
+        function toggleMicrophoneMuted() {}
+        function toggleDeafened() {}
+        function leave() {}
+    }
+    QtObject {
+        id: fakeCalls
+        property int state: CallController.Active
+        property bool microphoneMuted: true
+        property bool deafened: true
+        property bool remoteMicrophoneMuted: true
+        property bool remoteVideoVisible: false
+        property bool cameraOn: false
+        property string callerUserId: "@bob:mock.local"
+        property string callerDisplayName: "Bob"
+        property string activeRoomId: "!r:mock.local"
+        function toggleMicrophoneMuted() {}
+        function toggleDeafened() {}
+        function hangup() {}
+    }
+    QtObject {
+        id: fakeAppLock
+        property bool locked: false
+    }
+    QtObject {
+        id: fakeAccounts
+        property string activeUserId: "@alice:mock.local"
+    }
+    QtObject {
+        id: fakeSettings
+        property bool holdWritesWhileDragging: false
+        property bool developerTools: false
+    }
+    QtObject {
+        id: app
+        objectName: "fakeApp"
+        property QtObject calls: fakeCalls
+        property QtObject groupCall: fakeGroupCall
+        property QtObject appLock: fakeAppLock
+        property QtObject accounts: fakeAccounts
+        property QtObject settings: fakeSettings
+    }
+}
+)"), QUrl());
+        QVERIFY2(holderComponent.isReady(),
+                 qPrintable(holderComponent.errorString()));
+        std::unique_ptr<QObject> holder(holderComponent.create());
+        QVERIFY(holder != nullptr);
+        auto *fakeApp = holder->findChild<QObject *>(
+            QStringLiteral("fakeApp"));
+        QVERIFY2(fakeApp != nullptr, "the fake app did not materialise");
+        engine.rootContext()->setContextProperty(QStringLiteral("app"),
+                                                 fakeApp);
+
+        QQmlComponent component(&engine, this);
+        component.loadFromModule(QStringLiteral("MatrixClient"),
+                                 QStringLiteral("CallPipWindow"));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> pipHolder(component.create());
+        auto *pip = qobject_cast<QWindow *>(pipHolder.get());
+        QVERIFY2(pip != nullptr, "CallPipWindow must instantiate");
+        pip->show();
+
+        QTRY_VERIFY(pip->property("legacyLive").toBool());
+        QCOMPARE(pip->property("participantCount").toInt(), 2);
+        QCOMPARE(pip->property("total").toInt(), 2);
+
+        auto *empty = pipHolder->findChild<QQuickItem *>(
+            QStringLiteral("pipEmptyState"));
+        QVERIFY2(empty != nullptr, "the pip empty state is gone");
+        QVERIFY2(!empty->property("visible").toBool(),
+                 "a connected legacy call still renders the "
+                 "'0 participants' empty state");
+
+        QQuickItem *selfTile = nullptr;
+        QQuickItem *remoteTile = nullptr;
+        QTRY_VERIFY((selfTile = pipHolder->findChild<QQuickItem *>(
+                         QStringLiteral("pipLegacySelfTile"))) != nullptr
+                    && (remoteTile = pipHolder->findChild<QQuickItem *>(
+                            QStringLiteral("pipLegacyRemoteTile")))
+                           != nullptr);
+        QTRY_VERIFY(selfTile->property("micMuted").toBool());
+        QTRY_VERIFY(remoteTile->property("micMuted").toBool());
+        QVERIFY(selfTile->property("local").toBool());
+        QCOMPARE(remoteTile->property("userId").toString(),
+                 QStringLiteral("@bob:mock.local"));
+        QCOMPARE(remoteTile->property("displayName").toString(),
+                 QStringLiteral("Bob"));
+    }
+
     void theCallControlsMayShrinkRatherThanOverflow()
     {
         const QString stage = read(QStringLiteral(QML_DIR "/CallStage.qml"));

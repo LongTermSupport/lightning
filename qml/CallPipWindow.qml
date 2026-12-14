@@ -17,6 +17,10 @@ Window {
         || (app.calls && (app.calls.state === CallController.Active
                           || app.calls.state === CallController.Connecting))
     readonly property bool groupLive: app.groupCall && app.groupCall.active
+    readonly property bool legacyLive: !root.groupLive && root.callLive
+    readonly property int participantCount: root.groupLive
+        ? (root.participantModel ? root.participantModel.count : 0)
+        : (root.legacyLive ? 2 : 0)
 
     readonly property bool wanted:
         root.callLive && root.stageState && root.stageState.pictureInPicture
@@ -43,7 +47,7 @@ Window {
     readonly property bool hasSurface: root.shareRow >= 0 || root.pinnedRow >= 0
     readonly property int total:
         (root.shareModel ? root.shareModel.count : 0)
-        + (root.participantModel ? root.participantModel.count : 0)
+        + root.participantCount
     readonly property string shareIdShown: {
         if (!root.shareModel || !root.stageState)
             return ""
@@ -176,11 +180,52 @@ Window {
                 }
             }
 
+            Loader {
+                id: pipLegacy
+                objectName: "pipLegacyParticipants"
+                anchors.fill: parent
+                anchors.margins: AppTheme.spacing4
+                active: root.visible && root.legacyLive && !root.shareFillActive
+                visible: active
+                sourceComponent: RowLayout {
+                    spacing: AppTheme.spacing8
+                    // Empty identity: the tile's video routing is the group
+                    // lane's, so a legacy tile must not attach through it.
+                    CallParticipantTile {
+                        objectName: "pipLegacySelfTile"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        local: true
+                        userId: app.accounts && app.accounts.activeUserId
+                                ? app.accounts.activeUserId : ""
+                        micKnown: true
+                        micMuted: root.micMuted
+                        cameraKnown: true
+                        cameraOn: app.calls.cameraOn
+                        compact: true
+                    }
+                    CallParticipantTile {
+                        objectName: "pipLegacyRemoteTile"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        local: false
+                        userId: app.calls.callerUserId
+                        displayName: app.calls.callerDisplayName
+                        micKnown: true
+                        micMuted: app.calls.remoteMicrophoneMuted
+                        cameraKnown: true
+                        cameraOn: app.calls.remoteVideoVisible
+                        compact: true
+                    }
+                }
+            }
+
             ColumnLayout {
+                objectName: "pipEmptyState"
                 anchors.centerIn: parent
                 width: parent.width - AppTheme.spacing16 * 2
                 spacing: AppTheme.spacing4
-                visible: !root.groupLive || root.total === 0
+                visible: root.total === 0
                 Label {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
@@ -195,8 +240,7 @@ Window {
                     wrapMode: Text.WordWrap
                     textFormat: Text.PlainText
                     text: qsTr("%n participant(s)", "",
-                               root.participantModel
-                               ? root.participantModel.count : 0)
+                               root.participantCount)
                     color: AppTheme.textMuted
                     font.pixelSize: AppTheme.textMeta
                 }
