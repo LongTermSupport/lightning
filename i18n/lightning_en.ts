@@ -12814,7 +12814,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>ForwardController</name>
     <message>
-        <location filename="../src/app/ForwardController.cpp" line="+168"/>
+        <location filename="../src/app/ForwardController.cpp" line="+179"/>
         <source>Photo</source>
         <translation type="unfinished"></translation>
     </message>
@@ -12869,6 +12869,13 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+5"/>
+        <location line="+190"/>
+        <location line="+47"/>
+        <source>Spoilers can&apos;t be forwarded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-233"/>
         <location line="+32"/>
         <source>You can forward up to %1 messages at once.</source>
         <translation type="unfinished"></translation>
@@ -12899,13 +12906,13 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+10"/>
         <source>Nothing to send.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+13"/>
-        <location line="+210"/>
+        <location line="+215"/>
         <source>Couldn&apos;t send to this room.</source>
         <translation type="unfinished"></translation>
     </message>

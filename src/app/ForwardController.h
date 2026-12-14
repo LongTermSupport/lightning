@@ -113,6 +113,7 @@ private:
     void resetToIdle();
     void setError(const QString &message);
     static bool snapshotIsMedia(const QVariantMap &snapshot);
+    static bool snapshotHasTextSpoiler(const QVariantMap &snapshot);
     static QString buildPreview(const QVariantMap &snapshot);
     static QString mediaCaption(const QVariantMap &snapshot);
     static QString bodyWithLinks(const QVariantMap &snapshot);

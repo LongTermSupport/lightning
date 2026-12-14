@@ -82,6 +82,17 @@ bool ForwardController::snapshotIsMedia(const QVariantMap &snapshot)
         || snapshot.value(QStringLiteral("isFile")).toBool();
 }
 
+// The model's sanitized formattedBody drops data-mx-spoiler and marks a
+// spoiler with a spoiler:toggle anchor instead; raw snapshots keep the span.
+bool ForwardController::snapshotHasTextSpoiler(const QVariantMap &snapshot)
+{
+    const QString html =
+        snapshot.value(QStringLiteral("formattedBody")).toString();
+    return html.contains(QLatin1String("data-mx-spoiler"), Qt::CaseInsensitive)
+        || html.contains(QLatin1String("href=\"spoiler:toggle\""),
+                         Qt::CaseInsensitive);
+}
+
 // The body is a caption only when it differs from the file name, as the
 // timeline row decides. A legacy reply fallback is not part of the caption.
 QString ForwardController::mediaCaption(const QVariantMap &snapshot)
@@ -309,6 +320,10 @@ void ForwardController::toggleSelected(const QString &eventId,
             Q_EMIT changed();
             return;
         }
+        if (!snapshotIsMedia(snapshot) && snapshotHasTextSpoiler(snapshot)) {
+            setError(tr("Spoilers can't be forwarded."));
+            return;
+        }
         if (m_selectedIds.size() >= kMaxSelected) {
             setError(tr("You can forward up to %1 messages at once.")
                          .arg(kMaxSelected));
@@ -495,6 +510,10 @@ void ForwardController::pumpQueue()
                               "time — use Forward on the message itself."));
             continue;
         }
+        if (snapshotHasTextSpoiler(pair.snapshot)) {
+            notePairResult(pair, false, tr("Spoilers can't be forwarded."));
+            continue;
+        }
         QString body = bodyWithLinks(pair.snapshot);
         if (body.isEmpty()) {
             notePairResult(pair, false, tr("Nothing to send."));
@@ -537,6 +556,11 @@ void ForwardController::forwardTo(const QString &targetRoomId)
     Q_EMIT changed();
 
     if (!snapshotIsMedia(m_snapshot)) {
+        if (snapshotHasTextSpoiler(m_snapshot)) {
+            m_busy = !m_inFlight.isEmpty();
+            setError(tr("Spoilers can't be forwarded."));
+            return;
+        }
         // formatted_body is not reused: its pills point into the source
         // room. Only its http(s) link targets are folded into the Markdown
         // body, so the copy is not byte-faithful.
