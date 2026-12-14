@@ -62,8 +62,10 @@ Item {
     readonly property bool showAccountCue: {
         if (!app.settings.showAccountCue || !app.accounts || !app.accounts.activeUserId)
             return false
-        if (app.liveAccountsActive)
-            return app.liveAccountCount > 1
+        // The pool count includes pending starts and excludes signed-in, paused accounts.
+        if (app.liveAccountsActive && app.liveAccountCount > 1 && app.loggedIn
+                && app.accountActivity && app.accountActivity.hasRunningBackgroundAccount)
+            return true
         if (app.accounts.knownUserIds.length > 1) {
             const signedInUserIds = app.accounts.signedInUserIds
             return signedInUserIds.length > 1
