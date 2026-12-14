@@ -2462,9 +2462,9 @@ void SfuCallController::onMembershipPublished(quint64 opId, bool ok,
     if (m_state != State::Preparing)
         return;
     if (!ok) {
-        if ((category == QLatin1String("sticky_unsupported")
-             && stablePublicationLatched(m_publicationProtocol))
-            || category == QLatin1String("publication_conflict"))
+        if (((category == QLatin1String("sticky_unsupported")
+              && stablePublicationLatched(m_publicationProtocol))
+             || category == QLatin1String("publication_conflict"))
             && !m_stableFallbackTried && eventId.isEmpty() && m_client) {
             // Nothing was sent on the latched lane, so this call can still
             // join on the other lane without dual-publishing.

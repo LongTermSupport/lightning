@@ -4504,6 +4504,9 @@ pub(crate) fn publish_membership(
     let terminal = Arc::clone(&bridge.command_events);
     let timelines = Arc::clone(&bridge.timelines);
     let rollback_key = publish_key.clone();
+    let settle_room_id = room_id.clone();
+    let settle_user_id = user_id.clone();
+    let settle_device_id = device_id.clone();
 
     if !bridge.spawn_admitted_correlated_action(
         action, async move {
@@ -4878,7 +4881,8 @@ pub(crate) fn publish_membership(
         rollback_membership_operation(
             &bridge.rtc_membership_operations, &rollback_key, op_id);
         note_legacy_settled(
-            &room_id, &user_id, &device_id, op_id, false, false, now_ms());
+            &settle_room_id, &settle_user_id, &settle_device_id, op_id,
+            false, false, now_ms());
         return Err("the operation queue is busy".to_owned());
     }
     Ok(())
