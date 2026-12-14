@@ -61,7 +61,8 @@ ItemDelegate {
             anchors.leftMargin: 12
             name: "expand_more"
             size: 14
-            color: AppTheme.channelChevron
+            color: root.spaceColour.length > 0 ? AppTheme.textPrimary
+                                                : AppTheme.channelChevron
             rotation: root.collapsed ? -90 : 0
             Behavior on rotation {
                 NumberAnimation {
@@ -104,7 +105,8 @@ ItemDelegate {
                 maximumLineCount: 1
                 font.pixelSize: AppTheme.textMeta
                 font.weight: AppTheme.weightBold
-                color: AppTheme.channelCategoryText
+                color: root.spaceColour.length > 0 ? AppTheme.textPrimary
+                                                    : AppTheme.channelCategoryText
             }
         }
 

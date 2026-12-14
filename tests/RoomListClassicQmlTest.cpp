@@ -1168,6 +1168,32 @@ RoomChannelsPresenter { width: 320; height: 400 }
                                     expression);
             return evaluate.evaluate().value<QColor>();
         };
+        auto plateColour = [&]() {
+            auto *plate = plateOf(findHeader());
+            return plate ? plate->property("color").value<QColor>() : QColor();
+        };
+        auto nameColourName = [&]() {
+            auto *header = findHeader();
+            auto *loader = header ? byName(header, QStringLiteral("channelCategoryName"))
+                                  : nullptr;
+            auto *label = loader ? loader->property("item").value<QQuickItem *>()
+                                 : nullptr;
+            return label ? label->property("color").value<QColor>().name()
+                         : QString();
+        };
+        auto chevronColour = [&]() {
+            auto *header = findHeader();
+            auto *chevron = header ? byName(header, QStringLiteral("channelCategoryChevron"))
+                                   : nullptr;
+            return chevron ? chevron->property("color").value<QColor>() : QColor();
+        };
+        auto nameContrastOnPlate = [&]() {
+            QQmlExpression evaluate(
+                qmlContext(f.item.get()), f.item.get(),
+                QStringLiteral("AppTheme.contrastRatio('%1', '%2')")
+                    .arg(nameColourName(), plateColour().name()));
+            return evaluate.evaluate().toDouble();
+        };
 
         QQuickItem *spaceRow = nullptr;
         QTRY_VERIFY_WITH_TIMEOUT((spaceRow = findHeader()) != nullptr,
@@ -1193,6 +1219,17 @@ RoomChannelsPresenter { width: 320; height: 400 }
             kTimeoutMs);
         const QColor accentPlate =
             themeColour(QStringLiteral("AppTheme.spaceColourFor(\"accent\")"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            nameColourName(),
+            themeColour(QStringLiteral("AppTheme.textPrimary")).name(),
+            kTimeoutMs);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            chevronColour().name(),
+            themeColour(QStringLiteral("AppTheme.textPrimary")).name(),
+            kTimeoutMs);
+        QVERIFY2(nameContrastOnPlate() >= 4.5,
+                 qPrintable(QStringLiteral("name on accent plate contrast %1")
+                                .arg(nameContrastOnPlate(), 0, 'f', 2)));
         QVERIFY(setRowHover(f, spaceRow, true));
         QCOMPARE(plateName(), accentPlate.name());
         QVERIFY(setRowHover(f, spaceRow, false));
@@ -1232,6 +1269,13 @@ RoomChannelsPresenter { width: 320; height: 400 }
             themeColour(QStringLiteral("AppTheme.spaceColourFor(\"danger\")")).name(),
             kTimeoutMs);
         QVERIFY(plateName() != lightDanger);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            nameColourName(),
+            themeColour(QStringLiteral("AppTheme.textPrimary")).name(),
+            kTimeoutMs);
+        QVERIFY2(nameContrastOnPlate() >= 4.5,
+                 qPrintable(QStringLiteral("name on danger plate contrast %1")
+                                .arg(nameContrastOnPlate(), 0, 'f', 2)));
 
         QVERIFY2(QMetaObject::invokeMethod(settings, "clearSpaceColour",
                                            Q_ARG(QString, spaceId)),
@@ -1241,6 +1285,14 @@ RoomChannelsPresenter { width: 320; height: 400 }
                 && spaceRow->property("spaceColour").toString().isEmpty(),
             kTimeoutMs);
         QTRY_COMPARE_WITH_TIMEOUT(plateAlpha(), 0, kTimeoutMs);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            nameColourName(),
+            themeColour(QStringLiteral("AppTheme.channelCategoryText")).name(),
+            kTimeoutMs);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            chevronColour().name(),
+            themeColour(QStringLiteral("AppTheme.channelChevron")).name(),
+            kTimeoutMs);
         QVERIFY(setRowHover(f, spaceRow, true));
         QTRY_COMPARE_WITH_TIMEOUT(
             plateName(),
