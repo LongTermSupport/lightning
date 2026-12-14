@@ -47803,14 +47803,14 @@ Proposed audience
     </message>
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
-        <location filename="../qml/TimelinePane.qml" line="+391"/>
+        <location filename="../qml/TimelinePane.qml" line="+394"/>
         <location line="+6047"/>
         <source>Space</source>
         <translation>空间</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7022"/>
-        <location line="+976"/>
+        <location filename="../qml/TimelinePane.qml" line="-7025"/>
+        <location line="+979"/>
         <source>Home</source>
         <translation>主页</translation>
     </message>
@@ -48619,9 +48619,9 @@ Proposed audience
     </message>
     <message>
         <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-7520"/>
+        <location filename="../qml/TimelinePane.qml" line="-7523"/>
         <location line="+5"/>
-        <location line="+7692"/>
+        <location line="+7695"/>
         <source>Room</source>
         <translation>房间</translation>
     </message>

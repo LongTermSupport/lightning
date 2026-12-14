@@ -48246,7 +48246,7 @@ Proponowani odbiorcy
     </message>
     <message>
         <location line="+21"/>
-        <location filename="../qml/TimelinePane.qml" line="+8115"/>
+        <location filename="../qml/TimelinePane.qml" line="+8118"/>
         <source>Remove</source>
         <translation>Usuń</translation>
     </message>
@@ -48307,9 +48307,9 @@ Proponowani odbiorcy
     </message>
     <message>
         <location line="+142"/>
-        <location filename="../qml/TimelinePane.qml" line="-7025"/>
+        <location filename="../qml/TimelinePane.qml" line="-7028"/>
         <location line="+5"/>
-        <location line="+7692"/>
+        <location line="+7695"/>
         <source>Room</source>
         <translation>Pokój</translation>
     </message>
@@ -48366,7 +48366,7 @@ Proponowani odbiorcy
         <translation>Wybierz %1</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7224"/>
+        <location filename="../qml/TimelinePane.qml" line="-7227"/>
         <source>Seen by 1 person</source>
         <translation>Widziane przez 1 osobę</translation>
     </message>
@@ -48385,14 +48385,14 @@ Proponowani odbiorcy
         </translation>
     </message>
     <message>
-        <location line="+354"/>
+        <location line="+357"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation>Pokaż profil</translation>
     </message>
     <message>
-        <location line="-1003"/>
-        <location line="+976"/>
+        <location line="-1006"/>
+        <location line="+979"/>
         <source>Home</source>
         <translation>Start</translation>
     </message>

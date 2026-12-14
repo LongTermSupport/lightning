@@ -47973,12 +47973,12 @@ Proposed audience
 <context>
     <name>TimelinePane</name>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="+7794"/>
+        <location filename="../qml/TimelinePane.qml" line="+7797"/>
         <source>Only Space admins can change this.</source>
         <translation>Only Space admins can change this.</translation>
     </message>
     <message>
-        <location line="-6726"/>
+        <location line="-6729"/>
         <source>Seen by 1 person</source>
         <translation type="unfinished"></translation>
     </message>
@@ -47997,14 +47997,14 @@ Proposed audience
     </message>
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
-        <location filename="../qml/TimelinePane.qml" line="+391"/>
+        <location filename="../qml/TimelinePane.qml" line="+394"/>
         <location line="+6047"/>
         <source>Space</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7022"/>
-        <location line="+976"/>
+        <location filename="../qml/TimelinePane.qml" line="-7025"/>
+        <location line="+979"/>
         <source>Home</source>
         <translation type="unfinished"></translation>
     </message>
@@ -48818,9 +48818,9 @@ Proposed audience
     </message>
     <message>
         <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-7520"/>
+        <location filename="../qml/TimelinePane.qml" line="-7523"/>
         <location line="+5"/>
-        <location line="+7692"/>
+        <location line="+7695"/>
         <source>Room</source>
         <translation type="unfinished"></translation>
     </message>

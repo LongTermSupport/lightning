@@ -1484,6 +1484,9 @@ Rectangle {
                     var budget = width
                                  - (roomHeaderAvatar.visible
                                     ? roomHeaderAvatar.size + spacing : 0)
+                                 - (startVoiceCallButton.offered
+                                    ? spacing + callFormatChevron.implicitWidth
+                                      - AppTheme.spacing4 : 0)
                                  - 2 * spacing
                                  - identityFloor
                     return Math.max(
