@@ -4287,6 +4287,13 @@ if(BUILD_TESTING)
     add_test(NAME thread-panel-keyboard-contract
         COMMAND thread-panel-keyboard-contract-test)
 
+    # A test function outside Q_SLOTS never runs: fail on one.
+    qt_add_executable(test-slot-registration-test tests/TestSlotRegistrationTest.cpp)
+    target_compile_definitions(test-slot-registration-test PRIVATE
+        TESTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(test-slot-registration-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME test-slot-registration COMMAND test-slot-registration-test)
+
     qt_add_executable(thread-matrix-b-test tests/ThreadMatrixBTest.cpp
         src/app/RoomHistory.cpp)
     target_compile_definitions(thread-matrix-b-test PRIVATE
