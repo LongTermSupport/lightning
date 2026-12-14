@@ -363,6 +363,44 @@ private Q_SLOTS:
         QVERIFY(s.lastOpenedRoom(uidN(2)).isEmpty());
     }
 
+    void workspaceJsonIsPerAccountOptInAndGoesWithTheRecord()
+    {
+        CountingSecretStore store;
+        SettingsManager s;
+        s.setSecretStore(&store);
+        save(s, uidN(1));
+        save(s, uidN(2));
+        QVERIFY(!s.roomTabsEnabled());
+        QSignalSpy enabled(&s, &SettingsManager::roomTabsEnabledChanged);
+        s.setRoomTabsEnabled(true);
+        QCOMPARE(enabled.count(), 1);
+        QVERIFY(s.roomTabsEnabled());
+        s.setRoomTabsEnabled(true);
+        QCOMPARE(enabled.count(), 1);
+
+        QVERIFY(s.workspaceJson(uidN(1)).isEmpty());
+        const QString one = QStringLiteral(
+            "{\"v\":1,\"tabs\":[{\"room\":\"!one:x\"}],\"active\":0}");
+        const QString two = QStringLiteral(
+            "{\"v\":1,\"tabs\":[{\"room\":\"!two:x\"}],\"active\":0}");
+        s.setWorkspaceJson(uidN(1), one);
+        s.setWorkspaceJson(uidN(2), two);
+        QCOMPARE(s.workspaceJson(uidN(1)), one);
+        QCOMPARE(s.workspaceJson(uidN(2)), two);
+        s.setWorkspaceJson(QStringLiteral("@nobody:one.example"), one);
+        QVERIFY(s.workspaceJson(QStringLiteral("@nobody:one.example")).isEmpty());
+
+        QVERIFY(s.clearSessionForAccount(uidN(1)));
+        QVERIFY(s.workspaceJson(uidN(1)).isEmpty());
+        for (const QString &k : QSettings().allKeys())
+            QVERIFY2(!QSettings().value(k).toString().contains(
+                         QStringLiteral("!one:x")),
+                     qPrintable(k));
+        QCOMPARE(s.workspaceJson(uidN(2)), two);
+        s.setWorkspaceJson(uidN(2), {});
+        QVERIFY(s.workspaceJson(uidN(2)).isEmpty());
+    }
+
     void lastOpenedRoomsArePerScopeAndPerAccount()
     {
         CountingSecretStore store;

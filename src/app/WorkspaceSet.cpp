@@ -726,6 +726,22 @@ bool WorkspaceSet::setSizes(const QList<double> &sizes)
     return normaliseSizes(workspace.panes);
 }
 
+bool WorkspaceSet::collapseActiveToFocused()
+{
+    Workspace &workspace = active();
+    if (workspace.panes.size() <= 1)
+        return false;
+    for (int i = 0; i < workspace.panes.size(); ++i) {
+        if (workspace.panes.at(i).id == workspace.focus) {
+            PaneRecord kept = workspace.panes.at(i);
+            kept.size = 1.0;
+            workspace.panes = { kept };
+            return true;
+        }
+    }
+    return false;
+}
+
 bool WorkspaceSet::setFocus(const QString &paneId)
 {
     Workspace &workspace = active();
