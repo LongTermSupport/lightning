@@ -122,19 +122,27 @@ fn server_of(entity: &str) -> &str {
     }
 }
 
+fn rule_matches(rule: &Rule, kind: &str, entity: &str) -> bool {
+    if !rule.is_ban() {
+        return false;
+    }
+    match rule.kind.as_str() {
+        "server" => glob_matches(&rule.entity, server_of(entity)),
+        k if k == kind => glob_matches(&rule.entity, entity),
+        _ => false,
+    }
+}
+
 pub(crate) fn find_match<'a>(rules: &'a [Rule], kind: &str, entity: &str)
     -> Option<&'a Rule>
 {
-    rules.iter().find(|rule| {
-        if !rule.is_ban() {
-            return false;
-        }
-        match rule.kind.as_str() {
-            "server" => glob_matches(&rule.entity, server_of(entity)),
-            k if k == kind => glob_matches(&rule.entity, entity),
-            _ => false,
-        }
-    })
+    rules.iter().find(|rule| rule_matches(rule, kind, entity))
+}
+
+pub(crate) fn find_matches<'a>(rules: &'a [Rule], kind: &str, entity: &str)
+    -> Vec<&'a Rule>
+{
+    rules.iter().filter(|rule| rule_matches(rule, kind, entity)).collect()
 }
 
 pub(crate) async fn read_rules(
@@ -599,6 +607,29 @@ mod tests {
         assert!(find_match(&rules, "user", "@anyone:spam.example").is_some());
         assert!(find_match(&rules, "user", "@anyone:other.example").is_none());
         assert!(find_match(&rules, "room", "!abc:spam.example").is_some());
+    }
+
+    #[test]
+    fn find_matches_returns_every_ban_rule_matching_the_same_entity() {
+        let mk = |kind: &str, entity: &str, recommendation: &str| Rule {
+            kind: kind.into(),
+            entity: entity.into(),
+            recommendation: recommendation.into(),
+            reason: String::new(),
+            state_key: format!("rule:{entity}"),
+        };
+        let rules = vec![
+            mk("user", "*@*:gui.pilot", "m.ban"),
+            mk("server", "gui.pilot", "m.ban"),
+            mk("user", "*@*:gui.pilot", "org.example.warn"),
+            mk("user", "@other:example.org", "m.ban"),
+        ];
+        let found = find_matches(&rules, "user", "@t31user:gui.pilot");
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].kind, "user");
+        assert_eq!(found[1].kind, "server");
+        assert!(find_match(&rules, "user", "@t31user:gui.pilot").is_some());
+        assert!(find_matches(&rules, "user", "@nobody:example.org").is_empty());
     }
 
     #[test]
