@@ -107,7 +107,9 @@ TestCase {
         var b = make("image", 6)
         var grid = findAll(b, function(i) { return i.objectName === "" && i.cellWidth !== undefined }, [])[0]
         verify(grid, "grid")
-        verify(grid.activeFocusOnTab, "the grid must take Tab focus")
+        var scope = find(b, "mediaBrowserResultsScope")
+        verify(scope && scope.activeFocusOnTab, "the results scope must take Tab focus")
+        verify(!grid.activeFocusOnTab, "the view is reached through the scope")
         verify(grid.keyNavigationEnabled)
         var opened = []
         b.openImagesRequested.connect(function(entries, index) { opened.push(index) })
@@ -127,13 +129,75 @@ TestCase {
         verify(ring && ring.visible, "the current tile shows a focus ring")
     }
 
+    function test_tabFromSearchReachesTheGrid() {
+        var b = make("image", 12)
+        var grid = findAll(b, function(i) { return i.objectName === "" && i.cellWidth !== undefined }, [])[0]
+        verify(grid, "grid")
+        var search = find(b, "mediaBrowserSearch")
+        verify(search, "search field")
+        var opened = []
+        b.openImagesRequested.connect(function(entries, index) { opened.push(index) })
+        search.forceActiveFocus()
+        verify(search.activeFocus)
+        var reached = false
+        for (var tab = 0; tab < 20 && !reached; ++tab) {
+            keyClick(Qt.Key_Tab)
+            reached = grid.activeFocus
+        }
+        verify(reached, "Tab from the search field never reached the grid")
+        compare(grid.currentIndex, 0)
+        keyClick(Qt.Key_Right)
+        compare(grid.currentIndex, 1)
+        var before = grid.currentIndex
+        keyClick(Qt.Key_Down)
+        verify(grid.currentIndex > before, "Down must move to the tile below")
+        var ring = find(grid.currentItem, "focusRing")
+        verify(ring && ring.visible, "the current tile shows a focus ring")
+        var at = grid.currentIndex
+        keyClick(Qt.Key_Return)
+        compare(opened.length, 1)
+        compare(opened[0], at)
+        keyClick(Qt.Key_Space)
+        compare(opened.length, 2)
+        compare(opened[1], at)
+    }
+
+    function test_tabFromSearchReachesTheList() {
+        var b = make("file", 30, "file")
+        b.category = "file"
+        var list = findAll(b, function(i) { return i.section !== undefined && i.spacing !== undefined }, [])[0]
+        verify(list && list.visible, "list")
+        var search = find(b, "mediaBrowserSearch")
+        verify(search, "search field")
+        var jumps = []
+        b.jumpToEventRequested.connect(function(id) { jumps.push(id) })
+        search.forceActiveFocus()
+        verify(search.activeFocus)
+        var reached = false
+        for (var tab = 0; tab < 20 && !reached; ++tab) {
+            keyClick(Qt.Key_Tab)
+            reached = list.activeFocus
+        }
+        verify(reached, "Tab from the search field never reached the list")
+        compare(list.currentIndex, 0)
+        keyClick(Qt.Key_Down)
+        compare(list.currentIndex, 1)
+        var ring = find(list.currentItem, "focusRing")
+        verify(ring && ring.visible, "the current row shows a focus ring")
+        keyClick(Qt.Key_Return)
+        compare(jumps.length, 1)
+        compare(jumps[0], "$e1")
+    }
+
     function test_listRowsTakeKeyboardAndShowARing() {
         var b = make("file", 30, "file")
         b.category = "file"
         var list = findAll(b, function(i) { return i.section !== undefined && i.spacing !== undefined }, [])[0]
         verify(list, "list")
         verify(list.visible)
-        verify(list.activeFocusOnTab)
+        var scope = find(b, "mediaBrowserResultsScope")
+        verify(scope && scope.activeFocusOnTab, "the results scope must take Tab focus")
+        verify(!list.activeFocusOnTab, "the view is reached through the scope")
         var jumps = []
         b.jumpToEventRequested.connect(function(id) { jumps.push(id) })
         list.forceActiveFocus()
