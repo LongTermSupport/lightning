@@ -27,6 +27,7 @@
 #include "app/SettingsManager.h"
 #include "auth/AccountManager.h"
 #include "models/AccountActivityModel.h"
+#include "matrix/MockMatrixClient.h"
 #include "models/AccountListModel.h"
 #include "storage/SecretStore.h"
 #include "support/LabsQmlFixture.h"
@@ -399,6 +400,102 @@ Item {
         } else {
             QVERIFY2(said.contains(QString::number(mentions)), qPrintable(said));
             QCOMPARE(said.startsWith(QStringLiteral("At least")), lowerBound);
+        }
+    }
+
+    void theRetainedBadgeRuleHolds_data()
+    {
+        QTest::addColumn<int>("liveState");
+        QTest::addColumn<int>("liveMentions");
+        QTest::addColumn<int>("retainedMentions");
+        QTest::addColumn<bool>("retainedLowerBound");
+        QTest::addColumn<bool>("retainedUnread");
+        QTest::addColumn<bool>("activeRow");
+        QTest::addColumn<bool>("shown");
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<bool>("dotOnly");
+        QTest::addColumn<int>("shownMentions");
+
+        const int notLive = int(AccountActivityModel::NotLive);
+        const int starting = int(AccountActivityModel::Starting);
+        const int running = int(AccountActivityModel::Running);
+        const int paused = int(AccountActivityModel::Paused);
+        const int active = int(AccountActivityModel::Active);
+        const int stopped = int(AccountActivityModel::Stopped);
+        QTest::newRow("not live keeps its mentions")
+            << notLive << 0 << 3 << false << true << false << true << "@3" << false << 3;
+        QTest::newRow("not live lower bound")
+            << notLive << 0 << 3 << true << true << false << true << "@3+" << false << 3;
+        QTest::newRow("not live unread is a dot")
+            << notLive << 0 << 0 << false << true << false << true << "" << true << 0;
+        QTest::newRow("starting keeps its mentions")
+            << starting << 0 << 2 << false << true << false << true << "@2" << false << 2;
+        QTest::newRow("paused keeps its mentions")
+            << paused << 0 << 2 << false << true << false << true << "@2" << false << 2;
+        QTest::newRow("stopped never")
+            << stopped << 0 << 2 << false << true << false << false << "" << false << 0;
+        QTest::newRow("active state never")
+            << active << 0 << 2 << false << true << false << false << "" << false << 0;
+        QTest::newRow("the active row never")
+            << notLive << 0 << 2 << false << true << true << false << "" << false << 0;
+        QTest::newRow("a live summary wins over the retained one")
+            << running << 2 << 9 << false << true << false << true << "@2" << false << 2;
+        QTest::newRow("nothing retained is nothing")
+            << notLive << 0 << 0 << false << false << false << false << "" << false << 0;
+    }
+
+    void theRetainedBadgeRuleHolds()
+    {
+        QFETCH(int, liveState);
+        QFETCH(int, liveMentions);
+        QFETCH(int, retainedMentions);
+        QFETCH(bool, retainedLowerBound);
+        QFETCH(bool, retainedUnread);
+        QFETCH(bool, activeRow);
+        QFETCH(bool, shown);
+        QFETCH(QString, text);
+        QFETCH(bool, dotOnly);
+        QFETCH(int, shownMentions);
+
+        QQmlEngine engine;
+        QQmlComponent c(&engine);
+        c.setData(QByteArray(R"QML(
+import QtQuick
+import MatrixClient
+Item {
+    width: 120; height: 40
+    property alias badge: badge
+    AccountActivityBadge { id: badge }
+}
+)QML"), QUrl(QStringLiteral("retainedbadgerule.qml")));
+        QScopedPointer<QObject> scene(c.create());
+        QVERIFY2(scene, qPrintable(c.errorString()));
+        auto *badge = qvariant_cast<QObject *>(scene->property("badge"));
+        QVERIFY(badge);
+        badge->setProperty("liveState", liveState);
+        badge->setProperty("mentionCount", liveMentions);
+        badge->setProperty("retainedMentionCount", retainedMentions);
+        badge->setProperty("retainedMentionsLowerBound", retainedLowerBound);
+        badge->setProperty("retainedHasUnread", retainedUnread);
+        badge->setProperty("activeAccount", activeRow);
+
+        QCOMPARE(badge->property("shown").toBool(), shown);
+        QCOMPARE(badge->property("visible").toBool(), shown);
+        if (!shown) {
+            QCOMPARE(badge->property("activityLabel").toString(), QString());
+            return;
+        }
+        QCOMPARE(badge->property("text").toString(), text);
+        QCOMPARE(badge->property("dotOnly").toBool(), dotOnly);
+        QCOMPARE(badge->property("mention").toBool(), !dotOnly);
+        const QString said = badge->property("activityLabel").toString();
+        if (dotOnly) {
+            QCOMPARE(said, QStringLiteral("New messages"));
+        } else {
+            QVERIFY2(said.contains(QString::number(shownMentions)), qPrintable(said));
+            QCOMPARE(said.startsWith(QStringLiteral("At least")),
+                     liveState == int(AccountActivityModel::Running) ? false
+                                                                      : retainedLowerBound);
         }
     }
 
@@ -827,6 +924,75 @@ Window {
                                QStringLiteral("AppTheme.textScale = %1")
                                    .arg(original));
         restore.evaluate();
+    }
+
+    void aSwitchedAwayAccountKeepsItsLastKnownBadge()
+    {
+        lightning::accounts::setRustBridgeApiForTest(&m_bridge);
+        auto *controller = labsqml::makeController(true, { kAlice, kBob });
+        controller->switchToAccount(kAlice);
+        QTRY_VERIFY(!controller->accountSwitching());
+        controller->settings()->setLabsConcurrentAccounts(true);
+        QTRY_VERIFY(controller->liveAccountsActive());
+        AccountActivityModel *activity = controller->accountActivity();
+        QVERIFY(activity);
+
+        auto *mock = qobject_cast<MockMatrixClient *>(
+            controller->findChild<MatrixClient *>());
+        QVERIFY(mock);
+        const QList<RoomInfo> seeded = mock->rooms();
+        for (const RoomInfo &room : seeded)
+            mock->removeRoomForTest(room.id);
+        const QString roomId = QStringLiteral("!echo:hs1.example");
+        RoomInfo room;
+        room.id = roomId;
+        room.name = QStringLiteral("Echo");
+        room.unreadCount = 3;
+        room.highlightCount = 2;
+        room.hasUnreadMessages = true;
+        mock->addRoomForTest(room);
+        QTRY_VERIFY(activity->activityFor(kAlice)
+                        .value(QStringLiteral("retainedMentionCount")).toInt() == 2);
+        QTRY_VERIFY(activity->activityFor(kAlice)
+                        .value(QStringLiteral("retainedHasUnread")).toBool());
+
+        controller->switchToAccount(kBob);
+        QTRY_VERIFY(!controller->accountSwitching());
+
+        auto s = makeSurfaces(controller);
+        QVERIFY(s);
+        openMenu(*s, 2);
+        if (QTest::currentTestFailed())
+            return;
+        QTRY_VERIFY(s->badgeOf(kAlice) && s->badgeOf(kAlice)->isVisible());
+        QCOMPARE(s->badgeOf(kAlice)->property("text").toString(),
+                 QStringLiteral("@2"));
+        QCOMPARE(s->card(kAlice)->property("mentionCount").toInt(), 0);
+        QCOMPARE(s->card(kAlice)->property("retainedMentionCount").toInt(), 2);
+        QVERIFY(s->badgeOf(kBob) && !s->badgeOf(kBob)->isVisible());
+        auto *dot = s->root->findChild<QQuickItem *>(
+            QStringLiteral("railOtherAccountsDot"));
+        QVERIFY(dot);
+        QTRY_VERIFY(dot->isVisible());
+
+        controller->switchToAccount(kAlice);
+        QTRY_VERIFY(!controller->accountSwitching());
+        mock->setRoomUnreadCountsForTest(roomId, 0, 0);
+        QTRY_VERIFY(activity->activityFor(kAlice)
+                        .value(QStringLiteral("retainedMentionCount")).toInt() == 0);
+
+        controller->switchToAccount(kBob);
+        QTRY_VERIFY(!controller->accountSwitching());
+        mock->setRoomUnreadCountsForTest(roomId, 0, 0);
+        QTRY_VERIFY(activity->activityFor(kBob)
+                        .value(QStringLiteral("retainedMentionCount")).toInt() == 0);
+        QTRY_VERIFY(s->badgeOf(kAlice) && !s->badgeOf(kAlice)->isVisible());
+        QTRY_VERIFY(!dot->isVisible());
+
+        auto *menu = s->find(QStringLiteral("menu"));
+        QVERIFY(menu);
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("visible").toBool());
     }
 
     void withLabsOffEverySurfaceIsAsBefore()
