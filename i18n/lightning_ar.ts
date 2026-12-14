@@ -33601,36 +33601,36 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+4"/>
         <location line="+4"/>
         <location line="+3"/>
-        <location line="+1807"/>
+        <location line="+1827"/>
         <location line="+936"/>
         <location line="+6455"/>
         <source>Account</source>
         <translation>الحساب</translation>
     </message>
     <message>
-        <location line="-9214"/>
+        <location line="-9234"/>
         <source>account profile</source>
         <translation>الحساب الملف الشخصي</translation>
     </message>
     <message>
         <location line="+15"/>
-        <location line="+10282"/>
+        <location line="+10302"/>
         <source>Homeserver</source>
         <translation>الخادوم المنزلي</translation>
     </message>
     <message>
-        <location line="-10282"/>
+        <location line="-10302"/>
         <source>homeserver server url</source>
         <translation>الخادوم المنزلي عنوان</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+10317"/>
+        <location line="+10337"/>
         <source>Start minimized</source>
         <translation>البدء مصغّرًا</translation>
     </message>
     <message>
-        <location line="-10317"/>
+        <location line="-10337"/>
         <source>startup minimized</source>
         <translation>بدء التشغيل مصغّرًا</translation>
     </message>
@@ -33641,13 +33641,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+3"/>
-        <location line="+1094"/>
+        <location line="+1114"/>
         <location line="+1919"/>
         <source>Theme</source>
         <translation>السمة</translation>
     </message>
     <message>
-        <location line="-3012"/>
+        <location line="-3032"/>
         <source>theme moss indigo teal light dark graphite midnight nordic purple warm</source>
         <translation>السمة moss indigo teal فاتح داكن graphite midnight nordic purple warm</translation>
     </message>
@@ -33658,7 +33658,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+6"/>
         <location line="+3"/>
         <location line="+11"/>
-        <location line="+757"/>
+        <location line="+777"/>
         <location line="+942"/>
         <location line="+960"/>
         <location line="+232"/>
@@ -33666,15 +33666,15 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>المظهر</translation>
     </message>
     <message>
-        <location line="-2990"/>
-        <location line="+2479"/>
+        <location line="-3010"/>
+        <location line="+2499"/>
         <location line="+988"/>
         <location line="+43"/>
         <source>Match system light/dark</source>
         <translation>مطابقة الوضع الفاتح/الداكن للنظام</translation>
     </message>
     <message>
-        <location line="-3509"/>
+        <location line="-3529"/>
         <source>match system auto theme</source>
         <translation>مطابقة النظام سمة تلقائية</translation>
     </message>
@@ -33685,64 +33685,64 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+12"/>
-        <location line="+4625"/>
+        <location line="+4645"/>
         <source>Message layout</source>
         <translation>تخطيط الرسائل</translation>
     </message>
     <message>
-        <location line="-4565"/>
-        <location line="+3473"/>
+        <location line="-4585"/>
+        <location line="+3493"/>
         <source>Text size</source>
         <translation>حجم النص</translation>
     </message>
     <message>
-        <location line="-3473"/>
+        <location line="-3493"/>
         <source>text size font scale</source>
         <translation>حجم النص الخط المقياس</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+3564"/>
+        <location line="+3584"/>
         <location line="+20"/>
         <source>Interface zoom</source>
         <translation>تكبير الواجهة</translation>
     </message>
     <message>
-        <location line="-3583"/>
+        <location line="-3603"/>
         <source>interface zoom scale bigger ui size</source>
         <translation>تكبير الواجهة المقياس حجم أكبر</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+3645"/>
+        <location line="+3665"/>
         <location line="+26"/>
         <source>Text rendering</source>
         <translation>عرض النص</translation>
     </message>
     <message>
-        <location line="-3670"/>
+        <location line="-3690"/>
         <source>text rendering anti-aliasing antialiasing aliasing smooth hinting font native blurry fuzzy sharp subpixel fontconfig</source>
         <translation>عرض النص تنعيم الحواف تنعيم تسنين خط أصلي ضبابي مشوش حاد بكسل فرعي fontconfig</translation>
     </message>
     <message>
         <location line="+5"/>
-        <location line="+3682"/>
+        <location line="+3702"/>
         <source>Font</source>
         <translation>الخط</translation>
     </message>
     <message>
-        <location line="-3682"/>
+        <location line="-3702"/>
         <source>font family typeface</source>
         <translation>الخط العائلة</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+3820"/>
+        <location line="+3840"/>
         <source>Code font</source>
         <translation>خط الكود</translation>
     </message>
     <message>
-        <location line="-3819"/>
+        <location line="-3839"/>
         <source>code font monospace mono fixed width typeface</source>
         <translation>خط الكود أحادي المسافة، محرف عرض ثابت</translation>
     </message>
@@ -33754,30 +33754,30 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="-2"/>
-        <location line="+3888"/>
+        <location line="+3908"/>
         <source>Your own fonts</source>
         <translation>الخطوط الخاصة بك</translation>
     </message>
     <message>
-        <location line="-3887"/>
+        <location line="-3907"/>
         <source>import font file ttf otf install custom typeface</source>
         <translation>استيراد ملف الخط ttf otf تثبيت محرف مخصص</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+999"/>
+        <location line="+1019"/>
         <location line="+3100"/>
         <source>Language</source>
         <translation>اللغة</translation>
     </message>
     <message>
-        <location line="-4099"/>
+        <location line="-4119"/>
         <source>language locale</source>
         <translation>اللغة المحليّة</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+2387"/>
+        <location line="+2407"/>
         <location line="+2755"/>
         <location line="+28"/>
         <location line="+12"/>
@@ -33785,49 +33785,49 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>إظهار نشاط الغرفة</translation>
     </message>
     <message>
-        <location line="-5177"/>
-        <location line="+5373"/>
+        <location line="-5197"/>
+        <location line="+5393"/>
         <source>Mouse-wheel speed</source>
         <translation>سرعة عجلة الفأرة</translation>
     </message>
     <message>
-        <location line="-5372"/>
+        <location line="-5392"/>
         <source>wheel speed scroll timeline</source>
         <translation>سرعة العجلة التمرير المحادثة</translation>
     </message>
     <message>
         <location line="+20"/>
-        <location line="+2387"/>
+        <location line="+2407"/>
         <location line="+2752"/>
         <source>Joins, leaves and invites</source>
         <translation>ينضم ويغادر ويدعو</translation>
     </message>
     <message>
-        <location line="-5138"/>
+        <location line="-5158"/>
         <source>membership join leave invite kick ban activity hide</source>
         <translation>عضوية الانضمام إجازة دعوة ركلة الحظر إخفاء النشاط</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+2391"/>
+        <location line="+2411"/>
         <location line="+2755"/>
         <source>Display name and avatar changes</source>
         <translation>عرض الاسم والصورة الرمزية التغييرات</translation>
     </message>
     <message>
-        <location line="-5145"/>
+        <location line="-5165"/>
         <source>profile change display name avatar activity hide</source>
         <translation>تغيير ملف التعريف، اسم العرض، إخفاء نشاط الصورة الرمزية</translation>
     </message>
     <message>
         <location line="+50"/>
-        <location line="+2396"/>
+        <location line="+2416"/>
         <location line="+1812"/>
         <source>Reduce motion</source>
         <translation>تقليل الحركة</translation>
     </message>
     <message>
-        <location line="-4207"/>
+        <location line="-4227"/>
         <source>reduced motion animation accessibility vestibular</source>
         <translation>انخفاض إمكانية الوصول إلى الرسوم المتحركة الحركة الدهليزي</translation>
     </message>
@@ -33843,48 +33843,48 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="-16"/>
-        <location line="+2368"/>
+        <location line="+2388"/>
         <location line="+1806"/>
         <source>Smooth scrolling</source>
         <translation>التمرير السلس</translation>
     </message>
     <message>
-        <location line="-4173"/>
+        <location line="-4193"/>
         <source>smooth scrolling scroll wheel glide animation instant jumpy mouse</source>
         <translation>التمرير السلس عجلة التمرير الإنزلاق الرسوم المتحركة ثاب الماوس الفوري</translation>
     </message>
     <message>
         <location line="+12"/>
-        <location line="+4240"/>
+        <location line="+4260"/>
         <source>Clock</source>
         <translation>الساعة</translation>
     </message>
     <message>
-        <location line="-4239"/>
+        <location line="-4259"/>
         <source>clock 24 hour time format am pm timestamp</source>
         <translation>تنسيق الوقت على مدار 24 ساعة صباحًا ومساءً الطابع الزمني</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+2366"/>
+        <location line="+2386"/>
         <location line="+2490"/>
         <location line="+12"/>
         <source>Show Space banners</source>
         <translation>عرض لافتات الفضاء</translation>
     </message>
     <message>
-        <location line="-4867"/>
+        <location line="-4887"/>
         <source>space banner header image hide show</source>
         <translation>إخفاء إظهار صورة رأس بانر الفضاء</translation>
     </message>
     <message>
         <location line="+12"/>
-        <location line="+4803"/>
+        <location line="+4823"/>
         <source>Conversation list width</source>
         <translation>عرض قائمة المحادثات</translation>
     </message>
     <message>
-        <location line="-4802"/>
+        <location line="-4822"/>
         <source>room list width panel size sidebar</source>
         <translation>الشريط الجانبي لحجم لوحة عرض قائمة الغرف</translation>
     </message>
@@ -33900,70 +33900,70 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+4"/>
-        <location line="+4851"/>
+        <location line="+4871"/>
         <source>Side panel width</source>
         <translation>عرض اللوحة الجانبية</translation>
     </message>
     <message>
-        <location line="-4850"/>
+        <location line="-4870"/>
         <source>side panel width members threads size</source>
         <translation>حجم خيوط أعضاء عرض اللوحة الجانبية</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+2344"/>
+        <location line="+2364"/>
         <location line="+3028"/>
         <source>Enter starts a new line</source>
         <translation>أدخل يبدأ سطرًا جديدًا</translation>
     </message>
     <message>
-        <location line="-5371"/>
+        <location line="-5391"/>
         <source>enter newline send composer message box return</source>
         <translation>أدخل السطر الجديد لإرسال مربع رسالة الملحن والعودة</translation>
     </message>
     <message>
         <location line="+21"/>
-        <location line="+2347"/>
+        <location line="+2367"/>
         <location line="+3411"/>
         <source>Send text with an attachment as its caption</source>
         <translation>إرسال نص مع مرفق كتسمية توضيحية له</translation>
     </message>
     <message>
-        <location line="-5757"/>
+        <location line="-5777"/>
         <source>caption attachment upload text description</source>
         <translation>وصف النص تحميل مرفق التسمية التوضيحية</translation>
     </message>
     <message>
         <location line="+16"/>
-        <location line="+5785"/>
+        <location line="+5805"/>
         <source>Message box buttons</source>
         <translation>أزرار مربع الرسالة</translation>
     </message>
     <message>
-        <location line="-5784"/>
+        <location line="-5804"/>
         <source>composer buttons hide show emoji gif sticker stickers voice microphone formatting schedule send later declutter simplify</source>
         <translation>أزرار منشئ الرسائل إخفاء إظهار رمز تعبيري ملصق ملصقات صوت ميكروفون تنسيق جدولة إرسال لاحقًا تبسيط</translation>
     </message>
     <message>
         <location line="+5"/>
-        <location line="+5433"/>
+        <location line="+5453"/>
         <source>Check spelling as you type</source>
         <translation>التدقيق الإملائي أثناء الكتابة</translation>
     </message>
     <message>
-        <location line="-5432"/>
+        <location line="-5452"/>
         <source>spell spelling checker dictionary typo underline language</source>
         <translation>إملاء تدقيق إملائي قاموس خطأ مطبعي تسطير لغة</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+5440"/>
+        <location line="+5460"/>
         <location line="+14"/>
         <source>Spelling language</source>
         <translation>لغة التدقيق الإملائي</translation>
     </message>
     <message>
-        <location line="-5453"/>
+        <location line="-5473"/>
         <source>spell spelling language dictionary automatic system</source>
         <translation>إملاء تدقيق لغة قاموس تلقائي النظام</translation>
     </message>
@@ -33975,7 +33975,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+4"/>
         <location line="+18"/>
         <location line="+4"/>
-        <location line="+481"/>
+        <location line="+501"/>
         <location line="+927"/>
         <location line="+975"/>
         <location line="+3417"/>
@@ -33983,18 +33983,18 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>اختصارات لوحة المفاتيح</translation>
     </message>
     <message>
-        <location line="-5831"/>
+        <location line="-5851"/>
         <source>keyboard shortcut shortcuts key keys binding rebind hotkey</source>
         <translation>اختصارات لوحة المفاتيح، مفاتيح المفاتيح، ربط مفتاح التشغيل السريع</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+6211"/>
+        <location line="+6231"/>
         <source>Reset all shortcuts</source>
         <translation>إعادة ضبط كافة الاختصارات</translation>
     </message>
     <message>
-        <location line="-6210"/>
+        <location line="-6230"/>
         <source>reset shortcuts default keys</source>
         <translation>إعادة تعيين المفاتيح الافتراضية للاختصارات</translation>
     </message>
@@ -34015,35 +34015,35 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+20"/>
-        <location line="+741"/>
+        <location line="+761"/>
         <source>Microphone</source>
         <translation>ميكروفون</translation>
     </message>
     <message>
-        <location line="-718"/>
+        <location line="-738"/>
         <source>Output device</source>
         <translation>جهاز الإخراج</translation>
     </message>
     <message>
         <location line="+28"/>
-        <location line="+8389"/>
+        <location line="+8409"/>
         <location line="+10"/>
         <source>Album art</source>
         <translation>صورة الألبوم</translation>
     </message>
     <message>
-        <location line="-8394"/>
-        <location line="+687"/>
+        <location line="-8414"/>
+        <location line="+707"/>
         <source>Camera</source>
         <translation>الكاميرا</translation>
     </message>
     <message>
-        <location line="-686"/>
+        <location line="-706"/>
         <source>camera webcam video device call</source>
         <translation>مكالمة جهاز فيديو كاميرا ويب</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="+50"/>
         <location line="+637"/>
         <location line="+1385"/>
         <location line="+5679"/>
@@ -34073,37 +34073,37 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>الإشعارات</translation>
     </message>
     <message>
-        <location line="-7902"/>
-        <location line="+2357"/>
+        <location line="-7922"/>
+        <location line="+2377"/>
         <location line="+2448"/>
         <source>Keep the room list still while I use it</source>
         <translation>إبقاء قائمة الغرف ثابتة أثناء استخدامها</translation>
     </message>
     <message>
-        <location line="-4804"/>
+        <location line="-4824"/>
         <source>room list order sort reorder jump move still hold freeze stable recent activity conversation list sidebar channels new message</source>
         <translation>ترتيب قائمة الغرف فرز إعادة ترتيب قفز تحريك ثابتة تجميد مستقرة نشاط حديث قائمة المحادثات الشريط الجانبي القنوات رسالة جديدة</translation>
     </message>
     <message>
         <location line="+6"/>
-        <location line="+4898"/>
+        <location line="+4918"/>
         <source>Keep running in the tray</source>
         <translation>البقاء قيد التشغيل في الشريط</translation>
     </message>
     <message>
-        <location line="-4851"/>
-        <location line="+2345"/>
+        <location line="-4871"/>
+        <location line="+2365"/>
         <location line="+3423"/>
         <source>Convert :shortcode: to emoji</source>
         <translation>تحويل :الرمز: إلى رمز تعبيري</translation>
     </message>
     <message>
-        <location line="-5767"/>
+        <location line="-5787"/>
         <source>emoji shortcode colon convert autoconvert auto-convert thumbsup smiley slack discord</source>
         <translation>رمز تعبيري اختصار نقطتان تحويل تلقائي إعجاب وجه مبتسم سلاك ديسكورد</translation>
     </message>
     <message>
-        <location line="+173"/>
+        <location line="+193"/>
         <location line="+7691"/>
         <source>Notification preview</source>
         <translation>معاينة الإشعار</translation>
@@ -34167,8 +34167,8 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>الخصوصية والأمان · الوسائط المحفوظة على هذا الجهاز</translation>
     </message>
     <message>
-        <location line="-418"/>
-        <location line="+434"/>
+        <location line="-438"/>
+        <location line="+454"/>
         <location line="+4791"/>
         <location line="+1421"/>
         <source>Read receipts</source>
@@ -35207,7 +35207,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>Moss Light</translation>
     </message>
     <message>
-        <location line="-3044"/>
+        <location line="-3064"/>
         <source>Change password</source>
         <translation>تغيير كلمة المرور</translation>
     </message>
@@ -35218,24 +35218,24 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+85"/>
-        <location line="+4909"/>
+        <location line="+4929"/>
         <source>Spaces rail depth</source>
         <translation>عمق شريط الفضاءات</translation>
     </message>
     <message>
-        <location line="-4908"/>
+        <location line="-4928"/>
         <source>spaces rail depth space bar sidebar nesting regions classic old style flat tint indent</source>
         <translation>عمق شريط الفضاءات شريط الفضاء الشريط الجانبي تداخل مناطق كلاسيكي قديم مسطح صبغة إزاحة</translation>
     </message>
     <message>
         <location line="+79"/>
-        <location line="+2408"/>
+        <location line="+2428"/>
         <location line="+2752"/>
         <source>Collapse media and link embeds</source>
         <translation>طيّ الوسائط وتضمينات الروابط</translation>
     </message>
     <message>
-        <location line="-5159"/>
+        <location line="-5179"/>
         <source>embed embeds collapse collapsed compact single line clutter declutter media image picture gif sticker video audio voice file attachment link preview expand arrow</source>
         <translation>تضمين تضمينات طيّ مطويّ مضغوط سطر واحد فوضى تقليل الازدحام وسائط صورة GIF ملصق فيديو صوت رسالة صوتية ملف مرفق معاينة رابط توسيع سهم</translation>
     </message>
@@ -35274,13 +35274,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+3"/>
-        <location line="+8340"/>
+        <location line="+8360"/>
         <location line="+20"/>
         <source>Media playback volume</source>
         <translation>مستوى صوت تشغيل الوسائط</translation>
     </message>
     <message>
-        <location line="-8359"/>
+        <location line="-8379"/>
         <source>volume sound audio video voice message playback level media loud</source>
         <translation>مستوى صوت صوتي فيديو رسالة صوتية تشغيل وسائط عالٍ</translation>
     </message>
@@ -35296,7 +35296,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>الصوت والفيديو · الكاميرا</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+23"/>
         <location line="+685"/>
         <location line="+7726"/>
         <source>Call sounds</source>
@@ -35390,12 +35390,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>سمات أخرى</translation>
     </message>
     <message>
-        <location line="-3139"/>
+        <location line="-3159"/>
         <source>Custom theme</source>
         <translation>سمة مخصصة</translation>
     </message>
     <message>
-        <location line="+3281"/>
+        <location line="+3301"/>
         <source>Build your own theme</source>
         <translation>ابنِ سمتك الخاصة</translation>
     </message>
@@ -35627,13 +35627,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>الاستمرار في العمل في الصينية عند إغلاق النافذة</translation>
     </message>
     <message>
-        <location line="-4874"/>
-        <location line="+4889"/>
+        <location line="-4894"/>
+        <location line="+4909"/>
         <source>Start in the tray</source>
         <translation>البدء في الصينية</translation>
     </message>
     <message>
-        <location line="-5128"/>
+        <location line="-5148"/>
         <source>Chat background</source>
         <translation>خلفية المحادثة</translation>
     </message>
@@ -35643,7 +35643,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>العمق</translation>
     </message>
     <message>
-        <location line="+450"/>
+        <location line="+470"/>
         <source>Notification sound style and volume</source>
         <translation>نمط صوت الإشعارات ومستواه</translation>
     </message>
@@ -36379,8 +36379,8 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>اختر صورة الملف الشخصي</translation>
     </message>
     <message>
-        <location line="-9752"/>
-        <location line="+1108"/>
+        <location line="-9772"/>
+        <location line="+1128"/>
         <location line="+8669"/>
         <source>About you</source>
         <translation>عنك</translation>
@@ -36433,7 +36433,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>إزالة</translation>
     </message>
     <message>
-        <location line="-10107"/>
+        <location line="-10127"/>
         <source>chat background wallpaper picture image photo backdrop room conversation own set custom others shared hide</source>
         <translation>خلفية المحادثة ورق جدران صورة لقطة خلفية غرفة محادثة خاصة تعيين مخصص الآخرون مشتركة إخفاء</translation>
     </message>
@@ -36490,7 +36490,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>كتم ضوضاء إلغاء إزالة الضوضاء خلفية ميكروفون مروحة لوحة مفاتيح</translation>
     </message>
     <message>
-        <location line="+171"/>
+        <location line="+191"/>
         <source>Download folder</source>
         <translation>مجلد التنزيل</translation>
     </message>
@@ -36579,7 +36579,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>استخدام هذه السمة</translation>
     </message>
     <message>
-        <location line="-3435"/>
+        <location line="-3455"/>
         <source>Network and proxy</source>
         <translation>الشبكة والوكيل</translation>
     </message>
@@ -36595,12 +36595,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+18"/>
-        <location line="+4555"/>
+        <location line="+4575"/>
         <source>Layout preset</source>
         <translation>إعداد التخطيط المسبق</translation>
     </message>
     <message>
-        <location line="-4554"/>
+        <location line="-4574"/>
         <source>layout preset nheko compact density dense lightning one click</source>
         <translation>تخطيط إعداد مسبق nheko مضغوط كثافة كثيف lightning نقرة واحدة layout preset compact</translation>
     </message>
@@ -36611,58 +36611,58 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+4"/>
-        <location line="+4642"/>
+        <location line="+4662"/>
         <location line="+29"/>
         <source>Use bubbles in</source>
         <translation>استخدام الفقاعات في</translation>
     </message>
     <message>
-        <location line="-4670"/>
+        <location line="-4690"/>
         <source>bubbles bubble scope direct messages private public group rooms all rooms</source>
         <translation>فقاعات فقاعة نطاق رسائل مباشرة خاصة عامة غرف مجموعات كل الغرف</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+4736"/>
+        <location line="+4756"/>
         <source>Thread style</source>
         <translation>نمط الخيوط</translation>
     </message>
     <message>
-        <location line="-4735"/>
+        <location line="-4755"/>
         <source>thread threads style panel inline nheko element interleaved</source>
         <translation>خيط خيوط نمط لوحة ضمن الخط nheko element متداخلة thread threads</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+4701"/>
+        <location line="+4721"/>
         <source>Threads open in</source>
         <translation>تُفتح الخيوط في</translation>
     </message>
     <message>
-        <location line="-4700"/>
+        <location line="-4720"/>
         <source>thread threads open placement main view side panel column full width nheko element</source>
         <translation>خيط خيوط فتح موضع العرض الرئيسي اللوحة الجانبية عمود عرض كامل nheko element thread threads</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+2514"/>
+        <location line="+2534"/>
         <location line="+2242"/>
         <source>Collapse the thread&apos;s first message</source>
         <translation>طي الرسالة الأولى في الخيط</translation>
     </message>
     <message>
-        <location line="-4755"/>
+        <location line="-4775"/>
         <source>thread threads root first message original header card collapse collapsed compact one line expand</source>
         <translation>خيط خيوط جذر الرسالة الأولى الأصلية ترويسة بطاقة طي مطوي مضغوط سطر واحد توسيع</translation>
     </message>
     <message>
         <location line="+5"/>
-        <location line="+4669"/>
+        <location line="+4689"/>
         <source>Message spacing</source>
         <translation>تباعد الرسائل</translation>
     </message>
     <message>
-        <location line="-4668"/>
+        <location line="-4688"/>
         <source>message spacing density compact cozy roomy gap padding</source>
         <translation>تباعد الرسائل كثافة مدمج مريح فسيح فجوة حشوة</translation>
     </message>
@@ -36673,93 +36673,93 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+8"/>
-        <location line="+5413"/>
+        <location line="+5433"/>
         <source>When returning to a conversation</source>
         <translation>عند العودة إلى محادثة</translation>
     </message>
     <message>
-        <location line="-5412"/>
+        <location line="-5432"/>
         <source>return reopen room position latest selected message reading restore remember scroll</source>
         <translation>عودة إعادة فتح غرفة موضع أحدث محددة رسالة قراءة استعادة تذكر تمرير return</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+5459"/>
+        <location line="+5479"/>
         <source>Show the message selection outline when returning</source>
         <translation>إظهار إطار تحديد الرسالة عند العودة</translation>
     </message>
     <message>
-        <location line="-5458"/>
+        <location line="-5478"/>
         <source>selection outline highlight return reopen keyboard</source>
         <translation>تحديد إطار تمييز عودة إعادة فتح لوحة المفاتيح</translation>
     </message>
     <message>
         <location line="+21"/>
-        <location line="+2394"/>
+        <location line="+2414"/>
         <location line="+2757"/>
         <source>Show hidden events</source>
         <translation>إظهار الأحداث المخفية</translation>
     </message>
     <message>
-        <location line="-5150"/>
+        <location line="-5170"/>
         <source>hidden events unsupported unknown debug developer state</source>
         <translation>أحداث مخفية غير مدعوم مجهول تصحيح مطوّر حالة</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+2397"/>
+        <location line="+2417"/>
         <location line="+2758"/>
         <source>Show a placeholder for removed messages</source>
         <translation>إظهار عنصر نائب للرسائل المحذوفة</translation>
     </message>
     <message>
-        <location line="-5154"/>
+        <location line="-5174"/>
         <source>removed deleted redacted redaction message placeholder hide</source>
         <translation>محذوفة ممسوحة منقحة تنقيح رسالة عنصر نائب إخفاء</translation>
     </message>
     <message>
         <location line="+25"/>
-        <location line="+5248"/>
+        <location line="+5268"/>
         <source>Message actions on hover</source>
         <translation>إجراءات الرسالة عند التمرير</translation>
     </message>
     <message>
-        <location line="-5247"/>
+        <location line="-5267"/>
         <source>message actions hover bar toolbar react reply thread popup hide declutter irc</source>
         <translation>إجراءات الرسالة تمرير شريط أدوات تفاعل رد خيط نافذة منبثقة إخفاء تبسيط irc</translation>
     </message>
     <message>
         <location line="+9"/>
-        <location line="+2393"/>
+        <location line="+2413"/>
         <location line="+2899"/>
         <source>Go to the newest message when I send</source>
         <translation>الانتقال إلى أحدث رسالة عند الإرسال</translation>
     </message>
     <message>
-        <location line="-5291"/>
+        <location line="-5311"/>
         <source>send jump scroll bottom latest newest stay place history</source>
         <translation>إرسال انتقال تمرير أسفل الأحدث آخر البقاء موضع سجل</translation>
     </message>
     <message>
         <location line="+10"/>
-        <location line="+4250"/>
+        <location line="+4270"/>
         <location line="+10"/>
         <source>Animated images</source>
         <translation>الصور المتحركة</translation>
     </message>
     <message>
-        <location line="-4259"/>
+        <location line="-4279"/>
         <source>gif gifs autoplay animated animation avatar avatars banner sticker stickers emoji webp background play hover pause stop focus cpu battery resources</source>
         <translation>gif صور متحركة تشغيل تلقائي حركة صورة رمزية صور رمزية لافتة ملصق ملصقات إيموجي webp خلفية تشغيل تمرير مؤشر إيقاف مؤقت توقف تركيز معالج بطارية موارد</translation>
     </message>
     <message>
         <location line="+6"/>
-        <location line="+4096"/>
+        <location line="+4116"/>
         <source>Increase contrast</source>
         <translation>زيادة التباين</translation>
     </message>
     <message>
-        <location line="-4095"/>
+        <location line="-4115"/>
         <source>high contrast accessibility borders text readable vision</source>
         <translation>تباين عالٍ إمكانية وصول حدود نص مقروء بصر</translation>
     </message>
@@ -36775,45 +36775,45 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="-13"/>
-        <location line="+4090"/>
+        <location line="+4110"/>
         <source>Always underline links</source>
         <translation>تسطير الروابط دائمًا</translation>
     </message>
     <message>
-        <location line="-4089"/>
+        <location line="-4109"/>
         <source>underline links mentions accessibility colour blind</source>
         <translation>تسطير الروابط الإشارات إمكانية الوصول عمى الألوان</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+4098"/>
+        <location line="+4118"/>
         <source>Name colour readability</source>
         <translation>قابلية قراءة لون الاسم</translation>
     </message>
     <message>
-        <location line="-4097"/>
+        <location line="-4117"/>
         <source>name color colour contrast sender readable strong weak off</source>
         <translation>لون الاسم تباين المرسل مقروء قوي ضعيف إيقاف</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+4121"/>
+        <location line="+4141"/>
         <source>Show profile colours from other users</source>
         <translation>إظهار ألوان الملفات الشخصية من المستخدمين الآخرين</translation>
     </message>
     <message>
-        <location line="-4120"/>
+        <location line="-4140"/>
         <source>profile card colour color background name sable theme</source>
         <translation>ملف شخصي بطاقة لون ألوان خلفية اسم sable سمة</translation>
     </message>
     <message>
         <location line="+32"/>
-        <location line="+4774"/>
+        <location line="+4794"/>
         <source>Show bridge badges in the room list</source>
         <translation>إظهار شارات الجسر في قائمة الغرف</translation>
     </message>
     <message>
-        <location line="-4773"/>
+        <location line="-4793"/>
         <source>bridge network badge chip tag whatsapp rcs sms telegram room list hide</source>
         <translation>جسر شبكة شارة رقاقة وسم whatsapp rcs sms telegram قائمة الغرف إخفاء</translation>
     </message>
@@ -36829,57 +36829,57 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+38"/>
-        <location line="+2342"/>
+        <location line="+2362"/>
         <location line="+3085"/>
         <source>Vim-style editing in the composer</source>
         <translation>تحرير بأسلوب Vim في مربع الرسالة</translation>
     </message>
     <message>
-        <location line="-5426"/>
+        <location line="-5446"/>
         <source>vim modal normal insert mode keys editor composer message box hjkl</source>
         <translation>vim وضع عادي إدراج أوضاع مفاتيح محرر مربع الرسالة hjkl</translation>
     </message>
     <message>
         <location line="+16"/>
-        <location line="+798"/>
+        <location line="+818"/>
         <source>Emoji and sticker packs</source>
         <translation>حزم الرموز التعبيرية والملصقات</translation>
     </message>
     <message>
-        <location line="-797"/>
+        <location line="-817"/>
         <source>emoji sticker pack custom emote use everywhere room space export import zip share</source>
         <translation>حزمة رمز تعبيري ملصق مخصص استخدام في كل مكان غرفة فضاء تصدير استيراد zip مشاركة</translation>
     </message>
     <message>
         <location line="+25"/>
-        <location line="+5523"/>
+        <location line="+5543"/>
         <source>Also check</source>
         <translation>تحقق أيضًا من</translation>
     </message>
     <message>
-        <location line="-5522"/>
+        <location line="-5542"/>
         <source>spell spelling languages several multiple second extra dictionary bilingual</source>
         <translation>تدقيق إملائي لغات عدة متعددة ثانية إضافية قاموس ثنائي اللغة</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+5638"/>
+        <location line="+5658"/>
         <source>Correct obvious typos as you type</source>
         <translation>تصحيح الأخطاء الإملائية الواضحة أثناء الكتابة</translation>
     </message>
     <message>
-        <location line="-5637"/>
+        <location line="-5657"/>
         <source>autocorrect auto correct autocorrection typo fix replace capital</source>
         <translation>تصحيح تلقائي أخطاء إملائية إصلاح استبدال حرف كبير</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+5656"/>
+        <location line="+5676"/>
         <source>Personal dictionary</source>
         <translation>القاموس الشخصي</translation>
     </message>
     <message>
-        <location line="-5655"/>
+        <location line="-5675"/>
         <source>spell spelling dictionary personal words added learned remove</source>
         <translation>تدقيق إملائي قاموس شخصي كلمات مضافة محفوظة إزالة</translation>
     </message>
@@ -36921,7 +36921,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>الصوت والفيديو · تشغيل الوسائط</translation>
     </message>
     <message>
-        <location line="+38"/>
+        <location line="+58"/>
         <location line="+638"/>
         <location line="+7409"/>
         <source>Unread dot</source>
@@ -37876,8 +37876,8 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>إغلاق النافذة يخفيها دائمًا ويستمر Lightning في العمل. انقر أيقونة شريط القوائم لإعادة النافذة. Cmd+Q للإنهاء.</translation>
     </message>
     <message>
-        <location line="-4827"/>
-        <location line="+6039"/>
+        <location line="-4847"/>
+        <location line="+6059"/>
         <source>Use call keys from any window</source>
         <translation>استخدام مفاتيح المكالمة من أي نافذة</translation>
     </message>
@@ -37892,7 +37892,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>العرض الرئيسي</translation>
     </message>
     <message>
-        <location line="-4727"/>
+        <location line="-4747"/>
         <location line="+5"/>
         <location line="+4"/>
         <location line="+6"/>
@@ -37911,14 +37911,14 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+4"/>
         <location line="+6"/>
         <location line="+15"/>
-        <location line="+555"/>
+        <location line="+575"/>
         <location line="+4"/>
         <location line="+4"/>
         <source>Layout · Room list and panels</source>
         <translation>التخطيط · قائمة الغرف واللوحات</translation>
     </message>
     <message>
-        <location line="-749"/>
+        <location line="-769"/>
         <location line="+5"/>
         <location line="+5"/>
         <location line="+4"/>
@@ -37964,7 +37964,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>الدردشة · حزم الرموز التعبيرية والملصقات</translation>
     </message>
     <message>
-        <location line="+521"/>
+        <location line="+541"/>
         <source>conversation list classic channels folders room list layout</source>
         <translation>conversation list classic channels folders room list layout قائمة المحادثات القنوات المجلدات قائمة الغرف التخطيط</translation>
     </message>
@@ -38120,7 +38120,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>أبدًا</translation>
     </message>
     <message>
-        <location line="-8703"/>
+        <location line="-8723"/>
         <source>Protected</source>
         <translation type="unfinished"></translation>
     </message>
@@ -38281,91 +38281,91 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+40"/>
-        <location line="+1095"/>
+        <location line="+1115"/>
         <location line="+3697"/>
         <source>Starter layouts</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-4791"/>
+        <location line="-4811"/>
         <source>starter layout goal preset compact chat community focused reading calls get started new</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+109"/>
-        <location line="+5517"/>
+        <location line="+5537"/>
         <source>Select the destination after keyboard reply jumps</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-5515"/>
+        <location line="-5535"/>
         <location line="+4"/>
         <source>Chat · Replying</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="-2"/>
-        <location line="+5520"/>
+        <location line="+5540"/>
         <source>Skip the replies popup when there is only one reply</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-5442"/>
-        <location line="+2394"/>
+        <location line="-5462"/>
+        <location line="+2414"/>
         <location line="+1680"/>
         <source>Low vision preset</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-4073"/>
+        <location line="-4093"/>
         <source>low vision accessibility large text scale contrast underlined links focus ring grayscale colour blind</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+6"/>
-        <location line="+2379"/>
+        <location line="+2399"/>
         <location line="+1773"/>
         <source>Focus mode</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-4151"/>
+        <location line="-4171"/>
         <source>focus mode calm distraction concentration one conversation pause notifications reduce motion accessibility</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+32"/>
-        <location line="+2370"/>
+        <location line="+2390"/>
         <location line="+1807"/>
         <source>Always show scrollbars</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-4176"/>
+        <location line="-4196"/>
         <source>scrollbar scrollbars scroll bar always visible show hide overlay fade thin accessibility</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+54"/>
-        <location line="+5386"/>
+        <location line="+5406"/>
         <location line="+28"/>
         <source>Undo send delay</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-5413"/>
+        <location line="-5433"/>
         <source>undo send grace delay cancel take back recall composer message box seconds</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+10"/>
-        <location line="+2345"/>
+        <location line="+2365"/>
         <location line="+3097"/>
         <source>Show the Vim mode badge</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-5441"/>
+        <location line="-5461"/>
         <source>vim insert normal mode badge indicator cursor block bar message box</source>
         <translation type="unfinished"></translation>
     </message>
@@ -38436,7 +38436,55 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+16"/>
+        <source>Camera resolution</source>
+        <translation type="unfinished">دقة الكاميرا</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>camera resolution quality webcam video call</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <location line="+5"/>
+        <location line="+5"/>
+        <location line="+5"/>
+        <source>Sound &amp; video · Quality</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-13"/>
+        <source>Screen share resolution</source>
+        <translation type="unfinished">دقة مشاركة الشاشة</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>screen share resolution quality sharing call</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Screen share frame rate</source>
+        <translation type="unfinished">معدل إطارات مشاركة الشاشة</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>screen share frame rate fps quality sharing call</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Screen share bitrate limit</source>
+        <translation type="unfinished">حد معدل بتات مشاركة الشاشة</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>screen share bitrate limit kbps mbps quality sharing bandwidth call</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+9"/>
         <source>Custom sound files</source>
         <translation type="unfinished"></translation>
     </message>
@@ -39886,14 +39934,14 @@ Escape وبعض المفاتيح التي يستخدمها Lightning بنفسه 
         <translation>التحقّق يُنشئ الثقة بهذه الجلسة. أما النسخ الاحتياطي الآمن واستيراد مفاتيح الغرف فيوفران مفاتيح فك تعمية سجل الرسائل. وهي عمليات منفصلة.</translation>
     </message>
     <message>
-        <location line="-12339"/>
-        <location line="+12525"/>
+        <location line="-12359"/>
+        <location line="+12545"/>
         <source>Hide</source>
         <translation>إخفاء</translation>
     </message>
     <message>
-        <location line="-12527"/>
-        <location line="+7885"/>
+        <location line="-12547"/>
+        <location line="+7905"/>
         <location line="+4642"/>
         <source>Show</source>
         <translation>إظهار</translation>
@@ -39999,18 +40047,18 @@ Escape وبعض المفاتيح التي يستخدمها Lightning بنفسه 
         <translation>الرخصة: GPL-3.0-or-later</translation>
     </message>
     <message>
-        <location line="-12716"/>
-        <location line="+4170"/>
+        <location line="-12736"/>
+        <location line="+4190"/>
         <source>Disable cursor blinking</source>
         <translation>تعطيل وميض المؤشر</translation>
     </message>
     <message>
-        <location line="-4169"/>
+        <location line="-4189"/>
         <source>text cursor caret blink steady accessibility</source>
         <translation>مؤشر النص علامة الإدراج وميض ثابت إمكانية الوصول</translation>
     </message>
     <message>
-        <location line="+4172"/>
+        <location line="+4192"/>
         <source>Keep text cursors steady in all text inputs. When off, follow the system cursor setting.</source>
         <translation>إبقاء مؤشرات النص ثابتة في جميع حقول النص. عند إيقافه، يُتَّبع إعداد مؤشر النظام.</translation>
     </message>
@@ -40021,29 +40069,29 @@ Escape وبعض المفاتيح التي يستخدمها Lightning بنفسه 
         <translation>ابحث عن خط</translation>
     </message>
     <message>
-        <location line="-3973"/>
+        <location line="-3993"/>
         <source>On hover</source>
         <translation>عند التمرير</translation>
     </message>
     <message>
         <location line="+208"/>
-        <location line="+5180"/>
+        <location line="+5200"/>
         <source>Avatars in messages</source>
         <translation>الصور الرمزية في الرسائل</translation>
     </message>
     <message>
-        <location line="-5179"/>
+        <location line="-5199"/>
         <source>avatar avatars picture profile sender hide hover gutter declutter</source>
         <translation>صورة رمزية صور رمزية ملف شخصي مرسل إخفاء تمرير هامش تبسيط</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+5202"/>
+        <location line="+5222"/>
         <source>Reactions</source>
         <translation>التفاعلات</translation>
     </message>
     <message>
-        <location line="-5201"/>
+        <location line="-5221"/>
         <source>reaction reactions emoji chips hide hover declutter</source>
         <translation>تفاعل تفاعلات رمز تعبيري شارات إخفاء تمرير تبسيط</translation>
     </message>
@@ -40054,18 +40102,18 @@ Escape وبعض المفاتيح التي يستخدمها Lightning بنفسه 
     </message>
     <message>
         <location line="+8"/>
-        <location line="+2390"/>
+        <location line="+2410"/>
         <location line="+2898"/>
         <source>Show emoji-only messages large</source>
         <translation>إظهار الرسائل المكوّنة من رموز تعبيرية فقط بحجم كبير</translation>
     </message>
     <message>
-        <location line="-5287"/>
+        <location line="-5307"/>
         <source>big large emoji jumbo size</source>
         <translation>كبير ضخم رمز تعبيري حجم</translation>
     </message>
     <message>
-        <location line="+5184"/>
+        <location line="+5204"/>
         <source>Show sender pictures beside messages, only on the message under the pointer, or not at all</source>
         <translation>إظهار صور المرسلين بجانب الرسائل، أو على الرسالة تحت المؤشر فقط، أو عدم إظهارها إطلاقًا</translation>
     </message>
