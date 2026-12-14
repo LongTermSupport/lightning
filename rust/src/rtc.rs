@@ -11846,7 +11846,8 @@ mod tests {
             .expect("requests")
             .iter()
             .filter(|request| {
-                request.url.path().contains("conflict-b")
+                request.method.as_str() == "PUT"
+                    && request.url.path().contains("conflict-b")
                     && request.url.path().contains("/state/")
             })
             .count();
