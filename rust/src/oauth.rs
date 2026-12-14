@@ -190,6 +190,17 @@ pub(crate) fn http_failure_reason(err: &matrix_sdk::HttpError) -> String {
         matrix_sdk::HttpError::Reqwest(inner) => {
             transport_reason(inner.is_timeout(), inner.is_connect())
         }
+        matrix_sdk::HttpError::Cached(inner) => http_failure_reason(inner),
+        // A bare 429 (a proxy's or gateway's own answer, no Matrix error
+        // body) deserialises to no client-api error; the status survives
+        // only in the error's own text.
+        matrix_sdk::HttpError::Api(_)
+            if format!("{err} {err:?}")
+                .split(|c: char| !c.is_ascii_digit())
+                .any(|t| t == "429") =>
+        {
+            "http_429_rate_limited".to_owned()
+        }
         _ => "http_other".to_owned(),
     }
 }
