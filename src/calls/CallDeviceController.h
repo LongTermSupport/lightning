@@ -50,6 +50,8 @@ class CallDeviceController : public QObject
                    READ preferredMicrophoneUnusable NOTIFY selectionChanged)
     Q_PROPERTY(bool preferredCameraMissing READ preferredCameraMissing
                    NOTIFY selectionChanged)
+    Q_PROPERTY(bool preferredSpeakerMissing READ preferredSpeakerMissing
+                   NOTIFY selectionChanged)
     Q_PROPERTY(bool hasMicrophone READ hasMicrophone NOTIFY devicesChanged)
     Q_PROPERTY(bool hasCamera READ hasCamera NOTIFY devicesChanged)
 
@@ -70,6 +72,10 @@ public:
     void setMicrophonePinned(bool pinned);
     bool preferredMicrophoneMissing() const;
     bool preferredCameraMissing() const;
+    bool preferredSpeakerMissing() const;
+    /// Re-enumerates devices and announces any change, for menus a missed
+    /// backend change signal would otherwise leave stale.
+    Q_INVOKABLE void refreshDevices();
     bool preferredMicrophoneUnusable() const;
     /// What a capture pipeline did with microphone `chosenId`; any thread.
     void noteMicrophoneBinding(const QString &chosenId, bool fellBack);
@@ -135,5 +141,6 @@ private:
     QString m_lastActiveSpeaker;
     QString m_lastActiveCamera;
     bool m_lastCameraMissing = false;
+    bool m_lastSpeakerMissing = false;
     QString m_microphoneFellBackFrom;
 };

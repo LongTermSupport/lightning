@@ -208,6 +208,17 @@ AppMenu {
         }
     }
 
+    Loader {
+        objectName: "callMenuSpeakerMissing"
+        active: root.kind === "speaker"
+                && app.callDevices.preferredSpeakerMissing
+        visible: active
+        sourceComponent: AppMenuItem {
+            text: qsTr("Your chosen output device isn't connected")
+            enabled: false
+        }
+    }
+
     readonly property bool showsLevel: root.isMicrophone
                                        && app.groupCall.active
     AppMenuSeparator { visible: root.showsLevel }
@@ -402,6 +413,7 @@ AppMenu {
     // A Q_INVOKABLE read is not a binding dependency: refreshed on open.
     property var _noiseChoices: []
     onAboutToShow: {
+        app.callDevices.refreshDevices()
         if (root.isMicrophone && app.groupCall)
             root._noiseChoices = app.groupCall.noiseSuppressionChoices()
         captionToggle.checked = root.captionsActive

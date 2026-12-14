@@ -40,6 +40,7 @@ void CallDeviceController::ensureBackend() const
     self->m_lastActiveSpeaker = activeSpeakerId();
     self->m_lastActiveCamera = activeCameraId();
     self->m_lastCameraMissing = preferredCameraMissing();
+    self->m_lastSpeakerMissing = preferredSpeakerMissing();
 }
 
 void CallDeviceController::setSettings(SettingsManager *settings)
@@ -158,6 +159,40 @@ void CallDeviceController::noteMicrophoneBinding(const QString &chosenId,
 bool CallDeviceController::preferredCameraMissing() const
 {
     return !camerasChosenByDesktop() && cameraSelection().preferredMissing;
+}
+
+bool CallDeviceController::preferredSpeakerMissing() const
+{
+    if (!m_settings)
+        return false;
+    const QString preferred = m_settings->preferredSpeakerId();
+    return !preferred.isEmpty() && activeSpeakerId().isEmpty();
+}
+
+void CallDeviceController::refreshDevices()
+{
+    // A new QMediaDevices re-enumerates; baselines are restored after it so
+    // a change found this way is announced against the last-announced state.
+    const bool hadBackend = m_devices != nullptr;
+    const QString micBefore = m_lastActiveMic;
+    const QString speakerBefore = m_lastActiveSpeaker;
+    const QString cameraBefore = m_lastActiveCamera;
+    const bool cameraMissingBefore = m_lastCameraMissing;
+    const bool speakerMissingBefore = m_lastSpeakerMissing;
+    delete m_devices;
+    m_devices = nullptr;
+    ensureBackend();
+    if (hadBackend) {
+        m_lastActiveMic = micBefore;
+        m_lastActiveSpeaker = speakerBefore;
+        m_lastActiveCamera = cameraBefore;
+        m_lastCameraMissing = cameraMissingBefore;
+        m_lastSpeakerMissing = speakerMissingBefore;
+    }
+    onDeviceListChanged();
+    if (activeSpeakerId() != speakerBefore
+        || preferredSpeakerMissing() != speakerMissingBefore)
+        Q_EMIT audioOutputsChanged();
 }
 
 bool CallDeviceController::hasMicrophone() const
@@ -508,15 +543,18 @@ void CallDeviceController::onDeviceListChanged()
 
     const QString mic = activeMicrophoneId();
     const QString speaker = activeSpeakerId();
+    const bool speakerMissing = preferredSpeakerMissing();
     const Selection cameraNow = cameraSelection();
     const QString camera = cameraNow.id;
     const bool moved = unpinned || mic != m_lastActiveMic
         || speaker != m_lastActiveSpeaker || camera != m_lastActiveCamera
-        || cameraNow.preferredMissing != m_lastCameraMissing;
+        || cameraNow.preferredMissing != m_lastCameraMissing
+        || speakerMissing != m_lastSpeakerMissing;
     m_lastActiveMic = mic;
     m_lastActiveSpeaker = speaker;
     m_lastActiveCamera = camera;
     m_lastCameraMissing = cameraNow.preferredMissing;
+    m_lastSpeakerMissing = speakerMissing;
     if (moved)
         Q_EMIT activeDevicesChanged();
 }
