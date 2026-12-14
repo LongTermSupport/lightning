@@ -943,6 +943,95 @@ private Q_SLOTS:
                  "the forward snapshot omits the model's concealed preview");
     }
 
+    void aTextSpoilerIsRefusedAtSendInsteadOfRevealed()
+    {
+        FakeClient client;
+        ForwardController fwd;
+        fwd.setClient(&client);
+        QSignalSpy forwarded(&fwd, &ForwardController::forwarded);
+
+        QVariantMap snap = textSnapshot(QStringLiteral("* secret spoiler content"));
+        snap.insert(QStringLiteral("formattedBody"),
+                    QStringLiteral("<ul><li><span data-mx-spoiler>secret "
+                                   "spoiler content</span></li></ul>"));
+        fwd.begin(kRoomA, kEventA, snap);
+        QVERIFY(fwd.active());
+
+        fwd.forwardTo(kRoomB);
+
+        QVERIFY(client.roomSends.isEmpty());
+        QVERIFY(client.textSends.isEmpty());
+        QCOMPARE(forwarded.count(), 0);
+        QVERIFY(fwd.active());
+        QVERIFY(!fwd.busy());
+        QVERIFY2(fwd.error().contains(QStringLiteral("Spoiler")),
+                 qPrintable(fwd.error()));
+    }
+
+    void aSanitizedSpoilerMarkerIsRefusedAtSend()
+    {
+        FakeClient client;
+        ForwardController fwd;
+        fwd.setClient(&client);
+        QSignalSpy forwarded(&fwd, &ForwardController::forwarded);
+
+        QVariantMap snap = textSnapshot(QStringLiteral("secret spoiler content"));
+        snap.insert(QStringLiteral("formattedBody"),
+                    QStringLiteral("<a href=\"spoiler:toggle\" "
+                                   "style=\"text-decoration:none\">"
+                                   "<span style=\"background-color:#808080;"
+                                   "color:#808080\">████</span></a>"));
+        fwd.begin(kRoomA, kEventA, snap);
+        fwd.forwardTo(kRoomB);
+
+        QVERIFY(client.roomSends.isEmpty());
+        QVERIFY(client.textSends.isEmpty());
+        QCOMPARE(forwarded.count(), 0);
+        QVERIFY2(fwd.error().contains(QStringLiteral("Spoiler")),
+                 qPrintable(fwd.error()));
+    }
+
+    void aSpoilerCannotBeSelectedForForwarding()
+    {
+        FakeClient client;
+        ForwardController fwd;
+        fwd.setClient(&client);
+
+        QVariantMap snap = selectedText(
+            QStringLiteral("$spoiler"), QStringLiteral("secret spoiler content"));
+        snap.insert(QStringLiteral("formattedBody"),
+                    QStringLiteral("<span data-mx-spoiler>secret spoiler "
+                                   "content</span>"));
+
+        fwd.beginSelecting(QStringLiteral("!src:example.org"));
+        fwd.toggleSelected(QStringLiteral("$spoiler"), snap);
+        QVERIFY(!fwd.isSelected(QStringLiteral("$spoiler")));
+        QCOMPARE(fwd.selectedCount(), 0);
+        QVERIFY2(fwd.error().contains(QStringLiteral("Spoiler")),
+                 qPrintable(fwd.error()));
+
+        // A keyboard range bypasses toggleSelected, so the pump must refuse it too.
+        fwd.cancelSelecting();
+        QVariantMap plain = selectedText(QStringLiteral("$plain"),
+                                         QStringLiteral("plain words"));
+        fwd.beginSelection(QStringLiteral("!src:example.org"), { snap, plain });
+        fwd.sendSelection({ QVariantMap{
+            { QStringLiteral("roomId"), QStringLiteral("!x:e.org") } } });
+
+        QCOMPARE(client.roomSends.size(), 1);
+        QCOMPARE(client.roomSends.at(0).body, QStringLiteral("plain words"));
+        client.ackAll();
+        QCOMPARE(fwd.progressTotal(), 2);
+        QCOMPARE(fwd.progressDone(), 2);
+        QCOMPARE(fwd.failureCount(), 1);
+        const QVariantMap failure = fwd.failures().at(0).toMap();
+        QCOMPARE(failure.value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$spoiler"));
+        QVERIFY2(failure.value(QStringLiteral("message")).toString()
+                     .contains(QStringLiteral("Spoiler")),
+                 qPrintable(failure.value(QStringLiteral("message")).toString()));
+    }
+
     void beginRefusesEmptyTextBody()
     {
         FakeClient client;

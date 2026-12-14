@@ -12828,7 +12828,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
 <context>
     <name>ForwardController</name>
     <message>
-        <location filename="../src/app/ForwardController.cpp" line="+168"/>
+        <location filename="../src/app/ForwardController.cpp" line="+179"/>
         <source>Photo</source>
         <translation>Foto</translation>
     </message>
@@ -12883,6 +12883,13 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <location line="+190"/>
+        <location line="+47"/>
+        <source>Spoilers can&apos;t be forwarded.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-233"/>
         <location line="+32"/>
         <source>You can forward up to %1 messages at once.</source>
         <translation>Du kannst bis zu %1 Nachrichten auf einmal weiterleiten.</translation>
@@ -12913,13 +12920,13 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Anhänge können nur einzeln weitergeleitet werden – nutze „Weiterleiten“ an der Nachricht selbst.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+10"/>
         <source>Nothing to send.</source>
         <translation>Nichts zu senden.</translation>
     </message>
     <message>
         <location line="+13"/>
-        <location line="+210"/>
+        <location line="+215"/>
         <source>Couldn&apos;t send to this room.</source>
         <translation>Senden an diesen Raum fehlgeschlagen.</translation>
     </message>
