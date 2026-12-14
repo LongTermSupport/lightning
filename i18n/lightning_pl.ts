@@ -48246,7 +48246,7 @@ Proponowani odbiorcy
     </message>
     <message>
         <location line="+21"/>
-        <location filename="../qml/TimelinePane.qml" line="+8085"/>
+        <location filename="../qml/TimelinePane.qml" line="+8138"/>
         <source>Remove</source>
         <translation>Usuń</translation>
     </message>
@@ -48290,8 +48290,8 @@ Proponowani odbiorcy
     </message>
     <message>
         <location line="+29"/>
-        <location filename="../qml/TimelinePane.qml" line="-6512"/>
-        <location line="+6017"/>
+        <location filename="../qml/TimelinePane.qml" line="-6565"/>
+        <location line="+6070"/>
         <source>Space</source>
         <translation>Przestrzeń</translation>
     </message>
@@ -48307,9 +48307,9 @@ Proponowani odbiorcy
     </message>
     <message>
         <location line="+142"/>
-        <location filename="../qml/TimelinePane.qml" line="-6995"/>
+        <location filename="../qml/TimelinePane.qml" line="-7048"/>
         <location line="+5"/>
-        <location line="+7662"/>
+        <location line="+7715"/>
         <source>Room</source>
         <translation>Pokój</translation>
     </message>
@@ -48366,7 +48366,7 @@ Proponowani odbiorcy
         <translation>Wybierz %1</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7194"/>
+        <location filename="../qml/TimelinePane.qml" line="-7247"/>
         <source>Seen by 1 person</source>
         <translation>Widziane przez 1 osobę</translation>
     </message>
@@ -48915,14 +48915,14 @@ Proponowani odbiorcy
     </message>
     <message>
         <location line="+81"/>
-        <location line="+218"/>
-        <location line="+1316"/>
+        <location line="+258"/>
+        <location line="+1329"/>
         <location line="+77"/>
         <source>Cancel</source>
         <translation>Anuluj</translation>
     </message>
     <message numerus="yes">
-        <location line="-1409"/>
+        <location line="-1422"/>
         <source>%n message(s) selected</source>
         <translation>
             <numerusform>Zaznaczono %n wiadomość</numerusform>
@@ -48936,7 +48936,17 @@ Proponowani odbiorcy
         <translation>Stuknij wiadomości, aby je zaznaczyć</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
+        <source>Remove later…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Schedule removal of the selected messages</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Delete…</source>
         <translation>Usuń…</translation>
     </message>
@@ -48946,7 +48956,7 @@ Proponowani odbiorcy
         <translation>Przekaż…</translation>
     </message>
     <message>
-        <location line="+492"/>
+        <location line="+496"/>
         <source>Room added — waiting for the server to confirm.</source>
         <translation>Dodano pokój — oczekiwanie na potwierdzenie serwera.</translation>
     </message>

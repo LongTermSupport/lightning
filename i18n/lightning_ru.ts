@@ -48248,12 +48248,12 @@ Proposed audience
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
         <location filename="../qml/TimelinePane.qml" line="+391"/>
-        <location line="+6017"/>
+        <location line="+6070"/>
         <source>Space</source>
         <translation>Пространство</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-6992"/>
+        <location filename="../qml/TimelinePane.qml" line="-7045"/>
         <location line="+976"/>
         <source>Home</source>
         <translation>Главная</translation>
@@ -48760,7 +48760,7 @@ Proposed audience
         <translation>Вернуться к самому свежему сообщению</translation>
     </message>
     <message numerus="yes">
-        <location line="+283"/>
+        <location line="+323"/>
         <source>%n message(s) selected</source>
         <translation>
             <numerusform>Выбрано %n сообщение</numerusform>
@@ -48774,7 +48774,17 @@ Proposed audience
         <translation>Нажимайте сообщения, чтобы выбрать их</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
+        <source>Remove later…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Schedule removal of the selected messages</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Delete…</source>
         <translation>Удалить…</translation>
     </message>
@@ -48784,7 +48794,7 @@ Proposed audience
         <translation>Переслать…</translation>
     </message>
     <message>
-        <location line="+492"/>
+        <location line="+496"/>
         <source>Room added — waiting for the server to confirm.</source>
         <translation>Комната добавлена — ожидается подтверждение сервера.</translation>
     </message>
@@ -49073,9 +49083,9 @@ Proposed audience
     </message>
     <message>
         <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-7490"/>
+        <location filename="../qml/TimelinePane.qml" line="-7543"/>
         <location line="+5"/>
-        <location line="+7662"/>
+        <location line="+7715"/>
         <source>Room</source>
         <translation>Комната</translation>
     </message>
@@ -49137,21 +49147,21 @@ Proposed audience
         <translation>Комнаты продолжат существовать, и вы останетесь в них — они лишь покинут список этого пространства.</translation>
     </message>
     <message>
-        <location line="-1520"/>
-        <location line="+218"/>
-        <location line="+1316"/>
+        <location line="-1573"/>
+        <location line="+258"/>
+        <location line="+1329"/>
         <location line="+77"/>
         <source>Cancel</source>
         <translation>Отмена</translation>
     </message>
     <message>
-        <location line="-6619"/>
+        <location line="-6672"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation>Посмотреть профиль</translation>
     </message>
     <message>
-        <location line="+5836"/>
+        <location line="+5889"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
         <translation>Изображения (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>
@@ -49228,7 +49238,7 @@ Proposed audience
         <translation>Перетащите файлы, чтобы прикрепить</translation>
     </message>
     <message>
-        <location line="-5799"/>
+        <location line="-5852"/>
         <source>Join space</source>
         <translation>Присоединиться к пространству</translation>
     </message>

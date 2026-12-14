@@ -47804,12 +47804,12 @@ Proposed audience
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
         <location filename="../qml/TimelinePane.qml" line="+391"/>
-        <location line="+6017"/>
+        <location line="+6070"/>
         <source>Space</source>
         <translation>空间</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-6992"/>
+        <location filename="../qml/TimelinePane.qml" line="-7045"/>
         <location line="+976"/>
         <source>Home</source>
         <translation>主页</translation>
@@ -48316,7 +48316,7 @@ Proposed audience
         <translation>返回最新消息</translation>
     </message>
     <message numerus="yes">
-        <location line="+283"/>
+        <location line="+323"/>
         <source>%n message(s) selected</source>
         <translation>
             <numerusform>已选中 %n 条消息</numerusform>
@@ -48328,7 +48328,17 @@ Proposed audience
         <translation>点击消息以选择</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
+        <source>Remove later…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Schedule removal of the selected messages</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Delete…</source>
         <translation>删除…</translation>
     </message>
@@ -48338,7 +48348,7 @@ Proposed audience
         <translation>转发…</translation>
     </message>
     <message>
-        <location line="+492"/>
+        <location line="+496"/>
         <source>Room added — waiting for the server to confirm.</source>
         <translation>房间已添加 —— 正在等待服务器确认。</translation>
     </message>
@@ -48619,9 +48629,9 @@ Proposed audience
     </message>
     <message>
         <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-7490"/>
+        <location filename="../qml/TimelinePane.qml" line="-7543"/>
         <location line="+5"/>
-        <location line="+7662"/>
+        <location line="+7715"/>
         <source>Room</source>
         <translation>房间</translation>
     </message>
@@ -48677,21 +48687,21 @@ Proposed audience
         <translation>这些房间会继续存在，你也仍在其中 —— 它们只是离开这个空间的列表。</translation>
     </message>
     <message>
-        <location line="-1520"/>
-        <location line="+218"/>
-        <location line="+1316"/>
+        <location line="-1573"/>
+        <location line="+258"/>
+        <location line="+1329"/>
         <location line="+77"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location line="-6619"/>
+        <location line="-6672"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation>查看个人资料</translation>
     </message>
     <message>
-        <location line="+5836"/>
+        <location line="+5889"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
         <translation>图片 (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>
@@ -48768,7 +48778,7 @@ Proposed audience
         <translation>拖放文件以添加附件</translation>
     </message>
     <message>
-        <location line="-5799"/>
+        <location line="-5852"/>
         <source>Join space</source>
         <translation>加入空间</translation>
     </message>

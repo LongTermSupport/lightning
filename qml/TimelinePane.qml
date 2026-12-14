@@ -6733,6 +6733,46 @@ Rectangle {
             Layout.fillWidth: true
             implicitHeight: visible ? selectionRow.implicitHeight
                                       + AppTheme.spacing8 * 2 : 0
+            // selectedCount carries the dependency for selectedEventIds()
+            readonly property bool expiryEligible: {
+                if (!app.messageExpiry || !app.settings
+                        || app.settings.labsMessageExpiry !== true)
+                    return false
+                app.messageExpiry.revision
+                if (app.forward.selectedCount === 0 || !pane.timeline)
+                    return false
+                const ids = app.forward.selectedEventIds()
+                const model = pane.timeline
+                let roomId = ""
+                for (let i = 0; i < ids.length; ++i) {
+                    const id = ids[i]
+                    const idRoom = model.realRoomIdForEvent(id)
+                    if (idRoom === "")
+                        return false
+                    if (roomId === "")
+                        roomId = idRoom
+                    else if (roomId !== idRoom)
+                        return false
+                    const threadRoot = model.messageDetails(id).threadRootId || ""
+                    if (!app.messageExpiry.canSchedule(idRoom, id, threadRoot))
+                        return false
+                }
+                return true
+            }
+            property var expiryDialogItem: null
+            function openExpiryDialog() {
+                const ids = app.forward.selectedEventIds()
+                if (ids.length === 0 || !pane.timeline)
+                    return
+                if (!expiryDialogItem)
+                    expiryDialogItem = expiryDialogComponent.createObject(selectionBar)
+                const account = app.accounts && app.accounts.activeUserId
+                                ? app.accounts.activeUserId
+                                : (app.messageExpiry
+                                   ? app.messageExpiry.accountUserId : "")
+                expiryDialogItem.openFor(
+                    pane.timeline.realRoomIdForEvent(ids[0]), ids, "", account)
+            }
             color: AppTheme.surface
             RowLayout {
                 id: selectionRow
@@ -6765,6 +6805,15 @@ Rectangle {
                     onClicked: app.forward.cancelSelecting()
                 }
                 AppButton {
+                    objectName: "selectionRemoveLaterButton"
+                    visible: selectionBar.expiryEligible
+                    text: qsTr("Remove later…")
+                    kind: "secondary"
+                    size: "sm"
+                    Accessible.name: qsTr("Schedule removal of the selected messages")
+                    onClicked: selectionBar.openExpiryDialog()
+                }
+                AppButton {
                     objectName: "deleteSelectedButton"
                     text: qsTr("Delete…")
                     kind: "ghost"
@@ -6787,6 +6836,10 @@ Rectangle {
                     enabled: app.forward.selectedCount > 0
                     onClicked: forwardSelectionDialog.openDialog()
                 }
+            }
+            Component {
+                id: expiryDialogComponent
+                MessageExpiryDialog {}
             }
             function ownsSubmitFocus() {
                 for (let focused = root.Window.activeFocusItem; focused; focused = focused.parent) {

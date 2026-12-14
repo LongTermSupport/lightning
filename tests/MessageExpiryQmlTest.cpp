@@ -994,6 +994,129 @@ ApplicationWindow {
         QCOMPARE(replyRoot, rootId);
     }
 
+    void selectionBarOffersRemoveLaterForTwoOwnMessages()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller, QStringLiteral("alice-selbar")));
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString roomId = firstRoomId(controller);
+        QVERIFY(!roomId.isEmpty());
+        const TimelineEvent seeded = message(
+            roomId, QStringLiteral("$own:seeded:selbar"),
+            mock->currentUserId(), TimelineEvent::Sent);
+        seed(controller, roomId, {seeded});
+        enableExpiry(controller, mock);
+
+        // The GUI-sent shape: sent through the send path and acked to Sent,
+        // not a row seeded straight into the timeline.
+        mock->sendTextMessage(roomId, QStringLiteral("t31 bulk two"));
+        QString sentId;
+        const auto findSent = [&] {
+            for (const TimelineEvent &event : controller.timeline()->events()) {
+                if (event.body == QStringLiteral("t31 bulk two")
+                    && event.status == TimelineEvent::Sent) {
+                    sentId = event.eventId;
+                    return true;
+                }
+            }
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(findSent(), kSignalTimeoutMs);
+        QVERIFY(!sentId.startsWith(QLatin1String("local:")));
+        QVERIFY(controller.messageExpiry()->canSchedule(roomId, sentId, {}));
+
+        Scene scene;
+        const QString sceneText = QStringLiteral(R"QML(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+ApplicationWindow {
+    width: 900
+    height: 700
+    visible: true
+    color: AppTheme.background
+    TimelinePane { anchors.fill: parent }
+}
+)QML");
+        QVERIFY(buildScene(controller, sceneText, scene));
+        auto *bar = waitChild<QQuickItem>(scene.window.get(),
+                                          QStringLiteral("messageSelectionBar"));
+        QVERIFY(bar);
+
+        controller.forward()->beginSelecting(roomId);
+        controller.forward()->toggleSelected(seeded.eventId, {});
+        controller.forward()->toggleSelected(sentId, {});
+        QCOMPARE(controller.forward()->selectedCount(), 2);
+
+        auto *button = waitChild<QObject>(
+            bar, QStringLiteral("selectionRemoveLaterButton"));
+        QVERIFY(button);
+        QTRY_VERIFY(button->property("visible").toBool());
+        click(button);
+        QObject *dialog = waitChild<QObject>(
+            bar, QStringLiteral("messageExpiryDialog"));
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QCOMPARE(dialog->property("messageCount").toInt(), 2);
+        auto *schedule = dialog->findChild<QObject *>(
+            QStringLiteral("messageExpirySchedule"));
+        QVERIFY(schedule);
+        click(schedule);
+        QTRY_COMPARE(dialog->property("resultStatus").toString(),
+                     QStringLiteral("ok"));
+        QVERIFY(dialog->property("resultText").toString().contains(
+            QStringLiteral("Scheduled 2 of 2")));
+        QCOMPARE(controller.messageExpiry()->pending().size(), 2);
+    }
+
+    void selectionBarHidesRemoveLaterWhenSelectionIncludesPeer()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller, QStringLiteral("alice-selmix")));
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString roomId = firstRoomId(controller);
+        QVERIFY(!roomId.isEmpty());
+        const TimelineEvent own = message(
+            roomId, QStringLiteral("$own:selmix"), mock->currentUserId(),
+            TimelineEvent::Sent);
+        const TimelineEvent peer = message(
+            roomId, QStringLiteral("$peer:selmix"),
+            QStringLiteral("@peer:mock.local"), TimelineEvent::Sent);
+        seed(controller, roomId, {own, peer});
+        enableExpiry(controller, mock);
+
+        Scene scene;
+        const QString sceneText = QStringLiteral(R"QML(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+ApplicationWindow {
+    width: 900
+    height: 700
+    visible: true
+    color: AppTheme.background
+    TimelinePane { anchors.fill: parent }
+}
+)QML");
+        QVERIFY(buildScene(controller, sceneText, scene));
+        auto *bar = waitChild<QQuickItem>(scene.window.get(),
+                                          QStringLiteral("messageSelectionBar"));
+        QVERIFY(bar);
+        auto *button = waitChild<QObject>(
+            bar, QStringLiteral("selectionRemoveLaterButton"));
+        QVERIFY(button);
+
+        controller.forward()->beginSelecting(roomId);
+        controller.forward()->toggleSelected(own.eventId, {});
+        QTRY_VERIFY(button->property("visible").toBool());
+
+        controller.forward()->toggleSelected(peer.eventId, {});
+        QCOMPARE(controller.forward()->selectedCount(), 2);
+        QTRY_VERIFY(!button->property("visible").toBool());
+    }
+
     void noVisibleStringPromisesMoreThanTheServerRemoval()
     {
         const QRegularExpression forbidden(
