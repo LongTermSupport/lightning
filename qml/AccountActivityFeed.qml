@@ -15,6 +15,10 @@ QtObject {
             mentionCount: a && a.mentionCount > 0 ? a.mentionCount : 0,
             hasUnread: !!(a && a.hasUnread === true),
             mentionsLowerBound: !!(a && a.mentionsLowerBound === true),
+            retainedMentionCount: a && a.retainedMentionCount > 0
+                                  ? a.retainedMentionCount : 0,
+            retainedHasUnread: !!(a && a.retainedHasUnread === true),
+            retainedMentionsLowerBound: !!(a && a.retainedMentionsLowerBound === true),
             liveState: a && a.liveState !== undefined ? a.liveState : 0
         }
     }

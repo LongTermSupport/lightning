@@ -1470,6 +1470,9 @@ Popup {
                             mentionCount: activity.mentionCount
                             mentionsLowerBound: activity.mentionsLowerBound
                             hasUnread: activity.hasUnread
+                            retainedMentionCount: activity.retainedMentionCount
+                            retainedHasUnread: activity.retainedHasUnread
+                            retainedMentionsLowerBound: activity.retainedMentionsLowerBound
                         }
                         MenuKeycap {
                             objectName: "commandRowKeys"

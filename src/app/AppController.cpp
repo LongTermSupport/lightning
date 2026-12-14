@@ -11709,6 +11709,25 @@ void AppController::refreshTrayUnread()
                 m_notifications->observeRoomUnreadFor(liveForeground, room.id,
                                                       roomUnread);
         });
+    if (m_accountActivity && m_settings && !liveForeground.isEmpty()
+        && m_client->isLoggedIn() && m_client->initialSyncDone()) {
+        AccountActivityModel::Summary retained;
+        for (const RoomInfo &room : m_client->rooms()) {
+            if (room.membership == RoomInfo::Invited) {
+                ++retained.invites;
+                continue;
+            }
+            if (room.membership != RoomInfo::Joined || room.isSpace
+                || !roomunread::rawUnread(room))
+                continue;
+            const int mode = m_settings->roomUnreadPolicyFor(liveForeground, room.id);
+            if (!roomunread::countsAsUnread(room, mode))
+                continue;
+            ++retained.unreadRooms;
+            retained.mentions += roomunread::mentionCount(room, mode);
+        }
+        m_accountActivity->setRetainedSummary(liveForeground, retained);
+    }
     int total = unread.total;
     bool anyUnread = unread.any;
     if (m_accountActivity) {
@@ -11839,6 +11858,9 @@ void AppController::onLoggedOut()
         }
     }
     m_accounts->clearActiveUser();
+    if (m_accountActivity && !m_lastSessionUserId.isEmpty())
+        m_accountActivity->setRetainedSummary(m_lastSessionUserId,
+                                              AccountActivityModel::Summary{});
     m_lastSessionUserId.clear();
     m_sessionAccountRoot.clear();
     refreshTrayAccountLabel();

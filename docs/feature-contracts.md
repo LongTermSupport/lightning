@@ -174,7 +174,10 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   Settings > Labs is ON by default and is the way to turn it off: it runs
   unless `labsConcurrentAccounts` is stored false (and the Rust bridge is
   built in); switched off, nothing of it is constructed and the Rust switch
-  is never set. No account keeps running until the user pins it.
+  is never set. No account keeps running until the user pins it. An account
+  that is not running still shows, in the account switcher and on the rail
+  tile, the unread and mention counts it had when it was last in front, until
+  it next runs in the background or is opened and read.
   `LIGHTNING_LABS_LIVE_ACCOUNTS=0` forces it off (test override). The card
   is where the "always signed in" accounts are chosen. Binding: one store, one handle (the store registry's claims are
   enforced and Rust reserves the store before touching a file, keyed by its
