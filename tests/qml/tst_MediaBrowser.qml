@@ -211,4 +211,17 @@ TestCase {
         b.visible = true
         compare(m.reloads, 1, "a different room at re-show must rescan")
     }
+
+    function test_coverageStripNamesUndecryptableHistory() {
+        var b = make("image", 0)
+        b.model.complete = true
+        b.model.undecryptableCount = 3
+        var strip = find(b, "mediaBrowserCoverage")
+        verify(strip, "coverage strip")
+        tryVerify(function() {
+            return strip.text.indexOf("could not be decrypted") >= 0
+        }, 2000, "strip was: " + strip.text)
+        verify(strip.text.indexOf("all of this room's history") >= 0,
+               "strip was: " + strip.text)
+    }
 }

@@ -58,6 +58,28 @@ void MediaHistoryModel::setClient(MatrixClient *client)
                     if (bridge == m_reads.bridge())
                         onRedacted(roomId, eventId);
                 });
+        // A completed walk predates any event appended after it, so an
+        // undecryptable arrival must join the count the strip shows.
+        connect(m_client, &MatrixClient::eventAppended, this,
+                [this, bridge](const QString &roomId, const TimelineEvent &event) {
+                    if (bridge != m_reads.bridge() || roomId != m_roomId
+                        || !m_complete || !event.undecryptable || event.redacted
+                        || event.eventId.isEmpty()
+                        || m_countedLateUtd.contains(event.eventId))
+                        return;
+                    m_countedLateUtd.insert(event.eventId);
+                    ++m_undecryptable;
+                    Q_EMIT countsChanged();
+                });
+        connect(m_client, &MatrixClient::eventDecrypted, this,
+                [this, bridge](const QString &roomId, const TimelineEvent &event) {
+                    if (bridge != m_reads.bridge() || roomId != m_roomId
+                        || !m_countedLateUtd.remove(event.eventId))
+                        return;
+                    if (m_undecryptable > 0)
+                        --m_undecryptable;
+                    Q_EMIT countsChanged();
+                });
         connect(m_client, &MatrixClient::loggedOut, this,
                 [this, bridge] {
                     if (bridge != m_reads.bridge())
@@ -529,6 +551,8 @@ void MediaHistoryModel::onPage(quint64 opId, const QString &roomId,
     m_noAnswer = false;
     m_scannedTotal = scannedTotal;
     m_undecryptable = undecryptable;
+    if (complete)
+        m_countedLateUtd.clear();
     m_complete = complete;
     m_encryptedRoom = encryptedRoom;
 
@@ -629,6 +653,9 @@ void MediaHistoryModel::onRedacted(const QString &roomId,
     if (roomId != m_roomId)
         return;
 
+    const bool uncountedLate = m_countedLateUtd.remove(eventId) > 0;
+    if (uncountedLate && m_undecryptable > 0)
+        --m_undecryptable;
     bool changed = false;
     for (int row = int(m_shown.size()) - 1; row >= 0; --row) {
         if (m_all.at(m_shown.at(row)).eventId != eventId)
@@ -655,8 +682,11 @@ void MediaHistoryModel::onRedacted(const QString &roomId,
     m_all = std::move(kept);
     for (int i = 0; i < m_shown.size(); ++i)
         m_shown[i] = remap.at(m_shown.at(i));
-    if (!changed)
+    if (!changed) {
+        if (uncountedLate)
+            Q_EMIT countsChanged();
         return;
+    }
     Q_EMIT countsChanged();
     Q_EMIT sendersChanged();
 }
@@ -777,6 +807,7 @@ void MediaHistoryModel::clearAll()
     m_encryptedRoom = false;
     m_scannedTotal = 0;
     m_undecryptable = 0;
+    m_countedLateUtd.clear();
     m_lastError.clear();
     Q_EMIT stateChanged();
     Q_EMIT countsChanged();
