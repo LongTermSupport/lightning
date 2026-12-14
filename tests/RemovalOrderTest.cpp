@@ -13,8 +13,6 @@
 
 #include <QCryptographicHash>
 #include <QDir>
-#include <QElapsedTimer>
-#include <QThread>
 #include <QFile>
 #include <QFileInfo>
 #include <QSettings>
@@ -567,17 +565,8 @@ private Q_SLOTS:
             kCarol, device, la::custody::accessTokenDigest(QStringLiteral("carol-older")), {},
             la::SessionTokenPair{QStringLiteral("carol-parked"), QString()}});
         app.settings()->setKeepRunningFor(kCarol, true);
-        // Poll without pumping events so the queued write cannot land first.
-        QElapsedTimer admitted;
-        admitted.start();
-        while (true) {
-            pool->admitNowForTest();
-            if (pool->holdsSignIn(kCarol) && !pool->holdsStore(kCarol))
-                break;
-            QVERIFY2(admitted.elapsed() <= kHostStartTimeoutMs,
-                     "admission never queued the parked write");
-            QThread::msleep(5);
-        }
+        QTRY_VERIFY_WITH_TIMEOUT((pool->admitNowForTest(), pool->holdsSignIn(kCarol)),
+                                 kHostStartTimeoutMs);
         QVERIFY2(!pool->holdsStore(kCarol), "a host started: not the case under test");
 
         app.removeAccount(kCarol);
