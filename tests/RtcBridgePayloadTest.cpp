@@ -952,7 +952,7 @@ private slots:
         const QString room = QStringLiteral("!r:example.org");
         const quint64 op = client.rtcPublishMembership(
             room, QString(), QStringLiteral("audio"), false, false,
-            QStringLiteral("stable4143"));
+            QStringLiteral("nonsense"));
         QVERIFY2(op != 0, "a refused start must still return the op it settles");
 
         QList<QJsonObject> reserved;

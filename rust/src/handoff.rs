@@ -2974,7 +2974,7 @@ mod tests {
             // Receive through the production handler on the source client.
             let events = Arc::new(Mutex::new(VecDeque::new()));
             let timelines = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
-            const HANDLER_BRIDGE: u64 = 424_242;
+            const HANDLER_BRIDGE: u64 = 424_247;
             super::begin(HANDLER_BRIDGE, &binding_json(Role::Source)).expect("arm source");
             let _guards = register_handoff_handlers(&src, &events, &timelines, HANDLER_BRIDGE);
 
