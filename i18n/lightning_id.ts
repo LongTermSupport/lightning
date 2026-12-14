@@ -614,12 +614,12 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location line="+7"/>
-        <location line="+284"/>
+        <location line="+292"/>
         <source>Sign out</source>
         <translation>Keluar</translation>
     </message>
     <message>
-        <location line="-342"/>
+        <location line="-350"/>
         <source>Edit status…</source>
         <translation>Ubah status…</translation>
     </message>
@@ -715,12 +715,17 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Hapus akun?</translation>
     </message>
     <message>
-        <location line="+29"/>
+        <location line="+32"/>
         <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer, and this device is signed out on the server. Messages stay on the server, and other accounts are not affected.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+6"/>
+        <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer only. Messages stay on the server, and other accounts are not affected.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+15"/>
         <location line="+188"/>
         <source>Cancel</source>
         <translation>Batal</translation>
@@ -1579,7 +1584,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12328"/>
+        <location filename="../src/app/AppController.cpp" line="+12329"/>
         <source>Room invitation</source>
         <translation>Undangan ruang</translation>
     </message>
@@ -2340,13 +2345,14 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     <message>
         <location line="+598"/>
         <location line="+1278"/>
-        <location line="+944"/>
+        <location line="+953"/>
+        <location line="+24"/>
         <location line="+20"/>
         <source>Removal did not finish: the account&apos;s data is still in use. Nothing was deleted.</source>
         <translation>Penghapusan tidak selesai: data akun masih digunakan. Tidak ada yang dihapus.</translation>
     </message>
     <message>
-        <location line="-1955"/>
+        <location line="-1988"/>
         <source>This backend cannot change your display name.</source>
         <translation>Backend ini tidak dapat mengubah nama tampilan Anda.</translation>
     </message>
@@ -2375,12 +2381,12 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <location line="-7111"/>
         <location line="+7273"/>
         <location line="+982"/>
-        <location line="+568"/>
+        <location line="+572"/>
         <source>That account is not signed in on this device.</source>
         <translation>Akun itu belum masuk di perangkat ini.</translation>
     </message>
     <message>
-        <location line="-1525"/>
+        <location line="-1529"/>
         <source>That account&apos;s sign-in has expired. Sign in to it again.</source>
         <translation>Sesi masuk akun itu telah kedaluwarsa. Masuk lagi.</translation>
     </message>
@@ -2391,17 +2397,17 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location line="+641"/>
-        <location line="+957"/>
+        <location line="+961"/>
         <source>This account can&apos;t be removed while the system keyring can&apos;t be read: its saved sign-in is there and would be left behind. Unlock the keyring, or start it, and try again.</source>
         <translation>Akun ini tidak dapat dihapus selama gantungan kunci sistem tidak dapat dibaca: sesi masuk tersimpannya masih ada dan akan tertinggal. Buka kunci gantungan kunci, atau jalankan, lalu coba lagi.</translation>
     </message>
     <message>
-        <location line="-652"/>
+        <location line="-656"/>
         <source>Up to %1 accounts can keep running. Turn one off first.</source>
         <translation>Maksimal %1 akun dapat tetap berjalan. Matikan salah satu terlebih dahulu.</translation>
     </message>
     <message>
-        <location line="+300"/>
+        <location line="+304"/>
         <source>That account is being removed from this device.</source>
         <translation>Akun itu sedang dihapus dari perangkat ini.</translation>
     </message>
@@ -2422,7 +2428,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+232"/>
+        <location line="+261"/>
         <source>The account was removed from this device, but signing it out on the server did not finish. It may still be listed among your sessions on other devices.</source>
         <translation>Akun telah dihapus dari perangkat ini, tetapi proses keluar di server belum selesai. Akun ini mungkin masih tercantum di sesi Anda pada perangkat lain.</translation>
     </message>
@@ -2438,7 +2444,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+441"/>
-        <location filename="../src/app/AppController.cpp" line="-3081"/>
+        <location filename="../src/app/AppController.cpp" line="-3114"/>
         <location line="+25"/>
         <location line="+782"/>
         <location line="+560"/>
@@ -16106,12 +16112,12 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     <message>
         <location line="-184"/>
         <location line="+193"/>
-        <location line="+552"/>
+        <location line="+561"/>
         <source>Cancel</source>
         <translation>Batal</translation>
     </message>
     <message>
-        <location line="-550"/>
+        <location line="-559"/>
         <source>Cancel browser sign-in</source>
         <translation>Batalkan masuk lewat peramban</translation>
     </message>
@@ -16501,12 +16507,17 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Hapus akun?</translation>
     </message>
     <message>
-        <location line="+36"/>
+        <location line="+40"/>
         <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer, and this device is signed out on the server. Messages stay on the server, and other accounts are not affected.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+6"/>
+        <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer only. Messages stay on the server, and other accounts are not affected.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+22"/>
         <source>Remove</source>
         <translation>Hapus</translation>
     </message>

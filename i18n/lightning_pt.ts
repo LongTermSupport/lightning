@@ -617,12 +617,12 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     </message>
     <message>
         <location line="+7"/>
-        <location line="+284"/>
+        <location line="+292"/>
         <source>Sign out</source>
         <translation>Terminar sessão</translation>
     </message>
     <message>
-        <location line="-342"/>
+        <location line="-350"/>
         <source>Edit status…</source>
         <translation>Editar estado…</translation>
     </message>
@@ -718,12 +718,17 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>Remover a conta?</translation>
     </message>
     <message>
-        <location line="+29"/>
+        <location line="+32"/>
         <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer, and this device is signed out on the server. Messages stay on the server, and other accounts are not affected.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+6"/>
+        <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer only. Messages stay on the server, and other accounts are not affected.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+15"/>
         <location line="+188"/>
         <source>Cancel</source>
         <translation>Cancelar</translation>
@@ -1590,7 +1595,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12328"/>
+        <location filename="../src/app/AppController.cpp" line="+12329"/>
         <source>Room invitation</source>
         <translation>Convite para a sala</translation>
     </message>
@@ -2352,13 +2357,14 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     <message>
         <location line="+598"/>
         <location line="+1278"/>
-        <location line="+944"/>
+        <location line="+953"/>
+        <location line="+24"/>
         <location line="+20"/>
         <source>Removal did not finish: the account&apos;s data is still in use. Nothing was deleted.</source>
         <translation>A remoção não terminou: os dados da conta ainda estão em uso. Nada foi eliminado.</translation>
     </message>
     <message>
-        <location line="-1955"/>
+        <location line="-1988"/>
         <source>This backend cannot change your display name.</source>
         <translation>Este backend não pode alterar o seu nome de exibição.</translation>
     </message>
@@ -2387,12 +2393,12 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <location line="-7111"/>
         <location line="+7273"/>
         <location line="+982"/>
-        <location line="+568"/>
+        <location line="+572"/>
         <source>That account is not signed in on this device.</source>
         <translation>Essa conta não tem sessão iniciada neste dispositivo.</translation>
     </message>
     <message>
-        <location line="-1525"/>
+        <location line="-1529"/>
         <source>That account&apos;s sign-in has expired. Sign in to it again.</source>
         <translation>O início de sessão dessa conta expirou. Inicie sessão novamente.</translation>
     </message>
@@ -2403,17 +2409,17 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     </message>
     <message>
         <location line="+641"/>
-        <location line="+957"/>
+        <location line="+961"/>
         <source>This account can&apos;t be removed while the system keyring can&apos;t be read: its saved sign-in is there and would be left behind. Unlock the keyring, or start it, and try again.</source>
         <translation>Esta conta não pode ser removida enquanto o porta-chaves do sistema não puder ser lido: o seu início de sessão guardado está lá e ficaria para trás. Desbloqueie o porta-chaves, ou inicie-o, e tente novamente.</translation>
     </message>
     <message>
-        <location line="-652"/>
+        <location line="-656"/>
         <source>Up to %1 accounts can keep running. Turn one off first.</source>
         <translation>Podem manter-se em execução até %1 contas. Desative primeiro uma delas.</translation>
     </message>
     <message>
-        <location line="+300"/>
+        <location line="+304"/>
         <source>That account is being removed from this device.</source>
         <translation>Essa conta está a ser removida deste dispositivo.</translation>
     </message>
@@ -2434,7 +2440,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+232"/>
+        <location line="+261"/>
         <source>The account was removed from this device, but signing it out on the server did not finish. It may still be listed among your sessions on other devices.</source>
         <translation>A conta foi removida deste dispositivo, mas o término da sessão no servidor não foi concluído. Pode continuar a aparecer entre as suas sessões noutros dispositivos.</translation>
     </message>
@@ -2450,7 +2456,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     </message>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+441"/>
-        <location filename="../src/app/AppController.cpp" line="-3081"/>
+        <location filename="../src/app/AppController.cpp" line="-3114"/>
         <location line="+25"/>
         <location line="+782"/>
         <location line="+560"/>
@@ -16164,12 +16170,12 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
     <message>
         <location line="-184"/>
         <location line="+193"/>
-        <location line="+552"/>
+        <location line="+561"/>
         <source>Cancel</source>
         <translation>Cancelar</translation>
     </message>
     <message>
-        <location line="-550"/>
+        <location line="-559"/>
         <source>Cancel browser sign-in</source>
         <translation>Cancelar o início de sessão pelo navegador</translation>
     </message>
@@ -16559,12 +16565,17 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation>Remover a conta?</translation>
     </message>
     <message>
-        <location line="+36"/>
+        <location line="+40"/>
         <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer, and this device is signed out on the server. Messages stay on the server, and other accounts are not affected.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+6"/>
+        <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer only. Messages stay on the server, and other accounts are not affected.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+22"/>
         <source>Remove</source>
         <translation>Remover</translation>
     </message>

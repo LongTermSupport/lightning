@@ -361,6 +361,15 @@ public:
         if (it != m_handles.end())
             it->destroyed = true;
     }
+    QString setNetworkRoute(void *h, const QByteArray &json) override
+    {
+        record(QStringLiteral("setNetworkRoute"), h);
+        QMutexLocker lock(&m_mutex);
+        auto it = m_handles.find(quintptr(h));
+        if (it != m_handles.end())
+            it->networkRouteJson = json;
+        return QString();
+    }
     QString shutdownTasks(void *h) override
     {
         record(QStringLiteral("shutdownTasks"), h);
@@ -426,6 +435,7 @@ private:
         bool restored = false;
         bool destroyed = false;
         bool revokePending = false;
+        QByteArray networkRouteJson;
         QString revokeFlow;
         QString loggedOutResult;
         quint64 version = 0;

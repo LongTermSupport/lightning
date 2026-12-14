@@ -49,6 +49,7 @@ struct FakeHandle {
     int blockingInFlight = 0;
     QByteArray mediaKey;
     bool mediaAdmitEncrypted = false;
+    QByteArray networkRouteJson;
 };
 
 class FakeRustBridge final : public RustBridgeApi
@@ -357,6 +358,13 @@ public:
             f->destroyed = true;
             f->log << QStringLiteral("destroyHandle");
         }
+    }
+    QString setNetworkRoute(void *h, const QByteArray &json) override
+    {
+        FakeHandle *f = note(h, QStringLiteral("setNetworkRoute"));
+        QMutexLocker l(&m_mutex);
+        f->networkRouteJson = json;
+        return {};
     }
     QString shutdownTasks(void *h) override
     {

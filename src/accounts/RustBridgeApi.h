@@ -94,6 +94,7 @@ public:
                                  const QString &deviceId, const QString &accessToken,
                                  const QString &refreshToken) = 0;
     virtual void destroyHandle(void *h) = 0;
+    virtual QString setNetworkRoute(void *h, const QByteArray &json) = 0;
     virtual QString shutdownTasks(void *h) = 0;
     virtual QString finalSessionTokens(void *h) = 0;
     virtual QString destroyAndReport(void *h) = 0;
@@ -134,6 +135,7 @@ public:
                          const QString &, const QString &, const QString &,
                          const QString &) override { return refused(); }
     void destroyHandle(void *) override {}
+    QString setNetworkRoute(void *, const QByteArray &) override { return refused(); }
     QString shutdownTasks(void *) override { return {}; }
     QString finalSessionTokens(void *) override { return {}; }
     QString destroyAndReport(void *) override { return {}; }
@@ -246,6 +248,10 @@ public:
     {
         if (h)
             mx_rust_destroy(h);
+    }
+    QString setNetworkRoute(void *h, const QByteArray &json) override
+    {
+        return take(mx_rust_set_network_route(h, json.constData()));
     }
     QString shutdownTasks(void *h) override { return take(mx_rust_shutdown_tasks(h)); }
     QString finalSessionTokens(void *h) override { return take(mx_rust_final_session_tokens(h)); }

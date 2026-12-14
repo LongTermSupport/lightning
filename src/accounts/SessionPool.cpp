@@ -12,6 +12,7 @@
 #include "accounts/StoreOwnershipRegistry.h"
 #include "app/SettingsManager.h"
 #include "auth/AccountManager.h"
+#include "matrix/NetworkRoute.h"
 #include "notifications/NotificationManager.h"
 #include "storage/AppDataPaths.h"
 
@@ -1454,12 +1455,6 @@ void SessionPool::removalStartCredentialRevoke(
         removalSignedOut(uid, ServerSignOut::NotLive);
         return;
     }
-    // A routed account is never contacted directly: the revoke would bypass
-    // its configured network route, so it reports as not finished instead.
-    if (settings->networkRouteConfigured(uid)) {
-        removalSignedOut(uid, ServerSignOut::Failed);
-        return;
-    }
     KeyringWorker::ReadRequest request;
     request.userId = uid;
     request.oauth = settings->isOAuthAccount(uid);
@@ -1474,6 +1469,14 @@ void SessionPool::removalStartCredentialRevoke(
                              (result.locked || result.timedOut || !result.ok)
                                  ? ServerSignOut::Failed
                                  : ServerSignOut::AlreadyInvalid);
+            return;
+        }
+        const QString presented = parked ? unsaved.last().tokens.accessToken
+                                         : result.accessToken;
+        const QByteArray presentedDigest = custody::accessTokenDigest(presented);
+        if (!presentedDigest.isEmpty()
+            && m_revokedTokenDigests.value(uid) == presentedDigest) {
+            removalSignedOut(uid, ServerSignOut::AlreadyInvalid);
             return;
         }
         QString deviceId = parked ? unsaved.last().deviceId : QString();
@@ -1503,13 +1506,39 @@ void SessionPool::removalDispatchRevoke(const QString &uid, const QString &acces
         removalSignedOut(uid, ServerSignOut::Failed);
         return;
     }
+    const bool routed = settings->networkRouteConfigured(uid);
+    QByteArray routeJson;
+    if (routed) {
+        if (!m_deps.networkRouteJsonForSignIn) {
+            removalSignedOut(uid, ServerSignOut::Failed);
+            return;
+        }
+        routeJson = m_deps.networkRouteJsonForSignIn(homeserver, uid);
+        const QString state = matrix::network_route::describeJson(routeJson);
+        if (state != QLatin1String("http") && state != QLatin1String("socks5")) {
+            routeJson.fill('\0');
+            removalSignedOut(uid, ServerSignOut::Failed);
+            return;
+        }
+    }
     void *handle = m_api->createBootstrap();
     if (!handle) {
+        routeJson.fill('\0');
         removalSignedOut(uid, ServerSignOut::Failed);
         return;
     }
     removal->signOutDispatched = true;
     removal->revokeHandle = handle;
+    removal->revokeDigest = custody::accessTokenDigest(accessToken);
+    if (routed) {
+        const QString routeResult = m_api->setNetworkRoute(handle, routeJson);
+        routeJson.fill('\0');
+        routeJson.clear();
+        if (!routeResult.isEmpty()) {
+            removalSignedOut(uid, ServerSignOut::Failed);
+            return;
+        }
+    }
     const bool oauth = settings->isOAuthAccount(uid);
     const QString result = m_api->revokeSignIn(
         handle, homeserver, oauth ? QStringLiteral("oauth") : QStringLiteral("sso"),
@@ -1549,6 +1578,9 @@ void SessionPool::pollCredentialRevoke(const QString &uid)
         : (category == QLatin1String("no_session") ? ServerSignOut::AlreadyInvalid
             : (category == QLatin1String("timed_out") ? ServerSignOut::TimedOut
                                                        : ServerSignOut::Failed));
+    if ((outcome == ServerSignOut::Ok || outcome == ServerSignOut::AlreadyInvalid)
+        && !removal->revokeDigest.isEmpty())
+        m_revokedTokenDigests.insert(uid, removal->revokeDigest);
     removalSignedOut(uid, outcome);
 }
 

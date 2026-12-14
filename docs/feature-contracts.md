@@ -186,9 +186,10 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   `mx_rust_session_tokens_persisted`) and the retirement reads the token
   ledger after the destroy; the worker's keyring store reads the account's
   recorded backend (356668cb); background accounts send no receipts, typing
-  or presence; removal of a background account also signs its device out on
-  the server (a live one's own session, a not-live one's saved credentials
-  through a store-less revoke, once each). Phase
+  or presence; with live accounts on, removal of a background account also
+  signs its device out on the server (a live one's own session, a not-live
+  one's saved credentials through a store-less revoke, once each), and with
+  live accounts off removal deletes local state only. Phase
   1 switching retires the host and then runs today's switch. The switches
   are not portable (not exported, not synced). Live: NOT TESTED.
 - **Unified inbox (#35, 2026-11-18; default with live accounts).** With live accounts on, the

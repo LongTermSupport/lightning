@@ -189,6 +189,7 @@ class FakeApp : public QObject
     Q_PROPERTY(QObject *accounts READ accountsObject CONSTANT)
     Q_PROPERTY(QString backendName READ backendName CONSTANT)
     Q_PROPERTY(bool loggedIn READ loggedIn CONSTANT)
+    Q_PROPERTY(bool liveAccountsActive READ liveAccountsActive CONSTANT)
     Q_PROPERTY(QString localSessionFailureReasonCode MEMBER failureReason
                    NOTIFY localSessionFailureChanged)
     Q_PROPERTY(QString localSessionFailureUserId MEMBER failureUserId
@@ -207,6 +208,7 @@ public:
     QObject *accountsObject() const { return nullptr; }
     QString backendName() const { return QStringLiteral("rust"); }
     bool loggedIn() const { return false; }
+    bool liveAccountsActive() const { return m_liveAccountsActive; }
     QString empty() const { return {}; }
 
     Q_INVOKABLE bool localResetHelpsFor(const QString &) const { return false; }
@@ -240,6 +242,7 @@ public:
     QStringList removed;
     QStringList leftovers;
     bool explainedByCard = true;
+    bool m_liveAccountsActive = false;
     int retries = 0;
     int mainShown = 0;
 

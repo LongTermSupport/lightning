@@ -76,6 +76,7 @@ public:
         return {};
     }
     void destroyHandle(void *) override { m_revokePending = false; }
+    QString setNetworkRoute(void *, const QByteArray &) override { return {}; }
     QString shutdownTasks(void *) override { return {}; }
     QString finalSessionTokens(void *) override { return {}; }
     QString destroyAndReport(void *) override { return {}; }

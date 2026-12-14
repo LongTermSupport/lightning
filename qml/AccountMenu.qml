@@ -835,12 +835,20 @@ Popup {
             Label {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                text: qsTr("Remove %1 from this device? Its local Lightning "
-                           + "data, encryption store, and sign-in are deleted "
-                           + "from this computer, and this device is signed "
-                           + "out on the server. Messages stay on the "
-                           + "server, and other accounts are not affected.")
-                      .arg(removeConfirm.targetUserId)
+                text: (app.liveAccountsActive
+                       && removeConfirm.targetUserId
+                          !== (app.accounts ? app.accounts.activeUserId : ""))
+                      ? qsTr("Remove %1 from this device? Its local Lightning "
+                             + "data, encryption store, and sign-in are deleted "
+                             + "from this computer, and this device is signed "
+                             + "out on the server. Messages stay on the "
+                             + "server, and other accounts are not affected.")
+                        .arg(removeConfirm.targetUserId)
+                      : qsTr("Remove %1 from this device? Its local Lightning "
+                             + "data, encryption store, and sign-in are deleted "
+                             + "from this computer only. Messages stay on the "
+                             + "server, and other accounts are not affected.")
+                        .arg(removeConfirm.targetUserId)
                 lineHeight: AppTheme.lineHeightBody
                 lineHeightMode: Text.ProportionalHeight
                 wrapMode: Text.WordWrap

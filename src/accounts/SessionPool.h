@@ -52,6 +52,10 @@ public:
         RustBridgeApi *api = nullptr;
         SecretStore *guiSecretStore = nullptr;
         std::function<std::unique_ptr<SecretStore>()> secretStoreFactory;
+        // Builds the sign-in network-route JSON; the pool may not touch the
+        // secret store itself (HostSettingsScanTest).
+        std::function<QByteArray(const QString &homeserver, const QString &userId)>
+            networkRouteJsonForSignIn;
         qint64 appStartMs = 0;
         std::function<qint64()> monotonicMs;
         std::function<qint64()> suspendAwareMs;
@@ -192,6 +196,7 @@ private:
         QDeadlineTimer deadline;
         void *revokeHandle = nullptr;
         QTimer *revokePoll = nullptr;
+        QByteArray revokeDigest;
     };
     struct VaultLock {
         std::function<void(VaultLockResult)> done;
@@ -305,6 +310,7 @@ private:
     QHash<QString, qint64> m_claimWaitSince;
     QHash<quint64, Release> m_releases;
     QHash<QString, Removal> m_removals;
+    QHash<QString, QByteArray> m_revokedTokenDigests;
     QHash<quint64, VaultLock> m_vaultLocks;
     QTimer m_vaultLockTimer;
     bool m_vaultLockHold = false;

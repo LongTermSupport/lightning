@@ -71,6 +71,7 @@ void connectSummaryResults(lightning::ai::AiController *ai,
 #include "matrix/CppHttpMatrixClient.h"
 #include "matrix/MockMatrixClient.h"
 #endif
+#include "matrix/NetworkRoute.h"
 #include "matrix/PresentableName.h"
 #include "matrix/RoomUnreadRule.h"
 #include "media/ImageFormatSupport.h"
@@ -13465,6 +13466,10 @@ void AppController::startLiveAccounts()
     deps.secretStoreFactory = [factory = m_secretStoreFactory] {
         return makeSecretStore(factory, nullptr);
     };
+    deps.networkRouteJsonForSignIn = [settings = m_settings.get(), store = guiSecretStore](
+                                         const QString &homeserver, const QString &userId) {
+        return matrix::network_route::rustJsonForSignIn(settings, store, homeserver, userId);
+    };
     deps.appStartMs = m_appStartWallMs;
     m_sessionPool = std::make_unique<la::SessionPool>(std::move(deps), this);
     la::SessionPool *pool = m_sessionPool.get();
@@ -14034,21 +14039,26 @@ void AppController::removeLiveBackgroundAccount(const QString &userId)
         qCWarning(lcApp) << "removal could not resolve an account layout"
                          << "slug=" << matrix::app_data::safeUserSlug(userId);
     noteLiveAccountsStep(QStringLiteral("removal:3-retire"), userId);
+    const QString expectedDeviceId = m_settings->accountRecord(userId)
+                                         .value(QStringLiteral("deviceId"))
+                                         .toString();
     QPointer<AppController> self(this);
     m_sessionPool->retireForRemoval(
         userId,
-        [self, userId, identity,
-         resolved](lightning::accounts::SessionPool::RemovalResult result) {
+        [self, userId, identity, resolved,
+         expectedDeviceId](lightning::accounts::SessionPool::RemovalResult result) {
             if (self)
                 self->finishLiveBackgroundRemoval(userId, identity, resolved,
                                                   result.storeFree,
-                                                  int(result.serverSignOut));
+                                                  int(result.serverSignOut),
+                                                  expectedDeviceId);
         });
 }
 
 void AppController::finishLiveBackgroundRemoval(
     const QString &userId, const matrix::app_data::AccountIdentity &identity,
-    bool resolved, bool storeFree, int serverSignOut)
+    bool resolved, bool storeFree, int serverSignOut,
+    const QString &expectedDeviceId)
 {
     using SignOut = lightning::accounts::SessionPool::ServerSignOut;
     m_liveRemovals.remove(userId);
@@ -14067,6 +14077,30 @@ void AppController::finishLiveBackgroundRemoval(
     if (!storeFree) {
         m_settings->clearPendingSignOut(userId);
         noteLiveAccountsStep(QStringLiteral("removal:4-still-held"), userId);
+        reopenLiveAccountActivity(userId);
+        Q_EMIT errorReported(
+            tr("Removal did not finish: the account's data is still in use. "
+               "Nothing was deleted."));
+        if (m_appLock)
+            m_appLock->accountRemovalFinished(userId, false);
+        return;
+    }
+    bool superseded = userId == m_settings->activeAccountUserId();
+    if (!superseded && resolved) {
+        matrix::app_data::AccountIdentity now;
+        superseded = !m_settings->resolveSavedIdentity(userId, &now)
+            || now.homeserver != identity.homeserver
+            || now.rustStorePath != identity.rustStorePath
+            || now.effectiveStoreSlug() != identity.effectiveStoreSlug();
+    }
+    if (!superseded && !expectedDeviceId.isEmpty())
+        superseded = m_settings->accountRecord(userId)
+                         .value(QStringLiteral("deviceId"))
+                         .toString()
+                     != expectedDeviceId;
+    if (superseded) {
+        m_settings->clearPendingSignOut(userId);
+        noteLiveAccountsStep(QStringLiteral("removal:re-signed-in"), userId);
         reopenLiveAccountActivity(userId);
         Q_EMIT errorReported(
             tr("Removal did not finish: the account's data is still in use. "
