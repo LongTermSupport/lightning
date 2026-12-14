@@ -1134,11 +1134,16 @@ ApplicationWindow {
                                       TimelineEvent::Sent);
         reply.threadRootId = rootId;
         seed(controller, roomId, {rootEvent});
-        seed(controller, roomId, {rootEvent, reply},
-             MatrixClient::threadTimelineId(roomId, rootId));
         enableExpiry(controller, mock);
 
         controller.thread()->openThread(roomId, rootId);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            controller.thread()->model()->realRoomIdForEvent(rootId) == roomId,
+            kSignalTimeoutMs);
+        // The thread timeline gains the reply after the thread is open; the
+        // main timeline never holds it.
+        seed(controller, roomId, {rootEvent, reply},
+             MatrixClient::threadTimelineId(roomId, rootId));
         QTRY_VERIFY_WITH_TIMEOUT(
             controller.thread()->model()->realRoomIdForEvent(replyId) == roomId,
             kSignalTimeoutMs);
