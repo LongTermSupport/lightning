@@ -1000,6 +1000,46 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   clears it; a click outside the view does not. Disabled while forwarding or
   bulk-deleting. Live GUI NOT TESTED.
 
+### Shared playback: watch and listen together
+
+- **Sources are Matrix media only.** A session is bound to one visible,
+  non-redacted `m.audio` (including a voice message), `m.video`, or a
+  recognized audio/video `m.file` the existing validated media path can play.
+  The source is resolved by event ID through the SDK timeline and MediaBridge
+  under the existing size/format caps; images, stickers, other files,
+  undecryptable sources, unrevealed spoilers and unknown events are refused
+  with a reason. No external URL, web player, YouTube/DRM or streaming service
+  is fetched.
+- **Consent is explicit.** Starting a session publishes only a paused
+  invitation. Join loads the source paused; nothing starts on creation, join,
+  history, scrolling or a heartbeat. Follow playback is a separate action;
+  sound starts only after a matching nonce-bound sample from the authenticated
+  winning controller and a live 20 s lease. A call, disconnect, account/room
+  change, source edit/redaction, session end or explicit Leave revokes the
+  arm; playback never resumes automatically and the user must Follow again.
+- **Synchronization is best effort.** Samples carry a logical control stamp and
+  a position; a known SDK event age may add at most a 2 s transport correction.
+  Drift inside 750 ms is left alone, correction happens at most once per 2 s
+  and following stops after three failed corrections. This is not
+  sample-accurate and promises no millisecond clock; it depends on the room's
+  transport, and no sender timestamp is trusted for security.
+- **Who issued the accepted control** is the SDK-authenticated sender of the
+  winning control, resolved through the room's member profile. It is not a
+  presence or roster claim, and the UI does not invent participants from
+  absent events. The invitation's Join/Follow/Leave and the joined bar's
+  Follow/Pause locally, Play/Pause, Seek, Expand and Leave are ordinary
+  focusable Qt controls reachable by Tab and keyboard activation; status
+  changes and heartbeat updates do not move focus. Titles, sender names and status are plain text.
+- **Tests:** `shared-playback`, `shared-playback-player`,
+  `shared-playback-video-qml`, `shared-playback-qml`. A 25-cycle lifecycle
+  loop (join, source replacement, follow, overlay attach/detach, row-sink
+  destruction, call interruption, leave) asserts exactly one outstanding pin
+  while joined and zero after leaving, no fetch cancels, the same single
+  player object throughout, an inactive timer and empty seen/candidate sets
+  after leaving, and under 16 MiB RSS growth after the first cycle. Real GUI
+  driving, real-codec decode and two-client live behaviour are NOT TESTED
+  here; the final verification gates own them.
+
 ### Threads
 
 - SDK `TimelineFocus::Thread` timelines and `ThreadListService`
@@ -1398,10 +1438,10 @@ delete: the shelf shows only what the saved reference still resolves to.
     every other request is refused (SDK `should_share_key`). Trust is never
     promoted: "verified" is the SDK's own `is_verified()` (local trust or
     cross-signing), and accepting a key verifies nothing.
-  - **Lightning's fallback** (`recover_keys_for_utds`, open room and thread):
-    after a 2 s grace for the two routes above, it fetches what is still
-    undecryptable per session on its 30 s .. 32 min backoff and logs why a
-    fetch failed. The manual Retry stays a bounded diagnostic control.
+  - **Lightning's fallback** (`recover_keys_for_utds`, room, open thread and
+    context view): after a 2 s grace for the two routes above, it fetches what
+    is still undecryptable per session on its 30 s .. 32 min backoff and logs
+    why a fetch failed. The manual Retry stays a bounded diagnostic control.
 - Request VOLUME of those routes. Every decryption attempt that fails for a
   session not yet handled costs up to two requests: one backup GET for that
   session (the SDK spawns these per event with no concurrency bound; it skips
@@ -1435,6 +1475,25 @@ delete: the shelf shows only what the saved reference still resolves to.
 
 These mechanisms cannot guarantee recovery of historical messages whose keys
 were never backed up or shared.
+
+#### Recovery and verification evidence
+
+Element interoperability requires a live run with an Element peer. The
+automated cases below use source inspection and synthetic fixtures.
+
+| Surface | Source | Automated cases (registered) | GUI | Real server / Element |
+|---|---|---|---|---|
+| Room timeline UTD fallback | `recover_keys_for_utds` (`RecoveryScope::Room`) and `download_backup_keys_for_room` in `rust/src/timeline.rs` | `utd_recovery_tests::an_undecryptable_event_fetches_its_key_from_the_backup`, `a_gap_fetched_encrypted_event_keeps_one_utd_row_for_activity`, `a_gap_fetched_utd_row_is_replaced_once_after_the_key_import`, `a_stale_gap_response_adds_no_utd_row`; `timeline::the_fallback_pass_skips_sessions_the_sdk_already_recovered`, `a_recovery_pass_marks_at_most_32_of_33_sessions` | NOT TESTED | PASS for the room hook on 2026-09-15 (`e72d97d`); Element interoperability NOT TESTED |
+| Backup recovery epoch and room retry marks | `apply_backup_recovery_outcome` and `reset_backup_attempts` (`rust/src/lib.rs`, `rust/src/timeline.rs`) | `utd_recovery_tests::a_usable_recovery_frees_every_exhausted_room_but_fetches_only_the_open_one`, `an_old_pass_cannot_poison_a_room_in_the_new_recovery_epoch`, `a_failed_or_keyless_recovery_keeps_every_counter_and_downloads_nothing`, `a_manual_retry_admitted_before_a_reset_fetches_nothing_in_the_new_epoch`, `an_automatic_pass_in_its_grace_cannot_fetch_after_a_recovery_reset`, `a_whole_room_pass_in_backoff_does_not_retry_after_a_reset`; `multiview_tests::backup_epoch_admits_only_the_focused_view_then_focus_admits_the_other_once` | NOT TESTED | NOT TESTED |
+| Open thread timeline | `RecoveryScope::Thread` on the initial snapshot and every diff. `retry_decryption_after_import` retries open thread views. | `retry_decryption_after_import_reaches_the_open_thread` (source structure), `thread_utd_tests::an_undecryptable_thread_reply_in_the_room_timeline_names_its_thread` (SDK timeline projection) | FAIL on `78a1ab00` | FAIL on `78a1ab00`: the open thread did not display the decrypted reply until restart |
+| Context (jump-to-event) view | `RecoveryScope::Context` on the first page and every diff | `timeline::the_context_recovery_gate_checks_the_context_generation`, `a_context_view_recovers_its_undecryptable_rows`, `a_context_view_waits_for_the_recovery_grace_before_fetching`, `closing_a_context_drops_its_pending_pass_and_the_next_one_runs`, `key_arrival_routes_its_sessions_to_the_context_views_room`, `both_decryption_retry_paths_reach_the_context_timeline` | NOT TESTED | NOT TESTED |
+| Verification categories and flow ownership | `rust/src/lib.rs` closed categories and generation/flow checks; `tests/VerificationFlowTest.cpp` | CTest `verification-flow`; `verification_failure_categories::start_errors_map_to_stable_categories`, `cancel_direction_and_code_map_to_stable_categories` | NOT TESTED | NOT TESTED with Element |
+
+The test definitions are in [the Rust bridge](../rust/src/lib.rs),
+[timeline recovery](../rust/src/timeline.rs),
+[multiview](../rust/src/multiview_tests.rs), and
+[`verification-flow`](../tests/VerificationFlowTest.cpp).
+The earlier room-only result is recorded in [live validation](live-validation.md).
 
 **Recovery center.** Settings → Privacy & security shows one section built
 from the separate dimensions the crypto health and bootstrap models already
@@ -1593,15 +1652,20 @@ OpenID token's expiry.
   LiveKit, published as the legacy `org.matrix.msc3401.call.member` state
   event, with `multi_sfu` or `oldest_membership` focus selection, and a Jitsi
   widget, which is a room widget opened in the browser and not a call this
-  app places, so the menu does not list it. The accepted MatrixRTC
-  specification (MSC4143, the MSC4196 `m.call` application, the MSC4195
-  `m.livekit` transport and MSC4354 sticky events) uses stable
-  `m.rtc.member`/`m.rtc.slot` identifiers and
-  `GET /_matrix/client/v1/rtc/transports`. Lightning neither publishes nor
-  observes those: only the unstable `org.matrix.msc4143.rtc.member` form is
-  parsed, and it is never sent, because matrix-sdk 0.18 cannot send sticky
-  events. Stable MatrixRTC support is therefore incomplete until the SDK
-  seam, writer and live compatibility gates land.
+  app places, so the menu does not list it. **Stable MatrixRTC is not
+  published by this build.** The full mode × peer × server matrix, the
+  precise unsupported cases and the evidence keyed to exact SHAs are in
+  `docs/matrixrtc.md` ("Implemented matrix"); in short at `28ad6d93`:
+  stable publication is refused, the production sender uses the legacy
+  16-byte key policy (legacy receive {16, 32} bytes; the stable policy —
+  send 32, receive 32–64, indices 0–255 — exists in the cryptor and
+  fixtures but is never selected for sending), stable slot/membership
+  state is read per lane (an encrypted stable lane stays closed because
+  no sender device is authenticated in production), a stable slot is
+  written only into Lightning-created private/DM rooms on a server
+  advertising MSC4143, discovery tries the stable then unstable transports
+  endpoint before the well-known, and the MSC4195 token client is
+  fail-closed for want of a published stable tuple.
 - **Call preflight.** The call menu's "Check camera and microphone…" opens a
   pre-join panel: the room's call lane and an on-demand homeserver discovery
   read, the existing microphone level/loopback test and output test sound,
@@ -1684,12 +1748,20 @@ OpenID token's expiry.
   and retention design.
 
 Live status, and do not inflate it: **audio, camera and screen share are
-live-confirmed** — against Element on Linux, and on a packaged Windows build
-(2026-08-27). That evidence is for the legacy membership lane; stable
-MatrixRTC has no live evidence. An answered legacy 1:1 call is scripted-live
-PASS against Element Web (`docs/live-validation.md`, 2026-10-31). Group-call
-behaviour on macOS and most failure branches are **NOT TESTED**. The full
-inventory is at the end of §16.
+live-confirmed on the legacy membership lane** — against Element on Linux
+(2026-08-24/25, historical) and on a packaged Windows build (2026-08-27,
+historical), and re-qualified at `32d38205`/`57b11fdc` on 2026-12-11:
+Lightning↔Lightning encrypted and plain group calls (measured tones both
+ways, rotation past key index 15, crash and token-denial faults) and a
+mixed legacy test-driver peer, on a private Continuwuity/LiveKit rig whose
+server had no MSC4140 delayed events (5-minute membership fallback
+exercised). Stable MatrixRTC has no live evidence at any SHA; Element Call
+was not re-run in the 2026-12-11 round, no package was built from that
+tree (flatpak lane failed on the rustc pin), and group-call behaviour on
+macOS is **NOT TESTED**. An answered legacy 1:1 call is scripted-live PASS
+against Element Web (`docs/live-validation.md`, 2026-10-31). The full
+inventory is at the end of §16, and the mode × peer × server matrix with
+per-SHA evidence is at the top of `docs/matrixrtc.md`.
 
 ### Notifications
 
@@ -1951,6 +2023,30 @@ inventory is at the end of §16.
   The row is a real row now, so the automatic receipt no longer skips it; it
   still skips an `m.poll.start` the filter refused (threaded aside), by the
   same predicate.
+- **Date and time polls (2026-11-28).** The create dialog can take date, start
+  time and a duration (0, 15, 30, 60, 90, 120, 180, 240 or all-day 1440) in
+  one IANA zone, converted with `RoomCardsController::toUtcMs`; a DST-skipped
+  or out-of-range start is refused inline. It stays an ordinary MSC3381
+  unstable poll, so other clients show the readable answer text. An answer
+  id is `ltdt1.<startUtcMs>.<durationMin>` (≤32 chars). Only ids are
+  Lightning-specific; text always carries the full meaning. A received poll
+  is a date poll only when every id matches the bounded pattern, duration is
+  ≤1440 and the start is within ±10 years of the event, otherwise it renders
+  as a normal poll. Date polls send `max_selections` = option count, disclosed
+  by default, and an undisclosed poll hides tallies, not voters; the UI says
+  so. The optional close time has no protocol field: the question gets a
+  localised ` — closes <date, time> <zone>` suffix. The creator's app also
+  keeps a bounded per-account schedule and sends the existing poll end while
+  it runs. There is no ranked choice.
+  The schedule is `accounts/<slug>/pollCloseSchedule` JSON
+  `[{room,event,closeAtMs}]`, max 50, device-only and deleted with the account
+  record. It is best effort: the card says the app closes it when running and
+  it may be late. A due entry uses a background poll end that does not need the
+  room's active timeline; it is kept across restarts and while a room mirror is
+  empty, and removed only on an observed end/redaction, a known leave, or an
+  accepted background end. Voter ids are fetched on demand (`mx_rust_timeline_poll_voters`)
+  and never enter row JSON; results copy and the accessible summary are built
+  from the authoritative response events.
 - **Mark all rooms read automatically (2026-11-05).** Off (default) / 15 /
   30 / 60 minutes / custom 5..1440, a device setting. `AutoMarkReadController`
   runs one pass per interval for the active account only, through
@@ -2301,6 +2397,19 @@ advice) by `rust/src/profilefields.rs` and `ProfileFieldsManager`
 - The room-list preview never shows a removed message: matrix-sdk's latest
   event skips them and the preview backfill does too.
 
+### Remove later (Labs)
+
+- Off by default. Enables a "Remove later…" action on this account's own sent
+  messages, and a "Scheduled removals" list in Settings › Labs.
+- Lightning asks the server to redact the selected events when this account is
+  signed in and online at the chosen time. If it is offline, the request waits
+  for the next connection; a scheduled job is cancelled before dispatch or
+  retried after a permanent failure.
+- People who already saw a message may keep copies. Downloaded files,
+  notifications already shown, exports and server backups are outside the
+  guarantee, and an unconfirmed server redaction is never shown as removed.
+  A "Save As" file is never deleted or rewritten by a scheduled removal.
+
 ### Media rows and the viewport band (2026-09-05)
 
 - An image row asks the media bridge for its picture only while it lies inside
@@ -2403,18 +2512,21 @@ people is most of their conversations. The local index is the other half: a
 SQLite FTS5 database of the plaintext this client already holds, so an
 encrypted room searches exactly like a public one.
 
-It does not introduce decrypted text to disk. The SDK's own event cache already
-persists it (`encode_event` serializes the whole `TimelineEvent` including its
+It does not introduce decrypted text to disk where the SDK store is
+unprotected: the SDK's own event cache already persists it
+(`encode_event` serializes the whole `TimelineEvent` including its
 `Decrypted` variant, `encode_value` is a no-op with no cypher configured, and
 Lightning opens `sqlite_store(path, None)`), so the index is a second copy of
-something already present, in a form that is faster to query. **Encrypting the
-store at rest is a separate, open decision** — `sqlite_store` builds ONE config
-for the state, event-cache, media and crypto stores, and matrix-sdk-sqlite
-mints a new cipher when it finds none, so a passphrase would leave every
-existing install unable to decode its own account pickle.
-(2026-09-30: the MEDIA store alone now has its own key, through
-`ClientBuilder::store_config` — see "The SDK media store is encrypted at rest"
-above. The event cache this index duplicates is unchanged.)
+something already present, in a form that is faster to query. See
+`docs/store-encryption.md` for the protected modes: a freshly created
+protected account holds its stores under per-store keys, and the search
+index then opens keyed (SQLCipher, its own key) and is rebuilt encrypted
+rather than replaced with plaintext when its key is missing or wrong —
+search reports locked instead. The SQLCipher search resource gate was
+measured on Linux at `7b5287f0` (section 6.2 of that document); other
+platforms and package lanes remain NOT TESTED there, and an account whose
+search encryption is unavailable is reported partly protected, never
+protected, until the index actually opens keyed.
 
 * **The index lives in the account's own store directory**, so it is deleted
   with the account and inherits the same 0700 protection as the SDK store.
@@ -2786,6 +2898,63 @@ record when the single write begins. Entries older than seven days are pruned.
 
 Live behaviour (a real room walk, decrypting real encrypted media, opening the
 page in browsers): NOT TESTED.
+
+### Portable backup: recovery bundle (A) and offline archive (B)
+
+Two products with different promises, labelled apart in copy (`docs/portable-backup.md`
+is the format contract; this is the behaviour contract):
+
+- **Recovery bundle (A)** holds SDK-encrypted room keys plus optional portable
+  settings and a readable manifest — **no message text, no media**. Restore
+  signs in normally, imports keys, and history comes from the server by sync
+  and late decryption. A bundle can never make missing server history appear.
+- **Offline archive (B)** is one age-encrypted file (maintained `age` 0.12.1,
+  strict generated-entry uncompressed tar inside, no custom crypto) holding
+  the selected rooms' records as exported: JSONL per room, optional media,
+  an optional settings entry the format permits but the current export does
+  not write, and a final manifest binding every entry's SHA-256 and
+  per-room coverage. It restores **nothing** into a live account and is never
+  an SDK event-cache import. The native viewer (`ArchiveViewer`, backed by an
+  ephemeral encrypted index destroyed on close) opens it offline with no
+  account, no composer/trust actions and no automatic network or autoplay;
+  included media renders only after integrity validation, missing media and
+  coverage gaps are shown, not hidden.
+
+Export (`ArchiveExportDialog`, `app.startArchiveExport`, `app.archiveExport` =
+`ArchiveExportController`) reuses the room-export walk — never a second
+history fetch — streaming pages through a bounded queue (16 MiB of queued
+record bytes; a record that cannot fit after draining aborts the export) with
+a capped set of emitted event IDs, so memory does not scale without bound
+with room size. Scope (rooms, range), the separate
+archive passphrase and the media budget (off by default; explicit MB budget
+when on) are immutable while running, and no fetch starts before the user
+confirms. A redaction observed for an already-emitted record aborts the
+unpublished export; one still queued is scrubbed before it is written. The
+encrypted file is staged privately beside the target and published by rename
+only after the writer finished, flushed and synced, and only with overwrite
+consent captured before the write; every pre-commit failure (cancel, account
+change, writer/flush/rename failure) leaves a prior valid file untouched and
+removes staging. Only one export runs per process (a process-wide gate in
+`ArchiveExportController`); opening an archive is guarded per controller
+instance, so an export and an open may run concurrently. The result states
+rooms/messages exported plus omitted/failed media and coverage completeness —
+"complete" means all history
+this account could retrieve within the chosen scope and limits, never all
+events ever sent. Neither file contains tokens, device private identity,
+crypto stores or authenticated URLs. A forgotten archive passphrase is
+unrecoverable, and redacting a message later cannot reach copies of an
+archive already exported; the dialog and docs say both plainly.
+
+Evidence is automated suites (`archive` Rust codec/index tests,
+`archive-coverage`, `archive-history-sink`, `archive-media-sink`,
+`archive-export-controller`, `archive-export-qml`, `archive-model`,
+`archive-viewer-qml`) measured on code tip
+`d4ce36e9e04534a63349172a87b44815b7906d13` (focused pipeline 3188309639:
+Rust-tree ctest 7/7 passed, zero `FAIL!` lines; cargo `archive` filter
+25 passed, 0 failed, 1 ignored); landing-tip re-runs are the authority
+for exact totals in both CTest trees and cargo; the
+Stage A fresh-device and Stage B live protocols in
+`docs/portable-backup.md` are NOT TESTED until run for real.
 
 ### The message box (composer) controls
 
@@ -3507,12 +3676,131 @@ legacy Megolm sessions — and the settings copy says so.
 
 **RESTART TO APPLY**, said plainly in the UI. matrix-sdk 0.18 exposes no
 runtime setter for either half — `decryption_settings()` is read-only and
-there is no recipient-strategy setter — so the alternative would be
-rebuilding the client, store and timeline registry underneath the user. It is
-a process global read at client-BUILD time for the same reason:
-`build_client` is the one path for password login, OAuth and the auth probe.
+there is no recipient-strategy setter — so a settings change cannot reach a
+client that is already built. The setting is read when a handle is built and
+captured on that handle (`RustSdkMatrixClient::trustSnapshot`,
+`labs::TrustPolicy`), including a background profile's choice across promotion;
+the UI shows configured, effective and pending-reconnect separately.
 
-Live validation: **NOT TESTED**.
+Conformance. "Executed" names a registered test case in this tree that the CI
+run executes; state is claimed per client, never inferred from a setting being
+present.
+
+| Behaviour | State | Implementation | Test evidence |
+|---|---|---|---|
+| Post-login recovery prompt | Supported | `CryptoBootstrapModel::needsRecoveryKey`/`statusMessage`, `qml/HomePane.qml` `homeSecurityCard` | `crypto-bootstrap-model` `verifiedWithoutBackupFallsBackToRecoveryKey`, `unansweredRequestEscalatesToManualRecovery`, `unverifiedIdentityBlocksRequests` (executed) |
+| Cross-signing setup prompt | Client-specific: settings action only, never automatic | `qml/CrossSigningSetupCard.qml`, `SettingsScreen.qml` `backupEnableButton`, `BackupController::runCrossSigning` | `backup-controller` `crossSigningActionsAreAccepted`, `anExistingRecoveryKeyNeedsAnExplicitChoice`; `encryption-prompts-stale-state` `hidingTheCardDisarmsTheResetConfirmation` (executed) |
+| Own-session verification offer | Supported, explicit only | `SettingsScreen.qml` `strictTrustCard.strictTrustVerificationOffer`, `AppController::startOwnVerification` | `privacy-settings-qml` `theStrictTrustVerificationOfferIsExplicitAndCancelable` (executed) |
+| Other-user verification start | Partial: controller and Rust only, no profile entry point in this tree | `AppController::beginUserVerification`/`startUserVerification`, `identities::other_user::start`, `VerificationPanel.qml` DM-side-effect copy | `verification-flow` `outgoingStartNeedsAnExplicitTargetAndKeepsIncomingOtherUser` (executed); cargo `identities::other_user` `absent_dm_creates_one_dm_for_the_intended_user`, `existing_dm_reuses_the_room_and_targets_the_intended_user`, `removed_peer_is_reinvited_before_the_request`, `own_identity_is_refused_without_any_request`, `stale_lifecycle_is_refused_without_any_request` (executed). No QML caller of `beginUserVerification`; `VerificationPanel.qml` can only complete an already-started flow. |
+| Both MSC4153 knobs from one setting | Supported | `labs::TrustPolicy::room_key_recipient_strategy`/`sender_device_trust_requirement`, `build_client` | cargo `strict_trust_off_keeps_the_sdk_defaults`, `strict_trust_on_selects_identity_based_sending_and_cross_signed_or_legacy_receiving` (executed) |
+| Configured vs effective vs pending restart | Supported | `labs::TrustPolicy::report`, `SessionDiagnostics::strictTrust*`, `SettingsScreen.qml` labels | `session-diagnostics` `reportPendingReconnectSeparatesCapturedFromConfigured`, `reportLeavesTrustUnknownWithoutABuiltClient`, `reportKeepsAdoptedBackgroundPolicyAndRedactsIdentifiers` (executed); cargo `strict_trust_setting_changes_after_build_are_pending_not_applied`, `strict_trust_background_profile_overrides_the_setting_and_survives_promotion`, `login_ok_carries_the_built_trust_snapshot`, `a_setting_change_after_build_keeps_the_emitted_snapshot` (executed) |
+| Call media keys under the captured policy | Supported | `RustClient::call_key_recipient_strategy`, `rtc::send_media_key_with` | cargo `call_key_sends_follow_the_handles_captured_trust_strategy` (executed) |
+| UTD cause categories | Supported | `timeline::utd_category`, `RustTimelineIngest`, `MessageDelegate.qml` | `media-placeholder-qml` `senderTrustFailuresHaveTheirOwnCopy` (executed); cargo `every_sdk_utd_cause_keeps_its_actionable_category` (executed) |
+| Local send-policy refusal and action | Supported | `rooms::send_policy_refusal`, `RustTimelineIngest`, `MessageDelegate.qml`, `AppController::openSendPolicyRecovery` | `send-policy-failure-qml` `aRefusedSendNamesItsPolicyCause`, `aSessionPolicyActionStartsVerificationWithoutResending`, `aChangedIdentityActionOpensReviewWithoutResending`, `aStaleAccountCannotOpenTheRecoveryFlow`, `nonPolicyFailuresOfferNoPolicyAction` (executed); cargo `send_refusal_maps_every_typed_policy_variant`, `send_refusal_maps_the_send_queue_wedge_variants`, `send_refusal_timeline_carries_each_typed_category_and_users` (executed) |
+| Room identity-warning stream | Partial: Rust produces it; no Qt consumer or wrapper in this tree | `identities::Registry` (`identity_warnings`), `mx_rust_identity_pin`/`mx_rust_identity_withdraw_verification` | cargo `nonempty_initial_snapshot_reports_each_warning_kind`, `pinned_after_pin_violation_removes_the_warning_without_trust`, `verified_after_verification_violation_removes_the_warning_without_trust`, `every_visible_room_has_its_own_single_subscription`, `close_then_reopen_discards_old_generation_and_queued_events`, `account_change_retires_every_generation`, `warning_entries_carry_the_reviewed_fingerprint`, `pin_acknowledges_only_the_reviewed_identity`, `withdraw_never_runs_a_verification`, `a_changed_identity_is_refused_before_acting` (executed). No C++/QML consumer; the FFI has no wrapper. |
+| Own-device secret request (gossip) | Supported | `install_event_handlers` `ToDeviceSecretSendEvent`, `queue_missing_secret_requests`, `emit_crypto_bootstrap("secret_request")`, `CryptoBootstrapModel` | `crypto-bootstrap-model` `secretRequestAttemptsRefineWaitingState`, `unverifiedIdentityBlocksRequests`, `exhaustedLadderEscalatesExplicitly`, `secretResponseNamesProcessingState` (executed); cargo `secret_request_event_shape_matches_bootstrap_events` (executed) |
+| Room-key request and forwarding | Supported (SDK feature; both halves) | `rust/Cargo.toml` `automatic-room-key-forwarding`, SDK `should_share_key`/`is_any_verified`; see E2EE above | cargo `utd_recovery_tests` `a_failure_asks_our_verified_device_for_the_key`, `no_request_goes_out_without_a_verified_device_of_ours`, `an_undecryptable_event_fetches_its_key_from_the_backup`, `without_a_backup_key_a_failure_fetches_nothing` (executed) |
+| Lifecycle ownership | Supported | `identities::Registry::sync_visible` (one subscription per visible room, abort on last close/account change), `AppController::openSendPolicyRecovery` account check | cargo `every_visible_room_has_its_own_single_subscription`, `reload_retires_the_other_open_room_and_keeps_the_target`, `close_then_reopen_discards_old_generation_and_queued_events`, `account_change_retires_every_generation`, `a_retired_account_receives_no_identity_outcome` (executed); `send-policy-failure-qml` `aStaleAccountCannotOpenTheRecoveryFlow` (executed) |
+
+The identity-warning stream is a warning source, not a trust directory: the
+SDK reports `Pinned` for a departed user, and the module removes the warning
+for `Pinned`/`Verified`/membership removal without promoting trust. Absence of
+a warning is not a verification badge.
+
+Live validation: **NOT TESTED**. A live check must enable strict trust on an
+unverified session and confirm configured/effective/pending, cancel and
+restart, then exercise calls and older untrusted history with a second device;
+verify another user explicitly and confirm the DM/invite side effect; confirm
+pin/withdraw and identity warnings once a UI consumes them; and confirm both
+directions of the key-request/forwarding routes after verification.
+
+### Identity warnings, pin and verification
+
+Room-scoped SDK identity warnings are a review aid, not a trust badge and not
+a trust audit.
+
+**Scope is the visible room.** `sync_identity_views` (`rust/src/lib.rs`) mirrors
+the timeline registry's currently open room views into
+`identities::Registry::sync_visible`; `start_identity_subscription` creates one
+`Room::subscribe_to_identity_status_changes` stream per room. Identical open
+views share the subscription; closing the last view cancels it; a reopen gets a
+fresh generation. No subscription is created for a joined room that is not
+open, and there is no background scan. A key change in a room that is not open
+therefore produces no banner until that room is opened again.
+
+**States.** `IdentityChangeModel` (`src/crypto/IdentityChangeModel.h`) exposes
+Idle, Loading, Ready and Failed per room. A subscription is Loading until the
+SDK's initial snapshot arrives; that snapshot may be empty. Ready-empty means
+"no warning in this snapshot", never "verified", and an update that arrives
+before the initial snapshot is discarded. Failed carries only the allow-listed
+category `room_unavailable` or `subscribe_failed`, never SDK text. Stale
+account lifecycles, view generations and revisions are ignored.
+
+**Only two states warn.** A `PinViolation` or `VerificationViolation` adds a
+warning entry. `Pinned`, `Verified` and membership removal remove that entry;
+they are not rendered as a trust value, and a member who leaves loses the
+banner without becoming verified or pinned. Display-name, avatar and other
+profile edits never become identity warnings
+(`ProfileActivityTest::profileChangesNeverBecomeIdentityWarnings`,
+`ProfileActivityTest::keyResetWarningSurvivesProfileChangesAndDeparture`).
+
+**Pin is acknowledgement, not verification.** `mx_rust_identity_pin` calls the
+SDK's `UserIdentity::pin()`, which records the identity presently shown as
+acceptable and clears its pin violation. It does not verify the peer, must
+never add a "verified" label, and is not a substitute for a verification flow.
+The action carries the reviewed public master-key fingerprint and the account
+lifecycle. The identity is fetched again before the write, and a changed
+fingerprint fails with `invalid` instead of acknowledging a different key. A
+missing identity is `not_found`, a failed lookup `network`, and a failed write
+`storage`; exactly one identity outcome is delivered, and a retired account
+receives none (`identities::tests::pin_acknowledges_only_the_reviewed_identity`,
+`identities::tests::a_changed_identity_is_refused_before_acting`,
+`identities::tests::a_missing_identity_is_reported_not_acknowledged`,
+`identities::tests::a_lookup_failure_is_one_network_outcome`).
+
+**Withdrawal is explicit and confirmed.** `mx_rust_identity_withdraw_verification`
+calls the SDK's `UserIdentity::withdraw_verification()` only after the user
+confirms it. It clears the SDK's local verification for that identity. It does
+not redact messages, re-encrypt history, unshare keys already sent, or assert
+that the peer's devices are compromised. The same fingerprint, lifecycle and
+single-outcome rules apply, and a successful action re-reads SDK facts instead
+of setting a verified flag optimistically
+(`identities::tests::withdraw_never_runs_a_verification`,
+`identities::tests::one_failure_outcome_and_no_second_event`,
+`identities::tests::a_retired_account_receives_no_identity_outcome`).
+
+**Profile facts stay separate.** The profile identity query returns `known`
+plus `verified`, `previously_verified` and `verification_violation` only when
+the SDK has an identity (`rust/src/aboutinfo.rs`;
+`E2eeBridgeTest::userClientTrustFactsSurviveTheBridge`). `known=false` or a
+failed query is Unknown, never "unverified"; these fields neither create nor
+suppress room warnings
+(`aboutinfo::tests::an_absent_identity_is_unknown_not_unverified`).
+
+**Verify is an explicit action.** When the other-user verification surface is
+present it uses the SDK's `request_verification_with_methods` and nothing else.
+The SDK may create a private DM or re-invite a peer who left one, then send the
+request there; the copy must say that before starting. Opening, focusing or
+merely displaying a profile or banner must not start verification, create a DM
+or invite anyone. A profile identity lookup may still query the homeserver,
+as described in `privacy.md`. A successful flow refreshes SDK facts; SAS/QR
+acceptance stays SDK-owned. In this tree the
+warning model and the pin/withdraw FFI exist, but the review banner, People
+badge, profile trust section and explicit other-user Verify action are not yet
+wired, so this paragraph binds that surface rather than claiming its copy is
+already on screen.
+
+Automated coverage: `identity-change-model` (states, stale revisions,
+generations and lifecycles, safe display fields,
+`tests/IdentityChangeModelTest.cpp`), `profile-activity` (profile edits and
+departure; `tests/ProfileActivityTest.cpp`), `e2ee-bridge` (profile identity
+facts; `tests/E2eeBridgeTest.cpp`), and the `identities::tests` Rust cases
+named above.
+
+Live validation: **NOT TESTED**. Still required: a real pin violation and
+verification violation with a peer client, a confirmed withdrawal, and an
+explicit other-user verification that creates or re-invites a DM. No live run
+was performed for this contract.
 
 ### Policy lists (Mjolnir-style moderation)
 
@@ -4562,6 +4850,66 @@ it reports a partial removal honestly and keeps the lock material when it
 cannot finish. The warning must never be presented as recovering the
 passcode or preserving the local encryption identity.
 
+### Local AI (Labs)
+
+Local AI is experimental and off by default. Every capability runs
+manually, on one user-chosen item, in a separate `lightning-ai-<engine>`
+runtime process over a binary-framed stdio protocol; the GUI links no
+inference engine. Results are transient plain text beside the unchanged
+original, labelled with engine and model. Inference makes no network
+request and inherits a minimal environment; that emptiness is not a
+sandbox claim — the subprocess boundary is crash and lifetime isolation,
+runtime stderr is drained and discarded, and no input or result is
+written to disk, settings, caches or the search index. Models are never
+bundled: the Labs page downloads a catalog entry only on an explicit
+click (pinned URL, size and SHA-256, HTTPS to the entry's listed hosts
+only) or imports a local file, which is copied into the model store,
+hashed, and probed by the runtime process before it counts as installed.
+With the master switch or a capability off, no runtime is spawned and no
+model is opened.
+
+Installed layout. `AiEngineRegistry` searches, first hit per engine:
+`$LIGHTNING_AI_RUNTIME_DIR`, `<appDir>/ai-runtimes` (dev builds),
+`<appDir>/../libexec/lightning`, then `<appDir>` itself. That covers the
+Nix/FHS prefix (`<prefix>/bin` -> `<prefix>/libexec/lightning`), Flatpak
+(`/app/bin` -> `/app/libexec/lightning`), AppImage
+(`$APPDIR/usr/bin` -> `$APPDIR/usr/libexec/lightning`), Windows next to
+the binary, and a macOS bundle's own `Contents/MacOS`. Gating is per
+engine at configure time (`LIGHTNING_AI_WHISPER/TESSERACT/BERGAMOT/LLAMA`
+= AUTO|ON|OFF); the configure log prints `Local AI runtimes:
+whisper=... tesseract=... bergamot=... llama=...`.
+
+`--ai-status` is the package-inspection flag: no accounts, QML, settings,
+models or network. It hello-probes each found runtime and prints, in
+fixed order for whisper, tesseract, bergamot, llama,
+`engine=<id> installed=yes path-found=yes version=<v> capabilities=<ids>`
+for a runtime whose hello identity matches its filename, otherwise
+`engine=<id> installed=no path-found=yes|no`, then
+`local-ai compiled-in: yes|no`, and exits 0. Versions are sanitised to a
+safe token; no path, model data or credential can appear. A renamed,
+foreign or hung runtime reads as not installed — presence in this output
+is never inference evidence, and a model-dependent test skip is never
+counted as a successful transcription, OCR or translation. Package
+validators judge the transcript through `ai_status_check` in
+`packaging-ci/scripts/lib.sh`: `required` dies on a missing capability,
+`warn` records it during a declared incomplete lane, `off` accepts a
+build with Local AI compiled out.
+
+Lanes. The Nix package requires whisper, tesseract and llama on Linux
+and Bergamot on Linux x86_64 (`nix/package.nix`); on every other target
+Bergamot is explicitly OFF, not an AUTO pass, because its derivation is
+Linux-x86_64 only. Every other format ships no runtime yet: Flatpak
+(PKG-AI-04/05), AppImage/deb/rpm (PKG-AI-06/07), Windows (PKG-AI-08/09),
+macOS (PKG-AI-10/11, Bergamot excluded) and Snap (PKG-AI-13/14) run the
+validator in `warn` mode until their lane lands, then promote to
+`required` with the engine list in `lib.sh`. Bergamot is expected only in
+the Flatpak set because its pinned prefix builds on Linux x86_64 only and
+no PKG-AI card stages it in AppImage/deb/rpm (Windows/macOS/Snap likewise
+excluded) — do not add it to another lane's expected set without a card.
+Until a person runs a real
+model through each installed package, every capability on every lane is
+LIVE: NOT TESTED.
+
 ### Local AI transcription
 
 - Transcription is manual and local. The result block renders under the
@@ -4576,6 +4924,146 @@ passcode or preserving the local encryption identity.
   A source without a media key cannot start or redirect playback.
 - The UI contract does not establish engine accuracy, inference time or peak
   memory; those require the real-engine evidence on the authorized test host.
+
+### Local AI translation
+
+- Translation is manual and local. The result bar names the resolved source
+  and target languages, the device and the inaccuracy caveat only for a
+  completed result; it never reports a translation from an empty catalog or
+  a missing engine.
+- Source and target pickers offer only installed language pairs (direct, or
+  pivoting through English when both halves are installed) and rerun the job
+  in the same pane and thread view, so the originating pane keeps its source.
+  Changing the pair keeps the picker instance and its focus.
+- "Show original only" hides the translation text alone; the original
+  message, its media and its edit state are never changed or hidden. An
+  Arabic-script target (`ar`, `he`, `fa`, `ur`) lays the result out
+  right-to-left even when the translated text itself is Latin script.
+- Editing or replacing the source fails the result with `source_changed`
+  and withdraws that claim; redacting it removes the result. The default
+  target setting (`localAi/translation/target`) is device-local: the Labs
+  choice is "Interface language" or an installed target language, and with
+  no model installed the card says so instead of offering a choice.
+### Collaborative documents: replay limits and measured bounds
+
+- Budgets (pinned by `document_default_limits_match_the_reviewed_budgets`):
+  64 KiB rendered UTF-8, 4 MiB total accepted encoded changes, 20,000 changes,
+  512 actors, 256 heads, 256 unresolved changes and 1 MiB unresolved bytes;
+  helper frames are capped at 16 KiB headers and 64 KiB payloads. Exceeding a
+  budget is a finite `limit_*` refusal with the prior state unchanged, never
+  truncation labelled complete. Limits are never inferred from input byte
+  size alone.
+- Asserted bounds observed on the Linux CI runner (GitLab
+  `saas-linux-2xlarge-amd64`, Rust backend tree, focused pipeline
+  3191510220 on 2026-12-13): a 64 KiB rendered ingest
+  and the full 512-actor budget (init actor plus 511 ingested) each
+  completed within the asserted 10 s bound; 12 repeated
+  helper admit/exchange/terminate cycles (echo, over-memory and hanging
+  fixtures) left no helper process alive and parent `VmRSS` growth within
+  the asserted 16 MiB of the post-warmup baseline; a hanging helper exchange
+  run on an offloaded thread returned at its asserted 800 ms deadline with
+  the helper reaped and its pid dead. That is bounded cancellation in the
+  configuration production uses (`DocumentWorker` is owned by the Rust
+  coordinator's background thread, `rust/src/document/worker.rs`), not a
+  measured GUI-thread property of the guard. These figures are asserted
+  bounds passed on that runner, not distributions. Helper CPU time and
+  helper peak RSS were not measured in this card; guard CPU/memory
+  enforcement evidence is `document-worker-linux-limits` (pj-doc-21). Gates:
+  `document-worker` (`frameCapsAcceptAtTheCapAndRefuseOneByteOver`,
+  `repeatedCyclesLeaveNoHelperAndNoParentGrowth`,
+  `hangingHelperExchangeReturnsAtDeadlineAndIsReaped`), the Rust tests
+  `document_rendered_text_at_cap_accepted_over_cap_rejected_unchanged`,
+  `document_actors_at_cap_accepted_next_actor_rejected_unchanged`,
+  `document_heads_at_cap_accepted_next_head_rejected_unchanged`,
+  `document_pending_at_cap_accepted_next_unresolved_rejected_then_drains`,
+  `document_pending_bytes_rejected_before_the_count_cap`,
+  `document_change_count_at_reduced_cap_accepted_next_rejected_unchanged`,
+  `document_total_change_bytes_at_cap_accepted_next_change_rejected_unchanged`,
+  `document_hostile_garbage_changes_are_rejected_without_state_change` and
+  `document_dependency_heavy_change_waits_for_every_head`. The 20,000-change
+  and 4 MiB totals are exercised exactly at reduced caps through the same
+  checks; their default values are pinned, not re-ingested at full size.
+- Windows and macOS helper guards: NOT RUN (pj-doc-22/23 parked for the
+  platform lanes). No unchecked helper runs on those platforms; the document
+  feature must not be advertised there until a guard lane qualifies it.
+
+### Collaborative documents: native editor contract and verified scope
+
+- Scope: plain text only, explicit creation only. Entry is the room overflow
+  (`Documents…`, `New document…`); there is no permanent rail or toolbar entry.
+  A document belongs to one room; its identity is the server event ID of its
+  creation event. Creation needs a server acknowledgement before editing
+  (`creating` until the root event ID arrives); a title is at most 120 scalar
+  values and is immutable in v1. Offline, no shared document is claimed to
+  exist.
+- Status is queue truth, not local optimism: `Saving…`, `Saved on this
+  device` (SDK queue accepted, not yet server-shared), `Shared` (only on the
+  SDK sent confirmation), `Offline` (device queue states while the app is
+  disconnected), `Incomplete` for a failed batch, and `Unavailable` for
+  blocked/unsupported/loading-root states. Failed queue writes leave edits
+  visibly unsaved in memory and never re-queue silently. Closing with
+  memory-only edits requires an explicit Keep editing / Save and close /
+  Discard changes choice; there is no hidden plaintext rescue file, settings
+  entry or clipboard write. Typing and paste enter as one UTF-16 span; local
+  batches flush after 300 ms idle or 2 s maximum.
+- Remote patches never echo as local edits and preserve the user's selection
+  and focus; during IME composition remote updates are buffered and rebased,
+  and ending composition after permission loss inserts nothing. Undo is
+  disabled for shared mutations (Ctrl+Z/Ctrl+Shift+Z/Ctrl+Y are swallowed, and
+  the editor says so): there is no granular undo of another user's edit.
+  Recovery is a named version restore instead.
+- Versions: a label is at most 80 scalar values, heads at most 256 and must
+  resolve in this document; sender and server timestamp are provenance.
+  Viewing a version never mutates the current text. Restore is a new edit
+  behind a preview showing current and saved text; if heads change while the
+  preview is open it goes stale, refreshes, and must be confirmed again.
+  Cancel changes nothing. Restore never rewinds or replaces CRDT history.
+- Permissions are room-level only (no per-document access list): current
+  membership and send power decide editing, re-checked before queue
+  admission, with server denial authoritative. Losing permission blocks new
+  submissions and makes the editor read-only without dropping or rerouting
+  pending work through another account; leaving the room clears the captured
+  scope. Helper missing, unsupported or unadmitted renders the editor
+  read-only `Unavailable` with the build-availability explanation. No helper
+  process is spawned before the first document exchange, and no document text
+  work runs while no document is open.
+- Redaction: a redacted root removes the document entry and clears its
+  text/version views; a redacted required change makes history incomplete
+  and read-only rather than reconstructing from a cached snapshot. Neither
+  case can erase copies already read or exported by other devices — no
+  erasure guarantee is made or implied.
+- Privacy: this feature adds no plaintext document file, settings value,
+  search index or clipboard write and logs no document text (fixed category
+  strings only). The SDK send queue/event cache remain the persistence
+  owner. Screenshots for evidence use synthetic editor content only.
+- Verified scope (automated, this card): `document-editor-qml` (create
+  gating and signal, typing spans, remote patch without echo, selection and
+  focus preservation, IME commit/cancel/permission-loss, undo blocked,
+  version list/save, restore preview/stale-refresh/cancel/confirm, helper
+  missing, permission loss on overflow and sheet, unsaved-close choices,
+  save-and-close flush failure, narrow/large-text/RTL bounds),
+  `document-controller` (creating→shared gating, queued=saved-locally vs
+  sent=shared, queue-write and send failures, blocked/preserved pending
+  work, version/restore gates, stale-generation rejection),
+  `document-worker-admission`, `document-worker-layout`,
+  `document-worker-linux-limits` and `product-event-bridge`, plus the Rust
+  `document` tests (redacted root/change/version, history-incomplete
+  coverage). NOT TESTED by this card: any live GUI/server journey —
+  real-room create/edit/converge/reconnect, permission loss and redaction
+  against a server, Element fallback rendering, and the Windows/macOS
+  helper lanes. No live claim may be made from the suites above.
+- Production wiring limit, until the pane wiring lands: `TimelinePane`
+  passes no init change to `createDocument` (which refuses an empty one as
+  unsupported), binds no document list to `DocumentsSheet` and no version
+  snapshot to `DocumentEditor`, and has no handler for its
+  `saveVersionRequested`; no production caller feeds
+  `DocumentController::applyRemotePatch`/`appendEdits` (its
+  `localEditRequested` has no listener) and the Rust reducer activation
+  (`open_document_events`) has no caller. The real-window journey therefore
+  stops at the empty sheet / `Unavailable` editor today; the components are
+  proven only at the automated level above and must not be described as
+  live-proven.
+
 ### Reporting
 
 A report goes only to the administrators of the reporter's own homeserver
@@ -4646,3 +5134,119 @@ settings, caches or the search index, and logs carry scope kind, counts,
 durations and error category only. Model choice lives in Settings -> Labs ->
 Local AI; summaries make no network request, inference runs in the separate
 runtime process.
+
+### Collaborative documents: replay limits and measured bounds
+
+- Budgets (pinned by `document_default_limits_match_the_reviewed_budgets`):
+  64 KiB rendered UTF-8, 4 MiB total accepted encoded changes, 20,000 changes,
+  512 actors, 256 heads, 256 unresolved changes and 1 MiB unresolved bytes;
+  helper frames are capped at 16 KiB headers and 64 KiB payloads. Exceeding a
+  budget is a finite `limit_*` refusal with the prior state unchanged, never
+  truncation labelled complete. Limits are never inferred from input byte
+  size alone.
+- Measured on the Linux CI runner (GitLab `saas-linux-2xlarge-amd64`, Rust
+  backend tree, 2026-12-11): a 64 KiB rendered change and the full
+  512-actor budget (init actor plus 511 ingested) each completed within the
+  asserted 10 s bound; 12 repeated
+  helper admit/exchange/terminate cycles (echo, over-memory and hanging
+  fixtures) left no helper process alive and parent `VmRSS` growth within
+  16 MiB of the post-warmup baseline; a hanging helper exchange returned at
+  its 800 ms deadline while the parent event loop kept ticking. Gates:
+  `document-worker` (`frameCapsAcceptAtTheCapAndRefuseOneByteOver`,
+  `repeatedCyclesLeaveNoHelperAndNoParentGrowth`,
+  `hangingHelperKeepsParentEventLoopResponsive`), the Rust tests
+  `document_rendered_text_at_cap_accepted_over_cap_rejected_unchanged`,
+  `document_actors_at_cap_accepted_next_actor_rejected_unchanged`,
+  `document_heads_at_cap_accepted_next_head_rejected_unchanged`,
+  `document_pending_at_cap_accepted_next_unresolved_rejected_then_drains`,
+  `document_pending_bytes_rejected_before_the_count_cap`,
+  `document_change_count_at_reduced_cap_accepted_next_rejected_unchanged`,
+  `document_total_change_bytes_at_cap_accepted_next_change_rejected_unchanged`,
+  `document_hostile_garbage_changes_are_rejected_without_state_change` and
+  `document_dependency_heavy_change_waits_for_every_head`. The 20,000-change
+  and 4 MiB totals are exercised exactly at reduced caps through the same
+  checks; their default values are pinned, not re-ingested at full size.
+- Windows and macOS helper guards: NOT RUN (pj-doc-22/23 parked for the
+  platform lanes). No unchecked helper runs on those platforms; the document
+  feature must not be advertised there until a guard lane qualifies it.
+
+### Collaborative documents: native editor contract and verified scope
+
+- Scope: plain text only, explicit creation only. Entry is the room overflow
+  (`Documents…`, `New document…`); there is no permanent rail or toolbar entry.
+  A document belongs to one room; its identity is the server event ID of its
+  creation event. Creation needs a server acknowledgement before editing
+  (`creating` until the root event ID arrives); a title is at most 120 scalar
+  values and is immutable in v1. Offline, no shared document is claimed to
+  exist.
+- Status is queue truth, not local optimism: `Saving…`, `Saved on this
+  device` (SDK queue accepted, not yet server-shared), `Shared` (only on the
+  SDK sent confirmation), `Offline` (device queue states while the app is
+  disconnected), `Incomplete` for a failed batch, and `Unavailable` for
+  blocked/unsupported/loading-root states. Failed queue writes leave edits
+  visibly unsaved in memory and never re-queue silently. Closing with
+  memory-only edits requires an explicit Keep editing / Save and close /
+  Discard changes choice; there is no hidden plaintext rescue file, settings
+  entry or clipboard write. Typing and paste enter as one UTF-16 span; local
+  batches flush after 300 ms idle or 2 s maximum.
+- Remote patches never echo as local edits and preserve the user's selection
+  and focus; during IME composition remote updates are buffered and rebased,
+  and ending composition after permission loss inserts nothing. Undo is
+  disabled for shared mutations (Ctrl+Z/Ctrl+Shift+Z/Ctrl+Y are swallowed, and
+  the editor says so): there is no granular undo of another user's edit.
+  Recovery is a named version restore instead.
+- Versions: a label is at most 80 scalar values, heads at most 256 and must
+  resolve in this document; sender and server timestamp are provenance.
+  Viewing a version never mutates the current text. Restore is a new edit
+  behind a preview showing current and saved text; if heads change while the
+  preview is open it goes stale, refreshes, and must be confirmed again.
+  Cancel changes nothing. Restore never rewinds or replaces CRDT history.
+- Permissions are room-level only (no per-document access list): current
+  membership and send power decide editing, re-checked before queue
+  admission, with server denial authoritative. Losing permission blocks new
+  submissions and makes the editor read-only without dropping or rerouting
+  pending work through another account; leaving the room clears the captured
+  scope. Helper missing, unsupported or unadmitted renders the editor
+  read-only `Unavailable` with the build-availability explanation. No helper
+  process is spawned before the first document exchange, and no document text
+  work runs while no document is open.
+- Redaction: a redacted root removes the document entry and clears its
+  text/version views; a redacted required change makes history incomplete
+  and read-only rather than reconstructing from a cached snapshot. Neither
+  case can erase copies already read or exported by other devices — no
+  erasure guarantee is made or implied.
+- Privacy: this feature adds no plaintext document file, settings value,
+  search index or clipboard write and logs no document text (fixed category
+  strings only). The SDK send queue/event cache remain the persistence
+  owner. Screenshots for evidence use synthetic editor content only.
+- Verified scope (automated, this card): `document-editor-qml` (create
+  gating and signal, typing spans, remote patch without echo, selection and
+  focus preservation, IME commit/cancel/permission-loss, undo blocked,
+  version list/save, restore preview/stale-refresh/cancel/confirm, helper
+  missing, permission loss on overflow and sheet, unsaved-close choices,
+  save-and-close flush failure, narrow/large-text/RTL bounds),
+  `document-controller` (creating→shared gating, queued=saved-locally vs
+  sent=shared, queue-write and send failures, blocked/preserved pending
+  work, version/restore gates, stale-generation rejection),
+  `document-worker*` and `product-event-bridge`, plus the Rust `document`
+  tests (redacted root/change/version, history-incomplete coverage). NOT
+  TESTED by this card: any live GUI/server journey — real-room
+  create/edit/converge/reconnect, permission loss and redaction against a
+  server, Element fallback rendering, and the Windows/macOS helper lanes
+  above. No live claim may be made from the suites above. This landing is
+  code and automated evidence only: the PJ-DOC-20 encrypted three-client
+  live matrix (concurrent/offline edits, delayed keys, version
+  read/restore, permission removal, redaction, restart recovery, plain-room
+  admission repeat) is deferred until the production wiring below lands,
+  and remains NOT TESTED until a live run records it.
+- Production wiring limit, until the pane wiring lands: `TimelinePane`
+  passes no init change to `createDocument` (which refuses an empty one as
+  unsupported), binds no document list to `DocumentsSheet` and no version
+  snapshot to `DocumentEditor`, and has no handler for its
+  `saveVersionRequested`; no production caller feeds
+  `DocumentController::applyRemotePatch`/`appendEdits` (its
+  `localEditRequested` has no listener) and the Rust reducer activation
+  (`open_document_events`) has no caller. The real-window journey therefore
+  stops at the empty sheet / `Unavailable` editor today; the components are
+  proven only at the automated level above and must not be described as
+  live-proven.

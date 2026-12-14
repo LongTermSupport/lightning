@@ -60,6 +60,7 @@ public:
 
 Q_SIGNALS:
     void backendChanged();
+    void ownDeviceTrustChanged();
 
 private:
     QString m_backendName;
@@ -68,4 +69,5 @@ private:
     quint64 m_requestGeneration = 0;
     bool m_requestInFlight = false;
     bool m_queuedRequest = false;
+    bool m_retiringOwnDeviceTrust = false;
 };

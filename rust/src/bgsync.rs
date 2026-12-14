@@ -1376,7 +1376,7 @@ mod tests {
     // fails on a version that parked in media_results.
     #[test]
     fn a_downloaded_picture_never_touches_the_timeline_media_map() {
-        use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+        use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use matrix_sdk_base::RequestedRequiredStates;
 
@@ -1545,7 +1545,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_account_data_change_in_sync_reaches_cpp_with_its_scope() {
-        use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id};
+        use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id};
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use matrix_sdk_base::RequestedRequiredStates;
         use std::collections::VecDeque;
@@ -1601,7 +1601,7 @@ mod tests {
 
     #[test]
     fn a_read_asks_the_server_not_the_lagging_store() {
-        use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+        use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use matrix_sdk_base::RequestedRequiredStates;
 

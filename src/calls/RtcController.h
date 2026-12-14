@@ -49,8 +49,27 @@ public:
         /// The room is encrypted but call media E2EE is not active; refused
         /// rather than joined in the clear.
         MediaEncryptionUnavailable,
+        /// An encrypted stable member's sending device is not authenticated
+        /// yet; joining would start a different security mode in silence.
+        UnresolvedTrust,
     };
     Q_ENUM(JoinBlock)
+
+    enum class Capability {
+        LegacyAvailable,
+        StableAvailable,
+        DiscoveryFailed,
+        Unsupported,
+        ClosedSlot,
+        UnresolvedTrust,
+        Undiscovered,
+        NoTransport,
+        NoMediaTransport,
+        NetworkRoute,
+        NoPermission,
+        MediaEncryptionUnavailable,
+    };
+    Q_ENUM(Capability)
 
     explicit RtcController(QObject *parent = nullptr);
 
@@ -70,6 +89,8 @@ public:
 
     Q_INVOKABLE int participantCount(const QString &roomId) const;
     int authoritativeParticipantCount(const QString &roomId) const;
+    /// A bounded sticky projection or raw read makes this view incomplete.
+    Q_INVOKABLE bool membershipIncomplete(const QString &roomId) const;
     /// Whether the current read can prove a member absent: a complete source
     /// and neither Rust cap reached. A truncated read still names a normal
     /// source, so source alone is not enough.
@@ -94,6 +115,10 @@ public:
     Q_INVOKABLE QVariantList ownOtherDeviceCandidates(
         const QString &roomId) const;
 
+    /// This device's own live membership instance in the room (protocol,
+    /// memberId, joinedAtMs, deviceId), or an empty map when none is known.
+    QVariantMap ownMembership(const QString &roomId) const;
+
     QString mediaKeyTargetsJson(const QString &roomId) const;
 
     QString sessionFocusFor(const QString &roomId) const;
@@ -109,8 +134,13 @@ public:
     /// trailing slashes remain distinct. Never rewrite the advertised URL.
     static bool sameFocusUrl(const QString &left, const QString &right);
     bool usesLegacyFocusFor(const QString &roomId) const;
+    bool legacyFocusAllowsFreshMembership(const QString &roomId) const;
 
     Q_INVOKABLE JoinBlock joinBlock(const QString &roomId) const;
+    Q_INVOKABLE Capability capabilityFor(const QString &roomId) const;
+    Q_INVOKABLE QString capabilityReason(const QString &roomId) const;
+    /// Off until stable publishing is live-qualified; presence alone never claims stable.
+    void setStableQualified(bool qualified);
 
     void setCanPublishMembership(const QString &roomId, bool can);
     void setCurrentRoom(const QString &roomId, bool snapshotRequested = false);
@@ -155,6 +185,10 @@ public:
     /// negative lists the candidate but never marks it Move-eligible.
     void setDeviceTrustResolver(DeviceTrustResolver resolver);
 
+    /// Re-asks candidate trust for the current room after the eligible set
+    /// changed, without any participant change.
+    void notifyDeviceTrustChanged();
+
     /// Whether this room's media must be encrypted. Unknown fails closed to
     /// true, so the failure mode is a refused call, never a cleartext one.
     /// Asks the resolver rather than relying on callers having pushed a value.
@@ -169,6 +203,8 @@ private Q_SLOTS:
     void onSessionReceived(quint64 opId, const RtcSessionData &session);
     void onSessionReadFinished(quint64 opId, bool ok,
                                const QString &category);
+    void onSessionReadFailed(quint64 opId, const QString &roomId,
+                             const QString &category);
     void onSessionPoked(const QString &roomId);
     void onTransportsReceived(quint64 opId, bool serverAnswered,
                               const QString &category,
@@ -248,6 +284,7 @@ private:
     quint64 m_discoveryOp = 0;
     bool m_mediaEncryption = false;
     bool m_mediaAvailable = false;
+    bool m_stableQualified = false;
     // Mutable because the const roomEncrypted() remembers a resolver Yes, so
     // the irreversibility guard covers every room seen encrypted.
     mutable QHash<QString, RoomEncryption> m_encryptedRooms;

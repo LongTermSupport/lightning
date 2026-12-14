@@ -1,6 +1,7 @@
 #include <QtTest/QtTest>
 
 #include <QElapsedTimer>
+#include <memory>
 #include <QFont>
 #include <QSignalSpy>
 #include <QQmlComponent>
@@ -25,12 +26,14 @@ struct PollRecorder : MockMatrixClient {
     QString threadRoot;
     QString question;
     QStringList answers;
+    QStringList answerIds;
     bool undisclosed = false;
     int maxSelections = 0;
 
     quint64 createPoll(const QString &roomId, const QString &threadRootId,
                        const QString &pollQuestion,
-                       const QStringList &pollAnswers, bool pollUndisclosed,
+                       const QStringList &pollAnswers,
+                       const QStringList &pollAnswerIds, bool pollUndisclosed,
                        int pollMaxSelections) override
     {
         ++calls;
@@ -38,13 +41,14 @@ struct PollRecorder : MockMatrixClient {
         threadRoot = threadRootId;
         question = pollQuestion;
         answers = pollAnswers;
+        answerIds = pollAnswerIds;
         undisclosed = pollUndisclosed;
         maxSelections = pollMaxSelections;
         if (refuse)
             return 0;
         return MockMatrixClient::createPoll(roomId, threadRootId, pollQuestion,
-                                            pollAnswers, pollUndisclosed,
-                                            pollMaxSelections);
+                                            pollAnswers, pollAnswerIds,
+                                            pollUndisclosed, pollMaxSelections);
     }
 };
 
@@ -95,6 +99,7 @@ class CreatePollDialogKeysTest : public QObject
     std::unique_ptr<AppController> app;
     std::unique_ptr<QQmlEngine> engine;
     std::unique_ptr<QObject> windowObj;
+    std::unique_ptr<QObject> fakeTarget;
     QObject *dialog = nullptr;
     QQuickItem *content = nullptr;
     QQuickWindow *window = nullptr;
@@ -195,6 +200,34 @@ class CreatePollDialogKeysTest : public QObject
         settle();
         content = dialog->property("contentItem").value<QQuickItem *>();
         QVERIFY(content);
+    }
+    QObject *makeRecordingTarget()
+    {
+        QQmlComponent comp(engine.get());
+        comp.setData("import QtQml\n"
+                     "QtObject {\n"
+                     "  signal pollCreateFinished(bool ok, string transactionId)\n"
+                     "  property int dateCalls: 0\n"
+                     "  property string roomId: \"!poll:test.local\"\n"
+                     "  property string rootEventId: \"\"\n"
+                     "  property string lastQuestion: \"\"\n"
+                     "  property var lastAnswers: []\n"
+                     "  property var lastIds: []\n"
+                     "  property int lastMax: 0\n"
+                     "  property bool acceptPoll: false\n"
+                     "  function createPollWithIds(q, answers, ids, undisclosed, maxSelections) {\n"
+                     "    dateCalls = dateCalls + 1; lastQuestion = q;\n"
+                     "    lastAnswers = answers; lastIds = ids;\n"
+                     "    lastMax = maxSelections; return acceptPoll\n"
+                     "  }\n"
+                     "  function createPoll(q, answers, undisclosed, maxSelections) {\n"
+                     "    lastQuestion = q; lastAnswers = answers; return acceptPoll\n"
+                     "  }\n"
+                     "}", QUrl());
+        QObject *object = comp.create();
+        if (!object)
+            qWarning("%s", qPrintable(comp.errorString()));
+        return object;
     }
     QVariant eval(const QString &js)
     {
@@ -343,7 +376,7 @@ private Q_SLOTS:
     void anAcceptedPollIsRetiredOnceAndNeverSentTwice()
     {
         setup();
-        QSignalSpy finished(app->composer(), SIGNAL(pollCreateFinished(bool)));
+        QSignalSpy finished(app->composer(), SIGNAL(pollCreateFinished(bool,QString)));
         QVERIFY(finished.isValid());
         app->composer()->setRoomId(QStringLiteral("!poll:mock.local"));
         fillValidPoll();
@@ -377,7 +410,7 @@ private Q_SLOTS:
                  "the retargeted poll still considers its target current");
         QTRY_VERIFY(!dialog->property("opened").toBool());
         app->composer()->setText(QStringLiteral("new room draft"));
-        QSignalSpy finished(app->composer(), SIGNAL(pollCreateFinished(bool)));
+        QSignalSpy finished(app->composer(), SIGNAL(pollCreateFinished(bool,QString)));
         QVERIFY(finished.isValid());
         QVERIFY(QMetaObject::invokeMethod(dialog, "submit"));
         settle();
@@ -402,7 +435,8 @@ private Q_SLOTS:
         QVERIFY(!findVisual(content, QStringLiteral("createPollCancelButton"))->isEnabled());
         QVERIFY(!findVisual(content, QStringLiteral("createPollCloseButton"))->isEnabled());
         QVERIFY(!findVisual(content, QStringLiteral("createPollSubmitButton"))->isEnabled());
-        QMetaObject::invokeMethod(app->composer(), "pollCreateFinished", Q_ARG(bool, true));
+        QMetaObject::invokeMethod(app->composer(), "pollCreateFinished",
+                                  Q_ARG(bool, true), Q_ARG(QString, QString()));
         settle();
         QVERIFY(!dialog->property("opened").toBool());
         teardown();
@@ -461,7 +495,7 @@ private Q_SLOTS:
         setup();
         PollRecorder recorder;
         app->composer()->setClient(&recorder);
-        QSignalSpy finished(app->composer(), SIGNAL(pollCreateFinished(bool)));
+        QSignalSpy finished(app->composer(), SIGNAL(pollCreateFinished(bool,QString)));
         QVERIFY(finished.isValid());
         QQuickItem *q = findVisual(content, QStringLiteral("pollQuestionField"));
         q->setProperty("text", "Lunch?");
@@ -640,6 +674,200 @@ private Q_SLOTS:
         QVERIFY2(flick->property("contentY").toReal() > 0,
                  "PageDown did not scroll the poll body");
         teardown();
+    }
+
+    void anUndisclosedPollDoesNotClaimAnonymousVotes()
+    {
+        setup();
+        QQuickItem *vote = findVisual(content, QStringLiteral("pollPreviewVoteLine"));
+        QVERIFY(vote);
+        QVERIFY2(!vote->property("text").toString().contains(
+                     QStringLiteral("anonymous"), Qt::CaseInsensitive),
+                 "an undisclosed poll claimed anonymous votes");
+        eval(QStringLiteral("undisclosedSwitch.checked = true"));
+        settle(50);
+        QVERIFY(vote->property("text").toString().contains(
+                    QStringLiteral("hidden"), Qt::CaseInsensitive));
+        QVERIFY2(!vote->property("text").toString().contains(
+                     QStringLiteral("anonymous"), Qt::CaseInsensitive),
+                 "an undisclosed poll claimed anonymous votes");
+        teardown();
+    }
+
+    void submittingAPollStartsAndCancelsOnePendingClose()
+    {
+        setup();
+        fakeTarget.reset(makeRecordingTarget());
+        QVERIFY(fakeTarget);
+        dialog->setProperty("target", QVariant::fromValue(fakeTarget.get()));
+        eval(QStringLiteral("targetAtOpen = target"));
+        eval(QStringLiteral("target.acceptPoll = true"));
+        const QVariant ready = eval(QStringLiteral(
+            "questionField.text = 'Lunch?';"
+            "answerModel.setProperty(0,'answerText','red');"
+            "answerModel.setProperty(1,'answerText','blue');"
+            "var c = new Date(Date.now() + 86400000);"
+            "closeSwitch.checked = true;"
+            "closeDateField.text = Qt.formatDate(c, 'yyyy-MM-dd');"
+            "closeTimeField.text = '12:00';"
+            "closeRevision = closeRevision + 1;"
+            "bumpAnswerRevision(); formValid"));
+        QVERIFY2(ready.toBool(), "fixture: the poll form must be valid");
+        eval(QStringLiteral("submit()"));
+        QCOMPARE(eval(QStringLiteral("app.pollClose.pendingCount()")).toInt(), 1);
+        QMetaObject::invokeMethod(fakeTarget.get(), "pollCreateFinished",
+                                  Q_ARG(bool, false), Q_ARG(QString, QString()));
+        settle();
+        QCOMPARE(eval(QStringLiteral("app.pollClose.pendingCount()")).toInt(), 0);
+
+        eval(QStringLiteral("target.acceptPoll = false; sendFailed = false;"
+                            "questionField.forceActiveFocus(); submit()"));
+        QCOMPARE(eval(QStringLiteral("app.pollClose.pendingCount()")).toInt(), 0);
+        teardown();
+    }
+
+    void datePollIdsEncodeTheStartAndDuration()
+    {
+        setup();
+        eval(QStringLiteral(
+            "dateMode = true;"
+            "questionField.text = 'Lunch?';"
+            "answerModel.setProperty(0,'dateText','2026-12-01');"
+            "answerModel.setProperty(0,'timeText','18:00');"
+            "answerModel.setProperty(0,'durationIndex',2);"
+            "answerModel.setProperty(1,'dateText','2026-12-02');"
+            "answerModel.setProperty(1,'timeText','09:30');"
+            "answerModel.setProperty(1,'durationIndex',8);"
+            "bumpAnswerRevision()"));
+        QCOMPARE(eval(QStringLiteral("dateOptions().length")).toInt(), 2);
+        const qint64 start1 = eval(QStringLiteral(
+            "app.roomCards.toUtcMs('2026-12-01','18:00', tzBox.currentText)")).toLongLong();
+        const qint64 start2 = eval(QStringLiteral(
+            "app.roomCards.toUtcMs('2026-12-02','09:30', tzBox.currentText)")).toLongLong();
+        QVERIFY(start1 > 0 && start2 > start1);
+        QCOMPARE(eval(QStringLiteral("dateOptions()[0].id")).toString(),
+                 QStringLiteral("ltdt1.%1.30").arg(start1));
+        QCOMPARE(eval(QStringLiteral("dateOptions()[1].id")).toString(),
+                 QStringLiteral("ltdt1.%1.1440").arg(start2));
+        const QString text = eval(QStringLiteral("dateOptions()[0].text")).toString();
+        QVERIFY2(text.contains(QStringLiteral("18:00")), qPrintable(text));
+        QVERIFY2(text.contains(QStringLiteral("18:30")), qPrintable(text));
+        QVERIFY2(text.contains(eval(QStringLiteral("tzBox.currentText")).toString()),
+                 qPrintable(text));
+        teardown();
+    }
+
+    void aDatePollSendsItsIdsAndAppendsTheCloseTime()
+    {
+        setup();
+        fakeTarget.reset(makeRecordingTarget());
+        QVERIFY(fakeTarget);
+        dialog->setProperty("target", QVariant::fromValue(fakeTarget.get()));
+        eval(QStringLiteral("targetAtOpen = target"));
+        const QVariant ready = eval(QStringLiteral(
+            "dateMode = true;"
+            "questionField.text = 'Lunch?';"
+            "answerModel.setProperty(0,'dateText',"
+            " Qt.formatDate(new Date(Date.now() + 86400000), 'yyyy-MM-dd'));"
+            "answerModel.setProperty(0,'timeText','18:00');"
+            "answerModel.setProperty(1,'dateText',"
+            " Qt.formatDate(new Date(Date.now() + 172800000), 'yyyy-MM-dd'));"
+            "answerModel.setProperty(1,'timeText','09:30');"
+            "var c = new Date(Date.now() + 86400000);"
+            "closeSwitch.checked = true;"
+            "closeDateField.text = Qt.formatDate(c, 'yyyy-MM-dd');"
+            "closeTimeField.text = '12:00';"
+            "closeRevision = closeRevision + 1;"
+            "bumpAnswerRevision(); formValid"));
+        QVERIFY2(ready.toBool(), "fixture: the date poll form must be valid");
+        eval(QStringLiteral("submit()"));
+        QCOMPARE(eval(QStringLiteral("target.dateCalls")).toInt(), 1);
+        const QString sent = eval(QStringLiteral("target.lastQuestion")).toString();
+        QCOMPARE(sent, eval(QStringLiteral("submittedQuestion()")).toString());
+        QVERIFY2(sent.startsWith(QStringLiteral("Lunch? — closes ")),
+                 qPrintable(QStringLiteral("close time not appended: %1").arg(sent)));
+        const QStringList ids = eval(QStringLiteral("target.lastIds")).toStringList();
+        QCOMPARE(ids.size(), 2);
+        QCOMPARE(ids[0], eval(QStringLiteral("dateOptions()[0].id")).toString());
+        QCOMPARE(ids[1], eval(QStringLiteral("dateOptions()[1].id")).toString());
+        QCOMPARE(eval(QStringLiteral("target.lastAnswers")).toStringList().size(), 2);
+        QCOMPARE(eval(QStringLiteral("target.lastMax")).toInt(), 2);
+        teardown();
+    }
+
+    void datePollRejectsDstAndOutOfBoundsStartsAndCapsAtTwenty()
+    {
+        setup();
+        eval(QStringLiteral(
+            "dateMode = true;"
+            "questionField.text = 'When?';"
+            "tzBox.currentIndex = 0;"
+            "answerModel.setProperty(0,'dateText',"
+            " Qt.formatDate(new Date(Date.now() + 86400000), 'yyyy-MM-dd'));"
+            "answerModel.setProperty(0,'timeText','25:00');"
+            "answerModel.setProperty(1,'dateText',"
+            " Qt.formatDate(new Date(Date.now() + 172800000), 'yyyy-MM-dd'));"
+            "answerModel.setProperty(1,'timeText','09:30');"
+            "bumpAnswerRevision()"));
+        settle(50);
+        QVERIFY2(!eval(QStringLiteral("formValid")).toBool(),
+                 "an invalid wall time was accepted");
+        QVERIFY(eval(QStringLiteral("dateErrorText()")).toString()
+                    .contains(QStringLiteral("does not exist")));
+        eval(QStringLiteral(
+            "answerModel.setProperty(0,'dateText',"
+            " Qt.formatDate(new Date(Date.now() + 86400000), 'yyyy-MM-dd'));"
+            "answerModel.setProperty(0,'timeText','18:00');"
+            "answerModel.setProperty(1,'dateText','2099-12-02');"
+            "bumpAnswerRevision()"));
+        QVERIFY2(!eval(QStringLiteral("formValid")).toBool(),
+                 "an out-of-bounds start was accepted");
+        QVERIFY(eval(QStringLiteral("dateErrorText()")).toString()
+                    .contains(QStringLiteral("five years")));
+        eval(QStringLiteral(
+            "answerModel.setProperty(1,'dateText',"
+            " Qt.formatDate(new Date(Date.now() + 172800000), 'yyyy-MM-dd'));"
+            "for (var i=2;i<maxAnswers;++i) answerModel.append({"
+            " answerText:'',"
+            " dateText: Qt.formatDate(new Date(Date.now() + (i+1)*86400000),"
+            "  'yyyy-MM-dd'),"
+            " timeText:'10:00', durationIndex:3 });"
+            "bumpAnswerRevision()"));
+        QCOMPARE(eval(QStringLiteral("dateOptions().length")).toInt(), 20);
+        QVERIFY(eval(QStringLiteral("formValid")).toBool());
+        teardown();
+    }
+
+    void aDatePollRefusesAnInvalidOptionOrAPastCloseTime()
+    {
+        setup();
+        fakeTarget.reset(makeRecordingTarget());
+        QVERIFY(fakeTarget);
+        dialog->setProperty("target", QVariant::fromValue(fakeTarget.get()));
+        eval(QStringLiteral(
+            "dateMode = true;"
+            "questionField.text = 'Lunch?';"
+            "answerModel.setProperty(0,'dateText','2026-12-01');"
+            "answerModel.setProperty(0,'timeText','18:00');"
+            "answerModel.setProperty(1,'dateText','2026-02-30');"
+            "answerModel.setProperty(1,'timeText','');"
+            "bumpAnswerRevision()"));
+        QVERIFY2(!eval(QStringLiteral("formValid")).toBool(),
+                 "an impossible date was accepted");
+        eval(QStringLiteral("submit()"));
+        QCOMPARE(eval(QStringLiteral("target.dateCalls")).toInt(), 0);
+
+        eval(QStringLiteral(
+            "answerModel.setProperty(1,'dateText','2026-12-02');"
+            "bumpAnswerRevision();"
+            "closeSwitch.checked = true;"
+            "closeDateField.text = '2020-01-01';"
+            "closeTimeField.text = '12:00';"
+            "closeRevision = closeRevision + 1"));
+        QVERIFY2(!eval(QStringLiteral("formValid")).toBool(),
+                 "a close time in the past was accepted");
+        eval(QStringLiteral("submit()"));
+        QCOMPARE(eval(QStringLiteral("target.dateCalls")).toInt(), 0);
     }
 
     void narrowWindowsStackThePreviewUnderTheEditor()

@@ -25,6 +25,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 pub use crate::document::engine::ConflictTombstone;
+use crate::document::versions::{NamedVersion, VersionRefusal, VersionRegistry};
 use crate::document::worker::{ApplyOutcome, DocumentWorker, WorkerError};
 use crate::productevents::{admit_incoming, ProductEventKind, Refusal as ProductRefusal};
 
@@ -32,6 +33,8 @@ use crate::productevents::{admit_incoming, ProductEventKind, Refusal as ProductR
 pub const ACTOR_PROTOCOL_LABEL: &[u8] = b"org.lightning.document.actor.v1";
 const MAX_SEEN_EVENTS: usize = 20_000;
 const MAX_CLAIMED_ACTORS: usize = 512;
+
+pub(crate) mod history;
 
 /// Where an event reached the reducer from. All paths share the same reducer,
 /// so the source only documents intent and never changes admission.
@@ -52,6 +55,8 @@ struct IncomingEvent<'a> {
     pub room_encrypted: bool,
     pub event_encrypted: bool,
     pub redacted: bool,
+    pub origin_server_ts_ms: Option<i64>,
+    pub fetched: bool,
     pub content: &'a Value,
     #[cfg(test)]
     pub path: DeliveryPath,
@@ -72,6 +77,7 @@ pub enum Refusal {
     Redacted,
     HistoryIncomplete,
     LimitExceeded,
+    NotPermitted,
 }
 
 impl Refusal {
@@ -90,6 +96,7 @@ impl Refusal {
             Self::Redacted => "redacted",
             Self::HistoryIncomplete => "history_incomplete",
             Self::LimitExceeded => "limit_exceeded",
+            Self::NotPermitted => "not_permitted",
         }
     }
 }
@@ -136,10 +143,13 @@ pub trait DocumentSink {
         authenticated_actor: &ActorId,
     ) -> Result<(ApplyOutcome, Option<ConflictTombstone>), Self::Error>;
     /// Every head must resolve in this document; an unknown head is an error.
+    /// `sender` is the SDK-authenticated event sender, never content input.
     fn save_version(
         &mut self,
         event_id: &str,
         label: &str,
+        sender: &str,
+        origin_server_ts_ms: Option<i64>,
         heads: &[ChangeHash],
     ) -> Result<(), Self::Error>;
     fn splice(
@@ -151,6 +161,10 @@ pub trait DocumentSink {
     /// Drop materialized text and version views; the sink must not be reused
     /// for edits after this root became unavailable.
     fn invalidate(&mut self);
+    /// Unresolved changes waiting for a dependency they have not seen yet.
+    fn pending_changes(&mut self) -> Result<usize, Self::Error> {
+        Ok(0)
+    }
 }
 
 struct Root {
@@ -186,11 +200,13 @@ pub struct DocumentEventReducer<S> {
     room_id: String,
     generation: u64,
     retired: bool,
+    can_send: bool,
     root_id: String,
     root: Option<Root>,
     changes: HashSet<String>,
     seen: HashSet<String>,
     redacted: HashSet<String>,
+    history: history::Coverage,
 }
 
 impl<S: DocumentSink> DocumentEventReducer<S> {
@@ -207,11 +223,13 @@ impl<S: DocumentSink> DocumentEventReducer<S> {
             room_id: room_id.into(),
             generation,
             retired: false,
+            can_send: false,
             root_id: root_id.into(),
             root: None,
             changes: HashSet::new(),
             seen: HashSet::new(),
             redacted: HashSet::new(),
+            history: history::Coverage::Pending,
         }
     }
 
@@ -252,7 +270,19 @@ impl<S: DocumentSink> DocumentEventReducer<S> {
     }
 
     pub fn editable(&self, root_event_id: &str) -> bool {
-        !self.retired && self.root_state(root_event_id) == Some(RootState::Open)
+        !self.retired
+            && self.can_send
+            && self.history.is_complete()
+            && self.root_state(root_event_id) == Some(RootState::Open)
+    }
+
+    pub fn can_send(&self) -> bool {
+        self.can_send
+    }
+
+    /// Read-only switch for lost membership/send permission; history stays readable.
+    pub fn set_can_send(&mut self, can_send: bool) {
+        self.can_send = can_send;
     }
 
     pub fn submit(
@@ -264,6 +294,12 @@ impl<S: DocumentSink> DocumentEventReducer<S> {
     ) -> Result<Option<Vec<u8>>, Refusal> {
         if self.retired {
             return Err(Refusal::UnknownRoot);
+        }
+        if !self.history.is_complete() {
+            return Err(Refusal::HistoryIncomplete);
+        }
+        if !self.can_send {
+            return Err(Refusal::NotPermitted);
         }
         self.require_open(root_event_id)?;
         self.sink
@@ -460,7 +496,13 @@ impl<S: DocumentSink> DocumentEventReducer<S> {
         }
         if self
             .sink
-            .save_version(event.event_id, label, &heights)
+            .save_version(
+                event.event_id,
+                label,
+                event.sender,
+                event.origin_server_ts_ms,
+                &heights,
+            )
             .is_err()
         {
             return Delivery::Rejected(Refusal::Malformed);
@@ -480,16 +522,16 @@ impl<S: DocumentSink> DocumentEventReducer<S> {
             return Delivery::Rejected(Refusal::LimitExceeded);
         }
         if event.event_id == self.root_id {
-            if let Some(root) = &mut self.root {
-                if root.state != RootState::Open && root.state != RootState::HistoryIncomplete {
-                    return Delivery::Unavailable(Refusal::Conflicted);
-                }
+            if self.root.is_some() {
                 self.sink.invalidate();
             }
             self.root = Some(Root::redacted());
         } else if event.event_type == ProductEventKind::Document.event_type() {
             return Delivery::Rejected(Refusal::UnknownRoot);
-        } else if self.changes.contains(event.event_id) {
+        } else if self.changes.contains(event.event_id)
+            || event.fetched
+            || event.event_type == ProductEventKind::DocumentChange.event_type()
+        {
             self.mark_incomplete();
         }
         self.redacted.insert(event.event_id.to_owned());
@@ -497,6 +539,7 @@ impl<S: DocumentSink> DocumentEventReducer<S> {
     }
 
     fn mark_incomplete(&mut self) {
+        self.history = history::Coverage::Incomplete(history::Stop::Unavailable);
         if let Some(root) = &mut self.root {
             if root.state == RootState::Open {
                 root.state = RootState::HistoryIncomplete;
@@ -580,15 +623,16 @@ impl<S: DocumentSink> DocumentEvents<S> {
         sink: S,
     ) -> DocumentInput<S> {
         let identity = Arc::new(ScopeIdentity { root_id });
+        let reducer = DocumentEventReducer::new(
+            sink,
+            room.own_user_id().as_str(),
+            room.room_id().as_str(),
+            generation,
+            identity.root_id.as_str(),
+        );
         let replacement = ActiveScope {
             identity: identity.clone(),
-            reducer: DocumentEventReducer::new(
-                sink,
-                room.own_user_id().as_str(),
-                room.room_id().as_str(),
-                generation,
-                identity.root_id.as_str(),
-            ),
+            reducer,
             watch: None,
         };
         let previous = self
@@ -671,13 +715,7 @@ impl<S: DocumentSink> DocumentInput<S> {
             }) {
                 return Delivery::Rejected(Refusal::Malformed);
             }
-            if event_type == "m.room.encrypted"
-                && redacted
-                && id.as_str() != reducer.root_id
-                && !reducer.seen.contains(id.as_str())
-            {
-                return Delivery::Rejected(Refusal::UnknownEventType);
-            }
+            // Unseen redactions still reach ingest so their tombstone precedes any late original.
             let Some(content) = raw.get_field::<Value>("content").ok().flatten() else {
                 return Delivery::Rejected(Refusal::Malformed);
             };
@@ -690,6 +728,12 @@ impl<S: DocumentSink> DocumentInput<S> {
                 room_encrypted: encryption.is_encrypted() || encryption.is_unknown(),
                 event_encrypted: event.encryption_info().is_some(),
                 redacted,
+                origin_server_ts_ms: raw
+                    .get_field::<u64>("origin_server_ts")
+                    .ok()
+                    .flatten()
+                    .and_then(|value| i64::try_from(value).ok()),
+                fetched: matches!(source, SdkSource::Fetched(_)),
                 content: &content,
                 #[cfg(test)]
                 path: match source {
@@ -700,6 +744,10 @@ impl<S: DocumentSink> DocumentInput<S> {
             })
         })
         .unwrap_or(Delivery::StaleGeneration)
+    }
+
+    pub(crate) fn set_can_send(&self, can_send: bool) {
+        let _ = self.with_scope(|scope| scope.reducer.set_can_send(can_send));
     }
 
     pub(crate) fn attach(&self, watch: tokio::task::AbortHandle) {
@@ -729,11 +777,7 @@ impl<S: DocumentSink + Send + 'static> DocumentInput<S> {
         id: OwnedEventId,
         redaction_only: bool,
     ) {
-        if redaction_only
-            && !self.with_scope(|scope| {
-                id.as_str() == scope.reducer.root_id || scope.reducer.seen.contains(id.as_str())
-            }).unwrap_or(false)
-        {
+        if redaction_only && !self.with_scope(|_| true).unwrap_or(false) {
             return;
         }
         let Ok(Some(event)) = cache.find_event(&id).await else { return };
@@ -752,19 +796,25 @@ impl<S: DocumentSink + Send + 'static> DocumentInput<S> {
 
     pub(crate) async fn watch_room(self, room: Room) {
         let client = room.client();
-        if client.event_cache().subscribe().is_err() {
-            return;
-        }
-        let Ok((cache, _handles)) = room.event_cache().await else {
+        let Ok((cache, _handles)) = crate::sdk_room_cache(&room).await else {
             return;
         };
         let Ok((_, mut updates)) = cache.subscribe().await else {
             return;
         };
-        let mut redecryption = Box::pin(client.event_cache().subscribe_to_decryption_reports());
+        let mut redecryption = Box::pin(
+            client.event_cache().expect("event cache").subscribe_to_decryption_reports(),
+        );
         let _ = room.request_encryption_state().await;
+        self.set_can_send(document_can_send(&room).await);
         let root = self.identity.root_id.clone();
         if let Ok(event) = room.load_or_fetch_event(&root, None).await {
+            if event.event_id().is_some_and(|id| id.as_str() == root.as_str())
+                && !crate::cache_missing_sdk_events(&room, std::slice::from_ref(&event),
+                    &|| self.with_scope(|_| ()).is_some()).await
+            {
+                return;
+            }
             let input = self.clone();
             let room = room.clone();
             let _ = tokio::task::spawn_blocking(move || {
@@ -823,9 +873,18 @@ impl<S: DocumentSink + Send + 'static> DocumentInput<S> {
                     _ => continue,
                 };
                 let mut redactions = HashSet::new();
+                let mut permission_stale = false;
                 for event in &values {
                     let raw = event.raw();
-                    if raw.get_field::<String>("type").ok().flatten().as_deref() == Some("m.room.redaction") {
+                    let event_type = raw.get_field::<String>("type").ok().flatten();
+                    if event_type.as_deref() == Some("m.room.power_levels")
+                        || (event_type.as_deref() == Some("m.room.member")
+                            && raw.get_field::<String>("state_key").ok().flatten().as_deref()
+                                == Some(room.own_user_id().as_str()))
+                    {
+                        permission_stale = true;
+                    }
+                    if event_type.as_deref() == Some("m.room.redaction") {
                         // Both room-version layouts are lookup hints; only the SDK-redacted target is admitted.
                         if let Some(id) = raw.get_field::<String>("redacts").ok().flatten().and_then(|id| EventId::parse(id).ok()) {
                             redactions.insert(id);
@@ -854,6 +913,9 @@ impl<S: DocumentSink + Send + 'static> DocumentInput<S> {
                     }
                 })
                 .await;
+                if permission_stale {
+                    self.set_can_send(document_can_send(&room).await);
+                }
                 for id in redactions {
                     self.admit_cached_event(&room, &cache, id, true).await;
                 }
@@ -862,12 +924,26 @@ impl<S: DocumentSink + Send + 'static> DocumentInput<S> {
     }
 }
 
+async fn document_can_send(room: &Room) -> bool {
+    if room.state() != matrix_sdk::RoomState::Joined {
+        return false;
+    }
+    room.power_levels().await.is_ok_and(|levels| {
+        levels.user_can_send_message(
+            room.own_user_id(),
+            matrix_sdk::ruma::events::MessageLikeEventType::from(
+                "org.lightning.document.change",
+            ),
+        )
+    })
+}
+
 pub(crate) struct WorkerSink {
     worker: Option<DocumentWorker>,
     account_id: String,
     room_id: String,
     actor_nonce: String,
-    versions: HashMap<String, Vec<ChangeHash>>,
+    versions: VersionRegistry,
 }
 
 impl WorkerSink {
@@ -877,7 +953,7 @@ impl WorkerSink {
             account_id: room.own_user_id().to_string(),
             room_id: room.room_id().to_string(),
             actor_nonce,
-            versions: HashMap::new(),
+            versions: VersionRegistry::default(),
         }
     }
 
@@ -889,6 +965,9 @@ impl WorkerSink {
 impl DocumentInput<WorkerSink> {
     pub(crate) fn current_text(&self) -> Option<String> {
         self.with_scope(|scope| {
+            if !scope.reducer.history.is_complete() {
+                return None;
+            }
             scope
                 .reducer
                 .require_open(self.identity.root_id.as_str())
@@ -902,6 +981,9 @@ impl DocumentInput<WorkerSink> {
 
     pub(crate) fn version_text(&self, version_id: &EventId) -> Option<String> {
         self.with_scope(|scope| {
+            if !scope.reducer.history.is_complete() {
+                return None;
+            }
             scope
                 .reducer
                 .require_open(self.identity.root_id.as_str())
@@ -910,10 +992,80 @@ impl DocumentInput<WorkerSink> {
                 return None;
             }
             let sink = &mut scope.reducer.sink;
-            let heads = sink.versions.get(version_id.as_str())?.clone();
+            let heads = sink.versions.get(version_id.as_str())?.heads.clone();
             sink.worker().ok()?.restore_text(&heads).ok()
         })
         .flatten()
+    }
+}
+
+impl DocumentEvents<WorkerSink> {
+    fn with_active<T>(
+        &self,
+        room_id: &str,
+        root_id: &EventId,
+        f: impl FnOnce(&mut DocumentEventReducer<WorkerSink>) -> T,
+    ) -> Option<T> {
+        let mut active = self.0.lock().ok()?;
+        let scope = active.as_mut()?;
+        if scope.identity.root_id.as_str() != root_id.as_str()
+            || scope.reducer.room_id != room_id
+            || scope.reducer.is_retired()
+        {
+            return None;
+        }
+        Some(f(&mut scope.reducer))
+    }
+
+    // `None` when no document with this identity is active and open; the
+    // caller must not treat that as an authoritative empty snapshot.
+    pub(crate) fn named_versions_for(
+        &self,
+        room_id: &str,
+        root_id: &EventId,
+    ) -> Option<Vec<NamedVersion>> {
+        self.with_active(room_id, root_id, |reducer| {
+            if reducer.require_open(root_id.as_str()).is_err() {
+                return None;
+            }
+            Some(
+                reducer
+                    .sink
+                    .versions
+                    .list()
+                    .iter()
+                    .filter(|version| !reducer.redacted.contains(version.event_id.as_str()))
+                    .cloned()
+                    .collect(),
+            )
+        })
+        .flatten()
+    }
+
+    pub(crate) fn named_version_text(
+        &self,
+        room_id: &str,
+        root_id: &EventId,
+        version_id: &EventId,
+    ) -> Result<String, VersionRefusal> {
+        self.with_active(room_id, root_id, |reducer| {
+            reducer
+                .require_open(root_id.as_str())
+                .map_err(|_| VersionRefusal::Unavailable)?;
+            if reducer.redacted.contains(version_id.as_str()) {
+                return Err(VersionRefusal::UnknownVersion);
+            }
+            let sink = &mut reducer.sink;
+            let mut worker = sink.worker.take().ok_or(VersionRefusal::Unavailable)?;
+            let resolved = sink.versions.resolve_text(version_id.as_str(), &mut |heads| {
+                worker
+                    .restore_text(heads)
+                    .map_err(|_| VersionRefusal::UnknownHead)
+            });
+            sink.worker = Some(worker);
+            resolved
+        })
+        .ok_or(VersionRefusal::Unavailable)?
     }
 }
 
@@ -940,15 +1092,31 @@ impl DocumentSink for WorkerSink {
         Ok((result.outcome, result.conflict))
     }
 
+    fn pending_changes(&mut self) -> Result<usize, WorkerError> {
+        self.worker()
+            .and_then(|worker| worker.view_heads())
+            .map(|heads| heads.pending_changes)
+    }
+
     fn save_version(
         &mut self,
         event_id: &str,
-        _label: &str,
+        label: &str,
+        sender: &str,
+        origin_server_ts_ms: Option<i64>,
         heads: &[ChangeHash],
     ) -> Result<(), WorkerError> {
-        self.worker()?.restore_text(heads)?;
-        self.versions.insert(event_id.to_owned(), heads.to_vec());
-        Ok(())
+        let mut worker = self.worker.take().ok_or(WorkerError::NoDocument)?;
+        let saved = match worker.restore_text(heads) {
+            Ok(_) => self
+                .versions
+                .save(event_id, label, sender, origin_server_ts_ms, heads, &|_| Ok(()))
+                .map(|_| ())
+                .map_err(|_| WorkerError::BadHeader),
+            Err(error) => Err(error),
+        };
+        self.worker = Some(worker);
+        saved
     }
 
     fn splice(
@@ -1133,6 +1301,8 @@ mod tests {
             room_encrypted: true,
             event_encrypted: true,
             redacted: false,
+            origin_server_ts_ms: None,
+            fetched: false,
             content,
             path: DeliveryPath::Live,
         }
@@ -1185,6 +1355,8 @@ mod tests {
             &mut self,
             event_id: &str,
             _label: &str,
+            _sender: &str,
+            _origin_server_ts_ms: Option<i64>,
             heads: &[ChangeHash],
         ) -> Result<(), ()> {
             self.versions += 1;
@@ -1256,6 +1428,8 @@ mod tests {
             &mut self,
             _event_id: &str,
             _label: &str,
+            _sender: &str,
+            _origin_server_ts_ms: Option<i64>,
             _heads: &[ChangeHash],
         ) -> Result<(), ()> {
             Ok(())
@@ -1274,7 +1448,11 @@ mod tests {
     }
 
     fn reducer() -> DocumentEventReducer<TestSink> {
-        DocumentEventReducer::new(TestSink::default(), "@me:localhost", ROOM, 7, ROOT_ID)
+        let mut reducer =
+            DocumentEventReducer::new(TestSink::default(), "@me:localhost", ROOM, 7, ROOT_ID);
+        reducer.history = super::history::Coverage::Complete;
+        reducer.set_can_send(true);
+        reducer
     }
 
     fn current_text(reducer: &DocumentEventReducer<TestSink>) -> Option<String> {
@@ -1778,6 +1956,112 @@ mod tests {
     }
 
     #[test]
+    fn document_events_redacted_root_after_conflict_records_tombstone() {
+        let pair = conflicting_pair();
+        let (mut reducer, _tombstone) = conflicted_after(true, &pair);
+        let empty = json!({});
+        let mut redaction = event(ROOT_ID, DOCUMENT, ALICE, &empty);
+        redaction.redacted = true;
+        assert_eq!(
+            reducer.ingest(&redaction),
+            Delivery::Accepted(Accepted::Redacted)
+        );
+        assert_eq!(reducer.root_state(ROOT_ID), Some(RootState::Redacted));
+        assert!(!reducer.editable(ROOT_ID));
+        let (content, _actor, _init) = root_payload();
+        assert_eq!(
+            reducer.ingest(&event(ROOT_ID, DOCUMENT, ALICE, &content)),
+            Delivery::Unavailable(Refusal::Redacted)
+        );
+        assert_eq!(reducer.sink().opens, 1);
+    }
+
+    #[test]
+    fn document_events_unseen_identified_redacted_change_marks_incomplete() {
+        for (event_type, fetched) in [(CHANGE, false), ("m.room.encrypted", true)] {
+            let mut reducer = reducer();
+            let (_root, creator, init) = open_root(&mut reducer);
+            let change = bob_change(&init, &creator, "hello");
+            let content = change_content(BOB_NONCE, DOC_UUID, ROOT_ID, &[change]);
+            assert_eq!(
+                reducer.ingest(&event("$c:localhost", CHANGE, BOB, &content)),
+                Delivery::Accepted(Accepted::Change(ApplyOutcome::Applied))
+            );
+            let empty = json!({});
+            let mut redaction = event("$unseen:localhost", event_type, BOB, &empty);
+            redaction.redacted = true;
+            redaction.fetched = fetched;
+            assert_eq!(
+                reducer.ingest(&redaction),
+                Delivery::Accepted(Accepted::Redacted)
+            );
+            assert_eq!(
+                reducer.root_state(ROOT_ID),
+                Some(RootState::HistoryIncomplete)
+            );
+            assert!(!reducer.editable(ROOT_ID));
+            assert_eq!(reducer.sink().invalidations, 1);
+
+            let ghost = bob_change(&init, &creator, "ghost");
+            let ghost_content = change_content(BOB_NONCE, DOC_UUID, ROOT_ID, &[ghost]);
+            assert_eq!(
+                reducer.ingest(&event("$unseen:localhost", CHANGE, BOB, &ghost_content)),
+                Delivery::Unavailable(Refusal::Redacted)
+            );
+            assert_eq!(reducer.sink().applies, 1);
+        }
+    }
+
+    #[test]
+    fn document_events_permission_loss_is_read_only_and_preserves_text() {
+        let mut reducer = reducer();
+        let (_root, creator, init) = open_root(&mut reducer);
+        let change = bob_change(&init, &creator, "hello");
+        let content = change_content(BOB_NONCE, DOC_UUID, ROOT_ID, &[change]);
+        assert_eq!(
+            reducer.ingest(&event("$c:localhost", CHANGE, BOB, &content)),
+            Delivery::Accepted(Accepted::Change(ApplyOutcome::Applied))
+        );
+        reducer.set_can_send(false);
+        assert!(!reducer.can_send());
+        assert!(!reducer.editable(ROOT_ID));
+        assert_eq!(
+            reducer.submit(ROOT_ID, 5, 0, "mine"),
+            Err(Refusal::NotPermitted)
+        );
+        assert_eq!(reducer.sink().submissions, 0);
+        assert_eq!(
+            reducer.sink().engine.as_ref().unwrap().current_text().unwrap(),
+            "hello"
+        );
+
+        let mut remote_engine = DocumentEngine::open(&init, &creator, creator.clone()).unwrap();
+        let remote = remote_engine
+            .splice_utf16(0, 0, "remote")
+            .unwrap()
+            .unwrap();
+        let remote_content =
+            change_content(ROOT_NONCE, DOC_UUID, ROOT_ID, &[remote.bytes]);
+        assert_eq!(
+            reducer.ingest(&event("$remote:localhost", CHANGE, ALICE, &remote_content)),
+            Delivery::Accepted(Accepted::Change(ApplyOutcome::Applied))
+        );
+        let text = reducer
+            .sink()
+            .engine
+            .as_ref()
+            .unwrap()
+            .current_text()
+            .unwrap();
+        assert!(text.contains("hello") && text.contains("remote"), "{text}");
+
+        reducer.set_can_send(true);
+        assert!(reducer.editable(ROOT_ID));
+        assert!(reducer.submit(ROOT_ID, 0, 0, "mine").is_ok());
+        assert_eq!(reducer.sink().submissions, 1);
+    }
+
+    #[test]
     fn document_events_redacted_duplicate_change_invalidates_at_capacity() {
         let mut reducer = reducer();
         let (_, creator, init) = open_root(&mut reducer);
@@ -1857,6 +2141,7 @@ mod tests {
             let scopes = DocumentEvents::default();
             let root_id = EventId::parse(ROOT_ID).unwrap();
             let input = scopes.activate(&room, root_id, 7, sink);
+            input.with_scope(|scope| scope.reducer.history = super::history::Coverage::Complete);
             let (root, creator, init) = root_payload();
             assert_eq!(
                 input.admit(
@@ -1950,12 +2235,160 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn document_versions_snapshot_carries_sdk_provenance_and_honours_redaction() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        for encrypted in [false, true] {
+            let server = MatrixMockServer::new().await;
+            if encrypted {
+                server
+                    .mock_room_state_encryption()
+                    .encrypted()
+                    .mount()
+                    .await;
+            } else {
+                server.mock_room_state_encryption().plain().mount().await;
+            }
+            let client = server.client_builder().build().await;
+            let room_id = RoomId::parse(ROOM).unwrap();
+            let room = server.sync_joined_room(&client, &room_id).await;
+            assert_eq!(
+                room.latest_encryption_state().await.unwrap().is_encrypted(),
+                encrypted
+            );
+
+            let worker = crate::document::worker::in_memory(7);
+            let sink = WorkerSink::new(worker, &room, ROOT_NONCE.to_owned());
+            let scopes = DocumentEvents::default();
+            let root_id = EventId::parse(ROOT_ID).unwrap();
+            let input = scopes.activate(&room, root_id.clone(), 7, sink);
+            input.with_scope(|scope| scope.reducer.history = super::history::Coverage::Complete);
+            let (root, creator, init) = root_payload();
+            assert_eq!(
+                input.admit(
+                    &room,
+                    SdkSource::Live,
+                    &sdk_event(ROOT_ID, DOCUMENT, ALICE, &root, encrypted),
+                ),
+                Delivery::Accepted(Accepted::Root)
+            );
+
+            let author = derive_actor(ROOM, DOC_UUID, BOB, BOB_NONCE).unwrap();
+            let mut writer = DocumentEngine::open(&init, &creator, author).unwrap();
+            let first = writer.splice_utf16(0, 0, "hello").unwrap().unwrap();
+            let later = writer.splice_utf16(5, 0, " later").unwrap().unwrap();
+            let first_content = change_content(BOB_NONCE, DOC_UUID, ROOT_ID, &[first.bytes]);
+            assert_eq!(
+                input.admit(
+                    &room,
+                    SdkSource::Live,
+                    &sdk_event("$first:localhost", CHANGE, BOB, &first_content, encrypted),
+                ),
+                Delivery::Accepted(Accepted::Change(ApplyOutcome::Applied))
+            );
+            let heads = input
+                .with_scope(|scope| {
+                    scope
+                        .reducer
+                        .sink
+                        .worker()
+                        .ok()?
+                        .view_heads()
+                        .ok()
+                        .map(|view| view.heads)
+                })
+                .flatten()
+                .expect("version heads");
+            let version_id = "$version:localhost";
+            let version_event_id = EventId::parse(version_id).unwrap();
+            let version = version_content("Named", ROOT_ID, &heads);
+            const VERSION_TS: u64 = 1_700_000_000_123;
+            assert_eq!(
+                input.admit(
+                    &room,
+                    SdkSource::Live,
+                    &sdk_event_at(version_id, VERSION, BOB, &version, encrypted, VERSION_TS),
+                ),
+                Delivery::Accepted(Accepted::Version)
+            );
+
+            let snapshot = scopes.named_versions_for(ROOM, &root_id).expect("authoritative snapshot");
+            assert_eq!(snapshot.len(), 1);
+            assert_eq!(snapshot[0].event_id, version_id);
+            assert_eq!(snapshot[0].label, "Named");
+            assert_eq!(snapshot[0].sender, BOB);
+            assert_eq!(
+                snapshot[0].origin_server_ts_ms,
+                Some(i64::try_from(VERSION_TS).unwrap())
+            );
+            assert_eq!(snapshot[0].heads, heads);
+            assert_eq!(
+                scopes.named_version_text(ROOM, &root_id, &version_event_id),
+                Ok("hello".to_owned())
+            );
+            assert!(scopes.named_versions_for("!other:localhost", &root_id).is_none());
+            let foreign_root = EventId::parse("$foreign:localhost").unwrap();
+            assert!(scopes.named_versions_for(ROOM, &foreign_root).is_none());
+            assert_eq!(
+                scopes.named_version_text("!other:localhost", &root_id, &version_event_id),
+                Err(VersionRefusal::Unavailable)
+            );
+            assert_eq!(
+                scopes.named_version_text(ROOM, &foreign_root, &version_event_id),
+                Err(VersionRefusal::Unavailable)
+            );
+
+            let later_content = change_content(BOB_NONCE, DOC_UUID, ROOT_ID, &[later.bytes]);
+            assert_eq!(
+                input.admit(
+                    &room,
+                    SdkSource::Live,
+                    &sdk_event("$later:localhost", CHANGE, BOB, &later_content, encrypted),
+                ),
+                Delivery::Accepted(Accepted::Change(ApplyOutcome::Applied))
+            );
+            assert_eq!(input.current_text().as_deref(), Some("hello later"));
+            assert_eq!(
+                scopes.named_version_text(ROOM, &root_id, &version_event_id),
+                Ok("hello".to_owned())
+            );
+
+            let redacted_type = if encrypted { "m.room.encrypted" } else { VERSION };
+            let redacted = sdk_redacted_event(version_id, redacted_type, BOB);
+            assert_eq!(
+                input.admit(&room, SdkSource::Live, &redacted),
+                Delivery::Accepted(Accepted::Redacted)
+            );
+            assert_eq!(
+                scopes.named_version_text(ROOM, &root_id, &version_event_id),
+                Err(VersionRefusal::UnknownVersion)
+            );
+            assert!(scopes
+                .named_versions_for(ROOM, &root_id)
+                .expect("authoritative snapshot")
+                .is_empty());
+            assert_eq!(input.current_text().as_deref(), Some("hello later"));
+        }
+    }
+
     fn sdk_event(
         id: &str,
         ty: &str,
         sender: &str,
         content: &Value,
         encrypted: bool,
+    ) -> TimelineEvent {
+        sdk_event_at(id, ty, sender, content, encrypted, 1)
+    }
+
+    fn sdk_event_at(
+        id: &str,
+        ty: &str,
+        sender: &str,
+        content: &Value,
+        encrypted: bool,
+        origin_server_ts: u64,
     ) -> TimelineEvent {
         use matrix_sdk::{
             deserialized_responses::{
@@ -1965,7 +2398,7 @@ mod tests {
         };
         let raw = serde_json::value::to_raw_value(&json!({
             "event_id": id, "type": ty, "sender": sender, "room_id": ROOM,
-            "origin_server_ts": 1, "content": content,
+            "origin_server_ts": origin_server_ts, "content": content,
         }))
         .unwrap();
         if encrypted {
@@ -2150,6 +2583,85 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn document_events_encrypted_redacted_unseen_events_cannot_resurrect() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().encrypted().mount().await;
+        let client = server.client_builder().build().await;
+        let room_id = RoomId::parse(ROOM).unwrap();
+        let room = server.sync_joined_room(&client, &room_id).await;
+        assert!(room.latest_encryption_state().await.unwrap().is_encrypted());
+        let scopes = DocumentEvents::default();
+        let input = scopes.activate(
+            &room,
+            EventId::parse(ROOT_ID).unwrap(),
+            8,
+            TestSink::default(),
+        );
+        let (root, creator, init) = root_payload();
+        assert_eq!(
+            input.admit(
+                &room,
+                SdkSource::Live,
+                &sdk_event(ROOT_ID, DOCUMENT, ALICE, &root, true),
+            ),
+            Delivery::Accepted(Accepted::Root)
+        );
+
+        let change_id = "$unseen-change:localhost";
+        let redacted_change = sdk_redacted_event(change_id, "m.room.encrypted", BOB);
+        assert_eq!(
+            input.admit(&room, SdkSource::LateDecrypt, &redacted_change),
+            Delivery::Accepted(Accepted::Redacted)
+        );
+        let ghost = bob_change(&init, &creator, "ghost");
+        let ghost_content = change_content(BOB_NONCE, DOC_UUID, ROOT_ID, &[ghost]);
+        assert_eq!(
+            input.admit(
+                &room,
+                SdkSource::LateDecrypt,
+                &sdk_event(change_id, CHANGE, BOB, &ghost_content, true),
+            ),
+            Delivery::Unavailable(Refusal::Redacted)
+        );
+        assert_eq!(input.with_scope(|s| s.reducer.sink().applies), Some(0));
+        assert_eq!(
+            input
+                .with_scope(|s| s.reducer.sink().engine.as_ref().unwrap().current_text().unwrap()),
+            Some(String::new())
+        );
+
+        let version_id = "$unseen-version:localhost";
+        let redacted_version = sdk_redacted_event(version_id, "m.room.encrypted", BOB);
+        assert_eq!(
+            input.admit(&room, SdkSource::Live, &redacted_version),
+            Delivery::Accepted(Accepted::Redacted)
+        );
+        assert_eq!(
+            input.with_scope(|s| s.reducer.sink().version_views.is_empty()),
+            Some(true)
+        );
+        let heads = input
+            .with_scope(|s| s.reducer.sink().engine.as_ref().unwrap().heads().unwrap())
+            .expect("engine heads");
+        let version = version_content("Ghost", ROOT_ID, &heads);
+        assert_eq!(
+            input.admit(
+                &room,
+                SdkSource::Live,
+                &sdk_event(version_id, VERSION, BOB, &version, true),
+            ),
+            Delivery::Unavailable(Refusal::Redacted)
+        );
+        assert_eq!(input.with_scope(|s| s.reducer.sink().versions), Some(0));
+        assert_eq!(
+            input.with_scope(|s| s.reducer.sink().version_views.is_empty()),
+            Some(true)
+        );
+    }
+
+    #[tokio::test]
     async fn document_events_sdk_stale_delivery_never_reaches_a_helper() {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
 
@@ -2196,10 +2708,53 @@ mod tests {
         assert_eq!(applies.load(Ordering::SeqCst), 0);
     }
 
+    async fn joined_permitted_room(
+        client: &matrix_sdk::Client,
+        room_id: &RoomId,
+    ) -> Room {
+        use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, serde::Raw};
+
+        let own = client.user_id().expect("mock user").to_string();
+        let mut response = v5::Response::new("permitted-pos".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.required_state = vec![
+            Raw::from_json_string(json!({
+                "type": "m.room.create", "state_key": "",
+                "event_id": "$create:localhost", "sender": own.clone(),
+                "origin_server_ts": 1, "content": { "room_version": "11" },
+            }).to_string()).unwrap(),
+            Raw::from_json_string(json!({
+                "type": "m.room.member", "state_key": own.clone(),
+                "event_id": "$join:localhost", "sender": own.clone(),
+                "origin_server_ts": 2, "content": { "membership": "join" },
+            }).to_string()).unwrap(),
+            Raw::from_json_string(json!({
+                "type": "m.room.power_levels", "state_key": "",
+                "event_id": "$levels:localhost", "sender": own.clone(),
+                "origin_server_ts": 3,
+                "content": {
+                    "users": { own.clone(): 100 }, "users_default": 0,
+                    "events": {}, "events_default": 0, "state_default": 50,
+                    "ban": 50, "kick": 50, "redact": 50, "invite": 0,
+                    "notifications": { "room": 50 },
+                },
+            }).to_string()).unwrap(),
+        ];
+        response.rooms.insert(room_id.to_owned(), entry);
+        client
+            .process_sliding_sync_test_helper(
+                &response,
+                &matrix_sdk_base::RequestedRequiredStates::default(),
+            )
+            .await
+            .unwrap();
+        client.get_room(room_id).expect("synced room")
+    }
+
     #[tokio::test]
     async fn document_events_watcher_fetches_and_receives_sdk_sync_events() {
         use matrix_sdk::{
-            ruma::{api::client::sync::sync_events::v5, serde::Raw},
+            ruma::{api::client::sync::sync_events::msc4186 as v5, serde::Raw},
             test_utils::mocks::MatrixMockServer,
         };
         use matrix_sdk_base::RequestedRequiredStates;
@@ -2209,7 +2764,7 @@ mod tests {
         server.mock_room_state_encryption().plain().mount().await;
         let client = server.client_builder().build().await;
         let room_id = RoomId::parse(ROOM).unwrap();
-        let room = server.sync_joined_room(&client, &room_id).await;
+        let room = joined_permitted_room(&client, &room_id).await;
         let root_id = EventId::parse(ROOT_ID).unwrap();
         let (root, creator, init) = root_payload();
         server
@@ -2222,6 +2777,7 @@ mod tests {
             .await;
         let scopes = DocumentEvents::default();
         let input = scopes.activate(&room, root_id, 7, TestSink::default());
+        input.with_scope(|scope| scope.reducer.history = super::history::Coverage::Complete);
         input.attach(tokio::spawn(input.clone().watch_room(room)).abort_handle());
 
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -2278,6 +2834,225 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn document_events_cached_unseen_redaction_tombstones_before_late_decrypt() {
+        use matrix_sdk::{
+            ruma::{api::client::sync::sync_events::msc4186 as v5, serde::Raw},
+            test_utils::mocks::MatrixMockServer,
+        };
+        use std::time::Duration;
+
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().plain().mount().await;
+        let client = server.client_builder().build().await;
+        let room_id = RoomId::parse(ROOM).unwrap();
+        let room = server.sync_joined_room(&client, &room_id).await;
+        assert!(!room.latest_encryption_state().await.unwrap().is_encrypted());
+        let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
+        let _subscriber = cache.subscribe().await.unwrap().1;
+        let scopes = DocumentEvents::default();
+        let input = scopes.activate(
+            &room,
+            EventId::parse(ROOT_ID).unwrap(),
+            8,
+            TestSink::default(),
+        );
+        let (root, creator, init) = root_payload();
+        assert_eq!(
+            input.admit(
+                &room,
+                SdkSource::Live,
+                &sdk_event(ROOT_ID, DOCUMENT, ALICE, &root, false),
+            ),
+            Delivery::Accepted(Accepted::Root)
+        );
+
+        let change_id = EventId::parse("$unseen:localhost").unwrap();
+        let redacted_raw = json!({
+            "event_id": "$unseen:localhost", "type": CHANGE, "sender": BOB,
+            "room_id": ROOM, "origin_server_ts": 2, "content": {},
+            "unsigned": {
+                "redacted_because": {
+                    "type": "m.room.redaction", "sender": BOB, "content": {},
+                },
+            },
+        });
+        let mut response = v5::Response::new("cached-redaction".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.timeline = vec![Raw::from_json(
+            serde_json::value::to_raw_value(&redacted_raw).unwrap(),
+        )];
+        response.rooms.insert(room_id.clone(), entry);
+        client
+            .process_sliding_sync_test_helper(
+                &response,
+                &matrix_sdk_base::RequestedRequiredStates::default(),
+            )
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while cache.find_event(&change_id).await.unwrap().is_none() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the redacted change must reach the SDK cache");
+
+        input
+            .admit_cached_event(&room, &cache, change_id.clone(), true)
+            .await;
+        assert_eq!(
+            input.with_scope(|s| s.reducer.root_state(ROOT_ID)),
+            Some(Some(RootState::HistoryIncomplete))
+        );
+
+        let ghost = bob_change(&init, &creator, "ghost");
+        let ghost_content = change_content(BOB_NONCE, DOC_UUID, ROOT_ID, &[ghost]);
+        assert_eq!(
+            input.admit(
+                &room,
+                SdkSource::LateDecrypt,
+                &sdk_event("$unseen:localhost", CHANGE, BOB, &ghost_content, false),
+            ),
+            Delivery::Unavailable(Refusal::Redacted)
+        );
+        assert_eq!(input.with_scope(|s| s.reducer.sink().applies), Some(0));
+        assert_eq!(
+            input
+                .with_scope(|s| s.reducer.sink().engine.as_ref().unwrap().current_text().unwrap()),
+            Some(String::new())
+        );
+    }
+
+    #[tokio::test]
+    async fn document_events_activation_seeds_and_scans_permission() {
+        use matrix_sdk::{
+            ruma::{api::client::sync::sync_events::msc4186 as v5, serde::Raw},
+            test_utils::mocks::MatrixMockServer,
+        };
+
+        async fn room_with_levels(
+            joined: bool,
+            denied: bool,
+        ) -> (MatrixMockServer, Room) {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            let client = server.client_builder().build().await;
+            let own = client.user_id().expect("mock user").to_string();
+            let room_id = RoomId::parse(ROOM).unwrap();
+            if !joined {
+                let room = server.sync_joined_room(&client, &room_id).await;
+                server.mock_room_leave().ok(&*room_id).mount().await;
+                room.leave().await.unwrap();
+                let room = client.get_room(&room_id).expect("left room");
+                assert_ne!(room.state(), matrix_sdk::RoomState::Joined);
+                return (server, room);
+            }
+            let mut required_state = vec![
+                Raw::from_json_string(json!({
+                    "type": "m.room.create", "state_key": "",
+                    "event_id": "$create:localhost", "sender": own.clone(),
+                    "origin_server_ts": 1, "content": { "room_version": "11" },
+                }).to_string()).unwrap(),
+                Raw::from_json_string(json!({
+                    "type": "m.room.member", "state_key": own.clone(),
+                    "event_id": "$join:localhost", "sender": own.clone(),
+                    "origin_server_ts": 2, "content": { "membership": "join" },
+                }).to_string()).unwrap(),
+            ];
+            let events = if denied {
+                json!({ "org.lightning.document.change": 50 })
+            } else {
+                json!({})
+            };
+            required_state.push(
+                Raw::from_json_string(json!({
+                    "type": "m.room.power_levels", "state_key": "",
+                    "event_id": "$levels:localhost", "sender": own.clone(),
+                    "origin_server_ts": 3,
+                    "content": {
+                        "users": { own.clone(): 0 },
+                        "users_default": 0, "events": events,
+                        "events_default": 0, "state_default": 50,
+                        "ban": 50, "kick": 50, "redact": 50, "invite": 0,
+                        "notifications": { "room": 50 },
+                    },
+                }).to_string()).unwrap(),
+            );
+            let mut response = v5::Response::new("levels-pos".to_owned());
+            let mut entry = v5::response::Room::default();
+            entry.required_state = required_state;
+            response.rooms.insert(room_id.clone(), entry);
+            client
+                .process_sliding_sync_test_helper(
+                    &response,
+                    &matrix_sdk_base::RequestedRequiredStates::default(),
+                )
+                .await
+                .unwrap();
+            let room = client.get_room(&room_id).expect("synced room");
+            (server, room)
+        }
+
+        for (joined, denied, expected) in [(false, false, false), (true, true, false), (true, false, true)] {
+            let (_server, room) = room_with_levels(joined, denied).await;
+            let scopes = DocumentEvents::default();
+            let input = scopes.activate(
+                &room,
+                EventId::parse(ROOT_ID).unwrap(),
+                8,
+                TestSink::default(),
+            );
+            if joined {
+                assert_eq!(
+                    input.with_scope(|s| s.reducer.can_send()),
+                    Some(false),
+                    "joined room must not seed permitted at activation"
+                );
+            }
+            let (root, _creator, _init) = root_payload();
+            assert_eq!(
+                input.admit(
+                    &room,
+                    SdkSource::Live,
+                    &sdk_event(ROOT_ID, DOCUMENT, ALICE, &root, true),
+                ),
+                Delivery::Accepted(Accepted::Root)
+            );
+            input.with_scope(|scope| scope.reducer.history = super::history::Coverage::Complete);
+            if !joined {
+                assert_eq!(
+                    input.with_scope(|s| s.reducer.can_send()),
+                    Some(false),
+                    "non-joined room must be non-permitted right after activation"
+                );
+                assert_eq!(
+                    input.with_scope(|s| s.reducer.editable(ROOT_ID)),
+                    Some(false)
+                );
+                continue;
+            }
+            input.attach(tokio::spawn(input.clone().watch_room(room.clone())).abort_handle());
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while input.with_scope(|s| s.reducer.can_send()) != Some(expected) {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("watcher scan must settle permission");
+            assert_eq!(
+                input.with_scope(|s| s.reducer.can_send()),
+                Some(expected),
+                "joined={joined} denied={denied}"
+            );
+            assert_eq!(
+                input.with_scope(|s| s.reducer.editable(ROOT_ID)),
+                Some(expected),
+                "joined={joined} denied={denied}"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn document_events_late_megolm_key_opens_fetched_root_once() {
         use matrix_sdk::{
             ruma::{device_id, serde::Raw},
@@ -2290,9 +3065,8 @@ mod tests {
         server.mock_room_state_encryption().encrypted().mount().await;
         let client = server.client_builder().build().await;
         client.encryption().wait_for_e2ee_initialization_tasks().await;
-        client.event_cache().subscribe().unwrap();
         let room_id = RoomId::parse(ROOM).unwrap();
-        let room = server.sync_joined_room(&client, &room_id).await;
+        let room = joined_permitted_room(&client, &room_id).await;
         let root_id = EventId::parse(ROOT_ID).unwrap();
         let (root, _creator, _init) = root_payload();
 
@@ -2324,8 +3098,9 @@ mod tests {
         let scopes = DocumentEvents::default();
         let stale_scopes = DocumentEvents::default();
         let input = scopes.activate(&room, root_id.clone(), 9, TestSink::default());
+        input.with_scope(|scope| scope.reducer.history = super::history::Coverage::Complete);
         input.attach(tokio::spawn(input.clone().watch_room(room.clone())).abort_handle());
-        let (cache, _handles) = room.event_cache().await.unwrap();
+        let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while cache.find_event(&root_id).await.unwrap().is_none() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -2410,7 +3185,7 @@ mod tests {
             },
         );
         stale.attach(tokio::spawn(stale.clone().watch_room(other_room.clone())).abort_handle());
-        let (other_cache, _other_handles) = other_room.event_cache().await.unwrap();
+        let (other_cache, _other_handles) = crate::sdk_room_cache(&other_room).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while other_cache.find_event(&other_root_id).await.unwrap().is_none() {
                 tokio::time::sleep(Duration::from_millis(10)).await;

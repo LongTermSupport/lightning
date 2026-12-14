@@ -68,7 +68,7 @@ MessageComposer::MessageComposer(QObject *parent)
         [this](const QString &tag) -> AttachmentQueueModel::Entry * {
             for (auto &entries : m_parkedAttachments)
                 for (auto &entry : entries)
-                    if (entry.posterTag == tag)
+                    if (entry.posterTag == tag || entry.variantTag == tag)
                         return &entry;
             return nullptr;
         });
@@ -76,7 +76,8 @@ MessageComposer::MessageComposer(QObject *parent)
         [this](const QString &id) -> AttachmentQueueModel::Entry * {
             for (auto &entries : m_parkedAttachments)
                 for (auto &entry : entries)
-                    if (entry.artifactId == id)
+                    if (entry.artifactId == id
+                        || entry.preVariantArtifactId == id)
                         return &entry;
             return nullptr;
         });
@@ -221,8 +222,10 @@ void MessageComposer::setClient(MatrixClient *client)
     m_client = client;
     m_slashJoinOp = 0;
     m_pendingPollVotes.clear();
-    if (std::exchange(m_pendingPollOp, 0) != 0)
-        Q_EMIT pollCreateFinished(false);
+    if (std::exchange(m_pendingPollOp, 0) != 0) {
+        const QString transactionId = std::exchange(m_pendingPollTransactionId, QString());
+        Q_EMIT pollCreateFinished(false, transactionId);
+    }
     ++m_dropGeneration;
     m_attachments->setClient(client);
     if (m_client) {
@@ -239,6 +242,11 @@ void MessageComposer::setClient(MatrixClient *client)
                 });
         connect(m_client, &MatrixClient::attachmentQueueFinished,
                 this, &MessageComposer::onAttachmentQueueFinished);
+        connect(m_client, &MatrixClient::pollCreateQueued, this,
+                [this](quint64 opId, const QString &transactionId) {
+                    if (opId != 0 && opId == m_pendingPollOp)
+                        m_pendingPollTransactionId = transactionId;
+                });
         connect(m_client, &MatrixClient::roomSendFinished, this,
                 [this](quint64 opId, const QString &, bool ok, const QString &category) {
                     if (opId == 0)
@@ -256,11 +264,15 @@ void MessageComposer::setClient(MatrixClient *client)
                     if (opId != m_pendingPollOp)
                         return;
                     m_pendingPollOp = 0;
-                    Q_EMIT pollCreateFinished(ok);
+                    Q_EMIT pollCreateFinished(
+                        ok, std::exchange(m_pendingPollTransactionId, QString()));
                 });
         connect(m_client, &MatrixClient::sendsAbandoned, this, [this] {
-            if (std::exchange(m_pendingPollOp, 0) != 0)
-                Q_EMIT pollCreateFinished(false);
+            if (std::exchange(m_pendingPollOp, 0) != 0) {
+                const QString transactionId =
+                    std::exchange(m_pendingPollTransactionId, QString());
+                Q_EMIT pollCreateFinished(false, transactionId);
+            }
             const auto votes = m_pendingPollVotes;
             m_pendingPollVotes.clear();
             for (auto it = votes.cbegin(); it != votes.cend(); ++it)
@@ -305,8 +317,10 @@ void MessageComposer::setClient(MatrixClient *client)
             returnHeldSendToDraft();
             ++m_dropGeneration;
             m_pendingPollVotes.clear();
-            if (std::exchange(m_pendingPollOp, 0) != 0)
-                Q_EMIT pollCreateFinished(false);
+            if (std::exchange(m_pendingPollOp, 0) != 0) {
+                m_pendingPollTransactionId.clear();
+                Q_EMIT pollCreateFinished(false, QString());
+            }
             discardAllAttachments();
             // Unresolved voice recordings must not outlive the session on disk.
             for (const VoiceOp &op : std::as_const(m_voiceOps))
@@ -653,7 +667,9 @@ bool MessageComposer::takeTextAsCaption(const QString &body,
         // sendRequested: already queued behind an earlier Send, so not this
         // message's; a schedule also leaves a poster-pending row behind.
         if (entry.state != QLatin1String("queued") || entry.sendRequested
-            || entry.isSvg || (m_preparingForSchedule && entry.posterPending))
+            || entry.isSvg
+            || (m_preparingForSchedule
+                && (entry.posterPending || entry.variantApplyRequest != 0)))
             continue;
         // File, spoiler and scheduled sends take a caption with any relation.
         // Raw bytes need the captioned bytes send for a reply or a thread; the
@@ -702,6 +718,7 @@ void MessageComposer::dispatchAttachments()
             continue;
         entries[row].sendRequested = true;
         captureSendTarget(entries[row]);
+        m_attachments->prioritizeSendPreparation(entries[row]);
     }
     pumpAttachments();
 }
@@ -724,14 +741,30 @@ QVariantMap MessageComposer::prepareAttachmentsForSchedule(
     // The dialog snapshot names the room; the composer may have moved since.
     if (!m_client || m_roomId.isEmpty() || roomId != m_roomId)
         return incomplete();
-    // Decide before uploading anything: a row still preparing, or one that
-    // failed, must keep the whole tray and draft for the user to finish.
+    // Decide before uploading anything: a row still preparing, a failed row,
+    // or a changed source keeps the whole tray and draft for the user.
+    const auto refused = [&media](const QString &error) {
+        return QVariantMap{
+            { QStringLiteral("ready"), false },
+            { QStringLiteral("error"), error },
+            { QStringLiteral("captioned"), false },
+            { QStringLiteral("media"), media },
+        };
+    };
     for (const auto &entry : std::as_const(m_attachments->entries())) {
         if (entry.sendRequested)
             continue;
+        if (entry.variantApplyRequest != 0)
+            return refused(tr(
+                "An attachment is still preparing a smaller copy. "
+                "Wait for it to finish, then schedule again."));
         if (entry.artifactPending || entry.posterPending
             || entry.state != QLatin1String("queued"))
             return incomplete();
+        if (m_attachments->sourceChangedSinceAttach(entry))
+            return refused(tr(
+                "The file changed since it was attached. Remove it "
+                "and attach the current version again."));
     }
     {
         const QString caption = captionBody.trimmed();
@@ -794,11 +827,13 @@ void MessageComposer::pumpAttachments()
             return;
         if (state != QLatin1String("queued") || !entries[row].sendRequested)
             continue;
-        if (entries[row].posterPending || entries[row].artifactPending)
+        if (entries[row].posterPending || entries[row].artifactPending
+            || entries[row].variantApplyRequest != 0)
             return;
         dispatchAttachment(row);
         if (entries[row].state == QLatin1String("dispatching")
-            || entries[row].posterPending)
+            || entries[row].posterPending || entries[row].artifactPending
+            || entries[row].variantApplyRequest != 0)
             return;
     }
 }
@@ -822,7 +857,8 @@ void MessageComposer::dispatchEntry(AttachmentQueueModel::Entry &entry,
     if (!m_client || roomId.isEmpty())
         return;
     if (entry.state != QLatin1String("queued") || !entry.sendRequested
-        || entry.posterPending || entry.artifactPending)
+        || entry.posterPending || entry.artifactPending
+        || entry.variantApplyRequest != 0)
         return;
     // An authored accessible description travels as the caption when the
     // composer carries no text of its own; the filename is never replaced.
@@ -844,6 +880,12 @@ void MessageComposer::dispatchEntry(AttachmentQueueModel::Entry &entry,
         entry.error = tr("Photo details could not be removed from this image, "
                          "so it was not sent. You can change this under "
                          "Settings, Privacy.");
+        return;
+    }
+    if (prepared == AttachmentQueueModel::SendImage::Stale) {
+        entry.state = QStringLiteral("failed");
+        entry.error = tr("The file changed since it was attached. Remove it "
+                         "and attach the current version again.");
         return;
     }
     if (m_preparingForSchedule) {
@@ -1119,7 +1161,8 @@ void MessageComposer::parkAttachments()
                 dispatchAttachment(row);
             // A row still preparing holds the rows behind it; pumpParked
             // sends them once it lands.
-            if ((pending[row].posterPending || pending[row].artifactPending)
+            if ((pending[row].posterPending || pending[row].artifactPending
+                 || pending[row].variantApplyRequest != 0)
                 && pending[row].sendRequested)
                 break;
         }
@@ -1141,12 +1184,14 @@ void MessageComposer::pumpParked(const QString &key)
     if (it == m_parkedAttachments.end() || roomId.isEmpty())
         return;
     for (auto &entry : it.value()) {
-        if (entry.posterPending || entry.artifactPending)
+        if (entry.posterPending || entry.artifactPending
+            || entry.variantApplyRequest != 0)
             return;
         if (entry.state != QLatin1String("queued") || !entry.sendRequested)
             continue;
         dispatchEntry(entry, roomId);
-        if (entry.posterPending)
+        if (entry.posterPending || entry.artifactPending
+            || entry.variantApplyRequest != 0)
             return;
     }
 }
@@ -2410,6 +2455,12 @@ int MessageComposer::insertMention(const QString &userId,
     return res.cursorPos;
 }
 
+void MessageComposer::requestQuote(const QString &text)
+{
+    if (!text.isEmpty())
+        Q_EMIT quoteInsertRequested(text);
+}
+
 void MessageComposer::beginReply(const QString &eventId,
                                   const QString &sender,
                                   const QString &preview,
@@ -2657,11 +2708,22 @@ bool MessageComposer::createPoll(const QString &question,
                                  bool undisclosed,
                                  int maxSelections)
 {
-    if (!m_client || m_roomId.isEmpty() || m_pendingPollOp != 0)
+    return createPollWithIds(question, answers, QStringList(), undisclosed,
+                             maxSelections);
+}
+
+bool MessageComposer::createPollWithIds(const QString &question,
+                                        const QStringList &answers,
+                                        const QStringList &answerIds,
+                                        bool undisclosed,
+                                        int maxSelections)
+{
+    if (!m_client || m_roomId.isEmpty() || m_pendingPollOp != 0
+        || (!answerIds.isEmpty() && answerIds.size() != answers.size()))
         return false;
     m_pendingPollOp = m_client->createPoll(m_roomId, sendThreadRootId(),
-                                           question, answers, undisclosed,
-                                           maxSelections);
+                                           question, answers, answerIds,
+                                           undisclosed, maxSelections);
     return m_pendingPollOp != 0;
 }
 

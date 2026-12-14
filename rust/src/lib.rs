@@ -72,6 +72,22 @@ use matrix_sdk_ui::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+/// The room view of the client's event cache. matrix-sdk 0.20 initialises the
+/// cache in `ClientBuilder` and feeds it from the sync flow, so it is present
+/// for the Client's life and needs no per-room or per-client subscription.
+pub(crate) async fn sdk_room_cache(
+    room: &Room,
+) -> matrix_sdk::event_cache::Result<(
+    matrix_sdk::event_cache::RoomEventCache,
+    Arc<matrix_sdk::event_cache::EventCacheDropHandles>,
+)> {
+    room.client()
+        .event_cache()
+        .expect("event cache")
+        .room(room.room_id())
+        .await
+}
+
 mod backdrop;
 mod accountprefs;
 mod bgsync;
@@ -100,6 +116,7 @@ mod invites;
 mod membership_lost;
 mod keyexport;
 mod keyimport;
+mod archiveindex;
 mod localsearch;
 mod location;
 mod mediafetch;
@@ -111,10 +128,13 @@ mod missingtrace;
 mod cachelayout;
 mod storelocking;
 mod storecrypt;
+mod storemigrate;
 mod sendrecovery;
 mod outbox;
 #[cfg_attr(not(test), allow(dead_code))]
 mod secretenvelope;
+#[cfg_attr(not(test), allow(dead_code))]
+mod archive;
 mod secretvault;
 mod vaultffi;
 mod sessiontokens;
@@ -137,6 +157,9 @@ pub mod document;
 pub mod document_events;
 #[path = "document/send.rs"]
 pub mod document_send;
+#[cfg(test)]
+#[path = "document/tests.rs"]
+mod document_tests;
 mod stickers;
 mod uia;
 mod warm_rooms;
@@ -144,6 +167,7 @@ mod recovery;
 mod replacement;
 #[cfg(test)] mod derived_fixtures;
 mod password;
+mod accountmgmt;
 mod policy;
 mod presence;
 mod qrlogin;
@@ -156,6 +180,7 @@ mod route;
 mod roomaction;
 mod roomexport;
 mod rtc;
+mod handoff;
 mod sticky;
 mod aboutinfo;
 mod serveradmin;
@@ -165,6 +190,630 @@ mod storeclose;
 mod syncnotify;
 mod timeline;
 mod sendorder;
+
+/// Feeds the account's sticky store from the SDK's per-room MSC4354 map.
+/// The map is fed by the single authoritative sliding sync; this only
+/// subscribes, so no second sync client or crypto path exists.
+mod sticky_adapter {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    use matrix_sdk::ruma::OwnedRoomId;
+    use matrix_sdk::{Client, Room, RoomState};
+    use matrix_sdk_base::sticky::{RemovalReason, StickyEvent, StickyEventsUpdate};
+    use serde_json::Value;
+    use tokio::sync::broadcast;
+
+    use crate::rtc::AuthenticatedDevice;
+    use crate::sticky::{self, StickyEventInput, StickyIngest, StickyStore};
+
+    fn now_ms() -> u64 {
+        crate::push_verdict::now_ms()
+    }
+
+    pub(super) fn register_redaction(
+        client: &Client,
+        store: Arc<Mutex<StickyStore>>,
+        generation: u64,
+        events: super::EventQueueRef,
+    ) -> matrix_sdk::event_handler::EventHandlerDropGuard {
+        let handle = client.add_event_handler(
+            move |ev: matrix_sdk::ruma::events::room::redaction::SyncRoomRedactionEvent,
+                  room: Room| {
+                let store = Arc::clone(&store);
+                let events = Arc::clone(&events);
+                async move {
+                    let Some(original) = ev.as_original() else { return };
+                    let Some(redacts) = original
+                        .redacts
+                        .as_ref()
+                        .or(original.content.redacts.as_ref())
+                    else {
+                        return;
+                    };
+                    let applied = store.lock().is_ok_and(|mut store| {
+                        let room_id = room.room_id().as_str();
+                        let room_generation = store.room_generation(room_id);
+                        store.redact(
+                            generation,
+                            room_generation,
+                            room_id,
+                            redacts.as_str(),
+                            now_ms(),
+                        ) == StickyIngest::Applied
+                    });
+                    if applied {
+                        changed(&events, room.room_id().as_str());
+                    }
+                }
+            },
+        );
+        client.event_handler_drop_guard(handle)
+    }
+
+    pub(super) fn spawn(
+        client: Client,
+        store: Arc<Mutex<StickyStore>>,
+        generation: u64,
+        events: super::EventQueueRef,
+    ) -> super::AbortOnDrop {
+        super::AbortOnDrop(
+            tokio::spawn(run(client, store, generation, events)).abort_handle(),
+        )
+    }
+
+    fn changed(events: &super::EventQueueRef, room_id: &str) {
+        super::enqueue(events, serde_json::json!({
+            "type": "rtc_session_changed",
+            "room_id": room_id,
+        }));
+    }
+
+    async fn run(
+        client: Client,
+        store: Arc<Mutex<StickyStore>>,
+        generation: u64,
+        events: super::EventQueueRef,
+    ) {
+        let mut updates = client.subscribe_to_all_room_updates();
+        let mut subscribed = HashMap::new();
+        let mut tasks = tokio::task::JoinSet::new();
+        for room in client.joined_rooms() {
+            subscribe(&room, &store, generation, &events, &mut subscribed, &mut tasks);
+        }
+        loop {
+            tokio::select! {
+                _ = tasks.join_next(), if !tasks.is_empty() => {}
+                update = updates.recv() => match update {
+                    Ok(updates) => {
+                        for room_id in updates.left.keys() {
+                            unsubscribe(room_id, &store, generation, &events, &mut subscribed);
+                        }
+                        for room_id in updates.joined.keys() {
+                            if subscribed.contains_key(room_id) {
+                                continue;
+                            }
+                            if let Some(room) = client.get_room(room_id) {
+                                if room.state() == RoomState::Joined {
+                                    subscribe(&room, &store, generation, &events,
+                                              &mut subscribed, &mut tasks);
+                                }
+                            }
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let left: Vec<_> = subscribed.keys().filter(|room_id| {
+                            !client.get_room(room_id).is_some_and(|room| room.state() == RoomState::Joined)
+                        }).cloned().collect();
+                        for room_id in left {
+                            unsubscribe(&room_id, &store, generation, &events, &mut subscribed);
+                        }
+                        for room in client.joined_rooms() {
+                            subscribe(&room, &store, generation, &events,
+                                      &mut subscribed, &mut tasks);
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }
+        tasks.shutdown().await;
+    }
+
+    fn unsubscribe(
+        room_id: &OwnedRoomId,
+        store: &Mutex<StickyStore>,
+        generation: u64,
+        events: &super::EventQueueRef,
+        subscribed: &mut HashMap<OwnedRoomId, tokio::task::AbortHandle>,
+    ) {
+        let Some(task) = subscribed.remove(room_id) else { return };
+        task.abort();
+        if let Ok(mut store) = store.lock() {
+            store.retire_room(generation, room_id.as_str());
+        }
+        changed(events, room_id.as_str());
+    }
+
+    fn subscribe(
+        room: &Room,
+        store: &Arc<Mutex<StickyStore>>,
+        generation: u64,
+        events: &super::EventQueueRef,
+        subscribed: &mut HashMap<OwnedRoomId, tokio::task::AbortHandle>,
+        tasks: &mut tokio::task::JoinSet<()>,
+    ) {
+        let id = room.room_id().to_owned();
+        if subscribed.contains_key(&id) {
+            return;
+        }
+        let sticky = room.sticky_events().clone();
+        let room = room.clone();
+        let room_id = id.to_string();
+        let store = Arc::clone(store);
+        let events = Arc::clone(events);
+        let initial_generation = store
+            .lock()
+            .map(|store| store.room_generation(&room_id))
+            .unwrap_or(0);
+        let task = tasks.spawn(async move {
+            let mut room_generation = initial_generation;
+            let mut updates = sticky.subscribe();
+            let seeded = sticky.unexpired();
+            for event in &seeded {
+                ingest(&store, generation, room_generation, &room_id, event);
+            }
+            if !seeded.is_empty() {
+                changed(&events, &room_id);
+            }
+            loop {
+                match updates.recv().await {
+                    Ok(update) => {
+                        let touched = !update.is_empty();
+                        if let Some(next) = apply(
+                            &store, generation, room_generation, &room_id, update, now_ms(),
+                        ) {
+                            room_generation = next;
+                        }
+                        if touched {
+                            changed(&events, &room_id);
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        if room.state() != RoomState::Joined {
+                            if let Ok(mut store) = store.lock() {
+                                if let Some(next) = store.retire_room(generation, &room_id) {
+                                    room_generation = next;
+                                }
+                            }
+                        } else {
+                            for event in sticky.unexpired() {
+                                ingest(&store, generation, room_generation, &room_id, &event);
+                            }
+                        }
+                        changed(&events, &room_id);
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+        subscribed.insert(id, task);
+    }
+
+    fn apply(
+        store: &Mutex<StickyStore>,
+        generation: u64,
+        room_generation: u64,
+        room_id: &str,
+        update: StickyEventsUpdate,
+        now: u64,
+    ) -> Option<u64> {
+        let Ok(mut store) = store.lock() else { return None };
+        for event in update.added.iter().chain(update.updated.iter()) {
+            ingest_locked(&mut store, generation, room_generation, room_id, event, now);
+        }
+        let mut next_generation = None;
+        for removal in update.removed {
+            match removal.reason {
+                RemovalReason::RoomLeft => {
+                    next_generation = store.retire_room(generation, room_id);
+                }
+                RemovalReason::Replaced => {
+                    if let Some(tombstone) = removal.tombstone.as_ref() {
+                        ingest_locked(
+                            &mut store, generation, room_generation, room_id, tombstone, now);
+                    }
+                }
+                RemovalReason::Expired => {}
+            }
+        }
+        next_generation
+    }
+
+    fn ingest(
+        store: &Mutex<StickyStore>,
+        generation: u64,
+        room_generation: u64,
+        room_id: &str,
+        event: &StickyEvent,
+    ) {
+        if let Ok(mut store) = store.lock() {
+            ingest_locked(
+                &mut store, generation, room_generation, room_id, event, now_ms());
+        }
+    }
+
+    fn ingest_locked(
+        store: &mut StickyStore,
+        generation: u64,
+        room_generation: u64,
+        room_id: &str,
+        event: &StickyEvent,
+        now_ms: u64,
+    ) -> StickyIngest {
+        let Ok(raw) = serde_json::from_str::<Value>(event.raw().json().get()) else {
+            return StickyIngest::Ignored;
+        };
+        let Some(content) = raw.get("content") else {
+            return StickyIngest::Ignored;
+        };
+        let origin_server_ts_ms = raw
+            .get("origin_server_ts")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let sticky_duration_ms = raw
+            .get("msc4354_sticky")
+            .and_then(|sticky| sticky.get("duration_ms"))
+            .and_then(Value::as_u64);
+        // The SDK computes the deadline at receipt, so a pending event's wait
+        // for its room key is part of the remaining lifetime, never added.
+        let remaining_ms = u64::from(event.expires_at.0)
+            .saturating_sub(now_ms)
+            .min(sticky::MAX_STICKY_LIFETIME_MS);
+        let event_type = event.key.event_type.to_string();
+        store.apply(
+            StickyEventInput {
+                account_generation: generation,
+                room_generation,
+                room_id,
+                event_type: &event_type,
+                event_id: event.event_id.as_str(),
+                sender: event.key.sender.as_str(),
+                content,
+                authenticated: authenticated_device(event),
+                server_ttl_ms: Some(remaining_ms),
+                origin_server_ts_ms,
+                sticky_duration_ms,
+            },
+            now_ms,
+            now_ms,
+        )
+    }
+
+    fn authenticated_device(event: &StickyEvent) -> Option<AuthenticatedDevice> {
+        let info = event.encryption_info()?;
+        if info.sender != event.key.sender {
+            return None;
+        }
+        let device = info.sender_device.as_ref()?;
+        Some(AuthenticatedDevice {
+            user_id: info.sender.to_string(),
+            device_id: device.to_string(),
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::sync::Arc;
+
+        use matrix_sdk::deserialized_responses::{
+            AlgorithmInfo, DecryptedRoomEvent, EncryptionInfo, TimelineEventKind,
+            VerificationLevel, VerificationState,
+        };
+        use matrix_sdk::ruma::events::{AnySyncTimelineEvent, AnyTimelineEvent, TimelineEventType};
+        use matrix_sdk::ruma::serde::Raw;
+        use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedDeviceId, OwnedUserId};
+        use matrix_sdk_base::sticky::{
+            RemovalReason, StickyEvent, StickyEventRemoval, StickyKey, StickyEventsUpdate,
+        };
+        use serde_json::{json, Value};
+
+        use super::*;
+
+        const ROOM: &str = "!r:x";
+
+        fn join_content(member: &str) -> Value {
+            json!({
+                "slot_id": "m.call#room",
+                "sticky_key": member,
+                "member": { "id": member, "membership": "join" },
+                "application": { "type": "m.call", "intent": "m.audio" },
+            })
+        }
+
+        fn event(
+            sender: &str,
+            event_id: &str,
+            sticky_key: &str,
+            content: Value,
+            expires_at: u64,
+            encryption_info: Option<Arc<EncryptionInfo>>,
+        ) -> StickyEvent {
+            event_at(10, sender, event_id, sticky_key, content, expires_at, encryption_info)
+        }
+
+        fn event_at(
+            origin_server_ts: u64,
+            sender: &str,
+            event_id: &str,
+            sticky_key: &str,
+            content: Value,
+            expires_at: u64,
+            encryption_info: Option<Arc<EncryptionInfo>>,
+        ) -> StickyEvent {
+            let value = json!({
+                "type": "m.rtc.member",
+                "sender": sender,
+                "event_id": event_id,
+                "origin_server_ts": origin_server_ts,
+                "content": content,
+                "msc4354_sticky": { "duration_ms": 600_000u64 },
+            });
+            let raw = serde_json::from_value::<Raw<AnySyncTimelineEvent>>(value.clone())
+                .expect("raw sticky event");
+            let kind = match encryption_info {
+                Some(encryption_info) => TimelineEventKind::Decrypted(DecryptedRoomEvent {
+                    event: serde_json::from_value::<Raw<AnyTimelineEvent>>(value)
+                        .expect("raw timeline event"),
+                    encryption_info,
+                    unsigned_encryption_info: None,
+                }),
+                None => TimelineEventKind::PlainText { event: raw },
+            };
+            StickyEvent {
+                key: StickyKey {
+                    sender: OwnedUserId::try_from(sender).expect("sender"),
+                    event_type: serde_json::from_value::<TimelineEventType>(
+                        json!("m.rtc.member"),
+                    )
+                    .expect("event type"),
+                    sticky_key: sticky_key.to_owned(),
+                },
+                event_id: matrix_sdk::ruma::OwnedEventId::try_from(event_id)
+                    .expect("event id"),
+                kind,
+                expires_at: MilliSecondsSinceUnixEpoch(
+                    u32::try_from(expires_at).expect("expires").into()
+                ),
+            }
+        }
+
+        fn encryption_info(sender: &str, device: Option<&str>) -> Arc<EncryptionInfo> {
+            Arc::new(EncryptionInfo {
+                sender: OwnedUserId::try_from(sender).expect("sender"),
+                sender_device: device.map(|device| OwnedDeviceId::from(device)),
+                forwarder: None,
+                algorithm_info: AlgorithmInfo::MegolmV1AesSha2 {
+                    curve25519_key: String::new(),
+                    sender_claimed_keys: Default::default(),
+                    session_id: None,
+                },
+                verification_state: VerificationState::Unverified(
+                    VerificationLevel::UnverifiedIdentity,
+                ),
+            })
+        }
+
+        fn apply_event(store: &mut StickyStore, value: &StickyEvent, now: u64) -> StickyIngest {
+            ingest_locked(store, 1, 0, ROOM, value, now)
+        }
+
+        #[test]
+        fn the_remaining_ttl_is_measured_from_receipt_not_decryption() {
+            let mut store = StickyStore::new(1);
+            let issued = 1_000_000u64;
+            let expires = issued + 600_000;
+            let value = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"), expires, None);
+            let now = issued + 300_000;
+            assert_eq!(apply_event(&mut store, &value, now), StickyIngest::Applied);
+            let view = store.room_view(ROOM, now);
+            assert_eq!(view.members.len(), 1);
+            assert_eq!(view.members[0].expires_at_ms, expires,
+                       "a late handoff extended the server deadline");
+            assert_eq!(view.members[0].received_at_ms, now);
+            assert_eq!(view.members[0].member_id, "ALICE1");
+        }
+
+        #[test]
+        fn a_repeated_delivery_keeps_one_member() {
+            let mut store = StickyStore::new(1);
+            let now = 2_000u64;
+            let value = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"),
+                              now + 600_000, None);
+            assert_eq!(apply_event(&mut store, &value, now), StickyIngest::Applied);
+            let deadline = store.room_view(ROOM, now).members[0].expires_at_ms;
+            assert_eq!(apply_event(&mut store, &value, now), StickyIngest::Duplicate);
+            let view = store.room_view(ROOM, now);
+            assert_eq!(view.members.len(), 1, "a resumed sync duplicated the member");
+            assert_eq!(view.members[0].expires_at_ms, deadline,
+                       "a resumed sync extended the member's deadline");
+        }
+
+        #[test]
+        fn an_already_expired_late_decryption_is_not_joined() {
+            let mut store = StickyStore::new(1);
+            let now = 9_000u64;
+            let value = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"),
+                              now - 1, None);
+            assert_eq!(apply_event(&mut store, &value, now), StickyIngest::NotJoined);
+            assert!(store.room_view(ROOM, now).members.is_empty());
+        }
+
+        #[test]
+        fn a_redaction_blocks_the_event_it_names() {
+            let mut store = StickyStore::new(1);
+            let now = 10_000u64;
+            let join = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"),
+                             now + 600_000, None);
+            assert_eq!(apply_event(&mut store, &join, now), StickyIngest::Applied);
+            assert_eq!(
+                store.redact(1, 0, ROOM, join.event_id.as_str(), now),
+                StickyIngest::Applied,
+            );
+            assert!(store.room_view(ROOM, now).members.is_empty());
+            assert_eq!(apply_event(&mut store, &join, now), StickyIngest::Redacted);
+            assert!(store.room_view(ROOM, now).members.is_empty(),
+                    "a redacted event came back on redelivery");
+        }
+
+        #[test]
+        fn a_device_is_trusted_only_from_matching_decryption_metadata() {
+            let now = 3_000u64;
+            let expires = now + 600_000;
+
+            let mut store = StickyStore::new(1);
+            let matching = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"),
+                                 expires, Some(encryption_info("@alice:x", Some("ALICE1"))));
+            apply_event(&mut store, &matching, now);
+            assert_eq!(
+                store.room_view(ROOM, now).members[0]
+                    .authenticated.as_ref().map(|auth| auth.device_id.as_str()),
+                Some("ALICE1"),
+            );
+
+            let mut store = StickyStore::new(1);
+            let forged_sender = event("@alice:x", "$b:x", "ALICE1", join_content("ALICE1"),
+                                      expires, Some(encryption_info("@mallory:x", Some("ALICE1"))));
+            apply_event(&mut store, &forged_sender, now);
+            assert!(store.room_view(ROOM, now).members[0].authenticated.is_none(),
+                    "a decryption sender that disagrees with the envelope was trusted");
+
+            let mut store = StickyStore::new(1);
+            let no_device = event("@alice:x", "$c:x", "ALICE1", join_content("ALICE1"),
+                                  expires, Some(encryption_info("@alice:x", None)));
+            apply_event(&mut store, &no_device, now);
+            assert!(store.room_view(ROOM, now).members[0].authenticated.is_none(),
+                    "an event without a sending device was treated as authenticated");
+        }
+
+        #[test]
+        fn a_replacement_tombstone_removes_the_member() {
+            let now = 4_000u64;
+            let mut store = StickyStore::new(1);
+            let join = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"),
+                             now + 600_000, None);
+            apply_event(&mut store, &join, now);
+            let tombstone = event("@alice:x", "$b:x", "ALICE1",
+                                  json!({ "sticky_key": "ALICE1" }), now + 600_000, None);
+            let store = Mutex::new(store);
+            let _ = apply(&store, 1, 0, ROOM, StickyEventsUpdate {
+                removed: vec![StickyEventRemoval {
+                    key: join.key.clone(),
+                    reason: RemovalReason::Replaced,
+                    tombstone: Some(tombstone),
+                }],
+                ..Default::default()
+            }, now);
+            assert!(store.lock().unwrap().room_view(ROOM, now).members.is_empty());
+            let older = event_at(5, "@alice:x", "$older:x", "ALICE1",
+                                 join_content("ALICE1"), now + 600_000, None);
+            assert_eq!(
+                apply_event(&mut store.lock().unwrap(), &older, now),
+                StickyIngest::Ignored,
+            );
+            assert!(store.lock().unwrap().room_view(ROOM, now).members.is_empty(),
+                    "an older delivery replaced a tombstoned member");
+        }
+
+        #[test]
+        fn leaving_the_room_forgets_its_members() {
+            let now = 5_000u64;
+            let mut store = StickyStore::new(1);
+            let join = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"),
+                             now + 600_000, None);
+            apply_event(&mut store, &join, now);
+            let store = Mutex::new(store);
+            let _ = apply(&store, 1, 0, ROOM, StickyEventsUpdate {
+                removed: vec![StickyEventRemoval {
+                    key: join.key.clone(),
+                    reason: RemovalReason::RoomLeft,
+                    tombstone: None,
+                }],
+                ..Default::default()
+            }, now);
+            assert!(store.lock().unwrap().room_view(ROOM, now).members.is_empty());
+        }
+
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_redaction_handler_removes_the_member() {
+            use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id,
+                                   serde::Raw};
+            use matrix_sdk::test_utils::mocks::MatrixMockServer;
+            use matrix_sdk_base::RequestedRequiredStates;
+
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            let room_id = room_id!("!redaction:example.org");
+            let mut response = v5::Response::new("pos-0".to_owned());
+            response.rooms.insert(room_id.to_owned(), v5::response::Room::default());
+            client
+                .process_sliding_sync_test_helper(
+                    &response, &RequestedRequiredStates::default())
+                .await
+                .unwrap();
+
+            let store = Arc::new(Mutex::new(StickyStore::new(1)));
+            let events: crate::EventQueueRef =
+                Arc::new(Mutex::new(std::collections::VecDeque::new()));
+            let _guard =
+                register_redaction(&client, Arc::clone(&store), 1, Arc::clone(&events));
+
+            let now = 20_000u64;
+            let join = event("@alice:x", "$sticky:x", "ALICE1", join_content("ALICE1"),
+                             now + 600_000, None);
+            assert_eq!(
+                ingest_locked(&mut store.lock().unwrap(), 1, 0, room_id.as_str(), &join, now),
+                StickyIngest::Applied,
+            );
+
+            let mut response = v5::Response::new("pos-1".to_owned());
+            let mut entry = v5::response::Room::default();
+            entry.timeline = vec![Raw::from_json_string(json!({
+                "type": "m.room.redaction",
+                "sender": "@alice:x",
+                "event_id": "$redact:x",
+                "origin_server_ts": 21,
+                "redacts": "$sticky:x",
+                "content": { "redacts": "$sticky:x" }
+            }).to_string()).unwrap()];
+            response.rooms.insert(room_id.to_owned(), entry);
+            client
+                .process_sliding_sync_test_helper(
+                    &response, &RequestedRequiredStates::default())
+                .await
+                .unwrap();
+
+            assert!(store.lock().unwrap().room_view(room_id.as_str(), now).members.is_empty(),
+                    "the redaction handler did not remove the sticky member");
+        }
+
+        #[test]
+        fn a_late_update_from_a_retired_generation_is_ignored() {
+            let now = 6_000u64;
+            let store = Mutex::new(StickyStore::new(1));
+            assert!(store.lock().unwrap().retire(1));
+            let value = event("@alice:x", "$a:x", "ALICE1", join_content("ALICE1"),
+                              now + 600_000, None);
+            let _ = apply(&store, 1, 0, ROOM, StickyEventsUpdate {
+                added: vec![value],
+                ..Default::default()
+            }, now);
+            assert!(store.lock().unwrap().room_view(ROOM, now).members.is_empty(),
+                    "a retired generation was revived by a late update");
+        }
+    }
+}
 
 pub(crate) const USER_AGENT: &str = concat!("Lightning/", env!("CARGO_PKG_VERSION"));
 
@@ -212,9 +861,14 @@ struct RustClient {
     /// The local message index (SQLite FTS5), opened lazily inside the
     /// account's store directory so it is deleted with the account.
     ///
-    /// A `std` mutex, not tokio's: every hold is a short synchronous query and
-    /// must never span an `.await`.
+    /// A `std` mutex, never held across an `.await`. The search-open gate
+    /// prevents GUI callers from waiting on the worker during conversion.
     search_index: Arc<Mutex<Option<localsearch::SearchIndex>>>,
+    /// Delivered by `mx_rust_set_search_store_key` before the first search.
+    search_access: Arc<Mutex<localsearch::SearchAccess>>,
+    search_open: Arc<Mutex<SearchOpenState>>,
+    #[cfg(test)]
+    search_rebuild_barrier: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     index_shutdown: Arc<AtomicBool>,
     index_all: Arc<indexall::Control>,
     /// Index-all job identity and the control requests that act on it.
@@ -237,6 +891,9 @@ struct RustClient {
     rtc_membership_delays: Arc<tokio::sync::Mutex<rtc::MembershipDelayRegistry>>,
     rtc_membership_operations: Arc<Mutex<rtc::MembershipOperations>>,
     sfu_generation: Arc<std::sync::atomic::AtomicU64>,
+    // Memory-only MSC4354 memberships, fed from the SDK's per-room sticky map.
+    sticky: Arc<Mutex<sticky::StickyStore>>,
+    sticky_generation: u64,
     room_list_service: Arc<Mutex<Option<Arc<RoomListService>>>>,
     // The dynamic adapter that owns the room-list index space; C++ indexes its
     // registry by the positions its diffs carry. `set_filter` makes it re-emit
@@ -265,8 +922,7 @@ struct RustClient {
     // fetches), or every sign-out would wait out the join budget.
     notification_watch_abort: Arc<Mutex<Option<tokio::task::AbortHandle>>>,
     active_request: Arc<Mutex<Option<VerificationRequest>>>,
-    // (flow_id, sas): SasVerification has no flow_id() accessor in matrix-sdk
-    // 0.18.
+    // (flow_id, sas): SasVerification has no flow_id() accessor in matrix-sdk.
     active_sas: Arc<Mutex<Option<(String, SasVerification)>>>,
     // CSRF `state` of the in-flight OAuth request, kept only so a cancelled
     // sign-in can call `OAuth::abort_login(state)`. Scoped to this handle.
@@ -345,9 +1001,11 @@ impl RustClient {
         };
         let command_events: EventQueueRef = Arc::new(Mutex::new(VecDeque::new()));
         register_terminal_delivery(&command_events);
+        let serial = labs::next_handle_serial();
+        let sticky = Arc::new(Mutex::new(sticky::StickyStore::new(serial)));
         Ok(Self {
             store_path,
-            serial: labs::next_handle_serial(),
+            serial,
             custody: Arc::new(labs::CustodyFacts::default()),
             trust,
             bg: None,
@@ -355,6 +1013,10 @@ impl RustClient {
             bridge_id: recovery::next_bridge_id(),
             recovery_operations: opoutcome::Ledger::new(opoutcome::DEFAULT_CAPACITY),
             search_index: Arc::new(Mutex::new(None)),
+            search_access: Arc::new(Mutex::new(localsearch::SearchAccess::default())),
+            search_open: Arc::new(Mutex::new(SearchOpenState::default())),
+            #[cfg(test)]
+            search_rebuild_barrier: Mutex::new(None),
             index_shutdown: Arc::new(AtomicBool::new(false)),
             index_all,
             index_jobs: Arc::new(Mutex::new(search::IndexJobs::new())),
@@ -424,11 +1086,19 @@ impl RustClient {
             rtc_membership_delays: Arc::new(tokio::sync::Mutex::new(rtc::MembershipDelayRegistry::default())),
             rtc_membership_operations: Arc::new(Mutex::new(rtc::MembershipOperations::default())),
             sfu_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            sticky: Arc::clone(&sticky),
+            sticky_generation: serial,
         })
     }
 
     fn enqueue(&self, value: serde_json::Value) {
         enqueue(&self.events, value);
+    }
+
+    fn retire_sticky(&self) {
+        if let Ok(mut store) = self.sticky.lock() {
+            store.retire(self.sticky_generation);
+        }
     }
 
     fn token_sink(&self) -> sessiontokens::Sink {
@@ -565,7 +1235,18 @@ impl RustClient {
         let room = client.as_ref()?.get_room(room_id)?;
         let sink = document_events::WorkerSink::new(worker, &room, actor_nonce);
         let input = self.document_events.activate(&room, root_id, generation, sink);
-        input.attach(self.runtime.spawn(input.clone().watch_room(room)).abort_handle());
+        let watch_input = input.clone();
+        let watch_room = room.clone();
+        let catch_input = input.clone();
+        let catch_room = room.clone();
+        let open_task = async move {
+            let watch = watch_input.watch_room(watch_room);
+            let catch_up = async move {
+                document_events::history::catch_up(&catch_input, &catch_room).await
+            };
+            tokio::join!(watch, catch_up);
+        };
+        input.attach(self.runtime.spawn(open_task).abort_handle());
         Some(input)
     }
 
@@ -590,10 +1271,18 @@ impl RustClient {
         // published anything. The same holds for the blank-preview looks'
         // remembered results, which are decrypted text in memory (R1-M8).
         self.forget_account_state_once(self.account_identity());
+        self.retire_sticky();
         if let Some(bg) = &self.bg {
             bg.set_aggregator(None);
         }
         self.index_shutdown.store(true, Ordering::Relaxed);
+        // A rebuild can own SQLite files outside the Tokio runtime. Join it
+        // before closing the index or allowing retirement to release the store.
+        let worker = self.search_open.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()).job.take();
+        if let Some(worker) = worker {
+            let _ = worker.thread.join();
+        }
         if let Ok(mut guard) = self.search_index.lock() {
             *guard = None;
         }
@@ -1132,6 +1821,20 @@ impl RustClient {
         true
     }
 
+    /// Runs an already-admitted wrapper that publishes its typed result.
+    fn spawn_admitted_correlated_action<F>(
+        &self, mut action: CorrelatedAction, future: F,
+    ) -> bool
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        self.try_spawn_room_action(async move {
+            if CatchPanic::new(future).await.is_ok() {
+                action.finish_emitted();
+            }
+        })
+    }
+
     /// Runs the next phase of an operation whose guard was already admitted.
     /// The phase settles its own typed terminal; a panic or a spawn failure
     /// still emits exactly one generic failure for the same key.
@@ -1625,6 +2328,7 @@ impl Drop for RustClient {
         mediastore::forget(owner, &self.store_path);
         mediastore::forget_protection(owner, &self.store_path);
         route::forget(owner, &self.store_path);
+        handoff::forget(self.bridge_id);
     }
 }
 
@@ -1636,7 +2340,7 @@ pub extern "C" fn mx_rust_backend_name() -> *mut c_char {
 #[no_mangle]
 pub extern "C" fn mx_rust_status_string() -> *mut c_char {
     ffi_string(|| {
-        Ok("Matrix Rust SDK backend linked. Lightning uses matrix-sdk 0.18 and matrix-sdk-ui 0.18 with SDK-owned E2EE sync, timeline pagination, user lookup, encrypted media and protected client-side link previews. No manual crypto in C++.".to_owned())
+        Ok("Matrix Rust SDK backend linked. Lightning uses matrix-sdk 0.20 and matrix-sdk-ui 0.20 with SDK-owned E2EE sync, timeline pagination, user lookup, encrypted media and protected client-side link previews. No manual crypto in C++.".to_owned())
     })
 }
 
@@ -1874,6 +2578,164 @@ pub unsafe extern "C" fn mx_rust_store_release_state(close_token: u64) -> c_int 
     .unwrap_or(-1)
 }
 
+fn maintenance_key(
+    bridge: &RustClient,
+    generation: u64,
+) -> storemigrate::AccountKey {
+    storemigrate::AccountKey {
+        store_path: bridge.store_path.to_string_lossy().into_owned(),
+        serial: bridge.serial,
+        generation,
+    }
+}
+
+/// 0: begun; 1: already in maintenance; 2: a live call refuses; -1: refused.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_store_maintenance_begin(
+    ptr: *mut c_void,
+    generation: u64,
+    live_call: c_int,
+) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(bridge) = (unsafe { bridge(ptr) }) else { return -1 };
+        let sfu_live = bridge.rtc_call.lock().map_or(false, |slot| slot.is_some());
+        let key = maintenance_key(bridge, generation);
+        match storemigrate::registry_begin(&key, live_call != 0 || sfu_live) {
+            Ok(()) => 0,
+            Err(storemigrate::RefuseWork::AlreadyMaintenance) => 1,
+            Err(storemigrate::RefuseWork::LiveCall) => 2,
+            Err(_) => -1,
+        }
+    }))
+    .unwrap_or(-1)
+}
+
+/// 0: admitted; 1: maintenance refuses new work; -1: refused.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_store_maintenance_admit(
+    ptr: *mut c_void,
+    generation: u64,
+    kind: c_int,
+    token: *const c_char,
+) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(bridge) = (unsafe { bridge(ptr) }) else { return -1 };
+        let Ok(token) = (unsafe { cstr_arg(token) }) else { return -1 };
+        let Some(kind) = storemigrate::work_kind_from_code(kind) else { return -1 };
+        let key = maintenance_key(bridge, generation);
+        match storemigrate::registry_admit(&key, kind, &token) {
+            Ok(()) => 0,
+            Err(storemigrate::RefuseWork::Maintenance) => 1,
+            Err(_) => -1,
+        }
+    }))
+    .unwrap_or(-1)
+}
+
+/// 1: settled exactly once; 0: stale kind/token/generation.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_store_maintenance_settle(
+    ptr: *mut c_void,
+    generation: u64,
+    kind: c_int,
+    token: *const c_char,
+) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(bridge) = (unsafe { bridge(ptr) }) else { return 0 };
+        let Ok(token) = (unsafe { cstr_arg(token) }) else { return 0 };
+        let Some(kind) = storemigrate::work_kind_from_code(kind) else { return 0 };
+        let key = maintenance_key(bridge, generation);
+        i32::from(storemigrate::registry_settle(&key, kind, &token))
+    }))
+    .unwrap_or(0)
+}
+
+/// Abort maintenance and drop any reservation; queued SDK payloads stay.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_store_maintenance_abort(
+    ptr: *mut c_void,
+    generation: u64,
+) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(bridge) = (unsafe { bridge(ptr) }) else { return 0 };
+        let key = maintenance_key(bridge, generation);
+        i32::from(storemigrate::registry_abort(&key))
+    }))
+    .unwrap_or(0)
+}
+
+/// 1: this account+generation is in maintenance; 0: ordinary admission.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_store_maintenance_active(
+    ptr: *mut c_void,
+    generation: u64,
+) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(bridge) = (unsafe { bridge(ptr) }) else { return 0 };
+        let key = maintenance_key(bridge, generation);
+        i32::from(storemigrate::registry_maintenance(&key))
+    }))
+    .unwrap_or(0)
+}
+
+/// 0: every registered owner released and the reservation is held;
+/// 2: not maintenance; 3: unsettled; 4: owners not closed; 5: held by another
+/// serial; 6: invalid path; 7: no owners registered; -1: refused. Every
+/// refusal aborts maintenance first.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_store_maintenance_quiesce(
+    store_path: *const c_char,
+    serial: u64,
+    generation: u64,
+    budget_ms: u64,
+) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(path) = (unsafe { cstr_arg(store_path) }) else { return -1 };
+        if path.trim().is_empty() || serial == 0 {
+            return -1;
+        }
+        let key = storemigrate::AccountKey {
+            store_path: path.clone(),
+            serial,
+            generation,
+        };
+        let budget = std::time::Duration::from_millis(budget_ms);
+        match storemigrate::registry_quiesce_and_reserve(
+            &key,
+            std::path::Path::new(&path),
+            budget,
+        ) {
+            Ok(()) => 0,
+            Err(storemigrate::QuiesceRefuse::NotMaintenance) => 2,
+            Err(storemigrate::QuiesceRefuse::Unsettled) => 3,
+            Err(storemigrate::QuiesceRefuse::TimedOutNotClosed) => 4,
+            Err(storemigrate::QuiesceRefuse::ReserveRefused(_)) => 5,
+            Err(storemigrate::QuiesceRefuse::InvalidPath) => 6,
+            Err(storemigrate::QuiesceRefuse::NoOwnersRegistered) => 7,
+        }
+    }))
+    .unwrap_or(-1)
+}
+
+/// Drop the reservation held for this account+generation and abort.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_store_maintenance_release(
+    store_path: *const c_char,
+    serial: u64,
+    generation: u64,
+) -> c_int {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(path) = (unsafe { cstr_arg(store_path) }) else { return 0 };
+        let key = storemigrate::AccountKey {
+            store_path: path,
+            serial,
+            generation,
+        };
+        i32::from(storemigrate::registry_release_reservation(&key))
+    }))
+    .unwrap_or(0)
+}
+
 fn retire_bridge(bridge: Box<RustClient>) -> storeclose::Released {
     retire_bridge_tagged(bridge, None)
 }
@@ -1955,6 +2817,7 @@ pub unsafe extern "C" fn mx_rust_login(
         let active_request = Arc::clone(&bridge.active_request);
         let active_sas = Arc::clone(&bridge.active_sas);
         let active_qr = Arc::clone(&bridge.active_qr);
+        let active_start = Arc::clone(&bridge.verification_start);
         let sync_notify = Arc::clone(&bridge.sync_notify);
         let shared_runtime = Arc::clone(&bridge.runtime);
         let custody = Arc::clone(&bridge.custody);
@@ -1977,6 +2840,7 @@ pub unsafe extern "C" fn mx_rust_login(
                             Arc::clone(&active_request),
                             Arc::clone(&active_sas),
                             Arc::clone(&active_qr),
+                            Arc::clone(&active_start),
                             Arc::clone(&sync_notify),
                         );
                         let mut builder = client
@@ -2046,7 +2910,14 @@ pub unsafe extern "C" fn mx_rust_login(
                                 drop(client);
                                 // A fixed token (HTTP status + errcode, or the transport class) so the
                                 // login screen can say "wrong password" in words; never the server's text.
-                                let reason = oauth::sdk_failure_reason(&err);
+                                let mut reason = oauth::sdk_failure_reason(&err);
+                                if matches!(reason.as_str(), "connect" | "timeout" | "network") {
+                                    if let Some(kind) =
+                                        route::failure_kind(&store_path, &err.to_string())
+                                    {
+                                        reason = kind.to_owned();
+                                    }
+                                }
                                 enqueue(
                                     &events,
                                     json!({
@@ -2059,15 +2930,19 @@ pub unsafe extern "C" fn mx_rust_login(
                             }
                         }
                     }
-                    Err(err) => enqueue(
-                        &events,
-                        json!({
-                            "type": "login_failed",
-                            "stage": "password",
-                            "reason": "client_build_failed",
-                            "message": err,
-                        }),
-                    ),
+                    Err(err) => {
+                        let reason = route::failure_kind(&store_path, &err)
+                            .unwrap_or("client_build_failed");
+                        enqueue(
+                            &events,
+                            json!({
+                                "type": "login_failed",
+                                "stage": "password",
+                                "reason": reason,
+                                "message": err,
+                            }),
+                        )
+                    }
                 }
             }));
         });
@@ -2103,6 +2978,7 @@ pub unsafe extern "C" fn mx_rust_restore_from_file(
         let active_sas = Arc::clone(&bridge.active_sas);
         let sync_notify = Arc::clone(&bridge.sync_notify);
         let active_qr = Arc::clone(&bridge.active_qr);
+        let active_start = Arc::clone(&bridge.verification_start);
         let shared_runtime = Arc::clone(&bridge.runtime);
         let outbox_generation = bridge.stop_outbox();
         let outbox_session = Arc::clone(&bridge.outbox_session);
@@ -2164,6 +3040,7 @@ pub unsafe extern "C" fn mx_rust_restore_from_file(
                             Arc::clone(&active_request),
                             Arc::clone(&active_sas),
                             Arc::clone(&active_qr),
+                            Arc::clone(&active_start),
                             Arc::clone(&sync_notify),
                         );
                         if let Err(err) =
@@ -2245,6 +3122,7 @@ pub unsafe extern "C" fn mx_rust_restore(
         let sync_notify = Arc::clone(&bridge.sync_notify);
         let active_sas = Arc::clone(&bridge.active_sas);
         let active_qr = Arc::clone(&bridge.active_qr);
+        let active_start = Arc::clone(&bridge.verification_start);
         let shared_runtime = Arc::clone(&bridge.runtime);
         let token_task = Arc::clone(&bridge.token_task);
         let token_sink = bridge.token_sink();
@@ -2286,6 +3164,7 @@ pub unsafe extern "C" fn mx_rust_restore(
                             Arc::clone(&active_request),
                             Arc::clone(&active_sas),
                             Arc::clone(&active_qr),
+                            Arc::clone(&active_start),
                             Arc::clone(&sync_notify),
                         );
                         if let Ok(mut guard) = token_task.lock() {
@@ -2464,9 +3343,12 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
         let sync_client = client.clone();
         let sync_search_index = Arc::clone(&bridge.search_index);
+        let sync_search_open = Arc::clone(&bridge.search_open);
         let sync_index_all = Arc::clone(&bridge.index_all);
         let sync_index_shutdown = Arc::clone(&bridge.index_shutdown);
         let sync_notify = Arc::clone(&bridge.sync_notify);
+        let sync_sticky = Arc::clone(&bridge.sticky);
+        let sync_sticky_generation = bridge.sticky_generation;
         let sync_bridge_id = bridge.bridge_id;
         let sync_trust = bridge.trust;
         let bg_slot = bridge.bg.as_ref().map(|bg| bg.profile.slot.clone());
@@ -2484,11 +3366,12 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
                 );
                 tokio::select! {
                     _ = switchtrace::sync_scope(switch_trace_started, run_authoritative_sync(
-                        sync_client, events, sync_search_index, sync_index_all,
+                        sync_client, events, sync_search_index, sync_search_open, sync_index_all,
                         sync_index_shutdown, sync_mode, room_list_slot,
                         entries_slot, active_subscription, sync_timelines,
                         sync_media_capable, sync_rtc_call, sync_verification_live,
-                        sync_notify, sync_bridge_id, sync_trust, cancel_rx,
+                        sync_notify, sync_sticky, sync_sticky_generation,
+                        sync_bridge_id, sync_trust, cancel_rx,
                     )) => {}
                     _ = stale_invites => {}
                     _ = lost_rooms => {}
@@ -2673,6 +3556,20 @@ fn recovery_state_name(
     }
 }
 
+fn recovery_reconciliation_name(
+    state: recovery::RecoveryReconciliation,
+) -> &'static str {
+    use recovery::RecoveryReconciliation;
+    match state {
+        RecoveryReconciliation::Unknown => "unknown",
+        RecoveryReconciliation::NoChange => "no_change",
+        RecoveryReconciliation::ReconcileRequired => "reconcile_required",
+        RecoveryReconciliation::KeyNotAcknowledged => "key_not_acknowledged",
+        RecoveryReconciliation::Reconciled => "reconciled",
+        RecoveryReconciliation::RecoveryPartlyApplied => "recovery_partly_applied",
+    }
+}
+
 fn backup_state_name(state: matrix_sdk::encryption::backups::BackupState) -> &'static str {
     use matrix_sdk::encryption::backups::BackupState;
     match state {
@@ -2723,7 +3620,7 @@ async fn run_crypto_bootstrap_observer(
     let mut backup_states = backups.state_stream();
     let mut room_keys = encryption.room_keys_received_stream().await;
     let mut redecryption = Some(Box::pin(
-        client.event_cache().subscribe_to_decryption_reports(),
+        client.event_cache().expect("event cache").subscribe_to_decryption_reports(),
     ));
 
     let (nudge_tx, mut nudge_rx) =
@@ -3762,9 +4659,9 @@ pub(crate) fn receipt_target_past_relations(
 }
 
 async fn newest_cached_event_id(room: &Room) -> Option<OwnedEventId> {
-    match room.event_cache().await {
+    match sdk_room_cache(room).await {
         Ok((cache, _drop_handles)) => cache.events().await.ok().and_then(|events| {
-            events.iter().rev().find_map(|event| event.event_id())
+            events.iter().rev().find_map(|event| event.event_id()).map(ToOwned::to_owned)
         }),
         Err(_) => None,
     }
@@ -3810,7 +4707,7 @@ async fn room_payload_after_receipt(
 }
 
 async fn in_room_receipt_target(room: &Room, chosen: OwnedEventId) -> OwnedEventId {
-    let Ok((cache, _drop_handles)) = room.event_cache().await else {
+    let Ok((cache, _drop_handles)) = crate::sdk_room_cache(&room).await else {
         return chosen;
     };
     let Ok(events) = cache.events().await else {
@@ -3819,7 +4716,7 @@ async fn in_room_receipt_target(room: &Room, chosen: OwnedEventId) -> OwnedEvent
     let tail: Vec<TailEvent> = events
         .iter()
         .filter_map(|event| {
-            let id = event.event_id()?;
+            let id: OwnedEventId = event.event_id()?.into();
             let raw = event.raw();
             let kind = raw.get_field::<String>("type").ok().flatten();
             let content = raw.get_field::<serde_json::Value>("content").ok().flatten();
@@ -3850,20 +4747,20 @@ async fn in_room_receipt_target(room: &Room, chosen: OwnedEventId) -> OwnedEvent
 }
 
 async fn resolve_mark_read_target(room: &Room) -> Option<OwnedEventId> {
-    let cache_newest = match room.event_cache().await {
+    let cache_newest = match crate::sdk_room_cache(&room).await {
         Ok((cache, _drop_handles)) => cache.events().await.ok().and_then(|events| {
-            events.iter().rev().find_map(|event| event.event_id())
+            events.iter().rev().find_map(|event| event.event_id().map(Into::into))
         }),
         Err(_) => None,
     };
-    let latest = room.latest_event().event_id();
+    let latest = room.latest_event().event_id().map(Into::into);
     if cache_newest.is_some() || latest.is_some() {
         return pick_receipt_target(cache_newest, latest, None);
     }
     let mut opts = MessagesOptions::backward();
     opts.limit = uint!(1);
     let fetched = room.messages(opts).await.ok()
-        .and_then(|page| page.chunk.iter().find_map(|event| event.event_id()));
+        .and_then(|page| page.chunk.iter().find_map(|event| event.event_id().map(Into::into)));
     pick_receipt_target(None, None, fetched)
 }
 
@@ -4928,6 +5825,7 @@ where
     match recovery::SetupMarker::begin(store, action, pre) {
         Ok(mut marker) => {
             if marker.mutation_started().is_err() {
+                marker.finish_before_change();
                 return MarkerStart::Refused;
             }
             MarkerStart::Started(marker)
@@ -5163,6 +6061,20 @@ impl VerificationStartGate {
         VerificationClaim::Claimed
     }
 
+    fn invalidate(&self) {
+        self.attempt.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn claim_incoming<T>(&self, slot: &Mutex<Option<T>>, value: T) -> bool {
+        let _guard = self.gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Ok(mut guard) = slot.lock() else { return false };
+        if guard.is_some() {
+            return false;
+        }
+        *guard = Some(value);
+        true
+    }
+
     fn publish(
         &self,
         attempt: u64,
@@ -5217,12 +6129,16 @@ fn verification_failure_event(
     flow_id: &str,
     lifecycle: u64,
     category: VerificationFailureCategory,
+    owner_attempt: u64,
+    we_started: bool,
 ) -> serde_json::Value {
     json!({
         "type": "verification_failed",
         "flow_id": flow_id,
         "lifecycle": lifecycle,
         "category": category.as_str(),
+        "attempt": owner_attempt,
+        "we_started": we_started,
     })
 }
 
@@ -5230,12 +6146,54 @@ fn verification_cancelled_event(
     flow_id: &str,
     lifecycle: u64,
     category: VerificationFailureCategory,
+    owner_attempt: u64,
+    we_started: bool,
 ) -> serde_json::Value {
     json!({
         "type": "verification_cancelled",
         "flow_id": flow_id,
         "lifecycle": lifecycle,
         "category": category.as_str(),
+        "attempt": owner_attempt,
+        "we_started": we_started,
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_pending_saved_recovery_key(ptr: *mut c_void) -> u64 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(bridge) = (unsafe { bridge(ptr) }) else { return 0 };
+        if rooms::require_client(bridge).is_err() {
+            return 0;
+        }
+        recovery::pending_saved_recovery_key(&bridge.store_path)
+    })).unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_acknowledge_saved_recovery_key(
+    ptr: *mut c_void, attempt: u64, op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        if attempt == 0 {
+            return Err("no pending recovery key attempt".to_owned());
+        }
+        let Some(client) = bridge.client.lock().ok().and_then(|guard| guard.clone()) else {
+            return Err("Rust SDK session is not logged in.".to_owned());
+        };
+        let expected = recovery::pending_saved_recovery_key_id(&bridge.store_path, attempt)
+            .ok_or_else(|| "no pending recovery key attempt".to_owned())?;
+        let timelines = Arc::clone(&bridge.timelines);
+        let lifecycle = timelines.lifecycle();
+        let store_path = bridge.store_path.clone();
+        bridge.start_recovery_ack(lifecycle, op_id, async move {
+            confirm_and_acknowledge_key(
+                &store_path, &expected, lifecycle, &timelines, Some(attempt),
+                current_ssss_key_id(&client),
+            ).await
+        })?;
+        Ok(String::new())
     })
 }
 
@@ -5409,6 +6367,7 @@ async fn drive_qr_flow(
             if category != VerificationFailureCategory::CancelledLocal {
                 enqueue(events, verification_cancelled_event(
                     flow_id, lifecycle, category,
+                    0, request.we_started(),
                 ));
             }
             return QrOutcome::Finished;
@@ -5429,6 +6388,7 @@ async fn drive_qr_flow(
                 if category != VerificationFailureCategory::CancelledLocal {
                     enqueue(events, verification_cancelled_event(
                         flow_id, lifecycle, category,
+                        0, request.we_started(),
                     ));
                 }
                 return QrOutcome::Finished;
@@ -5489,6 +6449,7 @@ async fn drive_qr_flow(
             .await;
             enqueue(events, verification_failure_event(
                 flow_id, lifecycle, VerificationFailureCategory::Timeout,
+                0, request.we_started(),
             ));
             return QrOutcome::Finished;
         }
@@ -5598,6 +6559,7 @@ enum PendingRequest {
 trait PendingRequestView: FlowIdentity {
     fn peer_key(&self) -> &str;
     fn pending(&self) -> PendingRequest;
+    fn we_started(&self) -> bool;
 }
 
 fn request_cancel_category(request: &VerificationRequest) -> VerificationFailureCategory {
@@ -5621,13 +6583,17 @@ impl PendingRequestView for VerificationRequest {
             PendingRequest::Answered
         }
     }
+
+    fn we_started(&self) -> bool {
+        VerificationRequest::we_started(self)
+    }
 }
 
 fn pending_request_step<R: PendingRequestView>(
     slot: &Mutex<Option<R>>,
     flow_id: &str,
     peer: &str,
-) -> (bool, Option<VerificationFailureCategory>) {
+) -> (bool, Option<(VerificationFailureCategory, bool)>) {
     let Ok(mut guard) = slot.lock() else { return (false, None) };
     let state = match guard.as_ref() {
         Some(request) if request.flow_key() == flow_id && request.peer_key() == peer => {
@@ -5639,11 +6605,14 @@ fn pending_request_step<R: PendingRequestView>(
         PendingRequest::Waiting => (true, None),
         PendingRequest::Answered => (false, None),
         PendingRequest::Cancelled(category) => {
+            let we_started = guard
+                .as_ref()
+                .is_some_and(|request| request.we_started());
             // Noted BEFORE the slot is cleared, under its lock: an Accept that
             // finds the slot empty afterwards also finds the note.
             note_pending_cancelled(flow_id);
             *guard = None;
-            (false, Some(category))
+            (false, Some((category, we_started)))
         }
     }
 }
@@ -5691,9 +6660,11 @@ async fn watch_pending_request(
             return;
         }
         let (keep_watching, cancelled) = pending_request_step(&slot, &flow_id, peer.as_str());
-        if let Some(category) = cancelled {
+        if let Some((category, we_started)) = cancelled {
             if category != VerificationFailureCategory::CancelledLocal {
-                let mut event = verification_cancelled_event(&flow_id, lifecycle, category);
+                let mut event = verification_cancelled_event(
+                    &flow_id, lifecycle, category, 0, we_started,
+                );
                 event["other_user_id"] = json!(peer.as_str());
                 enqueue(&events, event);
             }
@@ -5831,7 +6802,9 @@ async fn drive_sas_flow(
 ) {
     let poll = std::time::Duration::from_millis(VERIFICATION_POLL_MS);
     let fail = |category: VerificationFailureCategory| {
-        enqueue(events, verification_failure_event(flow_id, lifecycle, category));
+        enqueue(events, verification_failure_event(
+            flow_id, lifecycle, category, 0, request.we_started(),
+        ));
     };
 
     // Someone must send `m.key.verification.start`; matrix-sdk does not, and
@@ -5886,6 +6859,7 @@ async fn drive_sas_flow(
             if category != VerificationFailureCategory::CancelledLocal {
                 enqueue(events, verification_cancelled_event(
                     flow_id, lifecycle, category,
+                    0, request.we_started(),
                 ));
             }
         } else {
@@ -5968,6 +6942,7 @@ async fn drive_sas_flow(
                     if category != VerificationFailureCategory::CancelledLocal {
                         enqueue(events, verification_cancelled_event(
                             flow_id, lifecycle, category,
+                            0, request.we_started(),
                         ));
                     }
                     return;
@@ -6036,6 +7011,7 @@ pub unsafe extern "C" fn mx_rust_accept_verification(
                 if category != VerificationFailureCategory::CancelledLocal {
                     enqueue(&events, verification_cancelled_event(
                         &flow_id, lifecycle, category,
+                        0, request.we_started(),
                     ));
                 }
                 return;
@@ -6048,6 +7024,7 @@ pub unsafe extern "C" fn mx_rust_accept_verification(
             {
                 enqueue(&events, verification_failure_event(
                     &flow_id, lifecycle, classify_verification_error(&err),
+                    0, request.we_started(),
                 ));
                 return;
             }
@@ -6092,6 +7069,7 @@ fn ffi_sas_action(
             if let Err(err) = action(sas.clone()).await {
                 enqueue(&events, verification_failure_event(
                     &stored_flow, lifecycle, classify_verification_error(&err),
+                    0, sas.we_started(),
                 ));
             }
         });
@@ -6149,6 +7127,7 @@ pub unsafe extern "C" fn mx_rust_confirm_qr_verification(
             if let Err(err) = qr.confirm().await {
                 enqueue(&events, verification_failure_event(
                     &stored_flow, lifecycle, classify_verification_error(&err),
+                    0, qr.we_started(),
                 ));
             }
         });
@@ -6164,9 +7143,28 @@ pub unsafe extern "C" fn mx_rust_cancel_verification(
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
         let flow_id = unsafe { cstr_arg(flow_id) }?;
+        // Dismissing any verification also invalidates a pending outgoing start.
+        bridge.verification_start.invalidate();
         let sas_entry = bridge.active_sas.lock().ok().and_then(|g| g.clone());
         let qr_entry = bridge.active_qr.lock().ok().and_then(|g| g.clone());
         let request = bridge.active_request.lock().ok().and_then(|g| g.clone());
+        let we_started = sas_entry
+            .as_ref()
+            .filter(|(stored, _)| stored == &flow_id)
+            .map(|(_, sas)| sas.we_started())
+            .or_else(|| {
+                qr_entry
+                    .as_ref()
+                    .filter(|(stored, _)| stored == &flow_id)
+                    .map(|(_, qr)| qr.we_started())
+            })
+            .or_else(|| {
+                request
+                    .as_ref()
+                    .filter(|request| request.flow_id() == flow_id)
+                    .map(|request| request.we_started())
+            })
+            .unwrap_or(false);
         let lifecycle = bridge.timelines.lifecycle();
         let timelines = Arc::clone(&bridge.timelines);
         let events = Arc::clone(&bridge.events);
@@ -6214,11 +7212,12 @@ pub unsafe extern "C" fn mx_rust_cancel_verification(
             }
             match failure {
                 Some(category) => enqueue(&events, verification_failure_event(
-                    &flow_id, lifecycle, category,
+                    &flow_id, lifecycle, category, 0, we_started,
                 )),
                 None if matched => enqueue(&events, verification_cancelled_event(
                     &flow_id, lifecycle,
                     VerificationFailureCategory::CancelledLocal,
+                    0, we_started,
                 )),
                 None => {}
             }
@@ -6228,9 +7227,9 @@ pub unsafe extern "C" fn mx_rust_cancel_verification(
     })
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn mx_rust_start_own_verification(
+fn start_own_verification_inner(
     ptr: *mut c_void,
+    owner_attempt: u64,
 ) -> *mut c_char {
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
@@ -6256,7 +7255,9 @@ pub unsafe extern "C" fn mx_rust_start_own_verification(
             let fail = |category: VerificationFailureCategory| {
                 starts.publish(
                     attempt, &timelines, lifecycle, &events,
-                    verification_failure_event("", lifecycle, category),
+                    verification_failure_event(
+                        "", lifecycle, category, owner_attempt, true,
+                    ),
                 );
             };
             let Some(user_id) = client.user_id().map(|u| u.to_owned()) else {
@@ -6289,7 +7290,6 @@ pub unsafe extern "C" fn mx_rust_start_own_verification(
             if !timelines.lifecycle_current(lifecycle) {
                 return;
             }
-
             let request = match identity
                 .request_verification_with_methods(advertised_verification_methods())
                 .await
@@ -6342,6 +7342,7 @@ pub unsafe extern "C" fn mx_rust_start_own_verification(
                 attempt, &timelines, lifecycle, &events,
                 json!({
                     "type": "verification_request_started",
+                    "attempt": owner_attempt,
                     "flow_id": flow_id.clone(),
                     "lifecycle": lifecycle,
                     "other_user_id": other_user,
@@ -6394,7 +7395,9 @@ pub unsafe extern "C" fn mx_rust_start_own_verification(
                 if category != VerificationFailureCategory::CancelledLocal {
                     starts.publish(
                         attempt, &timelines, lifecycle, &events,
-                        verification_cancelled_event(&flow_id, lifecycle, category),
+                        verification_cancelled_event(
+                            &flow_id, lifecycle, category, owner_attempt, true,
+                        ),
                     );
                 }
                 return;
@@ -6435,6 +7438,21 @@ pub unsafe extern "C" fn mx_rust_start_user_verification(
         identities::other_user::start(&bridge, &user_id, expected_lifecycle, op_id)
             .map(|_| String::new())
     })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_start_own_verification(
+    ptr: *mut c_void,
+) -> *mut c_char {
+    start_own_verification_inner(ptr, 0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_start_own_verification_attempt(
+    ptr: *mut c_void,
+    owner_attempt: u64,
+) -> *mut c_char {
+    start_own_verification_inner(ptr, owner_attempt)
 }
 
 #[no_mangle]
@@ -6651,6 +7669,8 @@ pub unsafe extern "C" fn mx_rust_query_crypto_health(ptr: *mut c_void) -> *mut c
         };
         let events = Arc::clone(&bridge.events);
         let lifecycle = bridge.timelines.lifecycle();
+        let timelines = Arc::clone(&bridge.timelines);
+        let store_path = bridge.store_path.clone();
         let uia_slot = Arc::clone(&bridge.uia_pending);
         bridge.spawn_room_action(async move {
             use matrix_sdk::encryption::{backups::BackupState, recovery::RecoveryState};
@@ -6755,6 +7775,10 @@ pub unsafe extern "C" fn mx_rust_query_crypto_health(ptr: *mut c_void) -> *mut c
                 .is_enabled()
                 .await
                 .unwrap_or(false);
+            let health = recovery::recovery_health(&store_path, &client, lifecycle).await;
+            if !timelines.lifecycle_current(lifecycle) {
+                return;
+            }
 
             enqueue(&events, json!({
                 "type": "crypto_health",
@@ -6770,6 +7794,14 @@ pub unsafe extern "C" fn mx_rust_query_crypto_health(ptr: *mut c_void) -> *mut c
                 "backup_state": backup_state,
                 "recovery_state": recovery_state,
                 "secret_storage_enabled": secret_storage_enabled,
+                "recovery_reconciliation":
+                    recovery_reconciliation_name(health.reconciliation),
+                "recovery_facts_known": health.facts_known,
+                "recovery_key_known": health.key_known,
+                "recovery_backup_exists_known": health.backup_exists_known,
+                "recovery_backup_enabled_known": health.backup_enabled_known,
+                "recovery_own_cross_signed_known": health.own_cross_signed_known,
+                "key_acknowledged": health.key_acknowledged,
             }));
         });
         Ok(String::new())
@@ -7246,6 +8278,7 @@ pub unsafe extern "C" fn mx_rust_timeline_reload_at_live(
         let Some(client) = bridge.client.lock().ok().and_then(|g| g.clone()) else {
             return Err("Rust SDK session is not logged in.".to_owned());
         };
+        bridge.identities.retain_only(&bridge.events, &room_id);
         bridge
             .timelines
             .reload_room_at_live(&bridge.runtime, client.clone(), room_id.clone());
@@ -7429,7 +8462,7 @@ fn apply_room_subscription(bridge: &RustClient) {
     bridge.spawn_room_action(async move {
         let refs: Vec<&matrix_sdk::ruma::RoomId> =
             desired.iter().map(|r| r.as_ref()).collect();
-        service.subscribe_to_rooms(&refs).await;
+        service.set_room_subscriptions(&refs).await;
     });
 }
 
@@ -7788,13 +8821,22 @@ pub unsafe extern "C" fn mx_rust_backup_action(
                 if !timelines.lifecycle_current(lifecycle) {
                     return;
                 }
+                let mut saved_key_attempt = 0u64;
                 if let Some(mut marker) = marker {
-                    if matches!(&result, Ok(Some(_)))
+                    let key_returned = matches!(&result, Ok(Some(_)));
+                    if key_returned
                         && marker.result_known(post_key_id.clone()).is_err()
                     {
                         post_key_id = None;
                     }
-                    marker.finish_on(before_change);
+                    if key_returned && post_key_id.is_some() {
+                        saved_key_attempt = marker.attempt();
+                    }
+                    if before_change {
+                        marker.finish_before_change();
+                    } else {
+                        marker.finish_on(false);
+                    }
                 }
                 match result {
                     Ok(key) => enqueue(
@@ -7803,6 +8845,7 @@ pub unsafe extern "C" fn mx_rust_backup_action(
                             "type": "backup_action_result", "op_id": op_id,
                             "lifecycle": lifecycle, "action": action, "ok": true,
                             "recovery_key": key.unwrap_or_default(), "key_id": post_key_id,
+                            "saved_key_attempt": saved_key_attempt,
                         }),
                     ),
                     Err(message) => enqueue(
@@ -8333,12 +9376,77 @@ pub unsafe extern "C" fn mx_rust_timeline_poll_end(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn mx_rust_poll_reconcile(ptr: *mut c_void) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let Some(client) = bridge.client.lock().ok().and_then(|g| g.clone()) else {
+            return Err("Rust SDK session is not logged in.".to_owned());
+        };
+        bridge.timelines.spawn_poll_settle_reconcile(
+            &bridge.runtime, client, Arc::clone(&bridge.events),
+        );
+        Ok(String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_poll_end_in_background(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    thread_root_id: *const c_char,
+    poll_start_event_id: *const c_char,
+    transaction_id: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let thread_root = unsafe { thread_root_arg(thread_root_id) }?;
+        let poll_start = unsafe { cstr_arg(poll_start_event_id) }?;
+        let transaction_id = unsafe { cstr_arg(transaction_id) }?;
+        let Some(client) = bridge.client.lock().ok().and_then(|g| g.clone()) else {
+            return Err("Rust SDK session is not logged in.".to_owned());
+        };
+        bridge
+            .timelines
+            .end_poll_in_background(
+                &bridge.runtime, client, room_id, thread_root,
+                poll_start, transaction_id, op_id,
+            )
+            .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_timeline_poll_voters(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    thread_root_id: *const c_char,
+    poll_start_event_id: *const c_char,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let _thread_root = unsafe { thread_root_arg(thread_root_id) }?;
+        let poll_start = unsafe { cstr_arg(poll_start_event_id) }?;
+        let thread_root = unsafe { thread_root_arg(thread_root_id) }?;
+        if EventId::parse(&poll_start).is_err() {
+            return Err("Invalid poll event id.".to_owned());
+        }
+        bridge
+            .timelines
+            .poll_voters(&bridge.runtime, &room_id, &thread_root, &poll_start)
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn mx_rust_timeline_poll_create(
     ptr: *mut c_void,
     room_id: *const c_char,
     thread_root_id: *const c_char,
     question: *const c_char,
     answers: *const c_char,
+    answer_ids: *const c_char,
     undisclosed: c_int,
     max_selections: c_uint,
     op_id: u64,
@@ -8349,6 +9457,7 @@ pub unsafe extern "C" fn mx_rust_timeline_poll_create(
         let thread_root = unsafe { thread_root_arg(thread_root_id) }?;
         let question = unsafe { cstr_arg(question) }?;
         let answers = unsafe { cstr_list_arg(answers) }?;
+        let answer_ids = unsafe { cstr_list_arg(answer_ids) }?;
         if op_id == 0 {
             return Err("invalid_arguments".to_owned());
         }
@@ -8364,6 +9473,7 @@ pub unsafe extern "C" fn mx_rust_timeline_poll_create(
                 thread_root,
                 question,
                 answers,
+                answer_ids,
                 undisclosed != 0,
                 u64::from(max_selections),
                 op_id,
@@ -10152,6 +11262,68 @@ pub unsafe extern "C" fn mx_rust_save_document_version(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn mx_rust_document_versions(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    document_event_id: *const c_char,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let root = unsafe { cstr_arg(document_event_id) }?;
+        let Ok(root_id) = EventId::parse(root) else {
+            return Ok("null".to_owned());
+        };
+        // `null` means no document with this identity is active; an empty
+        // array is the authoritative snapshot of an open document.
+        let Some(versions) = bridge.document_events.named_versions_for(&room_id, &root_id)
+        else {
+            return Ok("null".to_owned());
+        };
+        let array: Vec<serde_json::Value> = versions
+            .iter()
+            .map(|version| {
+                json!({
+                    "event_id": version.event_id,
+                    "label": version.label,
+                    "sender": version.sender,
+                    "origin_server_ts_ms": version.origin_server_ts_ms,
+                    "heads": version.heads.iter().map(|head| head.to_string()).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        Ok(serde_json::Value::Array(array).to_string())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_document_version_text(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    document_event_id: *const c_char,
+    version_event_id: *const c_char,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let root = unsafe { cstr_arg(document_event_id) }?;
+        let version = unsafe { cstr_arg(version_event_id) }?;
+        let (Ok(root_id), Ok(version_id)) = (EventId::parse(root), EventId::parse(version))
+        else {
+            return Ok(json!({"ok": false, "category": "unknown_version"}).to_string());
+        };
+        let result = bridge
+            .document_events
+            .named_version_text(&room_id, &root_id, &version_id);
+        Ok(match result {
+            Ok(text) => json!({"ok": true, "text": text}),
+            Err(refusal) => json!({"ok": false, "category": refusal.label()}),
+        }
+        .to_string())
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn mx_rust_start_playback_session(
     ptr: *mut c_void,
     room_id: *const c_char,
@@ -10383,11 +11555,58 @@ fn sent_before(
     }
 }
 
+async fn cache_missing_sdk_events(
+    room: &Room,
+    events: &[matrix_sdk::deserialized_responses::TimelineEvent],
+    current: &(dyn Fn() -> bool + Send + Sync),
+) -> bool {
+    use matrix_sdk_base::event_cache::store::EventCacheStore;
+
+    let client = room.client();
+    match client.event_cache_store().lock().await {
+        Err(_) => {
+            eprintln!(
+                "lightning: event cache store lock failed; skipped caching {} missing events",
+                events.len()
+            );
+        }
+        Ok(guard) => match guard.as_clean() {
+            Some(store) => {
+                let mut failed = 0u64;
+                for event in events {
+                    if !current() {
+                        break;
+                    }
+                    let Some(id) = event.event_id() else { continue };
+                    if matches!(store.find_event(room.room_id(), id).await, Ok(None)) && current() {
+                        if store.save_event(room.room_id(), event.clone()).await.is_err() {
+                            failed += 1;
+                        }
+                    }
+                }
+                if failed > 0 {
+                    eprintln!(
+                        "lightning: event cache save failed for {failed} missing events"
+                    );
+                }
+            }
+            None => {
+                eprintln!(
+                    "lightning: event cache store not clean; skipped caching {} missing events",
+                    events.len()
+                );
+            }
+        },
+    }
+    current()
+}
+
 /// The room's unread tail, oldest first: back to our read receipt or our own
 /// message, and no older than `since_ms` (0: no such bound).
 async fn unread_gap_events(
     room: &Room,
     since_ms: u64,
+    current: &(dyn Fn() -> bool + Send + Sync),
 ) -> Vec<matrix_sdk::deserialized_responses::TimelineEvent> {
     use matrix_sdk::room::MessagesOptions;
     let receipt = room.read_receipts().latest_active.map(|r| r.event_id);
@@ -10404,6 +11623,10 @@ async fn unread_gap_events(
         else {
             break;
         };
+        // SDK 0.20 omits gap-fetched pages from its cache; redecryption needs the missing entries.
+        if !cache_missing_sdk_events(room, &messages.chunk, current).await {
+            return Vec::new();
+        }
         let reached = messages.chunk.last().is_none_or(|oldest| sent_before(oldest, since_ms, now_ms))
             || messages.chunk.iter().any(|event| is_unread_stop(event, receipt.as_deref(), room.own_user_id()));
         newest_first.extend(messages.chunk);
@@ -10437,7 +11660,7 @@ async fn enqueue_unread_gap_events(
         }));
     }
     let verdicts = push_verdict::SyncVerdicts::default();
-    for held in unread_gap_events(room, since_ms).await {
+    for held in unread_gap_events(room, since_ms, current).await {
         let Some(mut event) = held_event_json(room, &held, true, &verdicts).await else {
             continue;
         };
@@ -11262,26 +12485,265 @@ pub unsafe extern "C" fn mx_rust_room_bridges(
     })
 }
 
+#[derive(Clone)]
+enum SearchOpenStatus {
+    Opening,
+    Rebuilding,
+    Complete(Result<(), String>),
+}
+
+struct SearchOpenJob {
+    lifecycle: u64,
+    status: tokio::sync::watch::Receiver<SearchOpenStatus>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+#[derive(Default)]
+struct SearchOpenState {
+    job: Option<SearchOpenJob>,
+    forgets: Vec<SearchForget>,
+}
+
+impl SearchOpenState {
+    fn running(&self) -> bool {
+        self.job.as_ref().is_some_and(|job|
+            !matches!(&*job.status.borrow(), SearchOpenStatus::Complete(_)))
+    }
+}
+
+enum SearchForget {
+    Event(String),
+    Room(String),
+}
+
+impl SearchForget {
+    fn apply(&self, index: &localsearch::SearchIndex) -> Result<Vec<String>, String> {
+        match self {
+            Self::Event(id) => index.remove_event(id),
+            Self::Room(id) => index.remove_room(id).map(|_| Vec::new()),
+        }
+    }
+}
+
+fn open_search_index(
+    store_path: &Path, access: &localsearch::SearchAccess, source_available: bool,
+    rebuilding: Option<&dyn Fn()>, stopped: &dyn Fn() -> bool,
+) -> Result<localsearch::SearchIndex, String> {
+    if store_path.as_os_str().is_empty() {
+        return Err("no store path for this session".to_owned());
+    }
+    std::fs::create_dir_all(store_path)
+        .map_err(|e| format!("cannot create the store directory: {e}"))?;
+    if matches!(access, localsearch::SearchAccess::Plain) {
+        let marker = store_path.join(storecrypt::MARKER_FILE);
+        let recorded = match std::fs::symlink_metadata(marker) {
+            Ok(_) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(_) => true,
+        };
+        let plan = mediastore::protection_plan(store_path);
+        if plan == "fresh" || (recorded && plan != "existing") {
+            return Err("the search index is locked: its key is unavailable".to_owned());
+        }
+    }
+    let opened = localsearch::SearchIndex::open_with_control(
+        store_path, access, source_available, rebuilding, stopped)?;
+    restrict_store_permissions(store_path);
+    Ok(opened)
+}
+
 fn ensure_search_index(bridge: &RustClient) -> Result<(), String> {
+    let state = bridge.search_open.lock()
+        .map_err(|_| "search index unavailable".to_owned())?;
     if bridge.index_shutdown.load(Ordering::Relaxed) {
         return Err("the local index is closed for this session".to_owned());
     }
-    if let Ok(guard) = bridge.search_index.lock() {
-        if guard.is_some() {
-            return Ok(());
-        }
+    if state.running() || !state.forgets.is_empty() {
+        return Err("the search index needs an encrypted rebuild".to_owned());
     }
-    if bridge.store_path.as_os_str().is_empty() {
-        return Err("no store path for this session".to_owned());
-    }
-    std::fs::create_dir_all(&bridge.store_path)
-        .map_err(|e| format!("cannot create the store directory: {e}"))?;
-    let index = localsearch::SearchIndex::open_in(&bridge.store_path)?;
-    restrict_store_permissions(&bridge.store_path);
-    if let Ok(mut guard) = bridge.search_index.lock() {
-        *guard = Some(index);
+    let source_available = bridge.client.lock().map(|client| client.is_some()).unwrap_or(false);
+    let mut index = bridge.search_index.lock()
+        .map_err(|_| "search index unavailable".to_owned())?;
+    if index.is_none() {
+        let access = bridge.search_access.lock()
+            .map_err(|_| "search index access unavailable".to_owned())?;
+        // Synchronous FFI callers must never start a plaintext conversion.
+        *index = Some(open_search_index(&bridge.store_path, &access, source_available,
+            None, &|| bridge.index_shutdown.load(Ordering::Relaxed))?);
     }
     Ok(())
+}
+
+fn request_search_open(bridge: &RustClient, lifecycle: u64)
+    -> Result<tokio::sync::watch::Receiver<SearchOpenStatus>, String> {
+    let mut state = bridge.search_open.lock()
+        .map_err(|_| "search index unavailable".to_owned())?;
+    if bridge.index_shutdown.load(Ordering::Relaxed) {
+        return Err("the local index is closed for this session".to_owned());
+    }
+    if !bridge.timelines.lifecycle_current(lifecycle) {
+        return Err("the local index is closed for this session".to_owned());
+    }
+    if state.running() {
+        let job = state.job.as_ref().expect("running job");
+        if job.lifecycle != lifecycle {
+            return Err("the previous search index lifecycle is retiring".to_owned());
+        }
+        return Ok(job.status.clone());
+    }
+    if let Some(job) = state.job.take() {
+        let _ = job.thread.join();
+    }
+    if bridge.search_index.lock().map_err(|_| "search index unavailable".to_owned())?.is_some() {
+        return Ok(tokio::sync::watch::channel(SearchOpenStatus::Complete(Ok(()))).1);
+    }
+    let client = Arc::clone(&bridge.client);
+    let path = bridge.store_path.clone();
+    let access = Arc::clone(&bridge.search_access);
+    let index = Arc::clone(&bridge.search_index);
+    let shared = Arc::clone(&bridge.search_open);
+    let stop = Arc::clone(&bridge.index_shutdown);
+    let timelines = Arc::clone(&bridge.timelines);
+    #[cfg(test)]
+    let barrier = bridge.search_rebuild_barrier.lock().ok().and_then(|mut barrier| barrier.take());
+    let (tx, status) = tokio::sync::watch::channel(SearchOpenStatus::Opening);
+    let thread = std::thread::Builder::new().name("search-open".to_owned()).spawn(move || {
+        let stopped = || stop.load(Ordering::Relaxed) || !timelines.lifecycle_current(lifecycle);
+        let rebuilding = || {
+            tx.send_replace(SearchOpenStatus::Rebuilding);
+            #[cfg(test)]
+            if let Some(barrier) = &barrier {
+                // A failed assertion in a test must not strand the worker.
+                let _ = barrier.recv_timeout(std::time::Duration::from_secs(20));
+            }
+        };
+        let result = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+            let mut slot = index.lock().map_err(|_| "search index unavailable".to_owned())?;
+            let access = access.lock().map_err(|_| "search index access unavailable".to_owned())?;
+            let source_available = client.lock().map(|client| client.is_some()).unwrap_or(false);
+            let opened = open_search_index(&path, &access, source_available, Some(&rebuilding), &stopped)?;
+            drop(access);
+            // The GUI can receive a redaction while the old projection is being
+            // copied. Apply deferred invalidations before exposing the new index.
+            loop {
+                let mut state = shared.lock().map_err(|_| "search index unavailable".to_owned())?;
+                if state.forgets.is_empty() {
+                    // Activation may have won the race with retirement. Drain
+                    // all already-accepted redactions before discarding that
+                    // connection, even if it can no longer be published.
+                    if stopped() {
+                        return Err("the local index is closed for this session".to_owned());
+                    }
+                    return timelines.with_lifecycle(lifecycle, || {
+                        if stop.load(Ordering::Relaxed) {
+                            return Err("the local index is closed for this session".to_owned());
+                        }
+                        *slot = Some(opened);
+                        drop(slot);
+                        tx.send_replace(SearchOpenStatus::Complete(Ok(())));
+                        Ok(())
+                    }).unwrap_or_else(|| Err("the local index is closed for this session".to_owned()));
+                }
+                let pending = std::mem::take(&mut state.forgets);
+                drop(state);
+                let mut pending = pending.into_iter();
+                while let Some(forget) = pending.next() {
+                    if let Err(error) = forget.apply(&opened) {
+                        if let Ok(mut state) = shared.lock() {
+                            state.forgets.splice(0..0, std::iter::once(forget).chain(pending));
+                        }
+                        return Err(error);
+                    }
+                }
+            }
+        })).unwrap_or_else(|_| Err("search index worker panicked".to_owned()));
+        if let Err(error) = result {
+            // Publish only after releasing the long-held index mutex.
+            let _state = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            tx.send_replace(SearchOpenStatus::Complete(Err(error)));
+        }
+    }).map_err(|_| "cannot start search index worker".to_owned())?;
+    state.job = Some(SearchOpenJob { lifecycle, status: status.clone(), thread });
+    Ok(status)
+}
+
+async fn await_search_open(
+    request: Result<tokio::sync::watch::Receiver<SearchOpenStatus>, String>,
+    events: &EventQueueRef, timelines: &timeline::TimelineRegistry, lifecycle: u64, op_id: u64,
+    kind: &'static str,
+) -> Result<(), String> {
+    let mut status = request?;
+    loop {
+        let current = status.borrow_and_update().clone();
+        match current {
+            SearchOpenStatus::Opening => {},
+            SearchOpenStatus::Rebuilding => {
+                let _ = timelines.with_lifecycle(lifecycle, || {
+                    enqueue(events, json!({
+                        "type": "search_index_rebuild_progress", "op_id": op_id,
+                        "lifecycle": lifecycle, "rebuild": "rebuilding", "kind": kind,
+                    }));
+                });
+            }
+            SearchOpenStatus::Complete(result) => return result,
+        }
+        status.changed().await.map_err(|_| "search index worker stopped".to_owned())?;
+    }
+}
+
+// SDK redactions and explicit UI invalidations must use the same gate.
+// A deferred redacted edit is re-derived by the next cache sweep, not by
+// serving the old edit while the new projection is being activated.
+fn forget_search_index_parts(
+    open: &Mutex<SearchOpenState>,
+    index: &Mutex<Option<localsearch::SearchIndex>>,
+    stop: &AtomicBool,
+    forget: SearchForget,
+) -> Result<(u64, Vec<String>), String> {
+    let mut state = open.lock().map_err(|_| "search index unavailable".to_owned())?;
+    if stop.load(Ordering::Relaxed) {
+        return Ok((0, Vec::new()));
+    }
+    if state.running() || !state.forgets.is_empty() {
+        state.forgets.push(forget);
+    } else if let Some(index) = index.lock()
+        .map_err(|_| "search index unavailable".to_owned())?.as_ref() {
+        return Ok((index.generation(), forget.apply(index)?));
+    } else {
+        state.forgets.push(forget);
+    }
+    Ok((0, Vec::new()))
+}
+
+fn forget_search_index(bridge: &RustClient, forget: SearchForget) -> Result<(), String> {
+    forget_search_index_parts(&bridge.search_open, &bridge.search_index,
+        &bridge.index_shutdown, forget).map(|_| ())
+}
+
+fn search_failure_category(error: &str) -> &'static str {
+    if error.contains("index is locked")
+        || error.contains("encrypted and its key is unavailable")
+    {
+        "index_locked"
+    } else if error.contains("needs an encrypted rebuild")
+        || error.contains("source is not available")
+    {
+        "index_pending"
+    } else {
+        "index_unavailable"
+    }
+}
+
+fn failed_rebuild_state(category: &str, store_path: &Path) -> &'static str {
+    use localsearch::RebuildState;
+    match category {
+        "index_pending" => RebuildState::PendingSource.name(),
+        "index_locked" => match localsearch::read_rebuild_status(store_path) {
+            Some(RebuildState::Failed | RebuildState::Rebuilding) => RebuildState::Failed.name(),
+            _ => "locked",
+        },
+        _ => RebuildState::Failed.name(),
+    }
 }
 
 fn local_search_failure_event(op_id: u64, lifecycle: u64) -> serde_json::Value {
@@ -11439,20 +12901,43 @@ pub unsafe extern "C" fn mx_rust_search_index_stats(
 ) -> *mut c_char {
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
-        ensure_search_index(bridge)?;
-        let stats = {
-            let guard = bridge.search_index.lock()
-                .map_err(|_| "search index unavailable".to_owned())?;
-            guard.as_ref()
-                .ok_or_else(|| "search index unavailable".to_owned())?
-                .stats()?
-        };
-        let guard = admit_correlated_read(bridge, opoutcome::Family::Search, op_id)?;
-        enqueue_terminal_routed(&bridge.command_events, None, None, json!({
-            "type": "search_index_stats", "op_id": op_id,
-            "messages": stats.messages, "rooms": stats.rooms,
+        // A missing session/store is a synchronous refusal, not an accepted read.
+        if bridge.index_shutdown.load(Ordering::Relaxed) || bridge.store_path.as_os_str().is_empty() {
+            return Err("no open store for this session".to_owned());
+        }
+        std::fs::create_dir_all(&bridge.store_path)
+            .map_err(|e| format!("cannot create the store directory: {e}"))?;
+        let action = bridge.admit_correlated_action(opoutcome::Family::Search, op_id)
+            .ok_or_else(|| "the operation queue is busy".to_owned())?;
+        let lifecycle = action.guard.as_ref().expect("admitted stats").key().lifecycle;
+        let request = request_search_open(bridge, lifecycle);
+        let index = Arc::clone(&bridge.search_index);
+        let events = Arc::clone(&bridge.events);
+        let timelines = Arc::clone(&bridge.timelines);
+        let path = bridge.store_path.clone();
+        let _ = bridge.try_spawn_room_action(action.run(async move {
+            let opened = await_search_open(request, &events, &timelines, lifecycle, op_id, "index_stats").await;
+            let stats = opened.and_then(|_| {
+                let index = index.lock().map_err(|_| "search index unavailable".to_owned())?;
+                let index = index.as_ref().ok_or_else(|| "search index unavailable".to_owned())?;
+                Ok((index.stats()?, index.protected(), index.rebuilt(), index.rebuild_state().name()))
+            });
+            match stats {
+                Ok((stats, protected, rebuilt, rebuild)) => json!({
+                    "type": "search_index_stats", "ok": true, "category": "",
+                    "messages": stats.messages, "rooms": stats.rooms,
+                    "protected": protected, "rebuilt": rebuilt, "rebuild": rebuild,
+                }),
+                Err(err) => {
+                    let category = search_failure_category(&err);
+                    json!({
+                        "type": "search_index_stats", "ok": false, "category": category,
+                        "messages": 0, "rooms": 0, "protected": false, "rebuilt": false,
+                        "rebuild": failed_rebuild_state(category, &path),
+                    })
+                }
+            }
         }));
-        drop(guard);
         Ok(String::new())
     })
 }
@@ -11465,29 +12950,47 @@ pub unsafe extern "C" fn mx_rust_search_index_sweep(
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
         let client = require_client_for_search(bridge)?;
-        ensure_search_index(bridge)?;
+        if bridge.index_shutdown.load(Ordering::Relaxed) || bridge.store_path.as_os_str().is_empty() {
+            return Err("no open store for this session".to_owned());
+        }
+        std::fs::create_dir_all(&bridge.store_path)
+            .map_err(|e| format!("cannot create the store directory: {e}"))?;
+        let action = bridge.admit_correlated_action(opoutcome::Family::Search, op_id)
+            .ok_or_else(|| "the operation queue is busy".to_owned())?;
+        let lifecycle = action.guard.as_ref().expect("admitted sweep").key().lifecycle;
+        let request = request_search_open(bridge, lifecycle);
         let index = Arc::clone(&bridge.search_index);
         let stop = Arc::clone(&bridge.index_shutdown);
-        let terminal = Arc::clone(&bridge.command_events);
-        if !bridge.spawn_correlated_action_emitting(
-            opoutcome::Family::Search,
-            op_id,
-            async move {
-                let started = std::time::Instant::now();
-                let (rooms, written, held) = localsearch::sweep(&client, &index, &stop).await;
-                let stats = index.lock().ok()
-                    .and_then(|g| g.as_ref().and_then(|ix| ix.stats().ok()))
-                    .unwrap_or_default();
-                enqueue_terminal_routed(&terminal, None, None, json!({
-                    "type": "search_index_swept", "op_id": op_id,
+        let events = Arc::clone(&bridge.events);
+        let timelines = Arc::clone(&bridge.timelines);
+        let path = bridge.store_path.clone();
+        let _ = bridge.try_spawn_room_action(action.run(async move {
+            if let Err(error) = await_search_open(request, &events, &timelines, lifecycle, op_id, "index_sweep").await {
+                let category = search_failure_category(&error);
+                return json!({
+                    "type": "search_index_swept", "ok": false, "category": category,
+                    "rebuild": failed_rebuild_state(category, &path),
+                    "rooms": 0, "written": 0, "messages": 0, "indexed_rooms": 0,
+                });
+            }
+            let started = std::time::Instant::now();
+            let (rooms, written, held) = localsearch::sweep(&client, &index, &stop).await;
+            let stats = index.lock().ok().and_then(|g| g.as_ref().and_then(|ix|
+                ix.stats().ok().map(|stats| (stats, ix.rebuild_state().name()))));
+            match stats {
+                Some((stats, rebuild)) => json!({
+                    "type": "search_index_swept", "ok": true, "category": "", "rebuild": rebuild,
                     "rooms": rooms, "written": written, "held": held,
                     "elapsed_ms": started.elapsed().as_millis() as u64,
                     "messages": stats.messages, "indexed_rooms": stats.rooms,
-                }));
-            },
-        ) {
-            return Err("the operation queue is busy".to_owned());
-        }
+                }),
+                None => json!({
+                    "type": "search_index_swept", "ok": false, "category": "index_unavailable",
+                    "rebuild": "failed", "rooms": 0, "written": 0,
+                    "messages": 0, "indexed_rooms": 0,
+                }),
+            }
+        }));
         Ok(String::new())
     })
 }
@@ -11619,11 +13122,7 @@ pub unsafe extern "C" fn mx_rust_search_index_forget_event(
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
         let event_id = unsafe { cstr_arg(event_id) }?;
-        if let Ok(guard) = bridge.search_index.lock() {
-            if let Some(index) = guard.as_ref() {
-                index.remove_event(&event_id)?;
-            }
-        }
+        forget_search_index(bridge, SearchForget::Event(event_id))?;
         Ok(String::new())
     })
 }
@@ -11636,11 +13135,7 @@ pub unsafe extern "C" fn mx_rust_search_index_forget_room(
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
         let room_id = unsafe { cstr_arg(room_id) }?;
-        if let Ok(guard) = bridge.search_index.lock() {
-            if let Some(index) = guard.as_ref() {
-                index.remove_room(&room_id)?;
-            }
-        }
+        forget_search_index(bridge, SearchForget::Room(room_id.clone()))?;
         if !bridge.index_shutdown.load(Ordering::Relaxed) {
             bridge.index_all.forget_room(&room_id);
         }
@@ -11695,7 +13190,7 @@ fn index_all_event(
         "finished_ms": status.finished_ms,
     });
     let stats = index.and_then(|index| {
-        index.lock().ok().and_then(|g| g.as_ref().and_then(|ix| ix.stats().ok()))
+        index.try_lock().ok().and_then(|g| g.as_ref().and_then(|ix| ix.stats().ok()))
     });
     if let Some(stats) = stats {
         event["messages"] = json!(stats.messages);
@@ -13037,6 +14532,66 @@ pub unsafe extern "C" fn mx_rust_rtc_publish_membership(
     })
 }
 
+/// The MSC4354 memberships the sticky adapter currently holds for a room,
+/// plus the redacted event IDs it still remembers. `ttl_ms` is the remaining
+/// server lifetime; `authenticated` is set only from SDK decryption metadata.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_rtc_sticky_view(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        let mode = bridge.sync_mode.lock().map_err(|_| "sync unavailable")?;
+        if *mode != SyncMode::SlidingSync || bridge.bg.is_some() {
+            return Err("sticky events unavailable".to_owned());
+        }
+        let room_ref = RoomId::parse(&room_id).map_err(|_| "invalid room")?;
+        let joined = bridge.client.lock().ok().and_then(|client| {
+            client.as_ref()?.get_room(&room_ref)
+        }).is_some_and(|room| room.state() == matrix_sdk::RoomState::Joined);
+        if !joined {
+            return Err("room not joined".to_owned());
+        }
+        let now = push_verdict::now_ms();
+        let (view, redacted_event_ids) = {
+            let mut store = bridge.sticky.lock().map_err(|_| "sticky events unavailable")?;
+            (store.room_view(&room_id, now), store.redacted_events(&room_id))
+        };
+        let members: Vec<_> = view.members.iter().map(|member| {
+            json!({
+                "event_id": &member.event_id,
+                "sender": &member.sender,
+                "member_id": &member.member_id,
+                "slot_id": &member.slot_id,
+                "intent": member.intent.map(|intent| match intent {
+                    rtc::CallIntent::Audio => "audio",
+                    rtc::CallIntent::Video => "video",
+                }),
+                "ttl_ms": member.expires_at_ms.saturating_sub(now),
+                "expires_at_ms": member.expires_at_ms,
+                "authenticated": member.authenticated.as_ref().map(|auth| json!({
+                    "user_id": &auth.user_id,
+                    "device_id": &auth.device_id,
+                })),
+            })
+        }).collect();
+        let mut action = bridge.admit_correlated_action(opoutcome::Family::Calls, op_id)
+            .ok_or("operation unavailable")?;
+        let event = json!({
+            "type": "rtc_sticky_view",
+            "room_id": room_id,
+            "incomplete": view.incomplete,
+            "members": members,
+            "redacted_event_ids": redacted_event_ids,
+        });
+        action.complete(opoutcome::Terminal::Succeeded, event.as_object().cloned());
+        Ok(String::new())
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_rtc_restart_delayed_leave(
     ptr: *mut c_void,
@@ -13083,6 +14638,46 @@ pub unsafe extern "C" fn mx_rust_rtc_send_media_key(
         let targets_json = unsafe { cstr_arg(targets_json) }?;
         rtc::send_media_key(bridge, room_id, key_base64, key_index,
                             targets_json, op_id)
+            .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_handoff_begin(
+    ptr: *mut c_void,
+    binding_json: *const c_char,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let binding_json = unsafe { cstr_arg(binding_json) }?;
+        handoff::begin(bridge.bridge_id, &binding_json)
+            .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_handoff_finish(
+    ptr: *mut c_void,
+    handoff_id: *const c_char,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let handoff_id = unsafe { cstr_arg(handoff_id) }?;
+        handoff::finish(bridge.bridge_id, &handoff_id);
+        Ok(String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_handoff_send(
+    ptr: *mut c_void,
+    envelope_json: *const c_char,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let envelope_json = unsafe { cstr_arg(envelope_json) }?;
+        handoff::send(bridge, &envelope_json, op_id)
             .map(|_| String::new())
     })
 }
@@ -13908,6 +15503,25 @@ pub unsafe extern "C" fn mx_rust_media_take(
     result.unwrap_or(std::ptr::null_mut())
 }
 
+/// Releases only the event-owned lookup keys, not SDK-cached payloads.
+/// `remove_media_content_for_uri` deletes every format of a URI regardless of
+/// its pin, and a projected timeline cannot prove exclusive event ownership,
+/// so no store entry is touched. Pinned and unsent payloads therefore survive.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_forget_event_media(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    event_id: *const c_char,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let _room_id = unsafe { cstr_arg(room_id) }?;
+        let event_id = unsafe { cstr_arg(event_id) }?;
+        let keys = bridge.timelines.release_event_media(&event_id)?;
+        Ok(json!({ "keys": keys, "queued": 0 }).to_string())
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_media_free(data: *mut u8, len: usize) {
     if data.is_null() {
@@ -14399,6 +16013,56 @@ pub unsafe extern "C" fn mx_rust_set_store_key(
     })
 }
 
+/// The search index's key and protection state for this handle, delivered
+/// before the first search. `state`: 0 unprotected (plaintext index), 1 keyed
+/// (`key_len` 32; anything else stays locked), 2 locked (a protected account
+/// whose key is unavailable). A locked or wrongly keyed index is never
+/// replaced with plaintext and no authoritative store is touched. SENSITIVE:
+/// the caller scrubs the key; this never logs it.
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_set_search_store_key(
+    ptr: *mut c_void,
+    key: *const u8,
+    key_len: u64,
+    state: c_int,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let open_state = bridge.search_open.lock()
+            .map_err(|_| "search index unavailable".to_owned())?;
+        if open_state.running() || bridge.index_shutdown.load(Ordering::Relaxed) {
+            return Err("the search index is already opening or closed".to_owned());
+        }
+        let index = bridge.search_index.lock()
+            .map_err(|_| "search index unavailable".to_owned())?;
+        if index.is_some() {
+            return Err("the search index is already open or closed".to_owned());
+        }
+        let (access, invalid_key, unknown_state) = match state {
+            0 => (localsearch::SearchAccess::Plain, false, false),
+            1 if !key.is_null() && key_len == 32 => {
+                let mut bytes = [0u8; 32];
+                unsafe { std::ptr::copy_nonoverlapping(key, bytes.as_mut_ptr(), 32) };
+                (localsearch::SearchAccess::Keyed(localsearch::SearchKey(bytes)), false, false)
+            }
+            1 => (localsearch::SearchAccess::Locked, true, false),
+            2 => (localsearch::SearchAccess::Locked, false, false),
+            _ => (localsearch::SearchAccess::Locked, false, true),
+        };
+        *bridge
+            .search_access
+            .lock()
+            .map_err(|_| "search index access unavailable".to_owned())? = access;
+        if unknown_state {
+            return Err("unknown search key state; search is locked".to_owned());
+        }
+        if invalid_key {
+            return Err("unknown search key state or invalid search key; search is locked".to_owned());
+        }
+        Ok(String::new())
+    })
+}
+
 /// Read-only classification used to decide whether a key may be created:
 /// `fresh`, `existing`, `protected` or `refused`.
 #[no_mangle]
@@ -14681,7 +16345,7 @@ async fn build_client_full(
     // and receipt computation thread-aware.
     //
     // `with_subscriptions: false` does MORE than leave out the MSC4308 sliding
-    // sync extension. In matrix-sdk 0.18 `Client::enabled_thread_subscriptions()`
+    // sync extension. In matrix-sdk 0.20 `Client::enabled_thread_subscriptions()`
     // answers false for it before asking the server, and that one switch also
     // gates (a) the push context's thread-subscription lookup, so the MSC4306
     // `subscribed_thread` / `unsubscribed_thread` rules never match and a
@@ -14699,7 +16363,7 @@ async fn build_client_full(
     // (see oauth.rs), which must not create a store before `whoami` says which
     // account it belongs to.
     //
-    // `handle_refresh_tokens` defaults to false in matrix-sdk 0.18; without it
+    // `handle_refresh_tokens` defaults to false in matrix-sdk 0.20; without it
     // a 401 is not renewed. Rotated tokens must also be persisted
     // (oauth::spawn_token_persistence), or a reused refresh token looks like
     // compromise to an OAuth 2.1 server.
@@ -14715,10 +16379,12 @@ async fn build_client_full(
         HomeserverInput::Url(value) => base.homeserver_url(value),
     };
     let store_lock_config = storelocking::config();
+    // Pinned: the `.expect("event cache")` call sites need the cache on.
     let mut builder = base
         .cross_process_store_config(store_lock_config.clone())
         .user_agent(USER_AGENT)
         .handle_refresh_tokens()
+        .with_event_cache(true)
         .with_encryption_settings(encryption_settings)
         .with_threading_support(ThreadingSupport::Enabled { with_subscriptions: false });
 
@@ -15039,7 +16705,7 @@ fn redaction_applies(
 }
 
 async fn cached_event_ts(room: &Room, event_id: &EventId) -> Option<u64> {
-    let (cache, _drop_handles) = room.event_cache().await.ok()?;
+    let (cache, _drop_handles) = crate::sdk_room_cache(&room).await.ok()?;
     let event = cache.find_event(event_id).await.ok()??;
     event.raw().get_field::<u64>("origin_server_ts").ok().flatten()
 }
@@ -15055,7 +16721,7 @@ fn fully_read_would_move_back(current_ts: Option<u64>, new_ts: Option<u64>) -> b
 }
 
 async fn cached_event_sender(room: &Room, event_id: &EventId) -> Option<OwnedUserId> {
-    let (cache, _drop_handles) = room.event_cache().await.ok()?;
+    let (cache, _drop_handles) = crate::sdk_room_cache(&room).await.ok()?;
     let event = cache.find_event(event_id).await.ok()??;
     event.raw().get_field::<OwnedUserId>("sender").ok().flatten()
 }
@@ -15321,7 +16987,7 @@ async fn decrypted_event_json(
     backlog: bool,
     verdicts: &push_verdict::SyncVerdicts,
 ) -> Option<serde_json::Value> {
-    let (cache, _drop_handles) = room.event_cache().await.ok()?;
+    let (cache, _drop_handles) = crate::sdk_room_cache(&room).await.ok()?;
     let cached = cache.find_event(event_id).await.ok()??;
     cached.encryption_info()?;
     held_event_json(room, &cached, backlog, verdicts).await
@@ -15567,27 +17233,10 @@ fn install_event_handlers(
     active_request: Arc<Mutex<Option<VerificationRequest>>>,
     active_sas: KeyedFlowSlot<SasVerification>,
     active_qr: KeyedFlowSlot<QrVerification>,
+    active_start: Arc<VerificationStartGate>,
     sync_notify: Arc<syncnotify::SyncNotify>,
 ) {
     let background = bgsession::for_queue(&events).is_some();
-    // Warm account adoption (live 2026-10-26): `EventCache::subscribe()`
-    // spawns the one task that stores sync responses in the event cache, ONCE
-    // per Client, on whatever runtime calls it first. For a Background handle
-    // that was the sync thread's own runtime (RoomListService::new), so when a
-    // promotion stopped that loop the listener died with it and could never
-    // be spawned again: the adopted session's room list moved while an open
-    // timeline never saw a new event. Subscribing here, on the handle's
-    // shared multi-thread runtime (every caller runs inside run_async_on with
-    // it), keeps the listener alive for the Client's life. Foreground handles
-    // keep today's order.
-    if background {
-        if let Err(err) = client.event_cache().subscribe() {
-            enqueue(&events, json!({
-                "type": "error",
-                "message": format!("event cache subscribe failed: {err}"),
-            }));
-        }
-    }
     let utd_events = Arc::clone(&events);
     let utd_counts: Arc<Mutex<HashMap<OwnedUserId, u64>>> =
         Arc::new(Mutex::new(HashMap::new()));
@@ -15619,6 +17268,7 @@ fn install_event_handlers(
     let verif_slot = Arc::clone(&active_request);
     let verif_sas_slot = Arc::clone(&active_sas);
     let verif_qr_slot = Arc::clone(&active_qr);
+    let verif_start = Arc::clone(&active_start);
     // The Client is an INJECTED argument, never a captured clone: a handler
     // lives inside the Client it is registered on, so a captured Client is a
     // reference cycle and the Client (with every SQLite store it holds) is
@@ -15631,6 +17281,7 @@ fn install_event_handlers(
             let slot = Arc::clone(&verif_slot);
             let sas_slot = Arc::clone(&verif_sas_slot);
             let qr_slot = Arc::clone(&verif_qr_slot);
+            let starts = Arc::clone(&verif_start);
             async move {
                 let lifecycle = timelines.lifecycle();
                 let flow_id = ev.content.transaction_id.to_string();
@@ -15664,7 +17315,9 @@ fn install_event_handlers(
                     return;
                 }
 
-                if flow_slots_are_live(&slot, &sas_slot, &qr_slot) {
+                if flow_slots_are_live(&slot, &sas_slot, &qr_slot)
+                    || !starts.claim_incoming(&slot, request.clone())
+                {
                     let _ = request.cancel().await;
                     return;
                 }
@@ -15684,9 +17337,6 @@ fn install_event_handlers(
                 );
                 let watched_flow = request.flow_id().to_string();
                 let watched_peer = request.other_user_id().to_owned();
-                if let Ok(mut g) = slot.lock() {
-                    *g = Some(request);
-                }
                 tokio::spawn(watch_pending_request(
                     Arc::clone(&slot), Arc::clone(&events), watched_flow, watched_peer,
                     lifecycle, Arc::clone(&timelines),
@@ -15720,6 +17370,8 @@ fn install_event_handlers(
                             "category": classify_verification_cancel(
                                 false, &ev.content.code,
                             ).as_str(),
+                            "attempt": 0,
+                            "we_started": false,
                         }),
                     );
                 }
@@ -16084,6 +17736,7 @@ async fn run_authoritative_sync(
     client: Client,
     events: Arc<Mutex<VecDeque<String>>>,
     search_index: Arc<Mutex<Option<localsearch::SearchIndex>>>,
+    search_open: Arc<Mutex<SearchOpenState>>,
     index_all: Arc<indexall::Control>,
     index_shutdown: Arc<AtomicBool>,
     sync_mode: Arc<Mutex<SyncMode>>,
@@ -16095,6 +17748,8 @@ async fn run_authoritative_sync(
     rtc_call: rtc::RtcCallRegistry,
     verification_live: VerificationLive,
     sync_notify: Arc<syncnotify::SyncNotify>,
+    sticky: Arc<Mutex<sticky::StickyStore>>,
+    sticky_generation: u64,
     bridge_id: u64,
     trust: labs::TrustPolicy,
     mut cancel: tokio::sync::oneshot::Receiver<()>,
@@ -16106,6 +17761,9 @@ async fn run_authoritative_sync(
     let _rtc_guards = background
         .is_none()
         .then(|| rtc::register_rtc_handlers(&client, &events, &timelines, bridge_id, trust));
+    let _handoff_guards = background
+        .is_none()
+        .then(|| handoff::register_handoff_handlers(&client, &events, &timelines, bridge_id));
     let _call_key_hook = background
         .is_none()
         .then(|| rtc::register_call_key_hook(
@@ -16123,7 +17781,7 @@ async fn run_authoritative_sync(
     // a row flag, so this is handled here at the source; the sweep re-reads the
     // event cache, so the removal must hold on the Rust side.
     let _redaction_guard = localsearch::register_redaction_handler(
-        &client, &search_index);
+        &client, &search_index, &search_open, &index_shutdown);
     let _live_index_guard = localsearch::register_live_index_handler(
         &client, &search_index);
     // Aborted when this sync ends, which a sign-out or switch does first.
@@ -16155,14 +17813,17 @@ async fn run_authoritative_sync(
 
     set_sync_mode(&sync_mode, &events, SyncMode::Probing, None);
 
-    let modern_supported = loop {
+    let (modern_supported, sticky_feature) = loop {
         let probe = tokio::select! {
             _ = &mut cancel => return,
             result = tokio::time::timeout(
                 SYNC_PROBE_BUDGET, client.supported_versions()) => result,
         };
         match probe {
-            Ok(Ok(versions)) => break versions.features.contains(&FeatureFlag::Msc4186),
+            Ok(Ok(versions)) => break (
+                versions.features.contains(&FeatureFlag::Msc4186),
+                versions.features.contains(&FeatureFlag::from("org.matrix.msc4354")),
+            ),
             Ok(Err(_)) | Err(_) => {
                 enqueue(&events, json!({
                     "type": "room_list_sync_state", "state": "offline"
@@ -16180,6 +17841,22 @@ async fn run_authoritative_sync(
         }
     };
 
+    let sticky_live = modern_supported && sticky_feature && background.is_none();
+    enqueue(&events, json!({
+        "type": "rtc_sticky_support",
+        "room_id": "",
+        "supported": sticky_live,
+    }));
+    let sticky_redaction = sticky_live.then(|| {
+        sticky_adapter::register_redaction(
+            &client, Arc::clone(&sticky), sticky_generation, Arc::clone(&events))
+    });
+    let sticky_adapter = sticky_live.then(|| {
+        sticky_adapter::spawn(
+            client.clone(), Arc::clone(&sticky), sticky_generation,
+            Arc::clone(&events))
+    });
+
     if modern_supported {
         if let Some(cancel) = run_modern_sync(
             client.clone(), Arc::clone(&events), Arc::clone(&sync_mode),
@@ -16189,6 +17866,15 @@ async fn run_authoritative_sync(
             set_sync_mode(
                 &sync_mode, &events, SyncMode::ClassicSyncFallback, Some("unsupported")
             );
+            drop(sticky_adapter);
+            drop(sticky_redaction);
+            if sticky_live {
+                enqueue(&events, json!({
+                    "type": "rtc_sticky_support",
+                    "room_id": "",
+                    "supported": false,
+                }));
+            }
             run_classic_sync(client, events, verification_live, sync_notify, cancel).await;
         }
     } else {
@@ -16426,7 +18112,7 @@ async fn run_modern_sync(
             previewbackfill::set_ignored(own, &ignored_before);
         }
         let mut forced_looks: Vec<OwnedRoomId> = Vec::new();
-        let latest_events = client.latest_events().await;
+        let latest_events = client.latest_events().await.expect("event cache");
         let mut watched_latest: BTreeSet<OwnedRoomId> = BTreeSet::new();
         let mut room_updates_sub = client.subscribe_to_all_room_updates();
         let mut room_updates_live = background.is_none();
@@ -16445,7 +18131,7 @@ async fn run_modern_sync(
                 if !desired.is_empty() {
                     let refs: Vec<&matrix_sdk::ruma::RoomId> =
                         desired.iter().map(|r| r.as_ref()).collect();
-                    service.subscribe_to_rooms(&refs).await;
+                    service.set_room_subscriptions(&refs).await;
                 }
             }
         };
@@ -16570,6 +18256,7 @@ async fn run_modern_sync(
                 }
                 changed = ignore_list_sub.next() => {
                     if let Some(users) = changed {
+                        let users: Vec<String> = users.iter().map(ToString::to_string).collect();
                         let delta = previewbackfill::ignore_list_delta(&ignored_before, &users);
                         ignored_before = users.clone();
                         if let Some(own) = client.user_id() {
@@ -16824,39 +18511,9 @@ fn classic_sync_request_timeout(first: bool, verifying: bool) -> std::time::Dura
 }
 
 fn classic_sync_settings(timeout: std::time::Duration) -> SyncSettings {
-    SyncSettings::default().timeout(timeout)
-}
-
-/// GitHub #30/#48: the event cache must be listening BEFORE the first classic
-/// /sync request, or that response never reaches it.
-///
-/// `EventCache::subscribe()` spawns the only task that stores sync responses
-/// in the event cache (matrix-sdk 0.18 event_cache/mod.rs). Sliding sync gets
-/// it from `RoomListService::new`; classic sync has no such service, so the
-/// first subscriber used to be the first `TimelineBuilder::build`, i.e. the
-/// first room the user OPENED. Every response before that (the catch-up after
-/// a restart, above all) was processed, its token stored, and its events never
-/// cached. A hole like that is permanent: a later response that is not
-/// `limited` lands after the room's cached events with its `prev_batch`
-/// dropped (event_cache/caches/room/state.rs `handle_sync`), so nothing ever
-/// paginates into the gap. Messages that arrived while the client was closed
-/// stayed missing from the room for good, while Element showed them.
-///
-/// Idempotent: the SDK initialises the listener once per client.
-fn subscribe_event_cache_before_classic_sync(
-    client: &Client,
-    events: &Arc<Mutex<VecDeque<String>>>,
-) {
-    if let Err(err) = client.event_cache().subscribe() {
-        let kind = match err {
-            matrix_sdk::event_cache::EventCacheError::ClientDropped => "client_dropped",
-            _ => "other",
-        };
-        enqueue(events, json!({
-            "type": "rust_trace",
-            "line": format!("classic sync: event cache subscribe failed ({kind})"),
-        }));
-    }
+    // 0.20 added this default true to keep the old pacing; pin it so a later
+    // default change cannot silently drop the loop's one-response-per-second floor.
+    SyncSettings::default().timeout(timeout).throttle_sync_loop(true)
 }
 
 const CLASSIC_CACHE_REPAIR_KEY: &[u8] = b"lightning.event_cache.classic_gap_repair.v1";
@@ -16950,7 +18607,6 @@ async fn repair_classic_event_cache_once(
         return ClassicCacheRepair::Deferred;
     }
 
-    let _ = client.event_cache().subscribe();
     let mut cleared = 0usize;
     let mut waiting = 0usize;
     let mut failed = false;
@@ -16972,10 +18628,12 @@ async fn repair_classic_event_cache_once(
             waiting += 1;
             continue;
         }
-        let ok = match room.event_cache().await {
-            Ok((cache, _handles)) => cache.clear().await.is_ok(),
-            Err(_) => false,
-        };
+        let ok = client
+            .event_cache()
+            .expect("event cache")
+            .clear_room(room.room_id())
+            .await
+            .is_ok();
         if !ok {
             failed = true;
             break;
@@ -17042,7 +18700,6 @@ async fn run_classic_sync_with(
     silence: ClassicSilenceBudget,
 ) {
     enqueue(&events, json!({ "type": "room_list_sync_state", "state": "starting" }));
-    subscribe_event_cache_before_classic_sync(&client, &events);
     sync_notify.catchup.begin(syncnotify::mono_ms());
     let background = bgsession::for_queue(&events);
     let watch_cap = background
@@ -17160,7 +18817,7 @@ async fn run_classic_sync_with(
                         }
                     }
                 }
-                let latest_events = client.latest_events().await;
+                let latest_events = client.latest_events().await.expect("event cache");
                 {
                     let started = std::time::Instant::now();
                     let mut watched = watched.lock().await;
@@ -17929,6 +19586,13 @@ async fn carry_previews_across_ignore_change(
                 let decision = previewbackfill::across_ignore_change(
                     changed, snapshot.as_ref(), kept.as_ref(), linked,
                 );
+                let decision = if !changed.is_empty()
+                    && previewbackfill::unproven_preview(&decision, snapshot.as_ref())
+                {
+                    AcrossIgnore::Refresh
+                } else {
+                    decision
+                };
                 let place = previewbackfill::place_only(snapshot.as_ref(), kept.as_ref());
                 (room.room_id().to_owned(), decision, place)
             }
@@ -17967,7 +19631,7 @@ async fn cached_event(
     room: &Room,
     event_id: &EventId,
 ) -> Option<matrix_sdk::deserialized_responses::TimelineEvent> {
-    let (cache, _drop_handles) = room.event_cache().await.ok()?;
+    let (cache, _drop_handles) = crate::sdk_room_cache(&room).await.ok()?;
     cache.find_event(event_id).await.ok()?
 }
 
@@ -18095,13 +19759,13 @@ fn newest_conversation<'a>(
     newest.map(|(ts, event)| {
         let encrypted = event.raw().get_field::<String>("type").ok().flatten().as_deref()
             == Some("m.room.encrypted");
-        (ts, encrypted, event.event_id())
+        (ts, encrypted, event.event_id().map(Into::into))
     })
 }
 
 async fn undecryptable_now(room: &Room, event_id: &EventId) -> previewbackfill::UndecryptableNow {
     use previewbackfill::UndecryptableNow;
-    let Ok((cache, _drop_handles)) = room.event_cache().await else {
+    let Ok((cache, _drop_handles)) = crate::sdk_room_cache(&room).await else {
         return UndecryptableNow::Unknown;
     };
     match cache.find_event(event_id).await {
@@ -18197,7 +19861,7 @@ async fn held_unread_thread_messages(room: &Room) -> u64 {
     let Some(receipt) = room.read_receipts().latest_active.map(|r| r.event_id) else {
         return 0;
     };
-    let Ok((cache, _drop_handles)) = room.event_cache().await else {
+    let Ok((cache, _drop_handles)) = crate::sdk_room_cache(&room).await else {
         return 0;
     };
     let own = room.own_user_id().to_owned();
@@ -18240,7 +19904,7 @@ async fn held_unread_thread_messages(room: &Room) -> u64 {
             let mut cover = 0u64;
             for kind in [ReceiptType::Read, ReceiptType::ReadPrivate] {
                 if let Ok(Some((_, r))) =
-                    room.load_user_receipt(kind, ReceiptThread::Thread(root.clone()), &own).await
+                    room.load_user_receipt(kind, &ReceiptThread::Thread(root.clone()), &own).await
                 {
                     cover = cover.max(r.ts.map_or(0, |t| u64::from(t.get())));
                 }
@@ -18561,7 +20225,7 @@ pub(crate) async fn replacement_admitted(
 ) -> bool {
     let Some(target) = replaced_event_id(edit) else { return true };
     let Some(room) = room else { return edit_encryption.is_some() };
-    let original = match room.event_cache().await {
+    let original = match crate::sdk_room_cache(&room).await {
         Ok((cache, _handles)) => cache.find_event(&target).await.ok().flatten(),
         Err(_) => None,
     };
@@ -22642,6 +24306,64 @@ mod tests {
         }
 
         #[test]
+        fn a_cancelled_start_cannot_claim_a_request_slot() {
+            let (request, _, _) = slots();
+            let gate = crate::VerificationStartGate::default();
+            let events: crate::EventQueueRef = Arc::new(Mutex::new(Default::default()));
+            let stale = gate.begin(&events, || false).expect("stale start");
+            let current = gate.begin(&events, || false).expect("current start");
+            assert_eq!(
+                gate.claim(stale, &request, |slot| slot.is_none(), FakeFlow::live("stale")),
+                crate::VerificationClaim::Stale,
+            );
+            assert!(request_flow(&request).is_none());
+            assert_eq!(
+                gate.claim(current, &request, |slot| slot.is_none(), FakeFlow::live("current")),
+                crate::VerificationClaim::Claimed,
+            );
+            assert_eq!(request_flow(&request).as_deref(), Some("current"));
+            assert_eq!(
+                gate.claim(stale, &request, |slot| slot.is_none(), FakeFlow::live("stale")),
+                crate::VerificationClaim::Stale,
+            );
+            assert_eq!(request_flow(&request).as_deref(), Some("current"));
+        }
+
+        #[test]
+        fn incoming_admission_cannot_overwrite_a_concurrent_outgoing_request() {
+            let (request, sas, qr) = slots();
+            let gate = crate::VerificationStartGate::default();
+            let events: crate::EventQueueRef = Arc::new(Mutex::new(Default::default()));
+            assert!(!crate::flow_slots_are_live(&request, &sas, &qr));
+            let attempt = gate.begin(&events, || false).expect("outgoing start");
+            assert_eq!(
+                gate.claim(
+                    attempt, &request, |slot| slot.is_none(),
+                    FakeFlow::live("outgoing"),
+                ),
+                crate::VerificationClaim::Claimed,
+            );
+            assert!(crate::flow_slots_are_live(&request, &sas, &qr));
+            assert!(!gate.claim_incoming(&request, FakeFlow::live("incoming")));
+            assert_eq!(request_flow(&request).as_deref(), Some("outgoing"));
+        }
+
+        #[test]
+        fn incoming_admission_reserves_the_slot_before_delivery() {
+            let (request, sas, qr) = slots();
+            let gate = crate::VerificationStartGate::default();
+            let events: crate::EventQueueRef = Arc::new(Mutex::new(Default::default()));
+            *request.lock().unwrap() = Some(FakeFlow::finished("old"));
+            assert!(!crate::flow_slots_are_live(&request, &sas, &qr));
+            assert!(gate.claim_incoming(&request, FakeFlow::live("incoming")));
+            assert!(gate
+                .begin(&events, || crate::flow_slots_are_live(&request, &sas, &qr))
+                .is_none());
+            assert!(!gate.claim_incoming(&request, FakeFlow::live("second-incoming")));
+            assert_eq!(request_flow(&request).as_deref(), Some("incoming"));
+        }
+
+        #[test]
         fn a_live_request_blocks_a_second_start() {
             let (request, sas, qr) = slots();
             *request.lock().unwrap() = Some(FakeFlow::live("flow-a"));
@@ -22671,6 +24393,10 @@ mod tests {
                 fn pending(&self) -> PendingRequest {
                     self.state.clone()
                 }
+
+                fn we_started(&self) -> bool {
+                    true
+                }
             }
             let slot = |state| {
                 Mutex::new(Some(Pending { flow_id: "flow-a".to_owned(), state }))
@@ -22691,7 +24417,13 @@ mod tests {
             assert!(cancelled.lock().unwrap().is_some(), "a different peer cleared the slot");
             assert_eq!(
                 pending_request_step(&cancelled, "flow-a", peer),
-                (false, Some(crate::VerificationFailureCategory::CancelledRemote))
+                (
+                    false,
+                    Some((
+                        crate::VerificationFailureCategory::CancelledRemote,
+                        true,
+                    )),
+                )
             );
             assert!(cancelled.lock().unwrap().is_none(), "a cancelled request keeps the slot");
             assert_eq!(crate::accept_without_request_reply("flow-a"), "");
@@ -25158,7 +26890,7 @@ mod event_lookup_outcome_tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+    use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
     use matrix_sdk::ruma::events::StateEventType;
     use matrix_sdk::ruma::{event_id, mxc_uri, room_id, RoomId};
     use matrix_sdk::test_utils::mocks::{MatrixMockServer, RoomMessagesResponseTemplate};
@@ -25232,29 +26964,103 @@ mod event_lookup_outcome_tests {
         }
     }
 
-    /// Returns whether the match came from the reserved terminal lane.
+    fn join_actions(bridge: &super::RustClient) {
+        let tasks = std::mem::take(&mut *bridge.room_action_tasks.lock().expect("tasks"));
+        bridge.runtime.block_on(async {
+            for task in tasks {
+                tokio::time::timeout(Duration::from_secs(20), task)
+                    .await.expect("action timeout").expect("action task");
+            }
+        });
+    }
+
     unsafe fn wait_any(
         handle: *mut c_void,
         what: &str,
         mut pred: impl FnMut(&Value) -> bool,
     ) -> (bool, Value) {
         let deadline = Instant::now() + Duration::from_secs(20);
+        let mut observed = Vec::new();
         loop {
-            if let Some(found) = unsafe { drain(handle, true) }
-                .into_iter()
-                .find(|value| pred(value))
-            {
-                return (true, found);
+            for command in [true, false] {
+                observed.extend(unsafe { drain(handle, command) }
+                    .into_iter().map(|value| (command, value)));
             }
-            if let Some(found) = unsafe { drain(handle, false) }
-                .into_iter()
-                .find(|value| pred(value))
+            if let Some((command, found)) = observed.iter()
+                .find(|(_, value)| pred(value)).cloned()
             {
-                return (false, found);
+                join_actions(state(handle));
+                for command in [true, false] {
+                    observed.extend(unsafe { drain(handle, command) }
+                        .into_iter().map(|value| (command, value)));
+                }
+                let op_id = found["op_id"].as_u64().expect("operation id");
+                let terminals = observed.iter().filter(|(_, value)| {
+                    value["op_id"].as_u64() == Some(op_id)
+                        && matches!(value["type"].as_str(), Some(
+                            "media_history_page" | "media_history_failed" | "room_widgets"
+                            | "room_bridges" | "timestamp_event" | "event_source"
+                            | "local_search_result" | "room_edit_result"
+                            | "room_moderation_result" | "room_power_level_result"
+                            | "room_power_matrix_result" | "op_outcome"))
+                }).count();
+                assert_eq!(terminals, 1, "duplicate terminal for {what}: {observed:?}");
+                return (command, found);
             }
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn wait_any_rejects_duplicate_typed_and_generic_terminals() {
+        for duplicate_type in ["room_widgets", "op_outcome"] {
+            for command in [true, false] {
+                let (handle, dir) = bridge("ffi-lookup-duplicate-batch");
+                let bridge = state(handle);
+                super::enqueue(&bridge.command_events, serde_json::json!({
+                    "type": "room_widgets", "op_id": 8001,
+                }));
+                let duplicate_queue = if command {
+                    &bridge.command_events
+                } else {
+                    &bridge.events
+                };
+                super::enqueue(duplicate_queue, serde_json::json!({
+                    "type": duplicate_type, "op_id": 8001,
+                }));
+                let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+                    wait_any(handle, "duplicate batch", |value| {
+                        value["type"] == "room_widgets" && value["op_id"] == 8001
+                    })
+                }));
+                unsafe { finish(handle, dir) };
+                assert!(rejected.is_err(), "duplicate terminal was discarded by the test helper");
+            }
+        }
+    }
+
+    #[test]
+    fn wait_any_rejects_a_duplicate_after_the_first_drain() {
+        let (handle, dir) = bridge("ffi-lookup-duplicate-late");
+        let bridge = state(handle);
+        super::enqueue(&bridge.command_events, serde_json::json!({
+            "type": "room_widgets", "op_id": 8002,
+        }));
+        let events = Arc::clone(&bridge.events);
+        bridge.spawn_room_action(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            super::enqueue(&events, serde_json::json!({
+                "type": "op_outcome", "op_id": 8002,
+            }));
+        });
+        let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+            wait_any(handle, "late duplicate", |value| {
+                value["type"] == "room_widgets" && value["op_id"] == 8002
+            })
+        }));
+        unsafe { finish(handle, dir) };
+        assert!(rejected.is_err(), "the test helper returned before the duplicate arrived");
     }
 
     fn wait_settled(bridge: &super::RustClient, op_id: u64, lifecycle: u64) {
@@ -27459,6 +29265,7 @@ mod index_job_control_tests {
         assert_clean(bridge);
         unsafe { finish(handle, dir) };
     }
+
 }
 
 #[cfg(test)]
@@ -29819,6 +31626,8 @@ mod classic_sync_settings_tests {
         assert!(printed.contains("full_state: false"),
                 "classic sync still asks the server to serialise the complete                  state of every joined room on every incremental sync: {printed}");
         assert!(printed.contains("timeout: 30s"), "{printed}");
+        assert!(printed.contains("throttle_sync_loop: true"),
+                "classic sync lost the loop's response pacing: {printed}");
     }
 
     #[test]
@@ -30242,10 +32051,9 @@ mod classic_sync_wedge_tests {
                 watcher
             );
 
-            client.event_cache().subscribe().expect("subscribe");
             let room_id = matrix_sdk::ruma::RoomId::parse(ROOM).expect("room id");
             let room = client.get_room(&room_id).expect("the sync created the room");
-            let (cache, _handles) = room.event_cache().await.expect("room event cache");
+            let (cache, _handles) = crate::sdk_room_cache(&room).await.expect("room event cache");
             let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
             loop {
                 let ids: Vec<String> = cache
@@ -30299,10 +32107,9 @@ mod classic_sync_wedge_tests {
     }
 
     async fn cached_ids(client: &matrix_sdk::Client, room: &str, wanted: Option<&str>) -> Vec<String> {
-        client.event_cache().subscribe().expect("subscribe");
         let room_id = matrix_sdk::ruma::RoomId::parse(room).expect("room id");
         let room = client.get_room(&room_id).expect("room known to the state store");
-        let (cache, _handles) = room.event_cache().await.expect("room event cache");
+        let (cache, _handles) = crate::sdk_room_cache(&room).await.expect("room event cache");
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
             let ids: Vec<String> = cache
@@ -30445,7 +32252,6 @@ mod classic_sync_wedge_tests {
 
             let identity = {
                 let client = restored_client_at(&addr, &store).await;
-                client.event_cache().subscribe().expect("subscribe");
                 let _ = client.sync_once(quick()).await;
                 assert_eq!(cached_ids(&client, MENTIONED, Some(IN_MENTIONED)).await,
                            vec![IN_MENTIONED.to_owned()]);
@@ -30515,7 +32321,6 @@ mod classic_sync_wedge_tests {
 
             {
                 let client = restored_client_at(&addr, &store).await;
-                client.event_cache().subscribe().expect("subscribe");
                 let _ = client.sync_once(quick()).await;
                 assert!(cached_ids(&client, QUIET, Some(LATER)).await.iter().any(|id| id == LATER));
                 assert_eq!(repair_classic_event_cache_once(&client, &events, || true, || 1, t0 + 3).await,
@@ -30573,7 +32378,6 @@ mod classic_sync_wedge_tests {
         runtime.block_on(async {
             use matrix_sdk::config::SyncSettings;
             let client = restored_client_at(&addr, &store).await;
-            client.event_cache().subscribe().expect("subscribe");
             let _ = client.sync_once(SyncSettings::default().timeout(Duration::ZERO)).await;
             let t0 = 1_760_000_000_000u64;
             for start in 1..CLASSIC_CACHE_REPAIR_MAX_STARTS {
@@ -31217,6 +33021,9 @@ mod final_session_tokens_tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod store_close_tests;
+
+#[cfg(test)]
+mod sdk_store_migration_tests;
 
 #[cfg(test)]
 mod labs_tests {
@@ -32767,6 +34574,7 @@ mod sync_probe_selection_tests {
         Supported,
         Absent,
         TransientThenAbsent { transient: usize },
+        Sticky,
     }
 
     #[derive(Default)]
@@ -32778,6 +34586,32 @@ mod sync_probe_selection_tests {
 
     const SUPPORTED_VERSIONS: &str =
         r#"{"versions":["v1.1","v1.11"],"unstable_features":{"org.matrix.simplified_msc3575":true}}"#;
+
+    const STICKY_VERSIONS: &str =
+        r#"{"versions":["v1.1","v1.11"],"unstable_features":{"org.matrix.simplified_msc3575":true,"org.matrix.msc4354":true}}"#;
+
+    fn sticky_sync_response() -> String {
+        let timeline = "[]";
+        format!(r#"{{
+          "pos":"1",
+          "rooms":{{"!sticky:example.org":{{
+            "membership":"join",
+            "required_state":[
+              {{"type":"m.room.member","state_key":"@me:example.org","sender":"@me:example.org","event_id":"$join:example.org","origin_server_ts":2,"content":{{"membership":"join"}}}}
+            ],
+            "timeline":{timeline},
+            "initial":true,
+            "limited":false,
+            "notification_count":0,
+            "highlight_count":0
+          }}}},
+          "extensions":{{"org.matrix.msc4354.sticky_events":{{"rooms":{{"!sticky:example.org":{{"events":[
+            {{"type":"m.rtc.member","sender":"@alice:example.org","event_id":"$sticky:example.org","origin_server_ts":3,
+             "content":{{"slot_id":"m.call#room","sticky_key":"ALICE1","member":{{"id":"ALICE1","membership":"join"}},"application":{{"type":"m.call","intent":"m.audio"}}}},
+             "msc4354_sticky":{{"duration_ms":600000}},"unsigned":{{"msc4354_sticky_duration_ttl_ms":600000}}}}
+          ]}}}}}}}}
+        }}"#)
+    }
 
     fn serve(versions: Versions, refuse_sliding: bool, seen: Arc<Seen>) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
@@ -32791,7 +34625,7 @@ mod sync_probe_selection_tests {
                 let seen = Arc::clone(&seen);
                 let pos = Arc::clone(&pos);
                 thread::spawn(move || {
-                    let (line, _) = read_request(&mut stream);
+                    let (line, body) = read_request(&mut stream);
                     let target = line.split_whitespace().nth(1).unwrap_or("");
                     let path = target.split_once('?').map_or(target, |(p, _)| p).to_owned();
                     if path.starts_with("/_matrix/client/versions") {
@@ -32799,6 +34633,8 @@ mod sync_probe_selection_tests {
                         match versions {
                             Versions::Supported => respond(&mut stream, "200 OK",
                                                            SUPPORTED_VERSIONS),
+                            Versions::Sticky =>
+                                respond(&mut stream, "200 OK", STICKY_VERSIONS),
                             Versions::Absent => respond(&mut stream, "200 OK",
                                 r#"{"versions":["v1.1","v1.11"],"unstable_features":{}}"#),
                             Versions::TransientThenAbsent { transient } => {
@@ -32821,8 +34657,21 @@ mod sync_probe_selection_tests {
                                 r#"{"errcode":"M_UNRECOGNIZED","error":"no sliding sync here"}"#);
                         } else {
                             thread::sleep(Duration::from_millis(50));
-                            let n = pos.fetch_add(1, Ordering::SeqCst) + 1;
-                            respond(&mut stream, "200 OK", &format!(r#"{{"pos":"{n}"}}"#));
+                            let request: serde_json::Value =
+                                serde_json::from_str(&body).unwrap_or_default();
+                            let conn_id = request.get("conn_id").and_then(|v| v.as_str());
+                            let initial = request.get("pos").is_none();
+                            let fixture = match versions {
+                                Versions::Sticky
+                                    if conn_id == Some("room-list") && initial =>
+                                    Some(sticky_sync_response()),
+                                _ => None,
+                            };
+                            let payload = fixture.unwrap_or_else(|| {
+                                let n = pos.fetch_add(1, Ordering::SeqCst) + 1;
+                                format!(r#"{{"pos":"{n}"}}"#)
+                            });
+                            respond(&mut stream, "200 OK", &payload);
                         }
                     } else if path.contains("/keys/upload") {
                         respond(&mut stream, "200 OK",
@@ -32926,6 +34775,7 @@ mod sync_probe_selection_tests {
                     client,
                     Arc::clone(&events),
                     Arc::new(Mutex::new(None)),
+                    Arc::new(Mutex::new(Default::default())),
                     Arc::new(indexall::Control::new(Path::new(""))),
                     Arc::new(AtomicBool::new(false)),
                     Arc::clone(&sync_mode),
@@ -32937,6 +34787,8 @@ mod sync_probe_selection_tests {
                     Arc::new(Mutex::new(None)),
                     verification_live,
                     Arc::new(syncnotify::SyncNotify::default()),
+                    Arc::new(Mutex::new(crate::sticky::StickyStore::new(0))),
+                    0,
                     0,
                     crate::labs::TrustPolicy::default(),
                     cancel_rx,
@@ -32969,6 +34821,9 @@ mod sync_probe_selection_tests {
                 "the modern sync endpoint was never used: {events:?}");
         assert_eq!(seen.classic_syncs.load(Ordering::SeqCst), 0,
                    "a supported server also ran classic sync: {events:?}");
+        assert!(events.iter().any(|v| v["type"] == "rtc_sticky_support"
+                                      && v["supported"] == false),
+                "missing sticky support was not reported: {events:?}");
     }
 
     #[test]
@@ -33002,6 +34857,103 @@ mod sync_probe_selection_tests {
         assert_eq!(mode, SyncMode::ClassicSyncFallback, "{events:?}");
         assert!(seen.classic_syncs.load(Ordering::SeqCst) >= 1, "{events:?}");
     }
+
+    #[test]
+    fn sticky_support_is_withdrawn_when_sliding_sync_is_refused() {
+        let (events, mode, _) = run(
+            Versions::Sticky, true, Want::ClassicServed, Duration::from_secs(120),
+        );
+        assert_eq!(mode, SyncMode::ClassicSyncFallback, "{events:?}");
+        let support: Vec<_> = events.iter()
+            .filter(|event| event["type"] == "rtc_sticky_support")
+            .map(|event| event["supported"].as_bool())
+            .collect();
+        assert_eq!(support, [Some(true), Some(false)]);
+    }
+
+    #[test]
+    fn sticky_events_reach_the_store_through_sliding_sync() {
+        use crate::sticky::StickyStore;
+
+        let seen = Arc::new(Seen::default());
+        let addr = serve(Versions::Sticky, false, Arc::clone(&seen));
+        let events: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let sync_mode = Arc::new(Mutex::new(SyncMode::Probing));
+        let store = Arc::new(Mutex::new(StickyStore::new(7)));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let client = restored_client(&addr).await;
+            let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+            let watched_store = Arc::clone(&store);
+            let watcher = async move {
+                let end = tokio::time::Instant::now() + Duration::from_secs(60);
+                while tokio::time::Instant::now() < end {
+                    let reached = watched_store
+                        .lock()
+                        .map(|mut store| {
+                            !store.view(super::push_verdict::now_ms()).members.is_empty()
+                        })
+                        .unwrap_or(false);
+                    if reached {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                let _ = cancel_tx.send(());
+            };
+            let verification_live: VerificationLive = Arc::new(|| false);
+            let timelines = Arc::new(timeline::TimelineRegistry::new(Arc::clone(&events)));
+            tokio::join!(
+                run_authoritative_sync(
+                    client,
+                    Arc::clone(&events),
+                    Arc::new(Mutex::new(None)),
+                    Arc::new(Mutex::new(Default::default())),
+                    Arc::new(indexall::Control::new(Path::new(""))),
+                    Arc::new(AtomicBool::new(false)),
+                    Arc::clone(&sync_mode),
+                    Arc::new(Mutex::new(None)),
+                    Arc::new(Mutex::new(None)),
+                    Arc::new(Mutex::new(Default::default())),
+                    timelines,
+                    Arc::new(AtomicBool::new(false)),
+                    Arc::new(Mutex::new(None)),
+                    verification_live,
+                    Arc::new(syncnotify::SyncNotify::default()),
+                    Arc::clone(&store),
+                    7,
+                    0,
+                    crate::labs::TrustPolicy::default(),
+                    cancel_rx,
+                ),
+                watcher
+            );
+        });
+        assert!(seen.sliding_syncs.load(Ordering::SeqCst) >= 1,
+                "the extension was never requested through sliding sync");
+        assert_eq!(seen.classic_syncs.load(Ordering::SeqCst), 0,
+                "a sticky-capable server was synced through classic /sync");
+        let view = store
+            .lock()
+            .unwrap()
+            .room_view("!sticky:example.org", super::push_verdict::now_ms());
+        assert_eq!(view.members.len(), 1, "the sticky extension never reached the store");
+        let member = &view.members[0];
+        assert_eq!(member.sender, "@alice:example.org");
+        assert_eq!(member.event_id, "$sticky:example.org");
+        assert_eq!(member.member_id, "ALICE1");
+        assert!(member.authenticated.is_none(),
+                "a plaintext event must not claim an authenticated device");
+        assert!(member.expires_at_ms > member.received_at_ms);
+        let events = drain(&events);
+        assert!(events.iter().any(|v| v["type"] == "rtc_sticky_support"
+                                      && v["supported"] == true),
+                "sticky support was not reported: {events:?}");
+    }
+
 }
 
 #[cfg(test)]
@@ -33175,7 +35127,7 @@ mod utd_recovery_tests {
     use matrix_sdk::deserialized_responses::{ProcessedToDeviceEvent, UnableToDecryptReason};
     use matrix_sdk::encryption::BackupDownloadStrategy;
     use matrix_sdk::ruma::api::client::keys::get_keys;
-    use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+    use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
     use matrix_sdk::ruma::api::client::sync::sync_events::DeviceLists;
     use matrix_sdk::ruma::api::client::to_device::send_event_to_device::v3::Response as ToDeviceResponse;
     use matrix_sdk::ruma::events::{AnyMessageLikeEventContent, AnyToDeviceEvent, ToDeviceEventType};
@@ -33196,8 +35148,8 @@ mod utd_recovery_tests {
     use matrix_sdk_base::crypto::types::requests::AnyOutgoingRequest;
     use matrix_sdk_base::crypto::{
         Account, CollectStrategy, DecryptionSettings, DeviceData, EncryptionSettings,
-        EncryptionSyncChanges, LocalTrust, OlmMachine, RoomEventDecryptionResult,
-        TrustRequirement,
+        EncryptionSyncChanges, LocalTrust, OlmMachine, OlmMachineBuilder,
+        RoomEventDecryptionResult, TrustRequirement,
     };
     use matrix_sdk_base::RequestedRequiredStates;
     use serde_json::json;
@@ -33461,7 +35413,6 @@ mod utd_recovery_tests {
         sessions: &[&str],
     ) -> Arc<Timeline> {
         let room = room_id!("!DovneieKSTkdHKpIXy:morpheus.localhost");
-        client.event_cache().subscribe().expect("event cache");
         let mut response = v5::Response::new("pos-utd".to_owned());
         let mut entry = v5::response::Room::default();
         entry.required_state = vec![Raw::from_json_string(
@@ -33773,7 +35724,6 @@ mod utd_recovery_tests {
     async fn a_gap_fetched_encrypted_event_keeps_one_utd_row_for_activity() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -33821,10 +35771,35 @@ mod utd_recovery_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unread_gap_page_does_not_replace_a_cached_event() {
+        let server = MatrixMockServer::new().await;
+        let client = client_as_built(&server).await;
+        sync_encrypted_room(&client).await;
+        let mut response = v5::Response::new("gap-synced".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.timeline = vec![Raw::from_json_string(
+            gap_message("$gap-existing", "cached body", 1_700_000_000_000).to_string(),
+        ).unwrap()];
+        response.rooms.insert(gap_room().to_owned(), entry);
+        client.process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await.unwrap();
+        server.mock_room_messages()
+            .ok(RoomMessagesResponseTemplate::default().events(vec![timeline_raw(
+                gap_message("$gap-existing", "stale body", 1_700_000_000_000),
+            )]))
+            .mount().await;
+
+        let room = client.get_room(gap_room()).unwrap();
+        assert_eq!(super::unread_gap_events(&room, 0, &|| true).await.len(), 1);
+        let cached = super::cached_event(&room, event_id!("$gap-existing")).await.unwrap();
+        let content: serde_json::Value = cached.raw().get_field("content").unwrap().unwrap();
+        assert_eq!(content["body"], "cached body");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_gap_fetched_utd_row_is_replaced_once_after_the_key_import() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -33919,7 +35894,6 @@ mod utd_recovery_tests {
     async fn a_stale_key_import_cannot_replace_a_gap_row() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -33987,7 +35961,6 @@ mod utd_recovery_tests {
     async fn a_stale_gap_response_adds_no_utd_row() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -34002,9 +35975,9 @@ mod utd_recovery_tests {
             sealed(&alice, gap_message("$stale-utd", "a stale line", 1_700_000_000_000)).await;
         server
             .mock_room_messages()
+            .with_delay(Duration::from_millis(200))
             .ok(RoomMessagesResponseTemplate::default()
-                .events(vec![timeline_raw(encrypted)])
-                .with_delay(Duration::from_millis(200)))
+                .events(vec![timeline_raw(encrypted)]))
             .mount()
             .await;
 
@@ -34161,7 +36134,6 @@ mod utd_recovery_tests {
     async fn a_key_import_during_the_gap_fetch_keeps_one_decrypted_delivery() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -34187,9 +36159,9 @@ mod utd_recovery_tests {
             .mock_room_messages()
             .match_from("page-2")
             .match_limit(85)
+            .with_delay(Duration::from_millis(2000))
             .ok(RoomMessagesResponseTemplate::default()
-                .events(Vec::<Raw<matrix_sdk::ruma::events::AnyTimelineEvent>>::new())
-                .with_delay(Duration::from_millis(2000)))
+                .events(Vec::<Raw<matrix_sdk::ruma::events::AnyTimelineEvent>>::new()))
             .mount()
             .await;
 
@@ -34211,7 +36183,7 @@ mod utd_recovery_tests {
         let cache_id = event_id!("$race-utd");
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let (cache, _handles) = room.event_cache().await.expect("cache");
+            let (cache, _handles) = crate::sdk_room_cache(&room).await.expect("cache");
             match cache.find_event(cache_id).await.expect("lookup") {
                 Some(event) if event.encryption_info().is_none() => break,
                 _ if Instant::now() < deadline => {
@@ -34277,7 +36249,6 @@ mod utd_recovery_tests {
     async fn a_key_report_before_publication_keeps_the_placeholder_then_one_replacement() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -34385,7 +36356,6 @@ mod utd_recovery_tests {
     async fn a_stale_same_room_fetch_publishes_nothing_before_the_next_fetch() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let alice = OlmMachine::new(user_id!("@alice:localhost"), device_id!("GAPDEVICE")).await;
         alice
@@ -34458,7 +36428,6 @@ mod utd_recovery_tests {
     async fn a_queued_gap_result_is_dropped_once_its_lifecycle_is_stale() {
         let server = MatrixMockServer::new().await;
         let client = client_as_built(&server).await;
-        client.event_cache().subscribe().expect("event cache");
         sync_encrypted_room(&client).await;
         let bridge = gap_bridge(&client);
         let room = client.get_room(gap_room()).expect("room");
@@ -34716,7 +36685,9 @@ mod utd_recovery_tests {
             let user_id = OwnedUserId::try_from(user_id).expect("user id");
             let device_id = OwnedDeviceId::from(device_id);
             let store = Arc::new(MemoryStore::new());
-            let machine = OlmMachine::with_store(&user_id, &device_id, Arc::clone(&store), None)
+            let machine = OlmMachineBuilder::new(&user_id, &device_id)
+                .with_crypto_store(Arc::clone(&store))
+                .build()
                 .await
                 .expect("olm machine");
             Self { machine, store, user_id, device_id }
@@ -35034,6 +37005,103 @@ mod utd_recovery_tests {
             .await
             .expect("to-device content encrypted");
         encrypted_to_device_event(&sender.user_id, &encrypted)
+    }
+
+    use matrix_sdk_base::crypto::{
+        CallKeyReceipt, CallKeyReceiptHook, CallKeyReceive,
+    };
+
+    struct RecordingHook {
+        finished: Arc<Mutex<Vec<(CallKeyReceive, CallKeyReceipt)>>>,
+    }
+
+    impl CallKeyReceiptHook for RecordingHook {
+        fn begin(&self) -> Option<CallKeyReceive> {
+            Some(CallKeyReceive {
+                room_id: "!call:example.org".to_owned(),
+                call_generation: 7,
+                lifecycle: 3,
+            })
+        }
+
+        fn finish(&self, receive: CallKeyReceive, receipt: CallKeyReceipt) {
+            self.finished.lock().expect("hook record").push((receive, receipt));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_trust_refused_call_key_fires_the_receipt_hook() {
+        use matrix_sdk_base::crypto::{
+            register_call_key_receipt_hook, CallKeyOutcome,
+        };
+        let me = ForwardingMachine::new("@me:example.org", "MYDEVICE").await;
+        let alice = ForwardingMachine::new("@alice:example.org", "ALICEDEV").await;
+        me.learn(&alice, false).await;
+        alice.learn(&me, false).await;
+        link_olm(&alice, &me).await;
+        let finished = Arc::new(Mutex::new(Vec::new()));
+        let _registration = register_call_key_receipt_hook(
+            &me.user_id,
+            &me.device_id,
+            Arc::new(RecordingHook { finished: Arc::clone(&finished) }),
+        );
+        async fn deliver_strict(
+            machine: &ForwardingMachine,
+            events: Vec<Raw<AnyToDeviceEvent>>,
+        ) -> Vec<ProcessedToDeviceEvent> {
+            let changed = DeviceLists::default();
+            let counts: BTreeMap<matrix_sdk::ruma::OneTimeKeyAlgorithm, matrix_sdk::ruma::UInt> =
+                BTreeMap::new();
+            machine
+                .machine
+                .receive_sync_changes(
+                    EncryptionSyncChanges {
+                        to_device_events: events,
+                        changed_devices: &changed,
+                        one_time_keys_counts: &counts,
+                        unused_fallback_keys: None,
+                        next_batch_token: None,
+                    },
+                    &DecryptionSettings {
+                        sender_device_trust_requirement: TrustRequirement::CrossSigned,
+                    },
+                )
+                .await
+                .expect("sync changes")
+                .0
+        }
+        let content = json!({
+            "room_id": "!call:example.org",
+            "member": { "claimed_device_id": "ALICEDEV" },
+            "keys": { "0": { "key": "DISTINCTIVEKEYMATERIAL0" } },
+        });
+        let refused = forward_raw(&alice, &me, "io.element.call.encryption_keys", &content).await;
+        let processed = deliver_strict(&me, vec![refused]).await;
+        assert!(
+            matches!(processed.as_slice(), [ProcessedToDeviceEvent::UnableToDecrypt { .. }]),
+            "a refused key must not be delivered: {processed:?}",
+        );
+        let finished = finished.lock().expect("hook record");
+        assert_eq!(finished.len(), 1, "the receipt hook fires exactly once");
+        let (receive, receipt) = &finished[0];
+        assert_eq!(receive.room_id, "!call:example.org");
+        assert_eq!(receive.call_generation, 7);
+        assert_eq!(receipt.outcome, CallKeyOutcome::TrustRefused);
+        assert_eq!(receipt.room_id, "!call:example.org");
+        assert_eq!(receipt.sender.as_str(), "@alice:example.org");
+        assert_eq!(receipt.device_id.as_str(), "ALICEDEV");
+        assert!(
+            !format!("{receipt:?}").contains("DISTINCTIVEKEYMATERIAL0"),
+            "a receipt never carries key material",
+        );
+        drop(finished);
+        me.learn(&alice, true).await;
+        let accepted = forward_raw(&alice, &me, "io.element.call.encryption_keys", &content).await;
+        let processed = deliver_strict(&me, vec![accepted]).await;
+        assert!(
+            matches!(processed.as_slice(), [ProcessedToDeviceEvent::Decrypted { .. }]),
+            "a trusted sender's key is delivered: {processed:?}",
+        );
     }
 
     const FORWARD_ROOM: &str = "!forwarding:example.org";
@@ -35858,8 +37926,10 @@ mod sync_payload_tests {
 
 #[cfg(test)]
 mod ignore_preview_wiring_tests {
-    use super::{room_payload, spawn_preview_looks};
-    use crate::previewbackfill::{remembered, set_ignored, Backfill, Remembered, RunGuard};
+    use super::{carry_previews_across_ignore_change, room_payload, spawn_preview_looks};
+    use crate::previewbackfill::{
+        remembered, set_ignored, Backfill, IgnoreTouched, Remembered, RunGuard,
+    };
     use matrix_sdk::ruma::{owned_device_id, room_id, OwnedRoomId, OwnedUserId};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
 
@@ -35927,6 +37997,76 @@ mod ignore_preview_wiring_tests {
         tasks.abort_all();
         drop(run);
     }
+
+    #[tokio::test]
+    async fn an_ignore_change_refreshes_a_blank_room_with_no_proven_preview() {
+        let server = MatrixMockServer::new().await;
+        let client = client_as(&server, "@carry-blank:localhost").await;
+        let room = server.sync_joined_room(&client, room_id!("!carry-blank:localhost")).await;
+        let run = RunGuard::new(client.user_id().unwrap().to_owned());
+
+        let carried = carry_previews_across_ignore_change(
+            &client,
+            &run,
+            &mut Backfill::default(),
+            &mut IgnoreTouched::default(),
+            &["@bob:localhost".to_string()],
+        )
+        .await;
+        assert!(
+            carried.1.iter().any(|id| id == room.room_id().as_str()),
+            "a room nothing proves must be refreshed: {carried:?}"
+        );
+        drop(run);
+    }
+
+    #[tokio::test]
+    async fn an_ignore_change_refreshes_a_room_with_only_a_remembered_message() {
+        let server = MatrixMockServer::new().await;
+        let client = client_as(&server, "@carry-remembered:localhost").await;
+        let room =
+            server.sync_joined_room(&client, room_id!("!carry-remembered:localhost")).await;
+        let own = client.user_id().unwrap().to_owned();
+        let run = RunGuard::new(own.clone());
+        let carol: OwnedUserId = "@carol:localhost".try_into().unwrap();
+        run.remember(
+            room.room_id(),
+            Remembered::Message("carol's text".into(), 50, Some(carol)),
+        );
+
+        let carried = carry_previews_across_ignore_change(
+            &client,
+            &run,
+            &mut Backfill::default(),
+            &mut IgnoreTouched::default(),
+            &["@bob:localhost".to_string()],
+        )
+        .await;
+        assert!(
+            carried.1.iter().any(|id| id == room.room_id().as_str()),
+            "a remembered author does not prove the shown line: {carried:?}"
+        );
+        drop(run);
+    }
+
+    #[tokio::test]
+    async fn an_empty_ignore_delta_refreshes_nothing() {
+        let server = MatrixMockServer::new().await;
+        let client = client_as(&server, "@carry-empty:localhost").await;
+        let _room = server.sync_joined_room(&client, room_id!("!carry-empty:localhost")).await;
+        let run = RunGuard::new(client.user_id().unwrap().to_owned());
+
+        let carried = carry_previews_across_ignore_change(
+            &client,
+            &run,
+            &mut Backfill::default(),
+            &mut IgnoreTouched::default(),
+            &[],
+        )
+        .await;
+        assert!(carried.1.is_empty(), "no change, no refresh: {carried:?}");
+        drop(run);
+    }
 }
 
 #[cfg(test)]
@@ -35992,7 +38132,6 @@ mod utd_preview_relook_tests {
     }
 
     async fn cache_events(client: &matrix_sdk::Client, room: &OwnedRoomId, items: Vec<TimelineEvent>) {
-        client.event_cache().subscribe().unwrap();
         client
             .event_cache_store()
             .lock()
@@ -36038,6 +38177,7 @@ mod utd_preview_relook_tests {
         let mut events = client
             .latest_events()
             .await
+            .expect("latest events")
             .listen_and_subscribe_to_room(&id)
             .await
             .unwrap()
@@ -36054,7 +38194,7 @@ mod utd_preview_relook_tests {
         );
         assert!(matches!(room.latest_event(), LatestEventValue::None));
 
-        let (cache, _drop_handles) = room.event_cache().await.unwrap();
+        let (cache, _drop_handles) = crate::sdk_room_cache(&room).await.unwrap();
         let stored = cache
             .find_event(event_id!("$utd-alone:localhost"))
             .await
@@ -36083,6 +38223,7 @@ mod utd_preview_relook_tests {
         let mut events = client
             .latest_events()
             .await
+            .expect("latest events")
             .listen_and_subscribe_to_room(&id)
             .await
             .unwrap()
@@ -36096,12 +38237,12 @@ mod utd_preview_relook_tests {
         let latest = events.next_now().await;
         assert!(
             matches!(&latest, LatestEventValue::Remote(event)
-                if event.event_id() == Some(event_id!("$older:localhost").to_owned())),
+                if event.event_id() == Some(event_id!("$older:localhost"))),
             "the SDK skips the encrypted newest event: {latest:?}"
         );
         assert!(
             matches!(room.latest_event(), LatestEventValue::Remote(event)
-                if event.event_id() == Some(event_id!("$older:localhost").to_owned())),
+                if event.event_id() == Some(event_id!("$older:localhost"))),
             "the room payload sees the older event as its latest: {:?}",
             room.latest_event()
         );
@@ -36499,6 +38640,149 @@ mod rtc_send_outcome_tests {
         assert!(generic_terminals(&bridge).is_empty());
         assert_eq!(bridge.completions.reserved(), 0);
         assert_eq!(requests_with(&rt, &server, "/redact/"), 1);
+    }
+
+    fn assert_protected_flow_terminal(bridge: &RustClient, kind: &str, op: u64) {
+        for i in 0..=super::EVENT_QUEUE_CAP {
+            super::enqueue(&bridge.events, serde_json::json!({
+                "type": "fixture_update", "index": i,
+            }));
+        }
+        for i in 0..=COMMAND_QUEUE_CAP {
+            super::enqueue_terminal_routed(
+                &bridge.command_events, None, None, serde_json::json!({
+                    "type": "fixture_legacy_terminal", "op_id": 100_000 + i,
+                }));
+        }
+        let events = typed_events(bridge, kind);
+        assert_eq!(events.iter()
+            .filter(|event| event["op_id"].as_u64() == Some(op)).count(), 1);
+        assert!(generic_terminals(bridge).is_empty());
+        assert!(bridge.command_events.lock().expect("command events").iter()
+            .any(|raw| serde_json::from_str::<serde_json::Value>(raw)
+                .expect("event JSON")["op_id"].as_u64() == Some(op)));
+    }
+
+    #[test]
+    fn rtc_notify_flow_outcome_refuses_a_full_ledger_before_any_request() {
+        let rt = test_runtime();
+        let room = room_id!("!rtc-notify-busy:localhost");
+        let (server, bridge) = mock_fixture(&rt, room);
+        rt.block_on(server.mock_room_send().ok(event_id!("$sent")).mount());
+        for op in 1..=COMMAND_QUEUE_CAP as u64 {
+            assert!(reserve_terminal(&bridge.command_events, op));
+        }
+        assert_eq!(
+            crate::rtc::send_notification(
+                &bridge,
+                room.to_string(),
+                "ring".to_owned(),
+                "audio".to_owned(),
+                30_000,
+                "$membership".to_owned(),
+                93_001,
+            ),
+            Err("the operation queue is busy".to_owned())
+        );
+        assert!(
+            bridge.room_action_tasks.lock().expect("pool").is_empty(),
+            "a refused notification still started its mutation"
+        );
+        assert_eq!(requests_with(&rt, &server, "/send/"), 0);
+    }
+
+    #[test]
+    fn rtc_read_hands_flow_outcome_refuses_a_full_ledger_before_any_request() {
+        let rt = test_runtime();
+        let room = room_id!("!rtc-read-hands-busy:localhost");
+        let (_server, bridge) = mock_fixture(&rt, room);
+        for op in 1..=COMMAND_QUEUE_CAP as u64 {
+            assert!(reserve_terminal(&bridge.command_events, op));
+        }
+        assert_eq!(
+            crate::rtc::read_raised_hands(
+                &bridge,
+                room.to_string(),
+                93_002,
+            ),
+            Err("the operation queue is busy".to_owned())
+        );
+        assert!(
+            bridge.room_action_tasks.lock().expect("pool").is_empty(),
+            "a refused read still started its task"
+        );
+    }
+
+    #[test]
+    fn rtc_notify_flow_outcome_success_delivers_one_typed_result() {
+        let rt = test_runtime();
+        let room = room_id!("!rtc-notify:localhost");
+        let (server, bridge) = mock_fixture(&rt, room);
+        rt.block_on(server.mock_room_send().ok(event_id!("$sent")).mount());
+        let op = 93_003;
+        crate::rtc::send_notification(
+            &bridge,
+            room.to_string(),
+            "ring".to_owned(),
+            "audio".to_owned(),
+            30_000,
+            "$membership".to_owned(),
+            op,
+        )
+        .expect("admitted notification");
+        await_send(&rt, &bridge);
+        let events = typed_events(&bridge, "rtc_send_result");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["op_id"].as_u64(), Some(op));
+        assert_eq!(events[0]["ok"], true);
+        assert_eq!(events[0]["event_id"], "$sent");
+        assert!(generic_terminals(&bridge).is_empty());
+        assert_eq!(bridge.completions.reserved(), 0);
+        assert_protected_flow_terminal(&bridge, "rtc_send_result", op);
+        assert_eq!(requests_with(&rt, &server, "/send/"), 1);
+    }
+
+    #[test]
+    fn rtc_notify_flow_outcome_failure_keeps_one_protected_terminal() {
+        let rt = test_runtime();
+        let room = room_id!("!rtc-notify-failed:localhost");
+        let (server, bridge) = mock_fixture(&rt, room);
+        rt.block_on(server.mock_room_send().error500().mount());
+        let op = 93_005;
+        crate::rtc::send_notification(
+            &bridge, room.to_string(), "ring".to_owned(), "audio".to_owned(),
+            30_000, "$membership".to_owned(), op,
+        ).expect("admitted notification");
+        await_send(&rt, &bridge);
+        let events = typed_events(&bridge, "rtc_send_result");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["op_id"].as_u64(), Some(op));
+        assert_eq!(events[0]["ok"], false);
+        assert_eq!(events[0]["category"], "network");
+        assert!(generic_terminals(&bridge).is_empty());
+        assert_eq!(bridge.completions.reserved(), 0);
+        assert_eq!(requests_with(&rt, &server, "/send/"), 1);
+        assert_protected_flow_terminal(&bridge, "rtc_send_result", op);
+    }
+
+    #[test]
+    fn rtc_read_hands_flow_outcome_success_delivers_one_typed_result() {
+        let rt = test_runtime();
+        let room = room_id!("!rtc-read-hands:localhost");
+        let (_server, bridge) = mock_fixture(&rt, room);
+        let lifecycle = bridge.timelines.lifecycle();
+        let op = 93_004;
+        crate::rtc::read_raised_hands(&bridge, room.to_string(), op)
+            .expect("admitted raised-hand read");
+        await_send(&rt, &bridge);
+        let events = typed_events(&bridge, "rtc_hands");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["op_id"].as_u64(), Some(op));
+        assert_eq!(events[0]["lifecycle"].as_u64(), Some(lifecycle));
+        assert_eq!(events[0]["room_id"], room.as_str());
+        assert!(events[0]["hands"].as_array().is_some());
+        assert!(generic_terminals(&bridge).is_empty());
+        assert_eq!(bridge.completions.reserved(), 0);
     }
 }
 
@@ -37303,6 +39587,8 @@ mod verification_failure_categories {
             "flow-category",
             11,
             classify_verification_error(&secret_error(secret)),
+            0,
+            true,
         );
         let serialized = serde_json::to_string(&event).expect("serialize");
         assert!(!serialized.contains(secret), "raw SDK text leaked: {serialized}");
@@ -37310,31 +39596,39 @@ mod verification_failure_categories {
     }
 
     #[test]
-    fn failure_and_cancel_events_carry_flow_and_lifecycle_only() {
+    fn failure_and_cancel_events_carry_flow_lifecycle_and_ownership() {
         let failure = verification_failure_event(
             "flow-7",
             42,
             VerificationFailureCategory::Network,
+            9,
+            false,
         );
         let failure = failure.as_object().expect("object");
-        assert_eq!(failure.len(), 4);
+        assert_eq!(failure.len(), 6);
         assert_eq!(failure["type"], "verification_failed");
         assert_eq!(failure["flow_id"], "flow-7");
         assert_eq!(failure["lifecycle"], 42);
         assert_eq!(failure["category"], "network");
+        assert_eq!(failure["attempt"].as_u64(), Some(9));
+        assert_eq!(failure["we_started"].as_bool(), Some(false));
         assert!(!failure.contains_key("message"));
 
         let cancelled = verification_cancelled_event(
             "flow-8",
             43,
             VerificationFailureCategory::CancelledLocal,
+            11,
+            true,
         );
         let cancelled = cancelled.as_object().expect("object");
-        assert_eq!(cancelled.len(), 4);
+        assert_eq!(cancelled.len(), 6);
         assert_eq!(cancelled["type"], "verification_cancelled");
         assert_eq!(cancelled["flow_id"], "flow-8");
         assert_eq!(cancelled["lifecycle"], 43);
         assert_eq!(cancelled["category"], "cancelled_local");
+        assert_eq!(cancelled["attempt"].as_u64(), Some(11));
+        assert_eq!(cancelled["we_started"].as_bool(), Some(true));
         assert!(!cancelled.contains_key("message"));
     }
 
@@ -37358,6 +39652,7 @@ mod verification_failure_categories {
             &events,
             verification_failure_event(
                 "", timelines.lifecycle(), VerificationFailureCategory::OwnIdentityMissing,
+                0, true,
             ),
         ));
         assert!(events.lock().unwrap().is_empty(), "a stale attempt published");
@@ -37443,7 +39738,9 @@ mod verification_failure_categories {
     fn an_unauthenticated_start_reports_own_identity_missing() {
         let bridge = unauthenticated_bridge();
         let ptr = ptr_of(&bridge);
-        let reply = unsafe { take(super::mx_rust_start_own_verification(ptr)) };
+        let reply = unsafe {
+            take(super::mx_rust_start_own_verification_attempt(ptr, 77))
+        };
         assert!(reply.is_empty(), "start dispatch: {reply}");
 
         let failure = wait_for_event(
@@ -37453,6 +39750,8 @@ mod verification_failure_categories {
         );
         assert_eq!(failure["category"], "own_identity_missing", "{failure}");
         assert_eq!(failure["flow_id"], "");
+        assert_eq!(failure["attempt"].as_u64(), Some(77));
+        assert_eq!(failure["we_started"].as_bool(), Some(true));
         assert!(
             !failure.as_object().expect("object").contains_key("message"),
             "raw SDK prose leaked: {failure}"
@@ -37568,7 +39867,6 @@ mod verification_failure_categories {
     }
 }
 
-#[cfg(test)]
 #[cfg(test)]
 mod room_mutation_outcome_tests {
     use std::ffi::{c_void, CStr, CString};
@@ -38509,5 +40807,430 @@ mod room_mutation_outcome_tests {
         }
         drop(server);
         unsafe { finish(handle, dir) };
+    }
+}
+
+#[cfg(test)]
+mod search_key_ffi_tests {
+    use super::*;
+    use std::ffi::CString;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    unsafe fn take(ptr: *mut std::ffi::c_char) -> String {
+        if ptr.is_null() {
+            return String::new();
+        }
+        let text = unsafe { std::ffi::CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { mx_rust_free_cstring(ptr) };
+        text
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "lightning-search-ffi-{tag}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn drain(handle: *mut std::ffi::c_void) -> Vec<serde_json::Value> {
+        let mut out = Vec::new();
+        loop {
+            let raw = unsafe { take(mx_rust_poll_command_event(handle)) };
+            if raw.is_empty() {
+                break;
+            }
+            if let Ok(value) = serde_json::from_str(&raw) {
+                out.push(value);
+            }
+        }
+        out
+    }
+
+    fn wait_until(mut predicate: impl FnMut() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !predicate() {
+            assert!(std::time::Instant::now() < deadline, "timed out waiting for search index");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn wait_terminals(handle: *mut c_void, ops: &[u64]) -> Vec<serde_json::Value> {
+        let bridge = unsafe { &*(handle as *const RustClient) };
+        let mut events = Vec::new();
+        wait_until(|| {
+            events.extend(drain(handle));
+            ops.iter().all(|op| events.iter().any(|event| event["op_id"] == *op))
+                && bridge.room_action_tasks.lock().unwrap().iter().all(|task| task.is_finished())
+        });
+        events.extend(drain(handle));
+        for op in ops {
+            assert_eq!(events.iter().filter(|event| event["op_id"] == *op).count(), 1,
+                "expected exactly one terminal for op {op}: {events:?}");
+        }
+        events
+    }
+
+    fn wait_progress(handle: *mut c_void, ops: &[u64], lifecycle: u64) {
+        let mut progress = Vec::new();
+        wait_until(|| {
+            loop {
+                let raw = unsafe { take(mx_rust_poll_event(handle)) };
+                if raw.is_empty() { break; }
+                let event: serde_json::Value = serde_json::from_str(&raw).unwrap();
+                if event["type"] == "search_index_rebuild_progress" {
+                    assert_eq!(event["lifecycle"], lifecycle);
+                    assert_eq!(event["rebuild"], "rebuilding");
+                    progress.push(event);
+                }
+            }
+            ops.iter().all(|op| progress.iter().any(|event| event["op_id"] == *op))
+        });
+        assert!(drain(handle).is_empty(), "terminal delivered before rebuild was released");
+    }
+
+    fn stats_event(events: &[serde_json::Value], op_id: u64) -> &serde_json::Value {
+        let mut matching = events.iter().filter(|event| {
+            event["type"] == "search_index_stats" && event["op_id"] == op_id
+        });
+        let event = matching.next()
+            .unwrap_or_else(|| panic!("no stats event for op {op_id}: {events:?}"));
+        assert!(matching.next().is_none(), "duplicate stats terminal for op {op_id}");
+        assert!(event["lifecycle"].is_u64(), "missing lifecycle: {event:?}");
+        event
+    }
+
+    fn create(dir: &Path) -> *mut std::ffi::c_void {
+        let path = CString::new(dir.to_string_lossy().as_ref()).unwrap();
+        let handle = unsafe { mx_rust_create(path.as_ptr()) };
+        assert!(!handle.is_null(), "bridge");
+        handle
+    }
+
+    fn set_key(handle: *mut std::ffi::c_void, key: Option<&[u8]>, state: i32) -> String {
+        let (ptr, len) = match key {
+            Some(bytes) => (bytes.as_ptr(), bytes.len() as u64),
+            None => (std::ptr::null(), 0),
+        };
+        unsafe { take(mx_rust_set_search_store_key(handle, ptr, len, state)) }
+    }
+
+    fn search_files(dir: &Path) -> Vec<Vec<u8>> {
+        ["", "-wal", "-shm"]
+            .into_iter()
+            .filter_map(|suffix| {
+                std::fs::read(dir.join(format!("{}{suffix}", localsearch::INDEX_FILE))).ok()
+            })
+            .collect()
+    }
+
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack.windows(needle.len()).any(|window| window == needle)
+    }
+
+    #[test]
+    fn a_locked_search_key_reports_locked_and_writes_no_index() {
+        let dir = scratch("locked");
+        let handle = create(&dir);
+        assert!(set_key(handle, None, 2).is_empty());
+        let err = unsafe { take(mx_rust_search_index_stats(handle, 1)) };
+        assert!(err.is_empty(), "stats dispatch: {err}");
+        let events = wait_terminals(handle, &[1]);
+        let event = stats_event(&events, 1);
+        assert_eq!(event["ok"], false);
+        assert_eq!(event["category"], "index_locked");
+        assert_eq!(event["rebuild"], "locked");
+        assert!(
+            !dir.join(localsearch::INDEX_FILE).exists(),
+            "a locked search created a plaintext index"
+        );
+        unsafe { mx_rust_destroy(handle) };
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_search_key_state_never_falls_back_to_plaintext() {
+        let dir = scratch("invalid-state");
+        let handle = create(&dir);
+        assert!(!set_key(handle, None, 99).is_empty());
+        assert!(unsafe { take(mx_rust_search_index_stats(handle, 2)) }.is_empty());
+        let events = wait_terminals(handle, &[2]);
+        assert_eq!(stats_event(&events, 2)["category"], "index_locked");
+        assert!(!dir.join(localsearch::INDEX_FILE).exists());
+        unsafe { mx_rust_destroy(handle) };
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unreadable_protection_record_cannot_authorize_plaintext_search() {
+        let dir = scratch("unreadable-marker");
+        std::fs::write(dir.join(storecrypt::MARKER_FILE), b"{").unwrap();
+        let handle = create(&dir);
+        assert!(unsafe { take(mx_rust_search_index_stats(handle, 3)) }.is_empty());
+        let events = wait_terminals(handle, &[3]);
+        assert_eq!(stats_event(&events, 3)["category"], "index_locked");
+        assert!(!dir.join(localsearch::INDEX_FILE).exists());
+        unsafe { mx_rust_destroy(handle) };
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pending_rebuild_reports_pending_and_preserves_the_plaintext_index() {
+        if !cfg!(feature = "sqlcipher") {
+            return;
+        }
+        let dir = scratch("ffi-pending");
+        let index_path = dir.join(localsearch::INDEX_FILE);
+        {
+            let index = localsearch::SearchIndex::open_in(&dir).unwrap();
+            index
+                .upsert("$old", "!r:x", "@a:x", "Ann", "pending source wording", "m.text", 1)
+                .unwrap();
+        }
+        let before = std::fs::read(&index_path).unwrap();
+        let handle = create(&dir);
+        assert!(set_key(handle, Some(&[0x55u8; 32]), 1).is_empty());
+        let err = unsafe { take(mx_rust_search_index_stats(handle, 17)) };
+        assert!(err.is_empty(), "stats dispatch: {err}");
+        let events = wait_terminals(handle, &[17]);
+        let event = stats_event(&events, 17);
+        assert_eq!(event["ok"], false);
+        assert_eq!(event["category"], "index_pending");
+        assert_eq!(event["rebuild"], "pending_source");
+        assert_eq!(event["messages"], 0);
+        assert_eq!(std::fs::read(&index_path).unwrap(), before,
+                   "a pending rebuild changed the plaintext index");
+        assert!(std::fs::read_to_string(
+                    dir.join(localsearch::REBUILD_STATUS_FILE)).unwrap_or_default()
+                .contains("pending_source"));
+        unsafe { mx_rust_destroy(handle) };
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_delivered_key_keeps_plaintext_out_of_the_db_and_wal() {
+        if !cfg!(feature = "sqlcipher") {
+            return;
+        }
+        let dir = scratch("keyed");
+        let durable = dir.join("matrix-sdk-state.sqlite3");
+        std::fs::write(&durable, b"authoritative store bytes").unwrap();
+        let sentinel = b"SEARCH-FFI-SENTINEL-9a";
+        let key = [0x42u8; 32];
+
+        let handle = create(&dir);
+        assert!(set_key(handle, Some(&key), 1).is_empty());
+        let err = unsafe { take(mx_rust_search_index_stats(handle, 1)) };
+        assert!(err.is_empty(), "keyed index: {err}");
+        let events = wait_terminals(handle, &[1]);
+        assert_eq!(stats_event(&events, 1)["ok"], true);
+        {
+            let bridge = unsafe { &*(handle as *const RustClient) };
+            let mut guard = bridge.search_index.lock().unwrap();
+            guard
+                .as_mut()
+                .unwrap()
+                .upsert(
+                    "$sentinel",
+                    "!r:x",
+                    "@a:x",
+                    "Ann",
+                    "SEARCH-FFI-SENTINEL-9a",
+                    "m.text",
+                    1,
+                )
+                .unwrap();
+        }
+        for file in search_files(&dir) {
+            assert!(!file.starts_with(b"SQLite format 3\0"), "keyed index is plaintext");
+            assert!(!contains(&file, sentinel), "plaintext body in the keyed DB or WAL");
+        }
+        assert_eq!(std::fs::read(&durable).unwrap(), b"authoritative store bytes");
+        unsafe { mx_rust_destroy(handle) };
+
+        let before = search_files(&dir);
+        let handle = create(&dir);
+        assert!(set_key(handle, Some(&[0x43u8; 32]), 1).is_empty());
+        let err = unsafe { take(mx_rust_search_index_stats(handle, 23)) };
+        assert!(err.is_empty(), "stats dispatch: {err}");
+        let events = wait_terminals(handle, &[23]);
+        let event = stats_event(&events, 23);
+        assert_eq!(event["ok"], false);
+        assert_eq!(event["category"], "index_unavailable");
+        assert_ne!(event["rebuild"], "ready");
+        assert_eq!(event["messages"], 0);
+        assert_eq!(event["rooms"], 0);
+        assert_eq!(search_files(&dir), before, "a wrong key rewrote the index");
+        unsafe { mx_rust_destroy(handle) };
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn legacy_index(dir: &Path) {
+        let ix = localsearch::SearchIndex::open_in(dir).unwrap();
+        ix.upsert("$keep", "!r:x", "@a:x", "Ann", "SEARCH-WORKER-SENTINEL-2e5 这是一个测试消息",
+            "m.text", 1).unwrap();
+        ix.upsert("$redact", "!r:x", "@a:x", "Ann", "remove during rebuild", "m.text", 2).unwrap();
+        ix.upsert("$gone", "!r:x", "@a:x", "Ann", "already redacted", "m.text", 3).unwrap();
+        ix.remove_event("$gone").unwrap();
+    }
+
+    fn attach_source(handle: *mut c_void) {
+        let bridge = unsafe { &*(handle as *const RustClient) };
+        let client = bridge.runtime.block_on(async {
+            matrix_sdk::Client::builder()
+                .homeserver_url("http://127.0.0.1:1")
+                .build().await.expect("test source client")
+        });
+        *bridge.client.lock().unwrap() = Some(client);
+    }
+
+    fn block_rebuild(handle: *mut c_void) -> std::sync::mpsc::Sender<()> {
+        let bridge = unsafe { &*(handle as *const RustClient) };
+        let (release, barrier) = std::sync::mpsc::channel();
+        *bridge.search_rebuild_barrier.lock().unwrap() = Some(barrier);
+        release
+    }
+
+    #[test]
+    fn search_key_worker_shares_live_rebuild_between_stats_and_startup_sweep() {
+        if !cfg!(feature = "sqlcipher") { return; }
+        for sweep_first in [true, false] {
+            let dir = scratch("worker-order");
+            legacy_index(&dir);
+            let handle = create(&dir);
+            let bridge = unsafe { &*(handle as *const RustClient) };
+            attach_source(handle);
+            assert!(set_key(handle, Some(&[0x76; 32]), 1).is_empty());
+            let release = block_rebuild(handle);
+            let lifecycle = bridge.timelines.lifecycle();
+            let (sweep, stats) = if sweep_first { (10, 11) } else { (11, 10) };
+            unsafe {
+                if sweep_first {
+                    assert!(take(mx_rust_search_index_sweep(handle, sweep)).is_empty());
+                    assert!(take(mx_rust_search_index_stats(handle, stats)).is_empty());
+                } else {
+                    assert!(take(mx_rust_search_index_stats(handle, stats)).is_empty());
+                    assert!(take(mx_rust_search_index_sweep(handle, sweep)).is_empty());
+                }
+                // A third request joins the same open, rather than doing the copy on the caller.
+                assert!(take(mx_rust_search_index_stats(handle, 12)).is_empty());
+            }
+            wait_progress(handle, &[sweep, stats, 12], lifecycle);
+            assert_eq!(localsearch::read_rebuild_status(&dir), Some(localsearch::RebuildState::Rebuilding));
+            assert!(bridge.search_index.try_lock().is_err());
+            let (generation, edited) = forget_search_index_parts(
+                &bridge.search_open, &bridge.search_index, &bridge.index_shutdown,
+                SearchForget::Event("$sdk-redaction".to_owned())).unwrap();
+            assert_eq!(generation, 0);
+            assert!(edited.is_empty());
+            let worker = bridge.search_open.lock().unwrap().job.as_ref().unwrap().thread.thread().id();
+            let id = CString::new("$redact").unwrap();
+            let query = CString::new("测试消息").unwrap();
+            let room = CString::new("").unwrap();
+            unsafe {
+                assert!(!take(mx_rust_local_search(handle, query.as_ptr(), room.as_ptr(), 10, 0, 13)).is_empty());
+                assert!(take(mx_rust_search_index_forget_event(handle, id.as_ptr())).is_empty());
+            }
+            assert_eq!(bridge.search_open.lock().unwrap().job.as_ref().unwrap().thread.thread().id(), worker);
+            assert!(drain(handle).is_empty());
+            release.send(()).unwrap();
+            let events = wait_terminals(handle, &[sweep, stats, 12]);
+            for op in [stats, 12] {
+                let terminal = stats_event(&events, op);
+                assert_eq!(terminal["lifecycle"], lifecycle);
+                assert_eq!(terminal["rebuild"], "ready");
+                assert_eq!(terminal["ok"], true);
+                assert_eq!(terminal["messages"], 1);
+            }
+            let swept = events.iter().find(|event| event["op_id"] == sweep).unwrap();
+            assert_eq!(swept["type"], "search_index_swept");
+            assert_eq!(swept["lifecycle"], lifecycle);
+            assert_eq!(swept["ok"], true);
+            {
+                let guard = bridge.search_index.lock().unwrap();
+                let index = guard.as_ref().unwrap();
+                assert_eq!(index.search("测试消息", "", 10, 0).unwrap().len(), 1);
+                assert!(index.search("remove during rebuild", "", 10, 0).unwrap().is_empty());
+                let redacted = index.redacted_among(&["$gone".to_owned(), "$redact".to_owned(),
+                    "$sdk-redaction".to_owned()]).unwrap();
+                assert!(redacted.contains("$gone"));
+                assert!(redacted.contains("$redact"));
+                assert!(redacted.contains("$sdk-redaction"));
+                index.upsert("$redact", "!r:x", "@a:x", "Ann", "late redacted update", "m.text", 4).unwrap();
+                assert!(index.search("late redacted update", "", 10, 0).unwrap().is_empty());
+            }
+            assert!(search_files(&dir).iter().all(|bytes| !contains(bytes, b"SEARCH-WORKER-SENTINEL-2e5")));
+            assert!(!dir.join(format!("{}.plaintext", localsearch::INDEX_FILE)).exists());
+            assert_eq!(bridge.completions.reserved(), 0);
+            unsafe { mx_rust_destroy(handle) };
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn search_key_worker_failure_and_retry_deliver_one_terminal_each() {
+        if !cfg!(feature = "sqlcipher") { return; }
+        let dir = scratch("worker-failure");
+        legacy_index(&dir);
+        let before = std::fs::read(dir.join(localsearch::INDEX_FILE)).unwrap();
+        let handle = create(&dir);
+        let bridge = unsafe { &*(handle as *const RustClient) };
+        attach_source(handle);
+        assert!(set_key(handle, Some(&[0x77; 32]), 1).is_empty());
+        let release = block_rebuild(handle);
+        assert!(unsafe { take(mx_rust_search_index_stats(handle, 21)) }.is_empty());
+        wait_progress(handle, &[21], bridge.timelines.lifecycle());
+        let blocked = dir.join(format!("{}.rebuild", localsearch::INDEX_FILE));
+        std::fs::create_dir(&blocked).unwrap();
+        release.send(()).unwrap();
+        let events = wait_terminals(handle, &[21]);
+        let failed = stats_event(&events, 21);
+        assert_eq!(failed["ok"], false);
+        assert_eq!(failed["rebuild"], "failed");
+        assert_eq!(std::fs::read(dir.join(localsearch::INDEX_FILE)).unwrap(), before);
+        std::fs::remove_dir(&blocked).unwrap();
+        assert!(unsafe { take(mx_rust_search_index_stats(handle, 22)) }.is_empty());
+        let events = wait_terminals(handle, &[22]);
+        assert_eq!(stats_event(&events, 22)["ok"], true);
+        assert_eq!(stats_event(&events, 22)["messages"], 2);
+        unsafe { mx_rust_destroy(handle) };
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_key_worker_does_not_complete_into_a_new_lifecycle() {
+        if !cfg!(feature = "sqlcipher") { return; }
+        let dir = scratch("worker-retired");
+        legacy_index(&dir);
+        let before = std::fs::read(dir.join(localsearch::INDEX_FILE)).unwrap();
+        let handle = create(&dir);
+        let bridge = unsafe { &*(handle as *const RustClient) };
+        attach_source(handle);
+        assert!(set_key(handle, Some(&[0x78; 32]), 1).is_empty());
+        let release = block_rebuild(handle);
+        assert!(unsafe { take(mx_rust_search_index_stats(handle, 31)) }.is_empty());
+        wait_progress(handle, &[31], bridge.timelines.lifecycle());
+        bridge.timelines.advance_lifecycle();
+        release.send(()).unwrap();
+        wait_until(|| bridge.room_action_tasks.lock().unwrap().iter().all(|task| task.is_finished()));
+        assert!(drain(handle).is_empty(), "retired operation delivered a terminal");
+        assert_eq!(bridge.completions.reserved(), 0);
+        assert_eq!(std::fs::read(dir.join(localsearch::INDEX_FILE)).unwrap(), before);
+        assert!(bridge.search_index.lock().unwrap().is_none());
+        assert_eq!(localsearch::read_rebuild_status(&dir), Some(localsearch::RebuildState::Failed));
+        // A new lifecycle can open after the old one has left the store alone.
+        assert!(unsafe { take(mx_rust_search_index_stats(handle, 32)) }.is_empty());
+        let events = wait_terminals(handle, &[32]);
+        assert_eq!(stats_event(&events, 32)["lifecycle"], bridge.timelines.lifecycle());
+        assert_eq!(stats_event(&events, 32)["ok"], true);
+        unsafe { mx_rust_destroy(handle) };
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

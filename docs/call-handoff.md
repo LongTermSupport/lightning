@@ -410,3 +410,135 @@ file.
 | fence.no-target-publish-before-ready | Target microphone, camera and screen share stay off until a valid ready |
 | cooperative.single-transmitter | Independent publisher count stays at most one on cooperative automatic paths |
 | join-anyway.starts-muted | Explicit join-anyway starts muted and camera-off, warns, and is not a success |
+
+## Live acceptance run (PJ-HO-12, 2026-12-11, rtcrig)
+
+Binary: flatpak build job 18896496913 (package pipeline 3187407124) at
+f4998972, version 0.10.7+git20261211.f499897; Qt 6.11.3 (app log). Rig:
+Continuwuity homeserver, LiveKit SFU and JWT service in a private namespace,
+private PulseAudio null sinks, headless sway per instance. Devices: two
+Lightning devices of the disposable rig account (source and target) plus a
+third disposable peer in the same encrypted room.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Encrypted call joins (source + peer) | PASS | sfu joined inCall=2 both sides; frames decrypted count=86000 both ways at run end |
+| Own-device SAS verification (source signs target session) | PASS | Both GUIs showed identical seven SAS emojis; both reported verification complete |
+| Move call here offered on target | FAIL | Target banner showed Join only. Root cause below |
+| Source stop before target publish; peer continuity | NOT TESTED | Move unreachable, so no fence/ready exchange occurred |
+| Mic-muted / camera-off / share-active moves | NOT TESTED | Move unreachable |
+| Loss, partition, timeout, revoke, target crash, source disconnect, sleep/wake | NOT TESTED | Move unreachable |
+| Reverse move with fresh handshake | NOT TESTED | Move unreachable |
+| Explicit join-anyway after failure | NOT TESTED | Move unreachable |
+| Keyboard-only cancellation; captions opt-in; share not restarted | NOT TESTED | Move unreachable |
+| Ordinary independent join by target device | PASS | Target Join produced a third participant; this is not a handoff and both own devices then publish |
+
+Root cause of the Move failure, in order:
+
+1. `RtcMember` never carried its protocol member id to C++:
+   `rust/src/rtc.rs` computed it in `parse_session_membership` and used it
+   only for the identity hash; `to_json` omitted it and
+   `RustSdkMatrixClient` never filled `RtcParticipant::protocolMemberId`.
+   `RtcController::membershipHandleFor` therefore returned no handle for
+   every real participant and `ownOtherDeviceCandidates` was always empty
+   outside test fixtures. Fixed by carrying `protocol_member_id` through
+   the session payload (Rust unit assertion added).
+2. Even with candidates, the banner's Move button requires
+   `candidate.trusted`, which requires participant `encrypted` and
+   `authenticated` flags that the Rust session payload never sets (always
+   false in C++). Legacy membership events are also published unencrypted
+   in this rig (verified in server state), so no Olm device authentication
+   exists to plumb for them. Until authenticated device identity is
+   carried for legacy memberships (or the trusted-candidate rule is
+   amended by review), handoff cannot be offered on the legacy lane in a
+   real call. The Rust-side recheck on send/receive remains authoritative
+   whenever the UI does offer a move.
+
+### Amendment: candidate trust rule (PJ-HO-12 review)
+
+`RtcController::ownOtherDeviceCandidates` now sets `trusted` from the
+device-trust resolver alone (owner cross-signing per the SDK device list,
+fail-closed with no resolver). The previous `encrypted && authenticated`
+participant conditions are dropped: the Rust session payload never sets
+those flags for legacy members, and legacy membership events may be
+published unencrypted, so the conditions could never hold in a real call.
+This does not weaken authorisation, because no content claim authenticates
+anything: every handoff send and receive is rechecked in Rust
+(`rust/src/handoff.rs`), which requires an Olm-encrypted message whose
+SDK-authenticated sender device exactly matches the envelope endpoint for
+its direction, an exact binding/member-instance match, and both devices
+cross-signed by the owner (`is_cross_signed_by_owner`) before anything is
+sent or admitted. A spoofed membership content `device_id` can therefore
+at most make the UI offer a move; the source still rejects unless the
+Olm-authenticated sender is that cross-signed target device, and the
+target still rejects a ready from anyone else. `RtcParticipant::
+authenticated` stays false for legacy members and is never derived from
+content.
+
+Also observed: validate-flatpak failed on `lightning-doc-worker` GNU_STACK
+alignment. The helper is linked by rust-lld, which always emits
+PT_GNU_STACK p_align=0 (a plain `-z noexecstack` flag and a GNU-stack
+asm note do not change it). Fixed by `cmake/PatchGnuStackAlign.py`,
+which sets the segment alignment to 0x10; it runs in the CMake cargo
+custom command on the build-tree helper and again from the install
+CODE in `cmake/LightningDocumentWorker.cmake` on the installed copy
+(Linux only, interpreter discovered once via `find_package(Python3)`).
+The document-worker layout test checks the same alignment and fails
+when `readelf` is unavailable on Linux. The flatpak build job itself
+succeeded throughout.
+
+### Re-runs (PJ-HO-12 review rounds, 2026-12-12, rtcrig)
+
+First re-run binary: flatpak build job 18906480877 (package pipeline
+3188732088) at c8cce3fc, Qt 6.11.3 (app log). The target banner detected
+the other own device, so the protocol-member-id plumbing worked live,
+but no Move button appeared. Two F1 defects explain that run: the SFU
+controller's handoff trust resolver was never wired in AppController
+(was null, fail-closed), and the eligibility cache was only populated
+from Settings and never published back to the banner. Both are fixed:
+resolver on both controllers, device-list fetch on initial sync and on
+first untrusted candidate, eligibility changes re-emit the room session
+change. A third defect was found live on the next binary: the source
+side could never admit a first request, because the Rust registry
+binding only existed after the source itself sent something. The
+registry now admits a first authenticated, cross-signed Request by
+creating the source binding from the envelope, and re-beginning the
+same operation preserves its admission state.
+
+Final re-run binary: flatpak build job 18909044322 (package pipeline
+3189197237) at 7779bae6, version 0.10.7+git20261212.7779bae; Qt 6.11.3
+(app log), GStreamer 1.26.11 (runtime). Sanitized device facts captured
+on the source before the GUI move steps: its Sessions list showed the
+current (source) device and the target device both as
+`Verification: Verified, Cross-signing: Cross-signed` (hasCryptoIdentity
+rows with owner signatures, matching the server keys/query signatures
+from the account self-signing key). The first move attempt in this run
+(attempted ~20 s after sign-in) was rejected Untrusted; after a
+Sessions visit, the retry succeeded. Which gate rejected the first
+attempt was not isolated in the time available, so no SDK-fetch-timing
+cause is asserted here.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Encrypted call joins (source + peer) | PASS | sfu joined inCall=2; frames decrypted both ways |
+| Move offered on target (trusted candidate) | PASS | Banner showed Move call here next to Join |
+| Successful move; source stop measured before target publish | PASS | Peer stream from source stopped (last decrypted 08:40:18.973Z, count=4000) before target stream began (08:40:26.923Z, count=1); no overlap, in-flight source packets ended at the stop |
+| Camera-off move | PASS | Chooser camera off; target joined with camera off |
+| Mic-muted move (reverse, source muted first) | PASS | Reverse move kept the target muted (previous intent mic=false); peer saw no new audio stream from the target |
+| Share-active move | NOT TESTED | Screen-share portal unavailable in the rig session (click produced no picker, no share started) |
+| Loss / timeout | PASS (labelled failure) | With sendToDevice returning 503, the move timed out after 10 s ("did not answer in time, so the move did not happen"); never recorded as success |
+| Partition | NOT TESTED | Only the sendToDevice loss above was exercised |
+| Revocation, camera-permission denial | NOT TESTED | No camera device in rig; revocation not exercised |
+| Target crash, source disconnect-after-ready, sleep/wake | NOT TESTED | Not exercised in this window |
+| Reverse move with fresh handshake | PASS | Fresh request/ready/complete in the opposite direction after a stale-binding fix (completed target binding replaced provisionally); earlier attempts on the pre-fix binary timed out and were labelled failure |
+| Explicit join-anyway | PASS (as labelled) | After the timeout, Join here anyway joined muted with camera off as a separate participant, explicitly not a move; also observed after an Untrusted rejection on the prior binary |
+| Keyboard-only cancellation | NOT TESTED | Blind Tab navigation from the Move button reached the account tile instead of the chooser buttons; inconclusive |
+| Captions opt-in; share not restarted | NOT TESTED | No caption or share track was active in these moves |
+
+validate-flatpak (pipeline 3189197237, job 18909044323) passes the ELF
+GNU-stack check after the alignment patch (also verified directly:
+`check-elf-stacks.sh` accepts the patched helper, PT_GNU_STACK RW
+0x10) and then fails on an unrelated pre-existing packaging check:
+the packaged GStreamer lacks the `faad` element ("sound formats
+missing: faad"), although M4A/AAC decoding itself succeeds through
+another decoder. That failure is in packaging-ci, outside this card.

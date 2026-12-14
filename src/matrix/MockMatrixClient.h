@@ -7,6 +7,7 @@
 #include <utility>
 #include <QHash>
 #include <QList>
+#include <QPair>
 #include <QSet>
 
 class SettingsManager;
@@ -52,6 +53,8 @@ public:
     bool demoTypingSuppressed() const { return m_demoTypingSuppressed; }
     bool demoUnreadHidden() const { return m_demoHideUnread; }
 
+    enum class PollCloseState { Unknown, Open, Closed };
+
     bool supportsPolls() const override { return m_screenshotDemoMode; }
     bool supportsJoinByAddress() const override { return true; }
     quint64 sendPollResponse(const QString &roomId, const QString &threadRootId,
@@ -59,7 +62,27 @@ public:
                              const QStringList &answerIds) override;
     quint64 createPoll(const QString &roomId, const QString &threadRootId,
                        const QString &question, const QStringList &answers,
-                       bool undisclosed, int maxSelections) override;
+                       const QStringList &answerIds, bool undisclosed,
+                       int maxSelections) override;
+    QVariantMap pollVoters(const QString &roomId, const QString &threadRootId,
+                           const QString &pollStartEventId) override;
+    // Stands in for the room/thread state when the timeline is not open.
+    void emitPollCreateSettledForTest(const QString &transactionId,
+                                      const QString &roomId,
+                                      const QString &eventId)
+    { Q_EMIT pollCreateSettled(transactionId, roomId, eventId); }
+    void emitPollCreateRecoveredForTest(const QString &transactionId,
+                                        const QString &roomId,
+                                        const QString &eventId,
+                                        const QString &userId)
+    { Q_EMIT pollCreateRecovered(transactionId, roomId, eventId, userId); }
+    void setPollCloseStateForTest(const QString &roomId,
+                                  const QString &threadRootId,
+                                  const QString &pollStartEventId,
+                                  PollCloseState state);
+    void setPollVotersForTest(const QString &roomId, const QString &threadRootId,
+                              const QString &pollStartEventId,
+                              const QVariantMap &voters);
     void acceptInvite(const QString &roomId) override;
     void rejectInvite(const QString &roomId) override;
     void setRoomMarkedUnread(const QString &roomId, bool unread) override;
@@ -160,6 +183,32 @@ public:
             out.append(timelineId);
         return out;
     }
+    bool pinIdentity(const QString &userId, const QString &fingerprint,
+                     quint64 lifecycle, quint64 opId) override;
+    bool withdrawIdentityVerification(const QString &userId,
+                                      const QString &fingerprint,
+                                      quint64 lifecycle, quint64 opId) override;
+    void publishIdentityWarningsForTest(const QVariantMap &event)
+    { Q_EMIT identityWarningsChanged(event); }
+    Q_INVOKABLE void completeIdentityActionForTest(bool ok, const QString &category = {});
+    Q_INVOKABLE void setIdentityActionsCompleteForTest(bool complete)
+    { m_identityActionsComplete = complete; }
+    Q_INVOKABLE void resetIdentityActionsForTest()
+    {
+        m_identityPinCalls = 0;
+        m_identityWithdrawCalls = 0;
+        m_lastIdentityActionOk = true;
+        m_lastIdentityCategory.clear();
+        m_lastIdentityFingerprint.clear();
+        m_lastIdentityAction.clear();
+        m_lastIdentityUserId.clear();
+        m_lastIdentityOpId = 0;
+        m_identityActionsComplete = true;
+    }
+    Q_INVOKABLE int identityPinCallsForTest() const { return m_identityPinCalls; }
+    Q_INVOKABLE int identityWithdrawCallsForTest() const { return m_identityWithdrawCalls; }
+    Q_INVOKABLE QString lastIdentityFingerprintForTest() const { return m_lastIdentityFingerprint; }
+    Q_INVOKABLE quint64 lastIdentityOpIdForTest() const { return m_lastIdentityOpId; }
     void setThreadRepliesInLiveTimeline(bool inLive) override
     { m_threadRepliesInLive = inLive; }
     void setUnthreadedReadReceipts(bool on) override
@@ -391,6 +440,20 @@ public:
     QString lastUserWalkFromForTest() const { return m_lastUserWalkFrom; }
     int userWalksForTest() const { return m_userWalks; }
     void setHoldRedactionsForTest(bool on) { m_holdRedactionsForTest = on; }
+    bool supportsScheduledRedaction() const override
+    { return m_scheduledRedactionSupported; }
+    void setScheduledRedactionSupportedForTest(bool on)
+    { m_scheduledRedactionSupported = on; }
+    quint64 requestScheduledOwnRedaction(const QString &roomId,
+                                         const QString &eventId) override;
+    void deliverScheduledRedactionForTest(quint64 opId, bool ok,
+                                          const QString &category,
+                                          qint64 retryAfterMs = 0);
+    int scheduledRedactionCallsForTest() const
+    { return m_scheduledRedactionCalls; }
+    quint64 lastScheduledRedactionOpForTest() const
+    { return m_scheduledOpCounter; }
+    void setConnectionStateForTest(ConnectionState s) { setState(s); }
     void releaseHeldRedactionForTest();
     int redactionCallsForTest() const { return m_redactionCallsForTest; }
     QString lastRedactionReasonForTest() const { return m_lastRedactionReason; }
@@ -425,7 +488,6 @@ public:
 
     void failNextPaginationForTest(bool transient = false)
     { m_failNextPagination = true; m_nextPaginationFailureTransient = transient; }
-    void setConnectionStateForTest(ConnectionState state) { setState(state); }
 
     void resetTimelineForTest(const QString &roomId,
                               const QList<TimelineEvent> &events,
@@ -437,6 +499,24 @@ public:
     void changeEventAtForTest(const QString &roomId, int index,
                               const TimelineEvent &event);
     void appendEventForTest(const QString &roomId, const TimelineEvent &event);
+    void appendEventPreservingIdForTest(const QString &roomId,
+                                        const TimelineEvent &event);
+    void addRoomForTest(const RoomInfo &room) { m_rooms.append(room); Q_EMIT roomsChanged(); }
+    void setCurrentUserIdForTest(const QString &userId) { m_userId = userId; }
+    int pollEndsForTest() const { return m_pollEnds; }
+    int pollBackgroundEndsForTest() const { return m_pollBackgroundEnds; }
+    void setEndPollInBackgroundResultForTest(bool ok) { m_backgroundPollEndFails = !ok; }
+    void deferPollEndInBackgroundForTest(bool defer) { m_deferPollEndInBackground = defer; }
+    QString lastPollEndTransactionForTest() const { return m_lastPollEndTxn; }
+    quint64 lastPollEndOpForTest() const { return m_lastPollEndOp; }
+    quint64 endPollInBackground(const QString &roomId,
+                                const QString &threadRootId,
+                                const QString &pollStartEventId,
+                                const QString &transactionId) override;
+    QString lastPollEndThreadForTest() const { return m_lastPollEndThread; }
+    void finishPollEndInBackgroundForTest(quint64 opId, bool ok);
+    void endPoll(const QString &roomId, const QString &threadRootId,
+                 const QString &pollStartEventId) override;
     void replaceEventForTest(const QString &roomId, const QString &oldEventId,
                              const TimelineEvent &newEvent);
     void setPaginationDelayForTest(int ms) { m_paginationDelayMs = ms; }
@@ -480,6 +560,7 @@ public:
     void setMediaBytesForTest(const QString &mediaKey, const QByteArray &bytes,
                               const QString &mime)
     { m_mediaBytesForTest.insert(mediaKey, { bytes, mime }); }
+    void setMediaDelayForTest(int ms) { m_mediaDelayForTest = ms; }
     void setAvatarBytesForTest(const QString &mxc, const QByteArray &bytes,
                                const QString &mime)
     { m_avatarBytesForTest.insert(mxc, { bytes, mime }); }
@@ -491,6 +572,7 @@ private:
     QString m_adoptedUserForTest;
     void seedMockData();
     void seedScreenshotDemoData();
+    void deliverUserClients(quint64 op, const QString &userId);
     bool m_screenshotDemoMode = false;
     bool m_threadRepliesInLive = false;
     bool m_unthreadedReadReceipts = false;
@@ -502,6 +584,23 @@ private:
     int m_threadTextSends = 0;
     QString m_lastThreadSendRoot;
     int m_pollCreates = 0;
+    int m_pollEnds = 0;
+    int m_pollBackgroundEnds = 0;
+    bool m_backgroundPollEndFails = false;
+    bool m_deferPollEndInBackground = false;
+    QString m_lastPollEndTxn;
+    QString m_lastPollEndThread;
+    quint64 m_lastPollEndOp = 0;
+    struct PendingPollEnd {
+        quint64 opId = 0;
+        QString roomId;
+        QString eventId;
+        bool ok = true;
+        bool send = true;
+    };
+    QList<PendingPollEnd> m_pendingPollEnds;
+    QHash<QString, QVariantMap> m_pollVotersForTest;
+    QHash<QString, PollCloseState> m_pollCloseStatesForTest;
     QString m_lastPollThreadRoot;
     QString m_lastThreadSendBody;
     QString m_lastThreadSendReplyTo;
@@ -555,6 +654,10 @@ private:
     QString m_lastUserWalkFrom;
     bool m_holdRedactionsForTest = false;
     int m_redactionCallsForTest = 0;
+    bool m_scheduledRedactionSupported = false;
+    quint64 m_scheduledOpCounter = 0;
+    int m_scheduledRedactionCalls = 0;
+    QHash<quint64, QPair<QString, QString>> m_scheduledTargets;
     QString m_lastRedactionReason;
     QHash<QString, int> m_paginationRemaining; // roomId → mock pages left
     QSet<QString> m_paginating;
@@ -578,6 +681,7 @@ private:
     };
     QHash<QString, AvatarBytesFixture> m_avatarBytesForTest;
     QHash<QString, AvatarBytesFixture> m_mediaBytesForTest;
+    int m_mediaDelayForTest = 0;
 
     quint64 m_eventCounter = 0;
     quint64 m_txnCounter = 0;
@@ -666,8 +770,36 @@ public:
     // Widgets. Serves whatever `mockWidgets` holds, so the list, consent sheet
     // and refusal rows are reachable without a homeserver.
     bool supportsWidgets() const override { return true; }
-    // No SDK send path here, so typed product events stay unavailable.
-    bool supportsProductEvents() const override { return false; }
+    // No SDK send path here, so typed product events stay unavailable
+    // unless a test opts in and records subscriptions instead of sending.
+    bool mockSupportsProductEvents = false;
+    struct MockProductSubscription {
+        QString roomId;
+        QString documentId;
+        QString sessionId;
+        quint64 generation = 0;
+    };
+    QList<MockProductSubscription> mockProductSubscriptions;
+    QList<quint64> mockProductUnsubscribes;
+    bool supportsProductEvents() const override
+    {
+        return mockSupportsProductEvents;
+    }
+    quint64 subscribeProductEvents(const QString &roomId,
+                                   const QString &documentEventId,
+                                   const QString &sessionEventId) override
+    {
+        if (!mockSupportsProductEvents)
+            return 0;
+        const quint64 generation = ++m_mockProductGeneration;
+        mockProductSubscriptions.append(
+            { roomId, documentEventId, sessionEventId, generation });
+        return generation;
+    }
+    void unsubscribeProductEvents(quint64 viewGeneration) override
+    {
+        mockProductUnsubscribes.append(viewGeneration);
+    }
     bool supportsNameColors() const override { return true; }
     void fetchNameColor(const QString &userId, quint64 opId) override;
     void setNameColor(const QString &value, quint64 opId) override;
@@ -688,6 +820,7 @@ public:
     quint64 writeRoomWidget(const QString &roomId, const QString &widgetId,
                             const QString &contentJson) override;
     quint64 m_mockWidgetWriteOp = 0;
+    quint64 m_mockProductGeneration = 0;
     QString lastWidgetTheme;
     QString lastWidgetLanguage;
 
@@ -730,7 +863,16 @@ public:
     quint64 requestHomeserverInfo() override;
     quint64 requestAccountDataListing(const QString &roomId) override;
     quint64 requestUserClients(const QString &userId) override;
+    void setUserClientsResultForTest(const QString &userId,
+                                     const QVariantMap &result)
+    { mockUserClients.insert(userId, result); }
+    void holdUserClientsForTest(const QString &userId)
+    { if (!mockHeldUserClients.contains(userId)) mockHeldUserClients.append(userId); }
+    void releaseUserClientsForTest(const QString &userId);
     QStringList userClientRequests;
+    QHash<QString, QVariantMap> mockUserClients;
+    QStringList mockHeldUserClients;
+    QHash<QString, quint64> mockHeldUserClientOps;
     int eventCacheClears = 0;
     int homeserverInfoRequests = 0;
     QStringList accountDataRequests;
@@ -771,6 +913,14 @@ public:
     bool uiaSubmitPassword(quint64 uiaId, const QString &password) override;
     void uiaCancel(quint64 uiaId) override;
     quint64 requestOAuthManagementUrl(const QString &deviceId) override;
+    bool supportsAccountManagement() const override { return true; }
+    quint64 probeAccountManagement() override;
+    quint64 listAccountEmails() override;
+    quint64 requestEmailToken(const QString &email, const QString &clientSecret,
+                              quint64 sendAttempt) override;
+    quint64 addEmail(const QString &clientSecret, const QString &sid) override;
+    quint64 deleteEmail(const QString &email) override;
+    quint64 deactivateAccount(bool erase) override;
     bool supportsIgnoredUsers() const override { return true; }
     quint64 setUserIgnored(const QString &userId, bool ignored) override;
     quint64 requestIgnoredUsers() override;
@@ -809,6 +959,29 @@ public:
     QVariantMap lastSearchFilters;
     bool mockUiaRequired = false;
     QString mockUiaPassword;
+    bool mockCanChange3pid = true;
+    bool mockAccountProbeOAuth = false;
+    QString mockAccountManagementUrl;
+    QVariantList mockAccountEmails;
+    QString mockAccountEmailsFailCategory;
+    QString mockEmailTokenFailCategory;
+    QString mockEmailAddFailCategory;
+    QString mockEmailDeleteFailCategory;
+    QString mockDeactivateFailCategory;
+    QString mockEmailSid = QStringLiteral("mock-sid");
+    int emailTokenCalls = 0;
+    int addEmailCalls = 0;
+    int deleteEmailCalls = 0;
+    int deactivateCalls = 0;
+    QString lastRequestedEmail;
+    QString lastEmailClientSecret;
+    quint64 lastEmailSendAttempt = 0;
+    QString lastAddedSid;
+    QString lastAddedClientSecret;
+    QString lastDeletedEmail;
+    bool lastDeactivateErase = false;
+    quint64 lastAddEmailOp = 0;
+    quint64 lastDeactivateOp = 0;
     QString mockDeleteFailCategory;
     QString mockManagementUrl;
     QString mockReportFailCategory;
@@ -838,4 +1011,13 @@ public:
     QString mockDisplayNameFailReason;
     bool mockDisplayNameFailSilently = false;
     int displayNameWrites = 0;
+    int m_identityPinCalls = 0;
+    int m_identityWithdrawCalls = 0;
+    bool m_identityActionsComplete = true;
+    bool m_lastIdentityActionOk = true;
+    QString m_lastIdentityCategory;
+    QString m_lastIdentityFingerprint;
+    QString m_lastIdentityAction;
+    QString m_lastIdentityUserId;
+    quint64 m_lastIdentityOpId = 0;
 };

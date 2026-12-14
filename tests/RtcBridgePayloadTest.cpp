@@ -256,6 +256,54 @@ private slots:
 #endif
     }
 
+    void rtcSessionRowsCarryTheirProtocolMemberId()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("needs the Rust backend");
+#else
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy spy(&client, &MatrixClient::rtcSessionReceived);
+        QCOMPARE(client.admitOperationForTest(
+                     21, matrix::operations::Family::Calls,
+                     QStringLiteral("rtc_session"),
+                     QStringLiteral("!r:example.org")),
+                 21ULL);
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QJsonObject member;
+        member.insert(QStringLiteral("user_id"),
+                      QStringLiteral("@me:example.org"));
+        member.insert(QStringLiteral("device_id"), QStringLiteral("PHONE"));
+        member.insert(QStringLiteral("rtc_identity"),
+                      QStringLiteral("@me:example.org:PHONE"));
+        member.insert(QStringLiteral("kind"), QStringLiteral("session"));
+        member.insert(QStringLiteral("protocol_member_id"),
+                      QStringLiteral("member-phone-1"));
+        member.insert(QStringLiteral("created_ts"), now - 60000);
+        member.insert(QStringLiteral("expires_at_ms"), now + 3600000);
+        member.insert(QStringLiteral("event_id"), QStringLiteral("$ev1"));
+        QJsonObject event;
+        event.insert(QStringLiteral("type"), QStringLiteral("rtc_session"));
+        event.insert(QStringLiteral("op_id"), 21);
+        event.insert(QStringLiteral("room_id"),
+                     QStringLiteral("!r:example.org"));
+        event.insert(QStringLiteral("source"), QStringLiteral("server"));
+        event.insert(QStringLiteral("raw_count"), 1);
+        event.insert(QStringLiteral("members"), QJsonArray{member});
+        client.handleRustEventForTest(event);
+        QCOMPARE(spy.count(), 1);
+        const RtcSessionData session =
+            spy.takeFirst().at(1).value<RtcSessionData>();
+        QCOMPARE(session.participants.size(), 1);
+        QCOMPARE(session.participants.first().protocolMemberId,
+                 QStringLiteral("member-phone-1"));
+        QCOMPARE(session.participants.first().deviceId,
+                 QStringLiteral("PHONE"));
+        QCOMPARE(session.participants.first().wireFormat,
+                 QStringLiteral("session"));
+#endif
+    }
+
     void widgetRowsKeepTheirStateKeyAcrossTheBridge()
     {
 #ifndef ENABLE_RUST_SDK_BACKEND

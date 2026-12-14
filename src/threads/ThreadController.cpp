@@ -42,7 +42,7 @@ ThreadController::ThreadController(QObject *parent)
         [this](const QString &tag) -> AttachmentQueueModel::Entry * {
             for (auto &entries : m_parkedAttachments)
                 for (auto &entry : entries)
-                    if (entry.posterTag == tag)
+                    if (entry.posterTag == tag || entry.variantTag == tag)
                         return &entry;
             return nullptr;
         });
@@ -50,7 +50,8 @@ ThreadController::ThreadController(QObject *parent)
         [this](const QString &id) -> AttachmentQueueModel::Entry * {
             for (auto &entries : m_parkedAttachments)
                 for (auto &entry : entries)
-                    if (entry.artifactId == id)
+                    if (entry.artifactId == id
+                        || entry.preVariantArtifactId == id)
                         return &entry;
             return nullptr;
         });
@@ -223,8 +224,10 @@ void ThreadController::setClient(MatrixClient *client)
     m_threadReadThroughMs.clear();
     m_client = client;
     m_slashJoinOp = 0;
-    if (std::exchange(m_pendingPollOp, 0) != 0)
-        Q_EMIT pollCreateFinished(false);
+    if (std::exchange(m_pendingPollOp, 0) != 0) {
+        const QString transactionId = std::exchange(m_pendingPollTransactionId, QString());
+        Q_EMIT pollCreateFinished(false, transactionId);
+    }
     refreshRoomThreadUnread();
     m_model.setClient(client);
     m_attachments->setClient(client);
@@ -242,16 +245,25 @@ void ThreadController::setClient(MatrixClient *client)
                 });
         connect(m_client, &MatrixClient::attachmentQueueFinished, this,
                 &ThreadController::onAttachmentQueueFinished);
+        connect(m_client, &MatrixClient::pollCreateQueued, this,
+                [this](quint64 opId, const QString &transactionId) {
+                    if (opId != 0 && opId == m_pendingPollOp)
+                        m_pendingPollTransactionId = transactionId;
+                });
         connect(m_client, &MatrixClient::roomSendFinished, this,
                 [this](quint64 opId, const QString &, bool ok, const QString &) {
                     if (opId == 0 || opId != m_pendingPollOp)
                         return;
                     m_pendingPollOp = 0;
-                    Q_EMIT pollCreateFinished(ok);
+                    Q_EMIT pollCreateFinished(
+                        ok, std::exchange(m_pendingPollTransactionId, QString()));
                 });
         connect(m_client, &MatrixClient::sendsAbandoned, this, [this] {
-            if (std::exchange(m_pendingPollOp, 0) != 0)
-                Q_EMIT pollCreateFinished(false);
+            if (std::exchange(m_pendingPollOp, 0) != 0) {
+                const QString transactionId =
+                    std::exchange(m_pendingPollTransactionId, QString());
+                Q_EMIT pollCreateFinished(false, transactionId);
+            }
             const quint64 generation = m_client->sessionGeneration();
             int held = m_attachments->detachInFlight(generation);
             for (auto it = m_parkedAttachments.begin();
@@ -787,6 +799,12 @@ int ThreadController::insertMention(const QString &userId,
     return res.cursorPos;
 }
 
+void ThreadController::requestQuote(const QString &text)
+{
+    if (!text.isEmpty())
+        Q_EMIT quoteInsertRequested(text);
+}
+
 bool ThreadController::pollsSupported() const
 {
     return m_client && m_client->supportsPolls() && supported();
@@ -796,11 +814,22 @@ bool ThreadController::createPoll(const QString &question,
                                   const QStringList &answers,
                                   bool undisclosed, int maxSelections)
 {
+    return createPollWithIds(question, answers, QStringList(), undisclosed,
+                             maxSelections);
+}
+
+bool ThreadController::createPollWithIds(const QString &question,
+                                         const QStringList &answers,
+                                         const QStringList &answerIds,
+                                         bool undisclosed, int maxSelections)
+{
     if (!m_client || m_state != Ready || m_roomId.isEmpty()
-        || m_rootEventId.isEmpty() || m_pendingPollOp != 0)
+        || m_rootEventId.isEmpty() || m_pendingPollOp != 0
+        || (!answerIds.isEmpty() && answerIds.size() != answers.size()))
         return false;
     m_pendingPollOp = m_client->createPoll(m_roomId, m_rootEventId, question,
-                                           answers, undisclosed, maxSelections);
+                                           answers, answerIds, undisclosed,
+                                           maxSelections);
     return m_pendingPollOp != 0;
 }
 
@@ -910,6 +939,7 @@ bool ThreadController::dispatchAttachments()
         if (entries[row].state != QLatin1String("queued"))
             continue;
         entries[row].sendRequested = true;
+        m_attachments->prioritizeSendPreparation(entries[row]);
         if (!m_replyToEventId.isEmpty())
             entries[row].replyToEventId = m_replyToEventId;
         any = true;
@@ -932,11 +962,13 @@ void ThreadController::pumpAttachments()
             return;
         if (state != QLatin1String("queued") || !entries[row].sendRequested)
             continue;
-        if (entries[row].posterPending || entries[row].artifactPending)
+        if (entries[row].posterPending || entries[row].artifactPending
+            || entries[row].variantApplyRequest != 0)
             return;
         dispatchAttachment(row);
         if (entries[row].state == QLatin1String("dispatching")
-            || entries[row].posterPending)
+            || entries[row].posterPending || entries[row].artifactPending
+            || entries[row].variantApplyRequest != 0)
             return;
     }
 }
@@ -954,7 +986,8 @@ void ThreadController::dispatchEntry(AttachmentQueueModel::Entry &entry,
 {
     if (!m_client || roomId.isEmpty() || rootEventId.isEmpty()
         || entry.state != QLatin1String("queued") || !entry.sendRequested
-        || entry.posterPending || entry.artifactPending)
+        || entry.posterPending || entry.artifactPending
+        || entry.variantApplyRequest != 0)
         return;
     quint64 opId = 0;
     // The same metadata policy as the room composer, at this send path's own
@@ -974,6 +1007,12 @@ void ThreadController::dispatchEntry(AttachmentQueueModel::Entry &entry,
                          "Settings, Privacy.");
         return;
     }
+    if (prepared == AttachmentQueueModel::SendImage::Stale) {
+        entry.state = QStringLiteral("failed");
+        entry.error = tr("The file changed since it was attached. Remove it "
+                         "and attach the current version again.");
+        return;
+    }
     if (entry.spoiler) {
         opId = entry.isSvg ? 0 : m_client->sendSpoilerMedia(
             roomId, rootEventId,
@@ -983,7 +1022,7 @@ void ThreadController::dispatchEntry(AttachmentQueueModel::Entry &entry,
             entry.posterHeight, entry.replyToEventId);
     } else if (entry.localPath.isEmpty() && !entry.caption.isEmpty()) {
         opId = m_client->sendCaptionedAttachmentBytes(
-            m_roomId, m_rootEventId, sendData, entry.fileName, entry.mime,
+            roomId, rootEventId, sendData, entry.fileName, entry.mime,
             entry.caption, entry.width, entry.height, entry.replyToEventId);
     } else if (entry.localPath.isEmpty()) {
         opId = m_client->sendThreadAttachmentBytes(
@@ -1169,10 +1208,12 @@ void ThreadController::pumpParked(const QString &key)
             return;
         if (entry.state != QLatin1String("queued") || !entry.sendRequested)
             continue;
-        if (entry.posterPending || entry.artifactPending)
+        if (entry.posterPending || entry.artifactPending
+            || entry.variantApplyRequest != 0)
             return;
         dispatchEntry(entry, roomId, rootEventId);
-        if (entry.state == QLatin1String("dispatching") || entry.posterPending)
+        if (entry.state == QLatin1String("dispatching") || entry.posterPending
+            || entry.artifactPending || entry.variantApplyRequest != 0)
             return;
     }
 }

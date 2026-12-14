@@ -28,6 +28,8 @@ use crate::{enqueue, RustClient};
 pub(crate) enum UiaOperation {
     DeleteDevices(DeleteDevicesJob),
     CrossSigning(CrossSigningJob),
+    AddEmail { client_secret: String, sid: String },
+    Deactivate { erase: bool },
 }
 
 pub(crate) struct DeleteDevicesJob {
@@ -143,6 +145,12 @@ impl CrossSigningJob {
             guard: None,
             settle_queue: None,
         }
+    }
+}
+
+fn restore_previous_attempt(job: &mut CrossSigningJob) {
+    if let Some(attempt) = job.attempt.take() {
+        attempt.finish_before_change();
     }
 }
 
@@ -361,7 +369,7 @@ fn scrub_string(secret: &mut String) {
     secret.clear();
 }
 
-fn enqueue_challenge(
+pub(crate) fn enqueue_challenge(
     events: &crate::EventQueueRef,
     uia_id: u64,
     lifecycle: u64,
@@ -530,6 +538,12 @@ pub(crate) fn uia_submit_password(
             }
             _ => None,
         };
+        if matches!(
+            taken,
+            Some((UiaOperation::DeleteDevices(_) | UiaOperation::AddEmail { .. } | UiaOperation::Deactivate { .. }, _))
+        ) {
+            guard.take();
+        }
         taken
     };
     let Some((op, session)) = pending else {
@@ -574,6 +588,39 @@ pub(crate) fn uia_submit_password(
                 ),
                 None => bridge.spawn_room_action(phase),
             }
+        }
+        UiaOperation::AddEmail { client_secret, sid } => {
+            let auth_data = AuthData::Password(auth);
+            bridge.spawn_room_action(async move {
+                crate::accountmgmt::complete_add_3pid(
+                    client,
+                    client_secret,
+                    sid,
+                    auth_data,
+                    uia_id,
+                    lifecycle,
+                    events,
+                    timelines,
+                    pending_slot,
+                )
+                .await;
+            });
+        }
+        UiaOperation::Deactivate { erase } => {
+            let auth_data = AuthData::Password(auth);
+            bridge.spawn_room_action(async move {
+                crate::accountmgmt::complete_deactivate(
+                    client,
+                    erase,
+                    auth_data,
+                    uia_id,
+                    lifecycle,
+                    events,
+                    timelines,
+                    pending_slot,
+                )
+                .await;
+            });
         }
         UiaOperation::DeleteDevices(mut job) => {
             let guard = job.guard.clone();
@@ -661,6 +708,9 @@ pub(crate) fn uia_cancel(bridge: &RustClient, uia_id: u64) {
             Some(UiaOperation::DeleteDevices(job)) => {
                 guard.take();
                 delete_job = Some(job);
+            }
+            Some(UiaOperation::AddEmail { .. } | UiaOperation::Deactivate { .. }) => {
+                guard.take();
             }
             Some(UiaOperation::CrossSigning(job)) => parked_job = Some(job),
             None => {}
@@ -995,22 +1045,24 @@ async fn identity_step(
                     Ok(Some(handle)) => {
                         let handle = Arc::new(handle);
                         job.handle = Some(Arc::clone(&handle));
-                        match handle.auth_type().clone() {
-                            CrossSigningResetAuthType::Uiaa(info) => {
-                                return Step::Challenge { info, wrong_password: false }
-                            }
-                            CrossSigningResetAuthType::OAuth(oauth_info) => {
-                                on_approval(oauth_info.approval_url.to_string());
-                                job.cancel.attach(&handle).await;
-                                let mut oauth = uiaa::OAuth::new();
-                                oauth.session = oauth_info.session;
-                                let polled = handle.auth(Some(AuthData::OAuth(oauth))).await;
-                                return reset_oauth_outcome(client, &job.cancel, polled).await;
-                            }
-                        }
+                        handle
                     }
                     Err(err) => return Step::Failed(classify_room_error(&err.to_string())),
                 },
+            };
+            let Some(auth) = auth else {
+                return match handle.auth_type().clone() {
+                    CrossSigningResetAuthType::Uiaa(info) => Step::Challenge {
+                        info: info.auth_info().clone(),
+                        wrong_password: false,
+                    },
+                    CrossSigningResetAuthType::OAuth(oauth_info) => {
+                        on_approval(oauth_info.approval_url.to_string());
+                        job.cancel.attach(&handle).await;
+                        let polled = handle.auth(oauth_info.as_auth_data()).await;
+                        reset_oauth_outcome(client, &job.cancel, polled).await
+                    }
+                };
             };
             match handle.auth(auth).await {
                 Ok(()) => Step::Ready,
@@ -1103,12 +1155,13 @@ fn mark_mutation_started(job: &mut CrossSigningJob) -> Result<(), &'static str> 
 const LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The attempt still owns its record and the account lifecycle is current
-/// after the lookup; otherwise no result is written or delivered.
+/// after the lookup; otherwise no result is written or delivered. Returns
+/// (delivered, recorded): the post-lookup key identity was durably written.
 async fn settle_attempt<F>(
     attempt: &mut SetupMarker,
     lookup: F,
     lifecycle_current: impl Fn() -> bool,
-) -> bool
+) -> (bool, bool)
 where
     F: std::future::Future<Output = Option<SsssKeyId>>,
 {
@@ -1117,10 +1170,10 @@ where
         .ok()
         .flatten();
     if !lifecycle_current() || !attempt.is_current() {
-        return false;
+        return (false, false);
     }
-    let _ = attempt.result_known_if_owned(post);
-    true
+    let recorded = matches!(attempt.result_known_if_owned(post), Ok(true));
+    (true, recorded)
 }
 
 async fn drive_cross_signing(
@@ -1185,6 +1238,32 @@ async fn cancelled_category(client: &Client, job: &CrossSigningJob) -> &'static 
 }
 
 #[cfg(test)]
+static AFTER_LIFECYCLE_CHECK_HOOKS: std::sync::Mutex<
+    Vec<(u64, Box<dyn FnOnce() + Send + Sync>)>,
+> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(crate) fn set_after_lifecycle_check_hook(
+    op_id: u64,
+    hook: impl FnOnce() + Send + Sync + 'static,
+) {
+    AFTER_LIFECYCLE_CHECK_HOOKS
+        .lock()
+        .unwrap()
+        .push((op_id, Box::new(hook)));
+}
+
+#[cfg(test)]
+fn after_lifecycle_check(op_id: u64) {
+    let mut hooks = AFTER_LIFECYCLE_CHECK_HOOKS.lock().unwrap();
+    if let Some(position) = hooks.iter().position(|(pending, _)| *pending == op_id) {
+        let (_, hook) = hooks.remove(position);
+        drop(hooks);
+        hook();
+    }
+}
+
+#[cfg(test)]
 fn test_phase(op_id: u64) -> Option<(&'static str, Option<bool>)> {
     let value = std::env::var("LIGHTNING_TEST_CROSS_SIGNING_PHASE").ok()?;
     let (id, phase) = value.split_once(':')?;
@@ -1200,6 +1279,9 @@ fn test_phase(op_id: u64) -> Option<(&'static str, Option<bool>)> {
         _ => None,
     }
 }
+
+#[cfg(not(test))]
+fn after_lifecycle_check(_op_id: u64) {}
 
 #[cfg(not(test))]
 fn test_phase(_op_id: u64) -> Option<(&'static str, Option<bool>)> {
@@ -1240,6 +1322,10 @@ pub(crate) async fn run_cross_signing_pass(
         }
         panic!("LIGHTNING_TEST_CROSS_SIGNING_PANIC");
     }
+    if !timelines.lifecycle_current(lifecycle) {
+        detach_cross_signing(&mut job);
+        return;
+    }
     let approval_events = Arc::clone(&events);
     let on_approval = move |url: String| {
         enqueue(&approval_events, json!({
@@ -1268,33 +1354,63 @@ pub(crate) async fn run_cross_signing_pass(
         detach_cross_signing(&mut job);
         return;
     }
+    after_lifecycle_check(op_id);
     let post_key_id = key_id.clone();
     let action = job.action.clone();
+    let saved_key_attempt = match &drive {
+        Drive::Done(Some(_)) if post_key_id.is_some() => {
+            job.attempt.as_ref().map_or(0, |a| a.attempt())
+        }
+        _ => 0,
+    };
+    let action_for_recording_failure = action.clone();
     let result = move |ok: bool, key: Option<String>, category: &str| {
         json!({
             "type": "backup_action_result", "op_id": op_id,
             "lifecycle": lifecycle, "action": action, "ok": ok,
             "recovery_key": key.unwrap_or_default(),
             "key_id": key_id,
+            "saved_key_attempt": saved_key_attempt,
             "category": category,
         })
     };
     match drive {
         Drive::Done(key) => {
-            let delivered = match job.attempt.take() {
-                Some(mut attempt) if key.is_none() || post_key_id.is_some() => {
-                    settle_attempt(
+            let no_key_minted = key.is_none();
+            let (delivered, recording) = match job.attempt.take() {
+                Some(attempt) if no_key_minted => {
+                    if timelines.lifecycle_current(lifecycle) && attempt.is_current() {
+                        attempt.finish();
+                        (timelines.lifecycle_current(lifecycle), None)
+                    } else {
+                        (false, None)
+                    }
+                }
+                Some(mut attempt) if post_key_id.is_some() => {
+                    let (delivered, recorded) = settle_attempt(
                         &mut attempt,
                         std::future::ready(post_key_id),
                         || timelines.lifecycle_current(lifecycle),
                     )
-                    .await
+                    .await;
+                    (delivered, Some(recorded))
                 }
-                Some(attempt) => attempt.is_current(),
-                None => timelines.lifecycle_current(lifecycle),
+                Some(attempt) => (attempt.is_current(), None),
+                None => (timelines.lifecycle_current(lifecycle), None),
             };
             if delivered && timelines.lifecycle_current(lifecycle) {
-                enqueue(&events, result(true, key, ""));
+                if recording == Some(false) {
+                    enqueue(&events, json!({
+                        "type": "backup_action_result", "op_id": op_id,
+                        "lifecycle": lifecycle, "action": action_for_recording_failure, "ok": true,
+                        "recovery_key": key.unwrap_or_default(),
+                        "key_id": serde_json::Value::Null,
+                        "saved_key_attempt": 0,
+                        "category": "",
+                    }));
+                } else {
+                    enqueue(&events, result(true, key, ""));
+                }
                 settle_typed(&mut job);
             } else {
                 settle_failure(&mut job);
@@ -1302,12 +1418,18 @@ pub(crate) async fn run_cross_signing_pass(
             release_slot(&pending_slot, op_id);
         }
         Drive::Failed(category) => {
+            restore_previous_attempt(&mut job);
             release_slot(&pending_slot, op_id);
-            enqueue(&events, result(false, None, category));
-            settle_typed(&mut job);
+            if timelines.lifecycle_current(lifecycle) {
+                enqueue(&events, result(false, None, category));
+                settle_typed(&mut job);
+            } else {
+                detach_cross_signing(&mut job);
+            }
         }
         Drive::Cancelled => {
             let category = cancelled_category(&client, &job).await;
+            restore_previous_attempt(&mut job);
             release_slot(&pending_slot, op_id);
             if timelines.lifecycle_current(lifecycle) {
                 enqueue(&events, result(false, None, category));
@@ -1412,6 +1534,7 @@ pub(crate) fn abandon_on_teardown(
             detach_cross_signing(job);
         }
         Some(UiaOperation::DeleteDevices(job)) => detach_delete(job),
+        Some(UiaOperation::AddEmail { .. } | UiaOperation::Deactivate { .. }) => {}
         None => {}
     }
     pending.cancel.as_ref().and_then(CancelToken::request)
@@ -1596,7 +1719,7 @@ mod cross_signing_server_tests {
         {
             let _challenge = server
                 .mock_upload_cross_signing_keys()
-                .uiaa()
+                .error_uiaa_password()
                 .expect(1)
                 .mount_as_scoped()
                 .await;
@@ -1773,7 +1896,10 @@ mod cross_signing_server_tests {
         let (owner, victim) = two_sessions(&server).await;
         owner.encryption().bootstrap_cross_signing(None).await.expect("owner identity");
         assert!(victim.encryption().reset_cross_signing().await.is_err());
-        assert!(keys_complete(&victim).await);
+        assert!(
+            !keys_complete(&victim).await,
+            "a refused reset must not write new keys before the server accepts them"
+        );
 
         let mut job = CrossSigningJob::new(
             CrossSigningKind::Setup,
@@ -1827,7 +1953,7 @@ mod cross_signing_server_tests {
         server
             .mock_upload_cross_signing_keys()
             .expect_access_token("TOKEN_1")
-            .uiaa()
+            .error_uiaa_password()
             .up_to_n_times(1)
             .mount()
             .await;
@@ -1864,7 +1990,7 @@ mod cross_signing_server_tests {
         server
             .mock_upload_cross_signing_keys()
             .expect_access_token("TOKEN_1")
-            .uiaa()
+            .error_uiaa_password()
             .up_to_n_times(1)
             .mount()
             .await;
@@ -1874,7 +2000,10 @@ mod cross_signing_server_tests {
         let mut job = job_with(CrossSigningKind::Reset);
         let first = drive_cross_signing(&victim, &mut job, None, &no_approval()).await;
         assert!(matches!(first, Drive::Challenge { .. }));
-        assert!(keys_complete(&victim).await, "the parked reset holds its new keys");
+        assert!(
+            !keys_complete(&victim).await,
+            "a parked reset must not write new keys before authentication"
+        );
 
         let slot = std::sync::Mutex::new(Some(UiaPending {
             uia_id: 1,
@@ -1904,7 +2033,12 @@ mod cross_signing_server_tests {
         .await;
         match retry {
             Drive::Done(_) => panic!("a reset whose keys are gone must not report success"),
-            Drive::Failed(category) => assert_eq!(category, "reset_keys_lost"),
+            Drive::Failed(category) => assert_eq!(
+                category,
+                "reset_failed_unconfirmed",
+                "0.20 does not write reset keys before authentication, so a parked reset \
+                 cannot lose keys it never held"
+            ),
             _ => panic!("expected a failure"),
         }
     }
@@ -2231,7 +2365,7 @@ mod cross_signing_server_tests {
     }
 
     #[test]
-    fn a_completed_setup_records_its_result_and_clears_the_attempt() {
+    fn a_completed_setup_without_a_key_clears_its_attempt() {
         let dir = test_store("setup-success");
         let bridge = RustClient::new(dir.clone()).expect("bridge");
         let (server, owner) = bridge.runtime.block_on(async {
@@ -2267,30 +2401,38 @@ mod cross_signing_server_tests {
             .collect();
         assert_eq!(results.len(), 1, "exactly one result: {results:?}");
         assert_eq!(results[0]["ok"], true, "{results:?}");
-        let record = attempt_record(&store);
-        assert_eq!(record["action"], "enable");
-        assert_eq!(record["phase"], "result_known");
-        let attempt = record["attempt"].as_u64().expect("attempt id");
+        assert_eq!(results[0]["recovery_key"], "", "{results:?}");
+        assert!(
+            !store.join(ATTEMPT_FILE).exists(),
+            "a completed setup that minted no key clears its attempt on delivery"
+        );
         assert!(
             !crate::recovery::interrupted_setup_to_report(
                 &store,
                 crate::recovery::next_bridge_id(),
                 lifecycle + 1,
             ),
-            "a completed result is not an interrupted attempt"
+            "no key was minted, so nothing remains to acknowledge"
         );
-        crate::recovery::acknowledge_interrupted_setup(&store);
-        assert!(
-            store.join(ATTEMPT_FILE).exists(),
-            "a displayed prompt never acknowledges a completed key"
-        );
-        assert!(!crate::recovery::acknowledge_reconciled_attempt(&store, attempt + 1));
-        assert!(store.join(ATTEMPT_FILE).exists(), "a non-matching attempt stays");
-        assert!(crate::recovery::acknowledge_reconciled_attempt(&store, attempt));
-        assert!(!store.join(ATTEMPT_FILE).exists(), "a matching reconciliation clears it");
         assert!(bridge.runtime.block_on(signing_uploads(&server)) >= 1);
         bridge.runtime.block_on(async move { drop(server) });
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_result_known_write_records_no_pending_recovery_key() {
+        let store = test_store("settle-write-failure");
+        let mut attempt =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        attempt.mutation_started().unwrap();
+        crate::recovery::fail_result_known_write(&store);
+        let settled =
+            settle_attempt(&mut attempt, async { SsssKeyId::public("settle-key") }, || true)
+                .await;
+        assert_eq!(settled, (true, false));
+        assert_eq!(crate::recovery::pending_saved_recovery_key(&store), 0);
+        drop(attempt);
+        let _ = std::fs::remove_dir_all(store);
     }
 
     #[tokio::test]
@@ -2318,8 +2460,9 @@ mod cross_signing_server_tests {
         let second_attempt = second.attempt();
         std::fs::rename(other_store.join(ATTEMPT_FILE), store.join(ATTEMPT_FILE)).unwrap();
         release.send(()).unwrap();
-        assert!(
-            !task.await.unwrap(),
+        assert_eq!(
+            task.await.unwrap(),
+            (false, false),
             "a stale lookup must not report a live attempt"
         );
         match crate::recovery::read_marker(&store) {
@@ -2333,6 +2476,75 @@ mod cross_signing_server_tests {
         drop(second);
         let _ = std::fs::remove_dir_all(&other_store);
         let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn a_failed_drive_restores_the_pending_recovery_marker() {
+        let _serial = crate::cross_signing_outcome_tests::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let op_id = 9113;
+        let dir = test_store("failed-drive-recovery");
+        let bridge = RustClient::new(dir.clone()).expect("bridge");
+        let (server, client) = bridge.runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            (server, client)
+        });
+        let key = crate::opoutcome::OperationKey::new(
+            bridge.bridge_id,
+            bridge.timelines.lifecycle(),
+            op_id,
+        );
+        let guard = crate::admit_correlated_key(
+            &bridge,
+            crate::opoutcome::Family::Identity,
+            key,
+        )
+        .expect("admitted");
+        let lifecycle = guard.key().lifecycle;
+
+        let store = test_store("failed-drive-recovery-store");
+        let key_id = SsssKeyId::public("uia-pending-key").unwrap();
+        let mut pending =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        pending.mutation_started().unwrap();
+        let attempt = pending.attempt();
+        pending.result_known(Some(key_id)).unwrap();
+        drop(pending);
+
+        let mut retry =
+            SetupMarker::begin(&store, SetupAction::Enable, RecoveryFacts::unknown()).unwrap();
+        retry.mutation_started().unwrap();
+
+        let mut job = job_with(CrossSigningKind::Setup);
+        job.store_path = store.clone();
+        job.attempt = Some(retry);
+        job.guard = Some(guard);
+        job.settle_queue = Some(Arc::clone(&bridge.command_events));
+        *bridge.uia_pending.lock().unwrap() = Some(UiaPending {
+            uia_id: op_id,
+            session: None,
+            op: None,
+            cancel: Some(CancelToken::default()),
+        });
+        let _env = crate::cross_signing_outcome_tests::PhaseEnv::set(op_id, "failed");
+        bridge.runtime.block_on(run_cross_signing_pass(
+            client,
+            job,
+            None,
+            op_id,
+            lifecycle,
+            Arc::clone(&bridge.events),
+            Arc::clone(&bridge.timelines),
+            Arc::clone(&bridge.uia_pending),
+        ));
+        drop(_env);
+
+        assert_eq!(crate::recovery::pending_saved_recovery_key(&store), attempt);
+        drop(server);
+        let _ = std::fs::remove_dir_all(store);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2487,7 +2699,11 @@ mod cross_signing_server_tests {
         started_rx.await.expect("the lookup must start");
         live.store(false, Ordering::SeqCst);
         release.send(()).unwrap();
-        assert!(!task.await.unwrap(), "a retired lifecycle receives no result");
+        assert_eq!(
+            task.await.unwrap(),
+            (false, false),
+            "a retired lifecycle receives no result"
+        );
         match crate::recovery::read_marker(&store) {
             crate::recovery::MarkerState::Recorded(record) => {
                 assert_eq!(record.attempt, attempt_id);
@@ -2529,6 +2745,92 @@ mod cross_signing_server_tests {
         crate::recovery::acknowledge_interrupted_setup(&store);
         let _ = std::fs::remove_dir_all(&store);
     }
+
+    #[tokio::test]
+    async fn recovery_interruption_cross_signing_phases_leave_matching_records() {
+        for kind in [CrossSigningKind::Setup, CrossSigningKind::Reset] {
+            let action = match kind {
+                CrossSigningKind::Setup => "enable",
+                CrossSigningKind::Reset => "reset_key",
+            };
+            for step in 0..3 {
+                let store = test_store("matrix-cross-signing");
+                let mut job = job_with(kind);
+                job.store_path = store.clone();
+                prepare_attempt(&mut job).expect("prepared record");
+                if step >= 1 {
+                    mark_mutation_started(&mut job).expect("mutation record");
+                }
+                if step >= 2 {
+                    let attempt = job.attempt.as_mut().expect("attempt");
+                    assert_eq!(
+                        settle_attempt(
+                            attempt,
+                            async { SsssKeyId::public("public-key") },
+                            || true,
+                        )
+                        .await,
+                        (true, true)
+                    );
+                }
+                drop(job);
+                let record = attempt_record(&store);
+                assert_eq!(record["action"], action);
+                let phase = match step {
+                    0 => "prepared",
+                    1 => "mutation_started",
+                    _ => "result_known",
+                };
+                assert_eq!(record["phase"], phase);
+                let bridge = crate::recovery::next_bridge_id();
+                assert!(
+                    crate::recovery::interrupted_setup_to_report(&store, bridge, 1),
+                    "{phase} {action} must stay reportable until acknowledged"
+                );
+                crate::recovery::acknowledge_interrupted_setup(&store);
+                let _ = std::fs::remove_dir_all(&store);
+            }
+        }
+    }
+
+    #[test]
+    fn recovery_interruption_retired_lifecycle_starts_nothing() {
+        let (bridge, dir, server) = start_with_mock("retired-cross-signing");
+        let client = bridge.client.lock().unwrap().clone().expect("client");
+        let mut job = job_with(CrossSigningKind::Setup);
+        job.store_path = dir.clone();
+        let lifecycle = bridge.timelines.lifecycle();
+        bridge.timelines.advance_lifecycle();
+        let events = Arc::clone(&bridge.events);
+        let timelines = Arc::clone(&bridge.timelines);
+        let pending = Arc::clone(&bridge.uia_pending);
+        bridge.runtime.block_on(run_cross_signing_pass(
+            client, job, None, 96, lifecycle, events, timelines, pending,
+        ));
+        let results: Vec<serde_json::Value> = bridge
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| serde_json::from_str::<serde_json::Value>(event).ok())
+            .filter(|value| {
+                value["type"] == "backup_action_result" && value["op_id"] == 96
+            })
+            .collect();
+        assert!(results.is_empty(), "a retired account receives no result: {results:?}");
+        assert!(
+            !dir.join(ATTEMPT_FILE).exists(),
+            "no attempt record may be written after the account retired"
+        );
+        assert_eq!(
+            bridge.runtime.block_on(signing_uploads(&server)),
+            0,
+            "a retired account must not reach the signing upload"
+        );
+        bridge.runtime.block_on(async move { drop(server) });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn refused_followup_releases_slot(cancel: bool) {
         let op_id = if cancel { 2201 } else { 2202 };
         let dir = test_store(if cancel { "followup-cancel" } else { "followup-password" });
@@ -2594,6 +2896,82 @@ mod cross_signing_server_tests {
         assert!(!delivery.lock().unwrap().is_undelivered(op_id));
         assert!(bridge.command_events.lock().unwrap().is_empty());
         bridge.runtime.block_on(async move { drop(server) });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn recovery_interruption_retired_during_drive_enqueues_no_failed_result() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().logged_in_with_oauth().build().await;
+        server.mock_upload_keys().ok().mount().await;
+        server
+            .mock_upload_cross_signing_keys()
+            .uiaa_stable_oauth("oauth_session", None)
+            .mount()
+            .await;
+
+        let dir = test_store("retired-during-drive");
+        let mut job = job_with(CrossSigningKind::Setup);
+        job.store_path = dir.clone();
+        let events: crate::EventQueueRef =
+            Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let timelines = Arc::new(crate::timeline::TimelineRegistry::new(Arc::clone(&events)));
+        let lifecycle = timelines.lifecycle();
+        let pending = Arc::new(std::sync::Mutex::new(None));
+        let hook_timelines = Arc::clone(&timelines);
+        set_after_lifecycle_check_hook(97, move || {
+            hook_timelines.advance_lifecycle();
+        });
+        let handle = tokio::spawn(run_cross_signing_pass(
+            client,
+            job,
+            None,
+            97,
+            lifecycle,
+            Arc::clone(&events),
+            Arc::clone(&timelines),
+            pending,
+        ));
+        let seen = |events: &crate::EventQueueRef| -> Vec<serde_json::Value> {
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|event| serde_json::from_str::<serde_json::Value>(event).ok())
+                .filter(|value| value["op_id"] == 97)
+                .collect()
+        };
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+        while tokio::time::Instant::now() < deadline {
+            let found = seen(&events);
+            if !found.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let found = seen(&events);
+        assert!(
+            found.iter().any(|value| value["type"] == "cross_signing_approval"),
+            "the drive must reach the approval wait: {found:?}"
+        );
+        let record = attempt_record(&dir);
+        assert_eq!(record["action"], "enable");
+        assert_eq!(record["phase"], "mutation_started");
+        let _ = handle.await;
+        assert_ne!(
+            timelines.lifecycle(),
+            lifecycle,
+            "the hook must retire the lifecycle after the post-drive checks"
+        );
+        let results: Vec<serde_json::Value> = seen(&events)
+            .into_iter()
+            .filter(|value| value["type"] == "backup_action_result")
+            .collect();
+        assert!(
+            results.is_empty(),
+            "a retired account receives no failed result: {results:?}"
+        );
+        drop(server);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2707,4 +3085,5 @@ mod cross_signing_server_tests {
         }));
         let _ = std::fs::remove_dir_all(dir);
     }
+
 }

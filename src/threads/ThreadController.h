@@ -159,6 +159,7 @@ public:
     Q_INVOKABLE int insertMention(const QString &userId,
                                   const QString &displayName,
                                   int tokenStart, int cursorPos);
+    Q_INVOKABLE void requestQuote(const QString &text);
     Q_INVOKABLE void beginReply(const QString &eventId);
     Q_INVOKABLE void cancelReply();
     Q_INVOKABLE void addAttachment(const QUrl &fileUrl);
@@ -177,6 +178,10 @@ public:
     Q_INVOKABLE bool createPoll(const QString &question,
                                 const QStringList &answers,
                                 bool undisclosed, int maxSelections);
+    Q_INVOKABLE bool createPollWithIds(const QString &question,
+                                       const QStringList &answers,
+                                       const QStringList &answerIds,
+                                       bool undisclosed, int maxSelections);
     Q_INVOKABLE void setFollowed(bool followed);
     // Sends one threaded read receipt for the open thread's latest readable
     // event (deduplicated; never room-wide). A no-op unless viewerAtLatest,
@@ -226,13 +231,14 @@ Q_SIGNALS:
     void composerModeToggleRequested();
     void displayNameChangeRequested(const QString &name);
     void mentionRangesChanged();
+    void quoteInsertRequested(const QString &text);
     void replyStateChanged();
     void followStateChanged();
     void listStateChanged();
     void aboutToOpenThread(const QString &roomId, const QString &rootEventId);
     void attachmentsChanged();
     void attachmentRejected(const QString &reason);
-    void pollCreateFinished(bool ok);
+    void pollCreateFinished(bool ok, const QString &transactionId);
     void navigationChanged();
     void navigationTargetLocated(int row);
 
@@ -268,6 +274,7 @@ private:
     MatrixClient *m_client = nullptr;
     quint64 m_slashJoinOp = 0;
     quint64 m_pendingPollOp = 0;
+    QString m_pendingPollTransactionId;
     TimelineModel m_model;
     int m_lastReplyCount = -1;
     int m_lastExactReplyCount = -1;

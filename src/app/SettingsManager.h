@@ -81,6 +81,12 @@ class SettingsManager : public QObject
                    READ labsConcurrentAccountsWarmSlot
                    WRITE setLabsConcurrentAccountsWarmSlot
                    NOTIFY labsConcurrentAccountsWarmSlotChanged)
+    Q_PROPERTY(bool labsProtectFreshStores READ labsProtectFreshStores
+                   WRITE setLabsProtectFreshStores
+                   NOTIFY labsProtectFreshStoresChanged)
+    Q_PROPERTY(bool labsMessageExpiry READ labsMessageExpiry
+                   WRITE setLabsMessageExpiry
+                   NOTIFY labsMessageExpiryChanged)
     // Keep media the user OPENS between sessions: the SDK media store
     // (encrypted with the account's key, rust/src/mediastore.rs), plus plain
     // kept files for what it refuses by size, never from an encrypted room.
@@ -557,6 +563,15 @@ public:
     void setLabsConcurrentAccounts(bool on);
     bool labsConcurrentAccountsWarmSlot() const;
     void setLabsConcurrentAccountsWarmSlot(bool on);
+    bool labsProtectFreshStores() const;
+    void setLabsProtectFreshStores(bool on);
+    // The request above never decides the reported state; only the last open does.
+    static QString computedStoreProtectionStatus(const QString &actualState);
+    static bool storeProtectionCapabilityAvailable(bool rustBackend,
+                                                   bool secureBackend,
+                                                   bool passphrasePathAvailable);
+    bool labsMessageExpiry() const;
+    void setLabsMessageExpiry(bool on);
     bool keepMediaOnDevice() const;
     bool developerTools() const;
     void setDeveloperTools(bool v);
@@ -1080,6 +1095,12 @@ public:
     void setIndexAllOfferAnswer(const QString &userId, const QString &answer);
     QString lastOpenedRoom(const QString &userId) const;
     void setLastOpenedRoom(const QString &userId, const QString &roomId);
+    // Per-account JSON [{room,event,closeAtMs}], device-only and never exported.
+    QString pollCloseSchedule(const QString &userId) const;
+    void setPollCloseSchedule(const QString &userId, const QString &json);
+    // Accepted but unresolved scheduled closes, device-only and never exported.
+    QString pendingPollCloses(const QString &userId) const;
+    void setPendingPollCloses(const QString &userId, const QString &json);
     QByteArray workspacesJson(const QString &userId) const;
     bool setWorkspacesJson(const QString &userId, const QByteArray &json);
     // The room last opened while one Space selection (scope) was active, kept
@@ -1123,6 +1144,27 @@ public:
     bool declineAdoptedKeyringItems(const QString &userId,
                                     const QString &checkedDeviceId);
     bool keyringBackendChanged(const QString &userId) const;
+    // Durable secret-provider migration journal for one account. Phase names
+    // are SecretProviderMigration's; "complete" clears the journal.
+    struct SecretMigrationJournalRecord {
+        QString phase;
+        QString sourceKind;
+        QString destinationKind;
+        QString fingerprint;
+        QString operationId;
+        bool isValid() const { return !phase.isEmpty(); }
+    };
+    bool recordSecretMigrationPhase(const QString &userId, const QString &phaseName,
+                                    const QString &sourceKind,
+                                    const QString &destinationKind,
+                                    const QString &fingerprint,
+                                    const QString &operationId);
+    SecretMigrationJournalRecord secretMigrationJournalFor(const QString &userId) const;
+    bool switchRecordedSecretProvider(const QString &userId,
+                                      const QString &expectedDeviceId,
+                                      const QString &destinationKind);
+    bool secretMigrationAccountCurrent(const QString &userId,
+                                       const QString &expectedDeviceId) const;
     void setStoreSlugFor(const QString &userId, const QString &storeSlug);
     // True when `root` is where another saved account's store lives.
     bool isRecordedRootOfAnotherAccount(const QString &userId,
@@ -1149,6 +1191,12 @@ public:
     QVariantMap networkRouteRecord(const QString &userId) const;
     bool setNetworkRouteRecord(const QString &userId, const QVariantMap &record);
     bool networkRouteConfigured(const QString &userId) const;
+    // The route chosen on the sign-in screen, before any account exists. It
+    // is the pending default for the next sign-in attempt; a successful
+    // sign-in adopts it as that account's record.
+    QVariantMap pendingNetworkRouteRecord() const;
+    bool setPendingNetworkRouteRecord(const QVariantMap &record);
+    bool pendingNetworkRouteConfigured() const;
     QStringList keepRunningUserIds() const;
     qint64 lastLiveAtFor(const QString &userId) const;
     void setLastLiveAtFor(const QString &userId, qint64 unixMs);
@@ -1203,6 +1251,13 @@ public:
     QList<matrix::app_data::AccountIdentity> pendingSignOuts();
     QString pendingSignOutBackend(const QString &userId) const;
     bool pendingSignOutRemovesAccountRoot(const QString &userId) const;
+    // The recorded cleanup inventory of a pending removal: the passphrase
+    // vault file it names (empty unless the recorded backend is the
+    // passphrase vault), the store-key secret names to delete, and the
+    // artefact categories that existed when the removal was journalled.
+    QString pendingSignOutVaultPath(const QString &userId) const;
+    QStringList pendingSignOutStoreKeys(const QString &userId) const;
+    QStringList pendingSignOutCleanupCategories(const QString &userId) const;
     // The identity a confirmed lock reset must still clean up. Kept apart
     // from pendingSignOut because the Rust client may finish that record
     // before the lock has reconciled the outcome.
@@ -1250,6 +1305,8 @@ Q_SIGNALS:
     void activityReadHorizonDaysChanged();
     void labsConcurrentAccountsChanged();
     void labsConcurrentAccountsWarmSlotChanged();
+    void labsProtectFreshStoresChanged();
+    void labsMessageExpiryChanged();
     void keepMediaOnDeviceChanged();
     void developerToolsChanged();
     void alwaysAskWhereToSaveChanged();
@@ -1382,6 +1439,7 @@ Q_SIGNALS:
     void accountsChanged();
     void keepRunningChanged(const QString &userId);
     void networkRouteChanged(const QString &userId);
+    void pendingNetworkRouteChanged();
 
 private:
     friend class CustomThemeStore;

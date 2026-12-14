@@ -876,7 +876,7 @@ mod tests {
     async fn the_fallback_reads_its_whole_context_from_a_synced_store() {
         use matrix_sdk::{
             ruma::{
-                api::client::sync::sync_events::v5, events::push_rules::PushRulesEventContent,
+                api::client::sync::sync_events::msc4186 as v5, events::push_rules::PushRulesEventContent,
                 room_id,
             },
             test_utils::mocks::MatrixMockServer,

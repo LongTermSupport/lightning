@@ -8,7 +8,7 @@ use matrix_sdk::{
     config::RequestConfig,
     deserialized_responses::RawSyncOrStrippedState,
     ruma::{
-        api::client::{membership::joined_rooms, sync::sync_events::v5},
+        api::client::{membership::joined_rooms, sync::sync_events::msc4186 as v5},
         events::room::member::RoomMemberEventContent,
         OwnedRoomId, RoomId, UInt, UserId,
     },
@@ -276,7 +276,7 @@ pub(crate) async fn sent_ms(room: &Room) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use matrix_sdk::ruma::{api::client::sync::sync_events::v5, room_id, serde::Raw};
+    use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id, serde::Raw};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
     use matrix_sdk_base::RequestedRequiredStates;
     use serde_json::json;

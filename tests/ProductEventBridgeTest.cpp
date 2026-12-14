@@ -98,6 +98,29 @@ private Q_SLOTS:
         settings.sync();
     }
 
+    void roomBackgroundAbsentReachesItsOwnSignal()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        client.drainEventsForTest({});
+        QSignalSpy absent(&client, &RustSdkMatrixClient::roomBackgroundAbsent);
+
+        deliver(client, QJsonObject{
+            { QStringLiteral("type"), QStringLiteral("room_background") },
+            { QStringLiteral("op_id"), 9.0 },
+            { QStringLiteral("room_id"), kRoom },
+            { QStringLiteral("content"), QJsonObject{} },
+            { QStringLiteral("can_set"), true },
+            { QStringLiteral("unsupported_version"), false },
+            { QStringLiteral("absent"), true },
+        });
+        QCOMPARE(absent.count(), 1);
+        QCOMPARE(absent.at(0).at(0).toULongLong(), 9ull);
+        QCOMPARE(absent.at(0).at(1).toString(), kRoom);
+        QCOMPARE(absent.at(0).at(2).toBool(), true);
+    }
+
     void synchronousRefusalIsQueuedOnceAndLateResultIsDropped()
     {
         SettingsManager settings;
@@ -360,6 +383,42 @@ private Q_SLOTS:
         deliver(client, productIncoming(QStringLiteral("org.lightning.document.change"),
                                         kRoom, kDocument, QString(), view));
         QCOMPARE(received.count(), 2);
+    }
+
+    void unstampedProductEventsReachTheActiveView()
+    {
+        SettingsManager settings;
+        settings.setSecretStore(nullptr);
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy received(&client, &MatrixClient::productEventReceived);
+
+        const quint64 view =
+            client.subscribeProductEvents(kRoom, QString(), QString());
+        QVERIFY(view != 0);
+
+        const QJsonObject session{
+            { QStringLiteral("type"), QStringLiteral("product_event") },
+            { QStringLiteral("kind"),
+              QStringLiteral("org.lightning.playback.session") },
+            { QStringLiteral("room_id"), kRoom },
+            { QStringLiteral("document_id"), QString() },
+            { QStringLiteral("session_id"), kSession },
+            { QStringLiteral("event_id"), kSession },
+            { QStringLiteral("sender"), QStringLiteral("@alice:localhost") },
+            { QStringLiteral("content"), QJsonObject{
+                  { QStringLiteral("v"), 1 },
+                  { QStringLiteral("source_event_id"),
+                    QStringLiteral("$source:localhost") },
+                  { QStringLiteral("source_revision"),
+                    QString(64, QLatin1Char('a')) },
+                  { QStringLiteral("max_duration_ms"), 14400000 },
+              } },
+        };
+        deliver(client, session);
+        QCOMPARE(received.count(), 1);
+        QCOMPARE(received.at(0).at(0).toInt(),
+                 int(MatrixClient::ProductEventKind::PlaybackSession));
+        QCOMPARE(received.at(0).at(3).toString(), kSession);
     }
 
     void reopenedViewRejectsOldIncomingGeneration()

@@ -247,6 +247,7 @@ public:
     Q_INVOKABLE int insertMention(const QString &userId,
                                   const QString &displayName,
                                   int tokenStart, int cursorPos);
+    Q_INVOKABLE void requestQuote(const QString &text);
 
     Q_INVOKABLE bool pollsSupported() const;
     // 0 when refused; pollVoteFinished reports queue admission ("queued") and
@@ -262,6 +263,11 @@ public:
                                 const QStringList &answers,
                                 bool undisclosed,
                                 int maxSelections);
+    Q_INVOKABLE bool createPollWithIds(const QString &question,
+                                       const QStringList &answers,
+                                       const QStringList &answerIds,
+                                       bool undisclosed,
+                                       int maxSelections);
     Q_INVOKABLE void sendVoiceMessage(const QString &localPath,
                                       const QString &mime,
                                       qreal durationMs,
@@ -299,6 +305,7 @@ public:
 Q_SIGNALS:
     void textChanged();
     void mentionRangesChanged();
+    void quoteInsertRequested(const QString &text);
     void roomIdChanged();
     void canSendChanged();
     void commandErrorChanged();
@@ -320,7 +327,7 @@ Q_SIGNALS:
     void attachmentRejected(const QString &reason);
     void droppedAttachmentsResolved();
     void ownMessageSent();
-    void pollCreateFinished(bool ok);
+    void pollCreateFinished(bool ok, const QString &transactionId);
     void pollVoteFinished(quint64 opId, const QString &pollEventId, bool ok,
                           const QString &category);
 
@@ -374,6 +381,7 @@ private:
     bool m_preparingForSchedule = false;
     quint64 m_slashJoinOp = 0;
     quint64 m_pendingPollOp = 0;
+    QString m_pendingPollTransactionId;
     QHash<quint64, QString> m_pendingPollVotes;
     std::function<QString(const QString &)> m_emoticonResolver;
     std::function<void(const QVariantMap &)> m_customEmojiUseRecorder;

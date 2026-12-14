@@ -504,6 +504,11 @@ public:
         QMutexLocker lock(&m_captionMutex);
         return m_captionPublications.value(trackKey).generation;
     }
+    CaptionStreamId captionStreamIdForTest() const
+    {
+        QMutexLocker lock(&m_captionMutex);
+        return m_captionStreamId;
+    }
     bool captionPublicationRetiredForTest(const QString &trackKey) const
     {
         QMutexLocker lock(&m_captionMutex);
@@ -838,7 +843,7 @@ Q_SIGNALS:
 
     void remoteMediaBlocked(const QString &streamId, const QString &reason,
                             quint64 generation, const QString &trackId,
-                            quint64 probeId);
+                            quint64 probeId, bool authenticatedFrame);
 
     void localAudioSilent(bool silent, double peakDb);
     void localAudioLevel(double peakDb);
