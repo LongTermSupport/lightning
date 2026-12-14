@@ -11858,9 +11858,11 @@ void AppController::onLoggedOut()
         }
     }
     m_accounts->clearActiveUser();
-    if (m_accountActivity && !m_lastSessionUserId.isEmpty())
-        m_accountActivity->setRetainedSummary(m_lastSessionUserId,
-                                              AccountActivityModel::Summary{});
+    if (m_accountActivity) {
+        if (!m_lastSessionUserId.isEmpty())
+            m_accountActivity->setRetainedSummary(m_lastSessionUserId,
+                                                  AccountActivityModel::Summary{});
+    }
     m_lastSessionUserId.clear();
     m_sessionAccountRoot.clear();
     refreshTrayAccountLabel();
