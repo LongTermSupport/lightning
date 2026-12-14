@@ -10,6 +10,7 @@
 
 #include <QDir>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -85,8 +86,26 @@ private:
             const QByteArray body = buffer.mid(headerEnd + 4, length);
             buffer.remove(0, headerEnd + 4 + length);
             if (path == "/_matrix/client/v1/auth_metadata" && offerOAuthMetadata) {
-                reply(socket, 200,
-                      R"({"issuer":"https://127.0.0.1:1/","authorization_endpoint":"https://127.0.0.1:1/authorize","token_endpoint":"https://127.0.0.1:1/token","registration_endpoint":"https://127.0.0.1:1/register","revocation_endpoint":"https://127.0.0.1:1/revoke","response_types_supported":["code"],"response_modes_supported":["query","fragment"],"grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["S256"]})");
+                const QJsonObject metadata{
+                    { QStringLiteral("issuer"), QStringLiteral("https://127.0.0.1:1/") },
+                    { QStringLiteral("authorization_endpoint"),
+                      QStringLiteral("https://127.0.0.1:1/authorize") },
+                    { QStringLiteral("token_endpoint"),
+                      QStringLiteral("https://127.0.0.1:1/token") },
+                    { QStringLiteral("registration_endpoint"),
+                      QStringLiteral("https://127.0.0.1:1/register") },
+                    { QStringLiteral("revocation_endpoint"),
+                      QStringLiteral("https://127.0.0.1:1/revoke") },
+                    { QStringLiteral("response_types_supported"), QJsonArray{ QStringLiteral("code") } },
+                    { QStringLiteral("response_modes_supported"),
+                      QJsonArray{ QStringLiteral("query"), QStringLiteral("fragment") } },
+                    { QStringLiteral("grant_types_supported"),
+                      QJsonArray{ QStringLiteral("authorization_code"),
+                                   QStringLiteral("refresh_token") } },
+                    { QStringLiteral("code_challenge_methods_supported"),
+                      QJsonArray{ QStringLiteral("S256") } },
+                };
+                reply(socket, 200, QJsonDocument(metadata).toJson(QJsonDocument::Compact));
             } else if (path == "/_matrix/client/versions") {
                 reply(socket, 200, R"({"versions":["v1.1","v1.11"],"unstable_features":{}})");
             } else if (path == "/_matrix/client/v3/login") {
