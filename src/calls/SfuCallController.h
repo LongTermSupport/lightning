@@ -1208,6 +1208,9 @@ private:
     // A teardown before the first call must not make early keys look stale.
     bool m_callGenerationArmed = false;
     bool m_publishFallbackTried = false;
+    // Latched once per call at join; a call never switches publication mode.
+    QString m_publicationProtocol;
+    bool m_stableFallbackTried = false;
     // Media keys by authenticated sending member, replayed into each new
     // subscriber engine. A stable member's ring is scoped to its member
     // instance so a replacement membership cannot inherit the old keys.

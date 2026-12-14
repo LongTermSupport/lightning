@@ -2323,7 +2323,16 @@ struct PersistentSessionFile {
 
 impl Drop for RustClient {
     fn drop(&mut self) {
-        let _ = self.shutdown_managed_tasks();
+        if tokio::runtime::Handle::try_current().is_ok() {
+            let this = &*self;
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let _ = this.shutdown_managed_tasks();
+                });
+            });
+        } else {
+            let _ = self.shutdown_managed_tasks();
+        }
         let owner = self as *const RustClient as usize;
         mediastore::forget(owner, &self.store_path);
         mediastore::forget_protection(owner, &self.store_path);

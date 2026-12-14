@@ -749,6 +749,21 @@ bool RtcController::hasLiveSession(const QString &roomId) const
     return it != m_sessions.cend() && it->live();
 }
 
+bool RtcController::hasStableParticipants(const QString &roomId) const
+{
+    const auto it = m_sessions.constFind(roomId);
+    if (it == m_sessions.cend() || it->slotClosed)
+        return false;
+    return std::any_of(it->participants.cbegin(), it->participants.cend(),
+                       [](const RtcParticipant &p) {
+                           const qint64 expiry = p.expiresAtMs;
+                           return (expiry == 0
+                                   || expiry > QDateTime::currentMSecsSinceEpoch())
+                               && !p.ownDevice
+                               && p.protocol == QLatin1String("stable4143");
+                       });
+}
+
 bool RtcController::ownUserInSession(const QString &roomId) const
 {
     const auto it = m_sessions.constFind(roomId);
