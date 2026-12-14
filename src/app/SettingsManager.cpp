@@ -224,6 +224,7 @@ constexpr auto kAccountIndexAllOffer = "indexAllOffer";
 constexpr auto kAccountLastRoom = "lastRoom";
 constexpr auto kAccountPollCloseSchedule = "pollCloseSchedule";
 constexpr auto kAccountPendingPollCloses = "pendingPollCloses";
+constexpr auto kAccountWorkspace = "workspace";
 constexpr auto kAccountWorkspaces = "workspaces";
 constexpr auto kAccountLastRooms = "lastRoomByScope";
 constexpr auto kAccountKeepRunning  = "keepRunning";
@@ -233,6 +234,7 @@ constexpr auto kPendingNetworkRoute = "pendingNetworkRoute";
 constexpr auto kAccountDismissedSpaceBanners = "dismissedSpaceBanners";
 constexpr auto kLabsConcurrentAccounts = "labs/concurrentAccounts";
 constexpr auto kLabsConcurrentAccountsWarmSlot = "labs/concurrentAccountsWarmSlot";
+constexpr auto kRoomTabsEnabled      = "ui/roomTabs";
 constexpr auto kLabsProtectFreshStores = "labs/protectFreshStores";
 constexpr auto kLabsMessageExpiry = "labs/messageExpiry";
 constexpr auto kActivityReadHorizonDays = "ui/activityReadHorizonDays";
@@ -1009,6 +1011,33 @@ void SettingsManager::setPendingPollCloses(const QString &userId,
         m_store->remove(key);
     else
         m_store->setValue(key, json);
+    m_store->sync();
+}
+
+QString SettingsManager::workspaceJson(const QString &userId) const
+{
+    const QString slug = slugForSavedAccount(userId);
+    if (slug.isEmpty())
+        return {};
+    return m_store->value(accountKey(slug, kAccountWorkspace)).toString();
+}
+
+void SettingsManager::setWorkspaceJson(const QString &userId,
+                                       const QString &json)
+{
+    const QString slug = slugForSavedAccount(userId);
+    if (slug.isEmpty())
+        return;
+    const QString key = accountKey(slug, kAccountWorkspace);
+    if (json.isEmpty()) {
+        if (!m_store->contains(key))
+            return;
+        m_store->remove(key);
+    } else {
+        if (m_store->value(key).toString() == json)
+            return;
+        m_store->setValue(key, json);
+    }
     m_store->sync();
 }
 
@@ -3012,6 +3041,19 @@ void SettingsManager::setLabsConcurrentAccountsWarmSlot(bool on)
         return;
     m_store->setValue(QLatin1String(kLabsConcurrentAccountsWarmSlot), on);
     Q_EMIT labsConcurrentAccountsWarmSlotChanged();
+}
+
+bool SettingsManager::roomTabsEnabled() const
+{
+    return m_store->value(QLatin1String(kRoomTabsEnabled), false).toBool();
+}
+
+void SettingsManager::setRoomTabsEnabled(bool on)
+{
+    if (roomTabsEnabled() == on)
+        return;
+    m_store->setValue(QLatin1String(kRoomTabsEnabled), on);
+    Q_EMIT roomTabsEnabledChanged();
 }
 
 bool SettingsManager::labsProtectFreshStores() const

@@ -1557,6 +1557,7 @@ void MockMatrixClient::sendTyping(const QString &roomId, bool isTyping, int)
 
 void MockMatrixClient::sendReadReceipt(const QString &roomId, const QString &eventId)
 {
+    ++m_readReceiptCalls;
     if (roomId.isEmpty() || eventId.isEmpty())
         return;
     ++m_readReceiptsSent;
