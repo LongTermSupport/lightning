@@ -984,7 +984,7 @@ fn validate_keyed_marker(
             if record.key_id.as_deref() != Some(expected.as_str()) {
                 set_protection_state(store_path, PROTECTION_INSPECTION);
                 return Err(protection_refusal(
-                    "the store key does not match the protection record",
+                    "the store key does not match the protection record; unlock this device's credential store with the correct profile and open the account again — the protected files were not changed",
                 ));
             }
         }
@@ -1000,7 +1000,7 @@ fn validate_keyed_marker(
             if media.key_id.as_deref() != Some(key_id(&key.0).as_str()) {
                 set_protection_state(store_path, PROTECTION_INSPECTION);
                 return Err(protection_refusal(
-                    "the media store key does not match the protection record",
+                    "the media store key does not match the protection record; unlock this device's credential store with the correct profile and open the account again — the protected files were not changed",
                 ));
             }
         }
@@ -1144,7 +1144,9 @@ fn store_config_for(
                 _ => PROTECTION_INSPECTION,
             };
             set_protection_state(store_path, state);
-            Err(protection_refusal("a store key does not match the protection record"))
+            Err(protection_refusal(
+                "a store key does not match the protection record; unlock this device's credential store with the correct profile and open the account again — the protected files were not changed",
+            ))
         }
     }
 }
