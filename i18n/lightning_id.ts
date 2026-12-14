@@ -1579,7 +1579,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12558"/>
+        <location filename="../src/app/AppController.cpp" line="+12563"/>
         <source>Room invitation</source>
         <translation>Undangan ruang</translation>
     </message>
@@ -1701,7 +1701,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Panggilan masuk</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-9454"/>
+        <location filename="../src/app/AppController.cpp" line="-9459"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>Keluar dibatalkan karena akun berubah. Tidak ada yang diatur ulang.</translation>
     </message>
@@ -1746,20 +1746,20 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Nama tampilan tidak dapat disimpan. Silakan coba lagi.</translation>
     </message>
     <message>
-        <location line="+55"/>
+        <location line="+51"/>
         <source>Idle</source>
         <translation>Menganggur</translation>
     </message>
     <message>
         <location line="+1"/>
         <location line="+46"/>
-        <location line="+7762"/>
+        <location line="+7771"/>
         <location line="+1256"/>
         <source>Not connected</source>
         <translation>Tidak terhubung</translation>
     </message>
     <message>
-        <location line="-9061"/>
+        <location line="-9070"/>
         <source>Connecting…</source>
         <translation>Menghubungkan…</translation>
     </message>
@@ -1830,27 +1830,27 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location line="+4"/>
-        <location line="+6145"/>
+        <location line="+6154"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>Lightning tidak dapat membaca berkas yang dipilih.</translation>
     </message>
     <message>
-        <location line="-6151"/>
+        <location line="-6160"/>
         <location line="+23"/>
-        <location line="+6143"/>
+        <location line="+6152"/>
         <source>A room-key import is already in progress.</source>
         <translation>Impor kunci ruang sedang berlangsung.</translation>
     </message>
     <message>
-        <location line="-6163"/>
-        <location line="+6164"/>
+        <location line="-6172"/>
+        <location line="+6173"/>
         <location line="+1276"/>
         <source>Not signed in.</source>
         <translation>Belum masuk.</translation>
     </message>
     <message>
-        <location line="-7435"/>
+        <location line="-7444"/>
         <source>Room-key import failed.</source>
         <translation>Impor kunci ruang gagal.</translation>
     </message>
@@ -1915,7 +1915,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1668"/>
+        <location line="+1677"/>
         <source>The image is too large — %1×%1 at most.</source>
         <translation>Gambar terlalu besar — maksimal %1×%1.</translation>
     </message>
@@ -1936,19 +1936,19 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Gunakan tanggal yang valid dengan format YYYY-MM-DD, dengan “Dari” tidak setelah “Sampai”.</translation>
     </message>
     <message>
-        <location line="-8614"/>
-        <location line="+3755"/>
+        <location line="-8619"/>
+        <location line="+3751"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-4719"/>
-        <location line="+8252"/>
+        <location line="-4715"/>
+        <location line="+8257"/>
         <source>All tab slots are in use. Close a tab before opening another.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7287"/>
+        <location line="-7292"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Ini adalah notifikasi uji. Jika Anda dapat membacanya, notifikasi desktop berfungsi.</translation>
     </message>
@@ -1973,7 +1973,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Bergabung ke %1</translation>
     </message>
     <message>
-        <location line="+843"/>
+        <location line="+839"/>
         <source>The room-key import stopped because the account changed.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2117,7 +2117,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location line="+8"/>
-        <location line="+2622"/>
+        <location line="+2631"/>
         <location line="+41"/>
         <location line="+201"/>
         <source>This build has no Rust SDK backend.</source>
@@ -2383,8 +2383,8 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Nama tampilan dibatasi hingga %1 karakter.</translation>
     </message>
     <message>
-        <location line="-7242"/>
-        <location line="+7410"/>
+        <location line="-7251"/>
+        <location line="+7419"/>
         <location line="+988"/>
         <location line="+568"/>
         <source>That account is not signed in on this device.</source>
@@ -5578,6 +5578,11 @@ Orientasi EXIF: %4</translation>
     </message>
     <message>
         <location line="+3"/>
+        <source>Joining is paused until the identities here are verified</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Joining isn&apos;t available</source>
         <translation>Bergabung tidak tersedia</translation>
     </message>
@@ -5643,6 +5648,11 @@ Orientasi EXIF: %4</translation>
         <location line="+2"/>
         <source>Encrypted calls aren&apos;t available in this build.</source>
         <translation>Panggilan terenkripsi tidak tersedia di build ini.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+4"/>
@@ -6231,6 +6241,11 @@ Orientasi EXIF: %4</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>This build can&apos;t carry call media.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6653,7 +6668,7 @@ Orientasi EXIF: %4</translation>
 <context>
     <name>CallStage</name>
     <message>
-        <location filename="../qml/CallStage.qml" line="+402"/>
+        <location filename="../qml/CallStage.qml" line="+422"/>
         <source>Nobody to show here yet</source>
         <translation>Belum ada yang ditampilkan di sini</translation>
     </message>
@@ -6673,12 +6688,12 @@ Orientasi EXIF: %4</translation>
         <translation>%1 orang yang menelepon</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>MatrixRTC</source>
         <translation>MatrixRTC</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+7"/>
         <source>MatrixRTC call: media goes through a call server</source>
         <translation>Panggilan MatrixRTC: media melewati server panggilan</translation>
     </message>
@@ -6688,7 +6703,7 @@ Orientasi EXIF: %4</translation>
         <translation>Menghubungkan kembali…</translation>
     </message>
     <message>
-        <location line="-367"/>
+        <location line="-372"/>
         <source>Media from an unidentified participant is being dropped because their call key hasn&apos;t reached this device.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6743,7 +6758,17 @@ Orientasi EXIF: %4</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+385"/>
+        <location line="+344"/>
+        <source>MatrixRTC — identity check pending</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Someone here hasn&apos;t been verified yet, so their media may not be audible or visible.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+39"/>
         <source>This call is end-to-end encrypted.</source>
         <translation>Panggilan ini terenkripsi ujung-ke-ujung.</translation>
     </message>
@@ -14336,6 +14361,11 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location line="+3"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Joining isn&apos;t available.</source>
         <translation>Bergabung tidak tersedia.</translation>
     </message>
@@ -23997,26 +24027,6 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
 <context>
     <name>QuickSwitcher</name>
     <message>
-        <location filename="../src/models/QuickSwitcherModel.cpp" line="+224"/>
-        <source>Invitation</source>
-        <translation>Undangan</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Space</source>
-        <translation>Space</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Direct message</source>
-        <translation>Pesan langsung</translation>
-    </message>
-    <message>
-        <location line="+37"/>
-        <source>Not in your rooms. Preview it before joining</source>
-        <translation>Tidak ada di ruangan Anda. Pratinjau sebelum bergabung</translation>
-    </message>
-    <message>
         <location filename="../qml/QuickSwitcher.qml" line="+162"/>
         <source>Open Settings</source>
         <translation>Buka Pengaturan</translation>
@@ -24027,7 +24037,80 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Tindakan aplikasi</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+92"/>
+        <source>Discover rooms</source>
+        <translation>Temukan ruang</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Browse the public room directory</source>
+        <translation>Jelajahi direktori ruang publik</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Join a room by address…</source>
+        <translation>Gabung ruang lewat alamat…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>#room:server, !roomid or a Matrix link</source>
+        <translation>#ruang:server, !idruang atau tautan Matrix</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Search messages…</source>
+        <translation>Cari pesan…</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Chat background…</source>
+        <translation>Latar belakang obrolan…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Your own picture behind every room</source>
+        <translation>Gambar Anda sendiri di belakang setiap ruang</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Chat background for this room…</source>
+        <translation>Latar belakang obrolan untuk ruang ini…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Only the room you have open</source>
+        <translation>Hanya ruang yang sedang Anda buka</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Create your own theme…</source>
+        <translation>Buat tema Anda sendiri…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Colours and gradients, in Appearance</source>
+        <translation>Warna dan gradien, di Tampilan</translation>
+    </message>
+    <message>
+        <location line="+123"/>
+        <source>Account</source>
+        <translation>Akun</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+45"/>
+        <location line="+11"/>
+        <source>Appearance</source>
+        <translation>Tampilan</translation>
+    </message>
+    <message>
+        <location line="-281"/>
+        <location line="+226"/>
+        <source>Layout</source>
+        <translation>Tata letak</translation>
+    </message>
+    <message>
+        <location line="-268"/>
         <source>Saved messages</source>
         <translation>Pesan tersimpan</translation>
     </message>
@@ -24084,13 +24167,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Gunakan tata letak yang ringkas</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <location line="+226"/>
-        <source>Layout</source>
-        <translation>Tata letak</translation>
-    </message>
-    <message>
-        <location line="-216"/>
+        <location line="+11"/>
         <source>Move thread to side view</source>
         <translation>Pindahkan utas ke tampilan samping</translation>
     </message>
@@ -24132,67 +24209,12 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Lompat ke pesan asli</translation>
     </message>
     <message>
-        <location line="+10"/>
-        <source>Discover rooms</source>
-        <translation>Temukan ruang</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Browse the public room directory</source>
-        <translation>Jelajahi direktori ruang publik</translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>Join a room by address…</source>
-        <translation>Gabung ruang lewat alamat…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>#room:server, !roomid or a Matrix link</source>
-        <translation>#ruang:server, !idruang atau tautan Matrix</translation>
-    </message>
-    <message>
-        <location line="+10"/>
-        <source>Search messages…</source>
-        <translation>Cari pesan…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+31"/>
         <source>Server-side history search</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+11"/>
-        <source>Chat background…</source>
-        <translation>Latar belakang obrolan…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Your own picture behind every room</source>
-        <translation>Gambar Anda sendiri di belakang setiap ruang</translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Chat background for this room…</source>
-        <translation>Latar belakang obrolan untuk ruang ini…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Only the room you have open</source>
-        <translation>Hanya ruang yang sedang Anda buka</translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <source>Create your own theme…</source>
-        <translation>Buat tema Anda sendiri…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Colours and gradients, in Appearance</source>
-        <translation>Warna dan gradien, di Tampilan</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="+46"/>
         <source>New workspace</source>
         <translation type="unfinished"></translation>
     </message>
@@ -24237,19 +24259,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+14"/>
-        <source>Account</source>
-        <translation>Akun</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <location line="+45"/>
-        <location line="+11"/>
-        <source>Appearance</source>
-        <translation>Tampilan</translation>
-    </message>
-    <message>
-        <location line="-54"/>
+        <location line="+17"/>
         <source>Chat</source>
         <translation>Obrolan</translation>
     </message>
@@ -24401,7 +24411,12 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Tidak ada ruangan, orang, atau Space yang cocok</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+50"/>
+        <source>No matching rooms</source>
+        <translation>Tidak ada ruang yang cocok</translation>
+    </message>
+    <message>
+        <location line="-49"/>
         <source>Type to search your rooms</source>
         <translation>Ketik untuk mencari di ruang Anda</translation>
     </message>
@@ -24416,12 +24431,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Cari ruang publik</translation>
     </message>
     <message>
-        <location line="+12"/>
-        <source>No matching rooms</source>
-        <translation>Tidak ada ruang yang cocok</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+13"/>
         <source>No matching people</source>
         <translation>Tidak ada orang yang cocok</translation>
     </message>
@@ -24461,6 +24471,26 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <location line="+17"/>
         <source>commands</source>
         <translation>perintah</translation>
+    </message>
+    <message>
+        <location filename="../src/models/QuickSwitcherModel.cpp" line="+224"/>
+        <source>Invitation</source>
+        <translation>Undangan</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Space</source>
+        <translation>Space</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Direct message</source>
+        <translation>Pesan langsung</translation>
+    </message>
+    <message>
+        <location line="+37"/>
+        <source>Not in your rooms. Preview it before joining</source>
+        <translation>Tidak ada di ruangan Anda. Pratinjau sebelum bergabung</translation>
     </message>
 </context>
 <context>
@@ -26388,7 +26418,17 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
 <context>
     <name>RoomCallBanner</name>
     <message>
-        <location filename="../qml/RoomCallBanner.qml" line="+38"/>
+        <location filename="../qml/RoomCallBanner.qml" line="+45"/>
+        <source>Stable MatrixRTC call</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Joining is paused until the identities here are verified</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>This build can&apos;t join Matrix calls</source>
         <translation>Build ini tidak dapat bergabung dengan panggilan Matrix</translation>
     </message>
@@ -26408,7 +26448,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Tidak dapat menghubungi layanan panggilan homeserver ini, sehingga panggilan tidak tersedia</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>This call has ended</source>
         <translation>Panggilan ini telah berakhir</translation>
     </message>
@@ -26503,18 +26543,23 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>%1 orang yang menelepon</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+33"/>
         <source>Try again</source>
         <translation>Coba lagi</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+13"/>
+        <source>Call settings</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>Join</source>
         <translation>Gabung</translation>
     </message>
     <message>
-        <location line="+9"/>
-        <location line="+47"/>
+        <location line="+10"/>
+        <location line="+48"/>
         <source>Move call here</source>
         <translation type="unfinished"></translation>
     </message>
@@ -39074,7 +39119,7 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
 <context>
     <name>SfuCallController</name>
     <message>
-        <location filename="../src/calls/SfuCallController.cpp" line="+928"/>
+        <location filename="../src/calls/SfuCallController.cpp" line="+931"/>
         <location line="+446"/>
         <location line="+190"/>
         <source>Screen sharing isn&apos;t available on this desktop.</source>
@@ -39143,12 +39188,12 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
         <translation>Izin kamera ditolak. Periksa pengaturan privasi kamera desktop Anda, lalu nyalakan kamera lagi.</translation>
     </message>
     <message>
-        <location line="+517"/>
+        <location line="+521"/>
         <source>Calling isn&apos;t available on this homeserver.</source>
         <translation>Panggilan tidak tersedia di server rumah ini.</translation>
     </message>
     <message>
-        <location line="-605"/>
+        <location line="-609"/>
         <source>Too many attempts. Try again in a moment.</source>
         <translation>Terlalu banyak upaya. Coba lagi sebentar lagi.</translation>
     </message>
@@ -39264,13 +39309,13 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
     </message>
     <message>
         <location line="+8"/>
-        <location line="+562"/>
+        <location line="+566"/>
         <location line="+371"/>
         <source>Couldn&apos;t connect to the call.</source>
         <translation>Tidak dapat tersambung ke panggilan.</translation>
     </message>
     <message>
-        <location line="-931"/>
+        <location line="-935"/>
         <source>The calling service is having trouble.</source>
         <translation>Layanan panggilan mengalami masalah.</translation>
     </message>
@@ -39341,12 +39386,12 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
     </message>
     <message>
         <location line="+6"/>
-        <location line="+105"/>
+        <location line="+107"/>
         <source>This build can&apos;t join Matrix calls.</source>
         <translation>Build ini tidak dapat bergabung dengan panggilan Matrix.</translation>
     </message>
     <message>
-        <location line="-103"/>
+        <location line="-105"/>
         <source>Still checking whether calling is available here. Try again in a moment.</source>
         <translation>Masih memeriksa apakah panggilan tersedia di sini. Coba lagi sebentar lagi.</translation>
     </message>
@@ -39367,18 +39412,23 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
     </message>
     <message>
         <location line="+2"/>
-        <location line="+97"/>
+        <location line="+99"/>
         <location line="+5"/>
         <source>This build has no calling media support.</source>
         <translation>Bangunan ini tidak memiliki dukungan media panggilan.</translation>
     </message>
     <message>
-        <location line="-100"/>
+        <location line="-102"/>
         <source>Calls aren&apos;t available while this account uses a proxy.</source>
         <translation>Panggilan tidak tersedia selama akun ini menggunakan proxy.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>You don&apos;t have permission to start or join calls in this room. A room admin can raise your power level in it.</source>
         <translation>Anda tidak memiliki izin untuk memulai atau bergabung ke panggilan di ruang ini. Admin ruang dapat menaikkan level daya Anda di dalamnya.</translation>
     </message>
@@ -39393,7 +39443,7 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
         <translation>Panggilan belum siap.</translation>
     </message>
     <message>
-        <location line="+758"/>
+        <location line="+760"/>
         <source>You can share your screen once the call has reconnected.</source>
         <translation>Anda dapat berbagi layar setelah panggilan tersambung kembali.</translation>
     </message>
@@ -39403,7 +39453,7 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
         <translation>Suara panggilan berhenti: keluaran suara komputer ini terputus. Suara berlanjut saat keluaran tersedia lagi; jika tidak, keluar lalu bergabung kembali ke panggilan.</translation>
     </message>
     <message>
-        <location line="+3511"/>
+        <location line="+3696"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>Suara berbagi layar dinonaktifkan: paket ini tidak memiliki plugin penangkapan audio yang diperlukan.</translation>
     </message>
@@ -39483,7 +39533,7 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
         <translation>Panggilan ditolak.</translation>
     </message>
     <message>
-        <location line="+544"/>
+        <location line="+583"/>
         <location line="+141"/>
         <location line="+5"/>
         <location line="+7"/>
@@ -39674,12 +39724,12 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7729"/>
+        <location line="-7957"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>Ruangan ini dienkripsi, dan panggilan terenkripsi belum tersedia di build ini.</translation>
     </message>
     <message>
-        <location line="+285"/>
+        <location line="+289"/>
         <source>Couldn&apos;t announce you in the call.</source>
         <translation>Tidak dapat mengumumkan Anda dalam panggilan.</translation>
     </message>
@@ -47555,138 +47605,7 @@ Audiens yang diusulkan
 <context>
     <name>TimelinePane</name>
     <message>
-        <location filename="../qml/SpaceLobby.qml" line="-520"/>
-        <location filename="../qml/TimelinePane.qml" line="+1582"/>
-        <location line="+6023"/>
-        <source>Space</source>
-        <translation>Space</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+128"/>
-        <source>%n room(s)</source>
-        <comment>rooms inside a Space</comment>
-        <translation>
-            <numerusform>%n ruang</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="-310"/>
-        <source>ROOMS AND SPACES</source>
-        <translation>RUANG DAN SPACE</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+11"/>
-        <source>%n selected</source>
-        <translation>
-            <numerusform>%n dipilih</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+21"/>
-        <location filename="../qml/TimelinePane.qml" line="+495"/>
-        <source>Remove</source>
-        <translation>Keluarkan</translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <location line="+651"/>
-        <source>Mark as not suggested</source>
-        <translation>Tandai tidak disarankan</translation>
-    </message>
-    <message>
-        <location line="-650"/>
-        <location line="+651"/>
-        <source>Mark as suggested</source>
-        <translation>Tandai disarankan</translation>
-    </message>
-    <message>
-        <location line="-640"/>
-        <source>Search names and descriptions</source>
-        <translation>Cari nama dan deskripsi</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Search rooms and spaces</source>
-        <translation>Cari ruang dan Space</translation>
-    </message>
-    <message>
-        <location line="+64"/>
-        <source>No rooms or spaces match “%1”.</source>
-        <translation>Tidak ada ruang atau Space yang cocok dengan “%1”.</translation>
-    </message>
-    <message>
-        <location line="+26"/>
-        <location line="+265"/>
-        <source>No rooms yet</source>
-        <translation>Belum ada ruang</translation>
-    </message>
-    <message>
-        <location line="-256"/>
-        <source>Create a room here or add one of your existing rooms to organise it under this Space.</source>
-        <translation>Buat ruang di sini atau tambahkan salah satu ruang Anda yang sudah ada untuk mengaturnya di bawah Space ini.</translation>
-    </message>
-    <message>
-        <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-7505"/>
-        <location line="+5"/>
-        <location line="+7677"/>
-        <source>Room</source>
-        <translation>Ruang</translation>
-    </message>
-    <message>
-        <location line="+256"/>
-        <source>Suggested</source>
-        <translation>Disarankan</translation>
-    </message>
-    <message numerus="yes">
-        <location line="-176"/>
-        <source>Space · %n room(s)</source>
-        <translation>
-            <numerusform>Space · %n ruang</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+4"/>
-        <source>Space · %n room(s) inside</source>
-        <translation>
-            <numerusform>Space · %n ruang di dalamnya</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+4"/>
-        <source>%n member(s)</source>
-        <translation>
-            <numerusform>%n anggota</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+65"/>
-        <source>Request pending</source>
-        <translation>Permintaan tertunda</translation>
-    </message>
-    <message>
-        <location line="+22"/>
-        <source>Ask to join</source>
-        <translation>Minta bergabung</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Join</source>
-        <translation>Gabung</translation>
-    </message>
-    <message>
-        <location line="+146"/>
-        <source>Select %1</source>
-        <translation>Pilih %1</translation>
-    </message>
-    <message>
-        <location filename="../qml/TimelinePane.qml" line="-7679"/>
-        <location line="+985"/>
-        <source>Home</source>
-        <translation>Beranda</translation>
-    </message>
-    <message>
-        <location line="-515"/>
+        <location filename="../qml/TimelinePane.qml" line="+1068"/>
         <source>Seen by 1 person</source>
         <translation>Dilihat oleh 1 orang</translation>
     </message>
@@ -47703,13 +47622,20 @@ Audiens yang diusulkan
         </translation>
     </message>
     <message>
-        <location line="+363"/>
-        <location line="+65"/>
-        <source>View profile</source>
-        <translation>Lihat profil</translation>
+        <location filename="../qml/SpaceLobby.qml" line="-520"/>
+        <location filename="../qml/TimelinePane.qml" line="+400"/>
+        <location line="+6023"/>
+        <source>Space</source>
+        <translation>Space</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location filename="../qml/TimelinePane.qml" line="-7007"/>
+        <location line="+985"/>
+        <source>Home</source>
+        <translation>Beranda</translation>
+    </message>
+    <message>
+        <location line="+47"/>
         <source>Room encrypted</source>
         <translation>Ruang terenkripsi</translation>
     </message>
@@ -47903,13 +47829,7 @@ Audiens yang diusulkan
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+4"/>
-        <location line="+301"/>
-        <source>Dismiss</source>
-        <translation>Tutup</translation>
-    </message>
-    <message>
-        <location line="-296"/>
+        <location line="+9"/>
         <source>Dismiss this call notice</source>
         <translation type="unfinished"></translation>
     </message>
@@ -47999,17 +47919,7 @@ Audiens yang diusulkan
         <translation>Bergabung…</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Join space</source>
-        <translation>Gabung ke space</translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Join the space this room belongs to</source>
-        <translation>Gabung ke space tempat ruang ini berada</translation>
-    </message>
-    <message>
-        <location line="+8"/>
+        <location line="+20"/>
         <source>Dismiss this notice for this Space</source>
         <translation>Tutup pemberitahuan ini untuk Space ini</translation>
     </message>
@@ -48135,18 +48045,18 @@ Audiens yang diusulkan
     </message>
     <message>
         <location line="+3007"/>
-        <source>Downloading files…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+0"/>
         <location line="+27"/>
         <location line="+470"/>
         <source>Loading older messages…</source>
         <translation>Memuat pesan lama…</translation>
     </message>
     <message>
-        <location line="-468"/>
+        <location line="-497"/>
+        <source>Downloading files…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+29"/>
         <source>Offline — older messages need the server</source>
         <translation type="unfinished"></translation>
     </message>
@@ -48225,16 +48135,8 @@ Audiens yang diusulkan
         <source>Return to the newest message</source>
         <translation>Kembali ke pesan terbaru</translation>
     </message>
-    <message>
-        <location line="+81"/>
-        <location line="+218"/>
-        <location line="+1316"/>
-        <location line="+77"/>
-        <source>Cancel</source>
-        <translation>Batal</translation>
-    </message>
     <message numerus="yes">
-        <location line="-1409"/>
+        <location line="+283"/>
         <source>%n message(s) selected</source>
         <translation>
             <numerusform>%n pesan dipilih</numerusform>
@@ -48286,12 +48188,7 @@ Audiens yang diusulkan
         <translation>Pilih gambar banner</translation>
     </message>
     <message>
-        <location line="+3"/>
-        <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
-        <translation>Gambar (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
-    </message>
-    <message>
-        <location line="+44"/>
+        <location line="+47"/>
         <source>Crop the banner</source>
         <translation>Pangkas spanduk</translation>
     </message>
@@ -48326,7 +48223,27 @@ Audiens yang diusulkan
         <translation>Banner tidak dapat disimpan (%1).</translation>
     </message>
     <message numerus="yes">
-        <location line="+62"/>
+        <location line="+501"/>
+        <source>Remove %n room(s) from %1?</source>
+        <translation>
+            <numerusform>Hapus %n ruangan dari %1?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+85"/>
+        <source>You are the only administrator. If you leave, nobody will be able to change this Space&apos;s settings or manage its rooms and members. Make someone else an administrator first.</source>
+        <translation>Anda satu-satunya administrator. Jika Anda keluar, tidak ada yang dapat mengubah pengaturan Space ini atau mengelola ruang dan anggotanya. Jadikan orang lain administrator terlebih dahulu.</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../qml/SpaceLobby.qml" line="+128"/>
+        <source>%n room(s)</source>
+        <comment>rooms inside a Space</comment>
+        <translation>
+            <numerusform>%n ruang</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../qml/TimelinePane.qml" line="-524"/>
         <source>%n joined room(s)</source>
         <comment>joined rooms inside a Space</comment>
         <translation>
@@ -48379,17 +48296,27 @@ Audiens yang diusulkan
         <translation>Tampilkan spanduk</translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+295"/>
+        <source>People in this Space</source>
+        <translation>Orang di Space ini</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Members of the Space itself. Its rooms each have their own members.</source>
+        <translation>Anggota Space itu sendiri. Setiap ruangnya memiliki anggotanya masing-masing.</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>Showing the first 60 of %1.</source>
+        <translation>Menampilkan 60 pertama dari %1.</translation>
+    </message>
+    <message>
+        <location line="-304"/>
         <source>Choose Space avatar</source>
         <translation>Pilih avatar Space</translation>
     </message>
     <message>
-        <location line="+3"/>
-        <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</source>
-        <translation>Gambar (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</translation>
-    </message>
-    <message>
-        <location line="+16"/>
+        <location line="+19"/>
         <source>Avatar</source>
         <translation>Avatar</translation>
     </message>
@@ -48404,12 +48331,7 @@ Audiens yang diusulkan
         <translation>Ganti avatar Space</translation>
     </message>
     <message>
-        <location line="+5"/>
-        <source>Only Space admins can change this.</source>
-        <translation>Hanya admin Space yang dapat mengubah ini.</translation>
-    </message>
-    <message>
-        <location line="+5"/>
+        <location line="+10"/>
         <source>Remove avatar</source>
         <translation>Hapus avatar</translation>
     </message>
@@ -48424,32 +48346,32 @@ Audiens yang diusulkan
         <translation>Nama</translation>
     </message>
     <message>
-        <location line="+20"/>
-        <source>Rename</source>
-        <translation>Ganti nama</translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location line="+23"/>
         <source>Space name</source>
         <translation>Nama Space</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-3"/>
+        <source>Rename</source>
+        <translation>Ganti nama</translation>
+    </message>
+    <message>
+        <location line="+12"/>
         <source>Topic</source>
         <translation>Topik</translation>
     </message>
     <message>
-        <location line="+19"/>
-        <source>Save</source>
-        <translation>Simpan</translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location line="+22"/>
         <source>Space topic</source>
         <translation>Topik Space</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="-3"/>
+        <source>Save</source>
+        <translation>Simpan</translation>
+    </message>
+    <message>
+        <location line="+27"/>
         <location line="+305"/>
         <source>Leave Space</source>
         <translation>Tinggalkan Space</translation>
@@ -48460,56 +48382,168 @@ Audiens yang diusulkan
         <translation>Meninggalkan Space tidak menghapus ruang di dalamnya.</translation>
     </message>
     <message>
-        <location line="+126"/>
-        <source>People in this Space</source>
-        <translation>Orang di Space ini</translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>Members of the Space itself. Its rooms each have their own members.</source>
-        <translation>Anggota Space itu sendiri. Setiap ruangnya memiliki anggotanya masing-masing.</translation>
-    </message>
-    <message>
-        <location line="+29"/>
-        <source>Showing the first 60 of %1.</source>
-        <translation>Menampilkan 60 pertama dari %1.</translation>
+        <location filename="../qml/SpaceLobby.qml" line="-310"/>
+        <source>ROOMS AND SPACES</source>
+        <translation>RUANG DAN SPACE</translation>
     </message>
     <message numerus="yes">
-        <location line="+28"/>
-        <source>Remove %n room(s) from %1?</source>
+        <location line="+11"/>
+        <source>%n selected</source>
         <translation>
-            <numerusform>Hapus %n ruangan dari %1?</numerusform>
+            <numerusform>%n dipilih</numerusform>
         </translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+21"/>
+        <location filename="../qml/TimelinePane.qml" line="+222"/>
+        <source>Remove</source>
+        <translation>Keluarkan</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <location line="+651"/>
+        <source>Mark as not suggested</source>
+        <translation>Tandai tidak disarankan</translation>
+    </message>
+    <message>
+        <location line="-650"/>
+        <location line="+651"/>
+        <source>Mark as suggested</source>
+        <translation>Tandai disarankan</translation>
+    </message>
+    <message>
+        <location line="-640"/>
+        <source>Search names and descriptions</source>
+        <translation>Cari nama dan deskripsi</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Search rooms and spaces</source>
+        <translation>Cari ruang dan Space</translation>
+    </message>
+    <message>
+        <location line="+64"/>
+        <source>No rooms or spaces match “%1”.</source>
+        <translation>Tidak ada ruang atau Space yang cocok dengan “%1”.</translation>
+    </message>
+    <message>
+        <location line="+26"/>
+        <location line="+265"/>
+        <source>No rooms yet</source>
+        <translation>Belum ada ruang</translation>
+    </message>
+    <message>
+        <location line="-256"/>
+        <source>Create a room here or add one of your existing rooms to organise it under this Space.</source>
+        <translation>Buat ruang di sini atau tambahkan salah satu ruang Anda yang sudah ada untuk mengaturnya di bawah Space ini.</translation>
+    </message>
+    <message>
+        <location line="+299"/>
+        <location filename="../qml/TimelinePane.qml" line="-7505"/>
+        <location line="+5"/>
+        <location line="+7677"/>
+        <source>Room</source>
+        <translation>Ruang</translation>
+    </message>
+    <message>
+        <location line="+256"/>
+        <source>Suggested</source>
+        <translation>Disarankan</translation>
+    </message>
+    <message numerus="yes">
+        <location line="-176"/>
+        <source>Space · %n room(s)</source>
+        <translation>
+            <numerusform>Space · %n ruang</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>Space · %n room(s) inside</source>
+        <translation>
+            <numerusform>Space · %n ruang di dalamnya</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>%n member(s)</source>
+        <translation>
+            <numerusform>%n anggota</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+65"/>
+        <source>Request pending</source>
+        <translation>Permintaan tertunda</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Ask to join</source>
+        <translation>Minta bergabung</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Join</source>
+        <translation>Gabung</translation>
+    </message>
+    <message>
+        <location line="+146"/>
+        <source>Select %1</source>
+        <translation>Pilih %1</translation>
+    </message>
+    <message>
+        <location filename="../qml/TimelinePane.qml" line="-198"/>
+        <source>The rooms keep existing and you stay in them — they just leave this Space&apos;s list.</source>
+        <translation>Ruangnya tetap ada dan Anda tetap di dalamnya — hanya keluar dari daftar Space ini.</translation>
+    </message>
+    <message>
+        <location line="-1520"/>
+        <location line="+218"/>
+        <location line="+1316"/>
+        <location line="+77"/>
+        <source>Cancel</source>
+        <translation>Batal</translation>
+    </message>
+    <message>
+        <location line="-6625"/>
+        <location line="+65"/>
+        <source>View profile</source>
+        <translation>Lihat profil</translation>
+    </message>
+    <message>
+        <location line="+5842"/>
+        <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
+        <translation>Gambar (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
+    </message>
+    <message>
+        <location line="+288"/>
+        <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</source>
+        <translation>Gambar (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</translation>
+    </message>
+    <message>
+        <location line="+39"/>
+        <source>Only Space admins can change this.</source>
+        <translation>Hanya admin Space yang dapat mengubah ini.</translation>
+    </message>
+    <message>
+        <location line="+352"/>
+        <source>Leave %1?</source>
+        <translation>Tinggalkan %1?</translation>
+    </message>
+    <message>
+        <location line="-60"/>
         <location line="+61"/>
         <location line="+87"/>
         <source>this Space</source>
         <translation>Space ini</translation>
     </message>
     <message>
-        <location line="-140"/>
-        <source>The rooms keep existing and you stay in them — they just leave this Space&apos;s list.</source>
-        <translation>Ruangnya tetap ada dan Anda tetap di dalamnya — hanya keluar dari daftar Space ini.</translation>
-    </message>
-    <message>
-        <location line="+52"/>
-        <source>Leave %1?</source>
-        <translation>Tinggalkan %1?</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="-79"/>
         <source>The rooms inside stay untouched.</source>
         <translation>Ruang di dalamnya tidak tersentuh.</translation>
     </message>
     <message>
-        <location line="+14"/>
-        <source>You are the only administrator. If you leave, nobody will be able to change this Space&apos;s settings or manage its rooms and members. Make someone else an administrator first.</source>
-        <translation>Anda satu-satunya administrator. Jika Anda keluar, tidak ada yang dapat mengubah pengaturan Space ini atau mengelola ruang dan anggotanya. Jadikan orang lain administrator terlebih dahulu.</translation>
-    </message>
-    <message>
-        <location line="+64"/>
+        <location line="+78"/>
         <source>Add a room to %1</source>
         <translation>Tambahkan ruang ke %1</translation>
     </message>
@@ -48552,6 +48586,22 @@ Audiens yang diusulkan
         <location line="+189"/>
         <source>Drop files to attach</source>
         <translation>Lepaskan berkas untuk melampirkannya</translation>
+    </message>
+    <message>
+        <location line="-5805"/>
+        <source>Join space</source>
+        <translation>Gabung ke space</translation>
+    </message>
+    <message>
+        <location line="-286"/>
+        <location line="+301"/>
+        <source>Dismiss</source>
+        <translation>Tutup</translation>
+    </message>
+    <message>
+        <location line="-4"/>
+        <source>Join the space this room belongs to</source>
+        <translation>Gabung ke space tempat ruang ini berada</translation>
     </message>
 </context>
 <context>

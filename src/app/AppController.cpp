@@ -4305,11 +4305,7 @@ true, ringSeconds, acceptOffered,
                 const bool wasOpen = !roomId.isEmpty() && roomId == m_currentRoomId;
                 if (m_panes)
                     m_panes->noteMembershipLoss(roomId, loss);
-                if (wasOpen)
-                    closeCurrentRoomNoLongerIn(roomId);
-                else if (m_voicePlayback->active()
-                         && m_voicePlayback->roomId() == roomId)
-                    m_voicePlayback->stop();
+                closeCurrentRoomNoLongerIn(roomId);
                 const QString notice =
                     lightning::rooms::membershipLostNotice(loss, roomName, wasOpen);
                 if (!notice.isEmpty())
@@ -8555,6 +8551,15 @@ void AppController::closeCurrentRoomNoLongerIn(const QString &roomId)
     if (m_voicePlayback && m_voicePlayback->active()
         && m_voicePlayback->roomId() == roomId)
         m_voicePlayback->stop();
+    if (m_groupCall && m_groupCall->active()
+        && m_groupCall->roomId() == roomId)
+        m_groupCall->leave();
+    if (m_calls && m_calls->activeRoomId() == roomId) {
+        if (m_calls->state() == CallController::State::Ringing)
+            m_calls->rejectIncoming();
+        else
+            m_calls->hangup();
+    }
     if (m_panes && m_panes->paneForRoom(roomId)) {
         m_panes->refreshAvailability();
     } else if (m_currentRoomId == roomId) {

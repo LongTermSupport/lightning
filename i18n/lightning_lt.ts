@@ -1601,7 +1601,7 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12558"/>
+        <location filename="../src/app/AppController.cpp" line="+12563"/>
         <source>Room invitation</source>
         <translation>Kvietimas į kambarį</translation>
     </message>
@@ -1725,7 +1725,7 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
         <translation>Įeinantis skambutis</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-9454"/>
+        <location filename="../src/app/AppController.cpp" line="-9459"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>Atsijungimas atšauktas, nes paskyra pasikeitė. Nieko iš naujo nenustatyta.</translation>
     </message>
@@ -1770,20 +1770,20 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
         <translation>Nepavyko išsaugoti rodomo pavadinimo. Bandykite dar kartą.</translation>
     </message>
     <message>
-        <location line="+55"/>
+        <location line="+51"/>
         <source>Idle</source>
         <translation>Tuščia eiga</translation>
     </message>
     <message>
         <location line="+1"/>
         <location line="+46"/>
-        <location line="+7762"/>
+        <location line="+7771"/>
         <location line="+1256"/>
         <source>Not connected</source>
         <translation>Neprisijungęs</translation>
     </message>
     <message>
-        <location line="-9061"/>
+        <location line="-9070"/>
         <source>Connecting…</source>
         <translation>Jungiamasi…</translation>
     </message>
@@ -1854,27 +1854,27 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
     </message>
     <message>
         <location line="+4"/>
-        <location line="+6145"/>
+        <location line="+6154"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>Lightning nepavyko nuskaityti pasirinkto failo.</translation>
     </message>
     <message>
-        <location line="-6151"/>
+        <location line="-6160"/>
         <location line="+23"/>
-        <location line="+6143"/>
+        <location line="+6152"/>
         <source>A room-key import is already in progress.</source>
         <translation>Jau vyksta kambario rakto importavimas.</translation>
     </message>
     <message>
-        <location line="-6163"/>
-        <location line="+6164"/>
+        <location line="-6172"/>
+        <location line="+6173"/>
         <location line="+1276"/>
         <source>Not signed in.</source>
         <translation>Neprisijungęs.</translation>
     </message>
     <message>
-        <location line="-7435"/>
+        <location line="-7444"/>
         <source>Room-key import failed.</source>
         <translation>Nepavyko importuoti kambario rakto.</translation>
     </message>
@@ -1939,7 +1939,7 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1668"/>
+        <location line="+1677"/>
         <source>The image is too large — %1×%1 at most.</source>
         <translation>Paveikslėlis per didelis – daugiausia %1×%1.</translation>
     </message>
@@ -1960,19 +1960,19 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
         <translation>Naudokite tikras datas formatu YYYY-MM-DD, kai „Nuo“ nėra vėlesnė už „Iki“.</translation>
     </message>
     <message>
-        <location line="-8614"/>
-        <location line="+3755"/>
+        <location line="-8619"/>
+        <location line="+3751"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-4719"/>
-        <location line="+8252"/>
+        <location line="-4715"/>
+        <location line="+8257"/>
         <source>All tab slots are in use. Close a tab before opening another.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7287"/>
+        <location line="-7292"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Tai bandomasis pranešimas. Jei jį matote, darbalaukio pranešimai veikia.</translation>
     </message>
@@ -1997,7 +1997,7 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
         <translation>Prisijungta prie %1</translation>
     </message>
     <message>
-        <location line="+843"/>
+        <location line="+839"/>
         <source>The room-key import stopped because the account changed.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2141,7 +2141,7 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
     </message>
     <message>
         <location line="+8"/>
-        <location line="+2622"/>
+        <location line="+2631"/>
         <location line="+41"/>
         <location line="+201"/>
         <source>This build has no Rust SDK backend.</source>
@@ -2407,8 +2407,8 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
         <translation>Rodomi pavadinimai apriboti iki %1 simbolių.</translation>
     </message>
     <message>
-        <location line="-7242"/>
-        <location line="+7410"/>
+        <location line="-7251"/>
+        <location line="+7419"/>
         <location line="+988"/>
         <location line="+568"/>
         <source>That account is not signed in on this device.</source>
@@ -5624,6 +5624,11 @@ EXIF orientacija: %4</translation>
     </message>
     <message>
         <location line="+3"/>
+        <source>Joining is paused until the identities here are verified</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Joining isn&apos;t available</source>
         <translation>Prisijungti negalima</translation>
     </message>
@@ -5689,6 +5694,11 @@ EXIF orientacija: %4</translation>
         <location line="+2"/>
         <source>Encrypted calls aren&apos;t available in this build.</source>
         <translation>Šifruoti skambučiai šioje versijoje negalimi.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+4"/>
@@ -6279,6 +6289,11 @@ EXIF orientacija: %4</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>This build can&apos;t carry call media.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6701,7 +6716,7 @@ EXIF orientacija: %4</translation>
 <context>
     <name>CallStage</name>
     <message>
-        <location filename="../qml/CallStage.qml" line="+402"/>
+        <location filename="../qml/CallStage.qml" line="+422"/>
         <source>Nobody to show here yet</source>
         <translation>Dar nėra ką čia parodyti</translation>
     </message>
@@ -6721,12 +6736,12 @@ EXIF orientacija: %4</translation>
         <translation>Skambutyje dalyvauja %1 žmonių</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>MatrixRTC</source>
         <translation>MatrixRTC</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+7"/>
         <source>MatrixRTC call: media goes through a call server</source>
         <translation>MatrixRTC skambutis: medija eina per skambučių serverį</translation>
     </message>
@@ -6736,7 +6751,7 @@ EXIF orientacija: %4</translation>
         <translation>Jungiamasi iš naujo…</translation>
     </message>
     <message>
-        <location line="-367"/>
+        <location line="-372"/>
         <source>Media from an unidentified participant is being dropped because their call key hasn&apos;t reached this device.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6791,7 +6806,17 @@ EXIF orientacija: %4</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+385"/>
+        <location line="+344"/>
+        <source>MatrixRTC — identity check pending</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Someone here hasn&apos;t been verified yet, so their media may not be audible or visible.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+39"/>
         <source>This call is end-to-end encrypted.</source>
         <translation>Šis skambutis visapusiškai šifruotas.</translation>
     </message>
@@ -14440,6 +14465,11 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
     </message>
     <message>
         <location line="+3"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Joining isn&apos;t available.</source>
         <translation>Prisijungti negalima.</translation>
     </message>
@@ -24175,26 +24205,6 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
 <context>
     <name>QuickSwitcher</name>
     <message>
-        <location filename="../src/models/QuickSwitcherModel.cpp" line="+224"/>
-        <source>Invitation</source>
-        <translation>Kvietimas</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Space</source>
-        <translation>Erdvė</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Direct message</source>
-        <translation>Tiesioginis pokalbis</translation>
-    </message>
-    <message>
-        <location line="+37"/>
-        <source>Not in your rooms. Preview it before joining</source>
-        <translation>Ne jūsų kambariuose. Prieš prisijungdami peržiūrėkite</translation>
-    </message>
-    <message>
         <location filename="../qml/QuickSwitcher.qml" line="+162"/>
         <source>Open Settings</source>
         <translation>Atidarykite Nustatymai</translation>
@@ -24205,7 +24215,80 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Taikymo veiksmas</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+92"/>
+        <source>Discover rooms</source>
+        <translation>Atraskite kambarius</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Browse the public room directory</source>
+        <translation>Naršyti viešų kambarių katalogą</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Join a room by address…</source>
+        <translation>Prisijunkite prie kambario pagal adresą…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>#room:server, !roomid or a Matrix link</source>
+        <translation>#kambarys:serveris, !roomid arba Matrix nuoroda</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Search messages…</source>
+        <translation>Ieškoti žinučių…</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Chat background…</source>
+        <translation>Pokalbio fonas…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Your own picture behind every room</source>
+        <translation>Jūsų paveikslėlis už kiekvieno kambario</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Chat background for this room…</source>
+        <translation>Šio kambario pokalbio fonas…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Only the room you have open</source>
+        <translation>Tik atidarytas kambarys</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Create your own theme…</source>
+        <translation>Sukurti savo temą…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Colours and gradients, in Appearance</source>
+        <translation>Spalvos ir gradientai skiltyje Išvaizda</translation>
+    </message>
+    <message>
+        <location line="+123"/>
+        <source>Account</source>
+        <translation>Paskyra</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+45"/>
+        <location line="+11"/>
+        <source>Appearance</source>
+        <translation>Išvaizda</translation>
+    </message>
+    <message>
+        <location line="-281"/>
+        <location line="+226"/>
+        <source>Layout</source>
+        <translation>Išdėstymas</translation>
+    </message>
+    <message>
+        <location line="-268"/>
         <source>Saved messages</source>
         <translation>Išsaugoti pranešimai</translation>
     </message>
@@ -24262,13 +24345,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Naudokite kompaktišką išdėstymą</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <location line="+226"/>
-        <source>Layout</source>
-        <translation>Išdėstymas</translation>
-    </message>
-    <message>
-        <location line="-216"/>
+        <location line="+11"/>
         <source>Move thread to side view</source>
         <translation>Perkelti giją į šoninį vaizdą</translation>
     </message>
@@ -24310,67 +24387,12 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Pereiti prie pradinio pranešimo</translation>
     </message>
     <message>
-        <location line="+10"/>
-        <source>Discover rooms</source>
-        <translation>Atraskite kambarius</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Browse the public room directory</source>
-        <translation>Naršyti viešų kambarių katalogą</translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>Join a room by address…</source>
-        <translation>Prisijunkite prie kambario pagal adresą…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>#room:server, !roomid or a Matrix link</source>
-        <translation>#kambarys:serveris, !roomid arba Matrix nuoroda</translation>
-    </message>
-    <message>
-        <location line="+10"/>
-        <source>Search messages…</source>
-        <translation>Ieškoti žinučių…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+31"/>
         <source>Server-side history search</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+11"/>
-        <source>Chat background…</source>
-        <translation>Pokalbio fonas…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Your own picture behind every room</source>
-        <translation>Jūsų paveikslėlis už kiekvieno kambario</translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Chat background for this room…</source>
-        <translation>Šio kambario pokalbio fonas…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Only the room you have open</source>
-        <translation>Tik atidarytas kambarys</translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <source>Create your own theme…</source>
-        <translation>Sukurti savo temą…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Colours and gradients, in Appearance</source>
-        <translation>Spalvos ir gradientai skiltyje Išvaizda</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="+46"/>
         <source>New workspace</source>
         <translation type="unfinished"></translation>
     </message>
@@ -24415,19 +24437,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+14"/>
-        <source>Account</source>
-        <translation>Paskyra</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <location line="+45"/>
-        <location line="+11"/>
-        <source>Appearance</source>
-        <translation>Išvaizda</translation>
-    </message>
-    <message>
-        <location line="-54"/>
+        <location line="+17"/>
         <source>Chat</source>
         <translation>Pokalbiai</translation>
     </message>
@@ -24581,7 +24591,12 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Nėra atitinkančių kambarių, žmonių ar erdvių</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+50"/>
+        <source>No matching rooms</source>
+        <translation>Nėra atitinkamų kambarių</translation>
+    </message>
+    <message>
+        <location line="-49"/>
         <source>Type to search your rooms</source>
         <translation>Įveskite norėdami ieškoti savo kambarių</translation>
     </message>
@@ -24596,12 +24611,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Ieškoti viešų kambarių</translation>
     </message>
     <message>
-        <location line="+12"/>
-        <source>No matching rooms</source>
-        <translation>Nėra atitinkamų kambarių</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+13"/>
         <source>No matching people</source>
         <translation>Nėra atitinkančių žmonių</translation>
     </message>
@@ -24643,6 +24653,26 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <location line="+17"/>
         <source>commands</source>
         <translation>komandos</translation>
+    </message>
+    <message>
+        <location filename="../src/models/QuickSwitcherModel.cpp" line="+224"/>
+        <source>Invitation</source>
+        <translation>Kvietimas</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Space</source>
+        <translation>Erdvė</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Direct message</source>
+        <translation>Tiesioginis pokalbis</translation>
+    </message>
+    <message>
+        <location line="+37"/>
+        <source>Not in your rooms. Preview it before joining</source>
+        <translation>Ne jūsų kambariuose. Prieš prisijungdami peržiūrėkite</translation>
     </message>
 </context>
 <context>
@@ -26592,7 +26622,17 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
 <context>
     <name>RoomCallBanner</name>
     <message>
-        <location filename="../qml/RoomCallBanner.qml" line="+38"/>
+        <location filename="../qml/RoomCallBanner.qml" line="+45"/>
+        <source>Stable MatrixRTC call</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Joining is paused until the identities here are verified</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>This build can&apos;t join Matrix calls</source>
         <translation>Ši versija negali prisijungti prie Matrix skambučių</translation>
     </message>
@@ -26612,7 +26652,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Nepavyko pasiekti šio namų serverio skambučių paslaugos, todėl skambinti negalima</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>This call has ended</source>
         <translation>Šis skambutis baigėsi</translation>
     </message>
@@ -26707,18 +26747,23 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Skambutyje dalyvauja %1 žmonių</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+33"/>
         <source>Try again</source>
         <translation>Bandyti dar kartą</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+13"/>
+        <source>Call settings</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>Join</source>
         <translation>Prisijunk</translation>
     </message>
     <message>
-        <location line="+9"/>
-        <location line="+47"/>
+        <location line="+10"/>
+        <location line="+48"/>
         <source>Move call here</source>
         <translation type="unfinished"></translation>
     </message>
@@ -39380,7 +39425,7 @@ Escape ir keli klavišai, kuriuos naudoja pati Lightning, yra rezervuoti. Klavi�
 <context>
     <name>SfuCallController</name>
     <message>
-        <location filename="../src/calls/SfuCallController.cpp" line="+928"/>
+        <location filename="../src/calls/SfuCallController.cpp" line="+931"/>
         <location line="+446"/>
         <location line="+190"/>
         <source>Screen sharing isn&apos;t available on this desktop.</source>
@@ -39449,12 +39494,12 @@ Escape ir keli klavišai, kuriuos naudoja pati Lightning, yra rezervuoti. Klavi�
         <translation>Leidimas naudoti kamerą atmestas. Patikrinkite darbalaukio kameros privatumo nustatymus ir vėl įjunkite kamerą.</translation>
     </message>
     <message>
-        <location line="+517"/>
+        <location line="+521"/>
         <source>Calling isn&apos;t available on this homeserver.</source>
         <translation>Šiame namų serveryje skambinti negalima.</translation>
     </message>
     <message>
-        <location line="-605"/>
+        <location line="-609"/>
         <source>Too many attempts. Try again in a moment.</source>
         <translation>Per daug bandymų. Po akimirkos bandykite dar kartą.</translation>
     </message>
@@ -39570,13 +39615,13 @@ Escape ir keli klavišai, kuriuos naudoja pati Lightning, yra rezervuoti. Klavi�
     </message>
     <message>
         <location line="+8"/>
-        <location line="+562"/>
+        <location line="+566"/>
         <location line="+371"/>
         <source>Couldn&apos;t connect to the call.</source>
         <translation>Nepavyko prisijungti prie skambučio.</translation>
     </message>
     <message>
-        <location line="-931"/>
+        <location line="-935"/>
         <source>The calling service is having trouble.</source>
         <translation>Skambinimo tarnyba turi problemų.</translation>
     </message>
@@ -39647,12 +39692,12 @@ Escape ir keli klavišai, kuriuos naudoja pati Lightning, yra rezervuoti. Klavi�
     </message>
     <message>
         <location line="+6"/>
-        <location line="+105"/>
+        <location line="+107"/>
         <source>This build can&apos;t join Matrix calls.</source>
         <translation>Ši versija negali prisijungti prie Matrix skambučių.</translation>
     </message>
     <message>
-        <location line="-103"/>
+        <location line="-105"/>
         <source>Still checking whether calling is available here. Try again in a moment.</source>
         <translation>Vis dar tikrinama, ar čia galima skambinti. Po akimirkos bandykite dar kartą.</translation>
     </message>
@@ -39673,18 +39718,23 @@ Escape ir keli klavišai, kuriuos naudoja pati Lightning, yra rezervuoti. Klavi�
     </message>
     <message>
         <location line="+2"/>
-        <location line="+97"/>
+        <location line="+99"/>
         <location line="+5"/>
         <source>This build has no calling media support.</source>
         <translation>Ši programos versija nepalaiko skambučių medijos.</translation>
     </message>
     <message>
-        <location line="-100"/>
+        <location line="-102"/>
         <source>Calls aren&apos;t available while this account uses a proxy.</source>
         <translation>Skambučiai negalimi, kol ši paskyra naudoja tarpinį serverį.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>You don&apos;t have permission to start or join calls in this room. A room admin can raise your power level in it.</source>
         <translation>Neturite teisės pradėti skambučių šiame kambaryje ar jungtis prie jų. Kambario administratorius gali pakelti jūsų galios lygį.</translation>
     </message>
@@ -39699,7 +39749,7 @@ Escape ir keli klavišai, kuriuos naudoja pati Lightning, yra rezervuoti. Klavi�
         <translation>Skambinti dar neparengta.</translation>
     </message>
     <message>
-        <location line="+758"/>
+        <location line="+760"/>
         <source>You can share your screen once the call has reconnected.</source>
         <translation>Ekraną galėsite bendrinti, kai skambutis vėl prisijungs.</translation>
     </message>
@@ -39709,7 +39759,7 @@ Escape ir keli klavišai, kuriuos naudoja pati Lightning, yra rezervuoti. Klavi�
         <translation>Skambučio garsas sustojo: šio kompiuterio garso išvestis atsijungė. Jis tęsis, kai išvestis vėl bus prieinama; jei ne, išeikite iš skambučio ir prisijunkite iš naujo.</translation>
     </message>
     <message>
-        <location line="+3511"/>
+        <location line="+3696"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>Bendrinant ekraną garsas išjungtas: šiame pakete nėra reikiamų garso fiksavimo papildinių.</translation>
     </message>
@@ -39789,7 +39839,7 @@ Escape ir keli klavišai, kuriuos naudoja pati Lightning, yra rezervuoti. Klavi�
         <translation>Skambutis atmestas.</translation>
     </message>
     <message>
-        <location line="+544"/>
+        <location line="+583"/>
         <location line="+141"/>
         <location line="+5"/>
         <location line="+7"/>
@@ -39980,12 +40030,12 @@ Escape ir keli klavišai, kuriuos naudoja pati Lightning, yra rezervuoti. Klavi�
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7729"/>
+        <location line="-7957"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>Šis kambarys yra užšifruotas, o šifruoti skambučiai šioje versijoje dar nepasiekiami.</translation>
     </message>
     <message>
-        <location line="+285"/>
+        <location line="+289"/>
         <source>Couldn&apos;t announce you in the call.</source>
         <translation>Nepavyko jūsų paskelbti skambučio metu.</translation>
     </message>
@@ -47981,148 +48031,7 @@ Siūloma auditorija
 <context>
     <name>TimelinePane</name>
     <message>
-        <location filename="../qml/SpaceLobby.qml" line="-520"/>
-        <location filename="../qml/TimelinePane.qml" line="+1582"/>
-        <location line="+6023"/>
-        <source>Space</source>
-        <translation>Erdvė</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+128"/>
-        <source>%n room(s)</source>
-        <comment>rooms inside a Space</comment>
-        <translation>
-            <numerusform>%n kambarys</numerusform>
-            <numerusform>%n kambariai</numerusform>
-            <numerusform>%n kambarių</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="-310"/>
-        <source>ROOMS AND SPACES</source>
-        <translation>KAMBARIAI IR ERDVĖS</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+11"/>
-        <source>%n selected</source>
-        <translation>
-            <numerusform>%n pasirinktas</numerusform>
-            <numerusform>%n pasirinkti</numerusform>
-            <numerusform>%n pasirinkta</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+21"/>
-        <location filename="../qml/TimelinePane.qml" line="+495"/>
-        <source>Remove</source>
-        <translation>Pašalinti</translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <location line="+651"/>
-        <source>Mark as not suggested</source>
-        <translation>Pažymėti kaip nesiūlomą</translation>
-    </message>
-    <message>
-        <location line="-650"/>
-        <location line="+651"/>
-        <source>Mark as suggested</source>
-        <translation>Pažymėti kaip siūlomą</translation>
-    </message>
-    <message>
-        <location line="-640"/>
-        <source>Search names and descriptions</source>
-        <translation>Ieškokite pavadinimų ir aprašymų</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Search rooms and spaces</source>
-        <translation>Ieškokite kambarių ir erdvių</translation>
-    </message>
-    <message>
-        <location line="+64"/>
-        <source>No rooms or spaces match “%1”.</source>
-        <translation>Nė vienas kambarys ar erdvė neatitinka „%1“.</translation>
-    </message>
-    <message>
-        <location line="+26"/>
-        <location line="+265"/>
-        <source>No rooms yet</source>
-        <translation>Kambarių dar nėra</translation>
-    </message>
-    <message>
-        <location line="-256"/>
-        <source>Create a room here or add one of your existing rooms to organise it under this Space.</source>
-        <translation>Sukurkite kambarį čia arba pridėkite vieną iš esamų kambarių, kad sutvarkytumėte jį šioje erdvėje.</translation>
-    </message>
-    <message>
-        <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-7505"/>
-        <location line="+5"/>
-        <location line="+7677"/>
-        <source>Room</source>
-        <translation>Kambarys</translation>
-    </message>
-    <message>
-        <location line="+256"/>
-        <source>Suggested</source>
-        <translation>Siūloma</translation>
-    </message>
-    <message numerus="yes">
-        <location line="-176"/>
-        <source>Space · %n room(s)</source>
-        <translation>
-            <numerusform>Erdvė · %n kambarys</numerusform>
-            <numerusform>Erdvė · %n kambariai</numerusform>
-            <numerusform>Erdvė · %n kambarių</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+4"/>
-        <source>Space · %n room(s) inside</source>
-        <translation>
-            <numerusform>Erdvė · %n kambarys viduje</numerusform>
-            <numerusform>Erdvė · %n kambariai viduje</numerusform>
-            <numerusform>Erdvė · %n kambarių viduje</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+4"/>
-        <source>%n member(s)</source>
-        <translation>
-            <numerusform>%n narys</numerusform>
-            <numerusform>%n nariai</numerusform>
-            <numerusform>%n narių</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+65"/>
-        <source>Request pending</source>
-        <translation>Užklausa laukiama</translation>
-    </message>
-    <message>
-        <location line="+22"/>
-        <source>Ask to join</source>
-        <translation>Paprašykite prisijungti</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Join</source>
-        <translation>Prisijunk</translation>
-    </message>
-    <message>
-        <location line="+146"/>
-        <source>Select %1</source>
-        <translation>Pasirinkite %1</translation>
-    </message>
-    <message>
-        <location filename="../qml/TimelinePane.qml" line="-7679"/>
-        <location line="+985"/>
-        <source>Home</source>
-        <translation>Pradžia</translation>
-    </message>
-    <message>
-        <location line="-515"/>
+        <location filename="../qml/TimelinePane.qml" line="+1068"/>
         <source>Seen by 1 person</source>
         <translation>Matė 1 žmogus</translation>
     </message>
@@ -48141,13 +48050,20 @@ Siūloma auditorija
         </translation>
     </message>
     <message>
-        <location line="+363"/>
-        <location line="+65"/>
-        <source>View profile</source>
-        <translation>Peržiūrėti profilį</translation>
+        <location filename="../qml/SpaceLobby.qml" line="-520"/>
+        <location filename="../qml/TimelinePane.qml" line="+400"/>
+        <location line="+6023"/>
+        <source>Space</source>
+        <translation>Erdvė</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location filename="../qml/TimelinePane.qml" line="-7007"/>
+        <location line="+985"/>
+        <source>Home</source>
+        <translation>Pradžia</translation>
+    </message>
+    <message>
+        <location line="+47"/>
         <source>Room encrypted</source>
         <translation>Kambarys užšifruotas</translation>
     </message>
@@ -48341,13 +48257,7 @@ Siūloma auditorija
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+4"/>
-        <location line="+301"/>
-        <source>Dismiss</source>
-        <translation>Paslėpti</translation>
-    </message>
-    <message>
-        <location line="-296"/>
+        <location line="+9"/>
         <source>Dismiss this call notice</source>
         <translation type="unfinished"></translation>
     </message>
@@ -48437,17 +48347,7 @@ Siūloma auditorija
         <translation>Prisijungiama…</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Join space</source>
-        <translation>Prisijungti prie erdvės</translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Join the space this room belongs to</source>
-        <translation>Prisijungti prie erdvės, kuriai priklauso šis kambarys</translation>
-    </message>
-    <message>
-        <location line="+8"/>
+        <location line="+20"/>
         <source>Dismiss this notice for this Space</source>
         <translation>Nebe rodyti šio pranešimo šiai erdvei</translation>
     </message>
@@ -48573,18 +48473,18 @@ Siūloma auditorija
     </message>
     <message>
         <location line="+3007"/>
-        <source>Downloading files…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+0"/>
         <location line="+27"/>
         <location line="+470"/>
         <source>Loading older messages…</source>
         <translation>Įkeliamos senesnės žinutės…</translation>
     </message>
     <message>
-        <location line="-468"/>
+        <location line="-497"/>
+        <source>Downloading files…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+29"/>
         <source>Offline — older messages need the server</source>
         <translation type="unfinished"></translation>
     </message>
@@ -48663,16 +48563,8 @@ Siūloma auditorija
         <source>Return to the newest message</source>
         <translation>Grįžti į naujausią žinutę</translation>
     </message>
-    <message>
-        <location line="+81"/>
-        <location line="+218"/>
-        <location line="+1316"/>
-        <location line="+77"/>
-        <source>Cancel</source>
-        <translation>Atšaukti</translation>
-    </message>
     <message numerus="yes">
-        <location line="-1409"/>
+        <location line="+283"/>
         <source>%n message(s) selected</source>
         <translation>
             <numerusform>Pasirinkta %n žinutė</numerusform>
@@ -48726,12 +48618,7 @@ Siūloma auditorija
         <translation>Pasirinkite reklamjuostės vaizdą</translation>
     </message>
     <message>
-        <location line="+3"/>
-        <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
-        <translation>Paveikslėliai (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
-    </message>
-    <message>
-        <location line="+44"/>
+        <location line="+47"/>
         <source>Crop the banner</source>
         <translation>Apkarpykite reklamjuostę</translation>
     </message>
@@ -48766,7 +48653,31 @@ Siūloma auditorija
         <translation>Reklamjuostės išsaugoti nepavyko (%1).</translation>
     </message>
     <message numerus="yes">
-        <location line="+62"/>
+        <location line="+501"/>
+        <source>Remove %n room(s) from %1?</source>
+        <translation>
+            <numerusform>Pašalinti %n kambarį iš %1?</numerusform>
+            <numerusform>Pašalinti %n kambarius iš %1?</numerusform>
+            <numerusform>Pašalinti %n kambarių iš %1?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+85"/>
+        <source>You are the only administrator. If you leave, nobody will be able to change this Space&apos;s settings or manage its rooms and members. Make someone else an administrator first.</source>
+        <translation>Jūs esate vienintelis administratorius. Jei išeisite, niekas negalės keisti šios erdvės nustatymų ar tvarkyti jos kambarių ir narių. Pirmiausia paskirkite administratoriumi ką nors kitą.</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../qml/SpaceLobby.qml" line="+128"/>
+        <source>%n room(s)</source>
+        <comment>rooms inside a Space</comment>
+        <translation>
+            <numerusform>%n kambarys</numerusform>
+            <numerusform>%n kambariai</numerusform>
+            <numerusform>%n kambarių</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../qml/TimelinePane.qml" line="-524"/>
         <source>%n joined room(s)</source>
         <comment>joined rooms inside a Space</comment>
         <translation>
@@ -48821,17 +48732,27 @@ Siūloma auditorija
         <translation>Rodyti reklamjuostę</translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+295"/>
+        <source>People in this Space</source>
+        <translation>Žmonės šioje erdvėje</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Members of the Space itself. Its rooms each have their own members.</source>
+        <translation>Pačios erdvės nariai. Kiekvienas jos kambarys turi savo narius.</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>Showing the first 60 of %1.</source>
+        <translation>Rodomi pirmieji 60 iš %1.</translation>
+    </message>
+    <message>
+        <location line="-304"/>
         <source>Choose Space avatar</source>
         <translation>Pasirinkti erdvės avatarą</translation>
     </message>
     <message>
-        <location line="+3"/>
-        <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</source>
-        <translation>Paveikslėliai (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</translation>
-    </message>
-    <message>
-        <location line="+16"/>
+        <location line="+19"/>
         <source>Avatar</source>
         <translation>Avataras</translation>
     </message>
@@ -48846,12 +48767,7 @@ Siūloma auditorija
         <translation>Keisti erdvės avatarą</translation>
     </message>
     <message>
-        <location line="+5"/>
-        <source>Only Space admins can change this.</source>
-        <translation>Tai keisti gali tik erdvės administratoriai.</translation>
-    </message>
-    <message>
-        <location line="+5"/>
+        <location line="+10"/>
         <source>Remove avatar</source>
         <translation>Pašalinti avatarą</translation>
     </message>
@@ -48866,32 +48782,32 @@ Siūloma auditorija
         <translation>Vardas</translation>
     </message>
     <message>
-        <location line="+20"/>
-        <source>Rename</source>
-        <translation>Pervardyti</translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location line="+23"/>
         <source>Space name</source>
         <translation>Erdvės pavadinimas</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-3"/>
+        <source>Rename</source>
+        <translation>Pervardyti</translation>
+    </message>
+    <message>
+        <location line="+12"/>
         <source>Topic</source>
         <translation>Tema</translation>
     </message>
     <message>
-        <location line="+19"/>
-        <source>Save</source>
-        <translation>Išsaugoti</translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location line="+22"/>
         <source>Space topic</source>
         <translation>Erdvės tema</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="-3"/>
+        <source>Save</source>
+        <translation>Išsaugoti</translation>
+    </message>
+    <message>
+        <location line="+27"/>
         <location line="+305"/>
         <source>Leave Space</source>
         <translation>Palikite erdvę</translation>
@@ -48902,58 +48818,176 @@ Siūloma auditorija
         <translation>Išėjus iš erdvės joje esantys kambariai nepašalinami.</translation>
     </message>
     <message>
-        <location line="+126"/>
-        <source>People in this Space</source>
-        <translation>Žmonės šioje erdvėje</translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>Members of the Space itself. Its rooms each have their own members.</source>
-        <translation>Pačios erdvės nariai. Kiekvienas jos kambarys turi savo narius.</translation>
-    </message>
-    <message>
-        <location line="+29"/>
-        <source>Showing the first 60 of %1.</source>
-        <translation>Rodomi pirmieji 60 iš %1.</translation>
+        <location filename="../qml/SpaceLobby.qml" line="-310"/>
+        <source>ROOMS AND SPACES</source>
+        <translation>KAMBARIAI IR ERDVĖS</translation>
     </message>
     <message numerus="yes">
-        <location line="+28"/>
-        <source>Remove %n room(s) from %1?</source>
+        <location line="+11"/>
+        <source>%n selected</source>
         <translation>
-            <numerusform>Pašalinti %n kambarį iš %1?</numerusform>
-            <numerusform>Pašalinti %n kambarius iš %1?</numerusform>
-            <numerusform>Pašalinti %n kambarių iš %1?</numerusform>
+            <numerusform>%n pasirinktas</numerusform>
+            <numerusform>%n pasirinkti</numerusform>
+            <numerusform>%n pasirinkta</numerusform>
         </translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+21"/>
+        <location filename="../qml/TimelinePane.qml" line="+222"/>
+        <source>Remove</source>
+        <translation>Pašalinti</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <location line="+651"/>
+        <source>Mark as not suggested</source>
+        <translation>Pažymėti kaip nesiūlomą</translation>
+    </message>
+    <message>
+        <location line="-650"/>
+        <location line="+651"/>
+        <source>Mark as suggested</source>
+        <translation>Pažymėti kaip siūlomą</translation>
+    </message>
+    <message>
+        <location line="-640"/>
+        <source>Search names and descriptions</source>
+        <translation>Ieškokite pavadinimų ir aprašymų</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Search rooms and spaces</source>
+        <translation>Ieškokite kambarių ir erdvių</translation>
+    </message>
+    <message>
+        <location line="+64"/>
+        <source>No rooms or spaces match “%1”.</source>
+        <translation>Nė vienas kambarys ar erdvė neatitinka „%1“.</translation>
+    </message>
+    <message>
+        <location line="+26"/>
+        <location line="+265"/>
+        <source>No rooms yet</source>
+        <translation>Kambarių dar nėra</translation>
+    </message>
+    <message>
+        <location line="-256"/>
+        <source>Create a room here or add one of your existing rooms to organise it under this Space.</source>
+        <translation>Sukurkite kambarį čia arba pridėkite vieną iš esamų kambarių, kad sutvarkytumėte jį šioje erdvėje.</translation>
+    </message>
+    <message>
+        <location line="+299"/>
+        <location filename="../qml/TimelinePane.qml" line="-7505"/>
+        <location line="+5"/>
+        <location line="+7677"/>
+        <source>Room</source>
+        <translation>Kambarys</translation>
+    </message>
+    <message>
+        <location line="+256"/>
+        <source>Suggested</source>
+        <translation>Siūloma</translation>
+    </message>
+    <message numerus="yes">
+        <location line="-176"/>
+        <source>Space · %n room(s)</source>
+        <translation>
+            <numerusform>Erdvė · %n kambarys</numerusform>
+            <numerusform>Erdvė · %n kambariai</numerusform>
+            <numerusform>Erdvė · %n kambarių</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>Space · %n room(s) inside</source>
+        <translation>
+            <numerusform>Erdvė · %n kambarys viduje</numerusform>
+            <numerusform>Erdvė · %n kambariai viduje</numerusform>
+            <numerusform>Erdvė · %n kambarių viduje</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>%n member(s)</source>
+        <translation>
+            <numerusform>%n narys</numerusform>
+            <numerusform>%n nariai</numerusform>
+            <numerusform>%n narių</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+65"/>
+        <source>Request pending</source>
+        <translation>Užklausa laukiama</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Ask to join</source>
+        <translation>Paprašykite prisijungti</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Join</source>
+        <translation>Prisijunk</translation>
+    </message>
+    <message>
+        <location line="+146"/>
+        <source>Select %1</source>
+        <translation>Pasirinkite %1</translation>
+    </message>
+    <message>
+        <location filename="../qml/TimelinePane.qml" line="-198"/>
+        <source>The rooms keep existing and you stay in them — they just leave this Space&apos;s list.</source>
+        <translation>Kambariai išlieka, o jūs juose liekate – jie tiesiog palieka šios erdvės sąrašą.</translation>
+    </message>
+    <message>
+        <location line="-1520"/>
+        <location line="+218"/>
+        <location line="+1316"/>
+        <location line="+77"/>
+        <source>Cancel</source>
+        <translation>Atšaukti</translation>
+    </message>
+    <message>
+        <location line="-6625"/>
+        <location line="+65"/>
+        <source>View profile</source>
+        <translation>Peržiūrėti profilį</translation>
+    </message>
+    <message>
+        <location line="+5842"/>
+        <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
+        <translation>Paveikslėliai (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
+    </message>
+    <message>
+        <location line="+288"/>
+        <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</source>
+        <translation>Paveikslėliai (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</translation>
+    </message>
+    <message>
+        <location line="+39"/>
+        <source>Only Space admins can change this.</source>
+        <translation>Tai keisti gali tik erdvės administratoriai.</translation>
+    </message>
+    <message>
+        <location line="+352"/>
+        <source>Leave %1?</source>
+        <translation>Išeiti iš %1?</translation>
+    </message>
+    <message>
+        <location line="-60"/>
         <location line="+61"/>
         <location line="+87"/>
         <source>this Space</source>
         <translation>ši erdvė</translation>
     </message>
     <message>
-        <location line="-140"/>
-        <source>The rooms keep existing and you stay in them — they just leave this Space&apos;s list.</source>
-        <translation>Kambariai išlieka, o jūs juose liekate – jie tiesiog palieka šios erdvės sąrašą.</translation>
-    </message>
-    <message>
-        <location line="+52"/>
-        <source>Leave %1?</source>
-        <translation>Išeiti iš %1?</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="-79"/>
         <source>The rooms inside stay untouched.</source>
         <translation>Kambariai viduje lieka nepaliesti.</translation>
     </message>
     <message>
-        <location line="+14"/>
-        <source>You are the only administrator. If you leave, nobody will be able to change this Space&apos;s settings or manage its rooms and members. Make someone else an administrator first.</source>
-        <translation>Jūs esate vienintelis administratorius. Jei išeisite, niekas negalės keisti šios erdvės nustatymų ar tvarkyti jos kambarių ir narių. Pirmiausia paskirkite administratoriumi ką nors kitą.</translation>
-    </message>
-    <message>
-        <location line="+64"/>
+        <location line="+78"/>
         <source>Add a room to %1</source>
         <translation>Pridėkite kambarį prie %1</translation>
     </message>
@@ -48996,6 +49030,22 @@ Siūloma auditorija
         <location line="+189"/>
         <source>Drop files to attach</source>
         <translation>Numeskite failus, kuriuos norite pridėti</translation>
+    </message>
+    <message>
+        <location line="-5805"/>
+        <source>Join space</source>
+        <translation>Prisijungti prie erdvės</translation>
+    </message>
+    <message>
+        <location line="-286"/>
+        <location line="+301"/>
+        <source>Dismiss</source>
+        <translation>Paslėpti</translation>
+    </message>
+    <message>
+        <location line="-4"/>
+        <source>Join the space this room belongs to</source>
+        <translation>Prisijungti prie erdvės, kuriai priklauso šis kambarys</translation>
     </message>
 </context>
 <context>

@@ -1601,7 +1601,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12558"/>
+        <location filename="../src/app/AppController.cpp" line="+12563"/>
         <source>Room invitation</source>
         <translation>Приглашение в комнату</translation>
     </message>
@@ -1725,7 +1725,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>Входящий вызов</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-9454"/>
+        <location filename="../src/app/AppController.cpp" line="-9459"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>Выход отменён, потому что учётная запись изменилась. Ничего не сброшено.</translation>
     </message>
@@ -1770,20 +1770,20 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>Не удалось сохранить отображаемое имя. Попробуйте ещё раз.</translation>
     </message>
     <message>
-        <location line="+55"/>
+        <location line="+51"/>
         <source>Idle</source>
         <translation>Простой</translation>
     </message>
     <message>
         <location line="+1"/>
         <location line="+46"/>
-        <location line="+7762"/>
+        <location line="+7771"/>
         <location line="+1256"/>
         <source>Not connected</source>
         <translation>Нет подключения</translation>
     </message>
     <message>
-        <location line="-9061"/>
+        <location line="-9070"/>
         <source>Connecting…</source>
         <translation>Подключение…</translation>
     </message>
@@ -1854,27 +1854,27 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+4"/>
-        <location line="+6145"/>
+        <location line="+6154"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>Lightning не смог прочитать выбранный файл.</translation>
     </message>
     <message>
-        <location line="-6151"/>
+        <location line="-6160"/>
         <location line="+23"/>
-        <location line="+6143"/>
+        <location line="+6152"/>
         <source>A room-key import is already in progress.</source>
         <translation>Импорт ключей комнат уже выполняется.</translation>
     </message>
     <message>
-        <location line="-6163"/>
-        <location line="+6164"/>
+        <location line="-6172"/>
+        <location line="+6173"/>
         <location line="+1276"/>
         <source>Not signed in.</source>
         <translation>Вход не выполнен.</translation>
     </message>
     <message>
-        <location line="-7435"/>
+        <location line="-7444"/>
         <source>Room-key import failed.</source>
         <translation>Не удалось импортировать ключи комнат.</translation>
     </message>
@@ -1939,7 +1939,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1668"/>
+        <location line="+1677"/>
         <source>The image is too large — %1×%1 at most.</source>
         <translation>Изображение слишком большое — не более %1×%1.</translation>
     </message>
@@ -1960,19 +1960,19 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>Используйте реальные даты в формате YYYY-MM-DD; дата «С» не должна быть позже даты «По».</translation>
     </message>
     <message>
-        <location line="-8614"/>
-        <location line="+3755"/>
+        <location line="-8619"/>
+        <location line="+3751"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-4719"/>
-        <location line="+8252"/>
+        <location line="-4715"/>
+        <location line="+8257"/>
         <source>All tab slots are in use. Close a tab before opening another.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7287"/>
+        <location line="-7292"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Это тестовое уведомление. Если вы его видите, уведомления на рабочем столе работают.</translation>
     </message>
@@ -1997,7 +1997,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>Вы вступили в %1</translation>
     </message>
     <message>
-        <location line="+843"/>
+        <location line="+839"/>
         <source>The room-key import stopped because the account changed.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2141,7 +2141,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+8"/>
-        <location line="+2622"/>
+        <location line="+2631"/>
         <location line="+41"/>
         <location line="+201"/>
         <source>This build has no Rust SDK backend.</source>
@@ -2407,8 +2407,8 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>Отображаемые имена ограничены %1 символами.</translation>
     </message>
     <message>
-        <location line="-7242"/>
-        <location line="+7410"/>
+        <location line="-7251"/>
+        <location line="+7419"/>
         <location line="+988"/>
         <location line="+568"/>
         <source>That account is not signed in on this device.</source>
@@ -5624,6 +5624,11 @@ EXIF orientation: %4</source>
     </message>
     <message>
         <location line="+3"/>
+        <source>Joining is paused until the identities here are verified</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Joining isn&apos;t available</source>
         <translation>Присоединиться нельзя</translation>
     </message>
@@ -5689,6 +5694,11 @@ EXIF orientation: %4</source>
         <location line="+2"/>
         <source>Encrypted calls aren&apos;t available in this build.</source>
         <translation>Зашифрованные звонки недоступны в этой сборке.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+4"/>
@@ -6279,6 +6289,11 @@ EXIF orientation: %4</source>
     </message>
     <message>
         <location line="+2"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>This build can&apos;t carry call media.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6701,7 +6716,7 @@ EXIF orientation: %4</source>
 <context>
     <name>CallStage</name>
     <message>
-        <location filename="../qml/CallStage.qml" line="+402"/>
+        <location filename="../qml/CallStage.qml" line="+422"/>
         <source>Nobody to show here yet</source>
         <translation>Здесь пока никого нет</translation>
     </message>
@@ -6721,12 +6736,12 @@ EXIF orientation: %4</source>
         <translation>%1 человек на звонке</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>MatrixRTC</source>
         <translation>MatrixRTC</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+7"/>
         <source>MatrixRTC call: media goes through a call server</source>
         <translation>Звонок MatrixRTC: медиаданные идут через сервер звонков</translation>
     </message>
@@ -6736,7 +6751,7 @@ EXIF orientation: %4</source>
         <translation>Повторное подключение…</translation>
     </message>
     <message>
-        <location line="-367"/>
+        <location line="-372"/>
         <source>Media from an unidentified participant is being dropped because their call key hasn&apos;t reached this device.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6791,7 +6806,17 @@ EXIF orientation: %4</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+385"/>
+        <location line="+344"/>
+        <source>MatrixRTC — identity check pending</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Someone here hasn&apos;t been verified yet, so their media may not be audible or visible.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+39"/>
         <source>This call is end-to-end encrypted.</source>
         <translation>Этот звонок зашифрован сквозным шифрованием.</translation>
     </message>
@@ -14440,6 +14465,11 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+3"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Joining isn&apos;t available.</source>
         <translation>Присоединение недоступно.</translation>
     </message>
@@ -24175,26 +24205,6 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>QuickSwitcher</name>
     <message>
-        <location filename="../src/models/QuickSwitcherModel.cpp" line="+224"/>
-        <source>Invitation</source>
-        <translation>Приглашение</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Space</source>
-        <translation>Пространство</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Direct message</source>
-        <translation>Личная переписка</translation>
-    </message>
-    <message>
-        <location line="+37"/>
-        <source>Not in your rooms. Preview it before joining</source>
-        <translation>Не в ваших комнатах. Посмотрите перед входом</translation>
-    </message>
-    <message>
         <location filename="../qml/QuickSwitcher.qml" line="+162"/>
         <source>Open Settings</source>
         <translation>Открыть настройки</translation>
@@ -24205,7 +24215,80 @@ Signing out and signing in again is the only fix.</source>
         <translation>Действие приложения</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+92"/>
+        <source>Discover rooms</source>
+        <translation>Найти комнаты</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Browse the public room directory</source>
+        <translation>Просмотреть каталог публичных комнат</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Join a room by address…</source>
+        <translation>Вступить в комнату по адресу…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>#room:server, !roomid or a Matrix link</source>
+        <translation>#комната:сервер, !идкомнаты или ссылка Matrix</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Search messages…</source>
+        <translation>Поиск сообщений…</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Chat background…</source>
+        <translation>Фон чата…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Your own picture behind every room</source>
+        <translation>Ваше собственное изображение за каждой комнатой</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Chat background for this room…</source>
+        <translation>Фон чата для этой комнаты…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Only the room you have open</source>
+        <translation>Только для открытой комнаты</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Create your own theme…</source>
+        <translation>Создать свою тему…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Colours and gradients, in Appearance</source>
+        <translation>Цвета и градиенты в разделе «Оформление»</translation>
+    </message>
+    <message>
+        <location line="+123"/>
+        <source>Account</source>
+        <translation>Учётная запись</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+45"/>
+        <location line="+11"/>
+        <source>Appearance</source>
+        <translation>Внешний вид</translation>
+    </message>
+    <message>
+        <location line="-281"/>
+        <location line="+226"/>
+        <source>Layout</source>
+        <translation>Разметка</translation>
+    </message>
+    <message>
+        <location line="-268"/>
         <source>Saved messages</source>
         <translation>Сохраненные сообщения</translation>
     </message>
@@ -24262,13 +24345,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>Используйте компактный макет</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <location line="+226"/>
-        <source>Layout</source>
-        <translation>Разметка</translation>
-    </message>
-    <message>
-        <location line="-216"/>
+        <location line="+11"/>
         <source>Move thread to side view</source>
         <translation>Переместить обсуждение на боковую панель</translation>
     </message>
@@ -24310,67 +24387,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>Перейти к исходному сообщению</translation>
     </message>
     <message>
-        <location line="+10"/>
-        <source>Discover rooms</source>
-        <translation>Найти комнаты</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Browse the public room directory</source>
-        <translation>Просмотреть каталог публичных комнат</translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>Join a room by address…</source>
-        <translation>Вступить в комнату по адресу…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>#room:server, !roomid or a Matrix link</source>
-        <translation>#комната:сервер, !идкомнаты или ссылка Matrix</translation>
-    </message>
-    <message>
-        <location line="+10"/>
-        <source>Search messages…</source>
-        <translation>Поиск сообщений…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+31"/>
         <source>Server-side history search</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+11"/>
-        <source>Chat background…</source>
-        <translation>Фон чата…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Your own picture behind every room</source>
-        <translation>Ваше собственное изображение за каждой комнатой</translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Chat background for this room…</source>
-        <translation>Фон чата для этой комнаты…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Only the room you have open</source>
-        <translation>Только для открытой комнаты</translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <source>Create your own theme…</source>
-        <translation>Создать свою тему…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Colours and gradients, in Appearance</source>
-        <translation>Цвета и градиенты в разделе «Оформление»</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="+46"/>
         <source>New workspace</source>
         <translation type="unfinished"></translation>
     </message>
@@ -24415,19 +24437,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+14"/>
-        <source>Account</source>
-        <translation>Учётная запись</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <location line="+45"/>
-        <location line="+11"/>
-        <source>Appearance</source>
-        <translation>Внешний вид</translation>
-    </message>
-    <message>
-        <location line="-54"/>
+        <location line="+17"/>
         <source>Chat</source>
         <translation>Чат</translation>
     </message>
@@ -24581,7 +24591,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>Нет подходящих комнат, людей или пространств</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+50"/>
+        <source>No matching rooms</source>
+        <translation>Подходящих комнат нет</translation>
+    </message>
+    <message>
+        <location line="-49"/>
         <source>Type to search your rooms</source>
         <translation>Введите текст, чтобы искать по вашим комнатам</translation>
     </message>
@@ -24596,12 +24611,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>Найти публичные комнаты</translation>
     </message>
     <message>
-        <location line="+12"/>
-        <source>No matching rooms</source>
-        <translation>Подходящих комнат нет</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+13"/>
         <source>No matching people</source>
         <translation>Нет подходящих людей</translation>
     </message>
@@ -24643,6 +24653,26 @@ Signing out and signing in again is the only fix.</source>
         <location line="+17"/>
         <source>commands</source>
         <translation>команды</translation>
+    </message>
+    <message>
+        <location filename="../src/models/QuickSwitcherModel.cpp" line="+224"/>
+        <source>Invitation</source>
+        <translation>Приглашение</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Space</source>
+        <translation>Пространство</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Direct message</source>
+        <translation>Личная переписка</translation>
+    </message>
+    <message>
+        <location line="+37"/>
+        <source>Not in your rooms. Preview it before joining</source>
+        <translation>Не в ваших комнатах. Посмотрите перед входом</translation>
     </message>
 </context>
 <context>
@@ -26592,7 +26622,17 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>RoomCallBanner</name>
     <message>
-        <location filename="../qml/RoomCallBanner.qml" line="+38"/>
+        <location filename="../qml/RoomCallBanner.qml" line="+45"/>
+        <source>Stable MatrixRTC call</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Joining is paused until the identities here are verified</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>This build can&apos;t join Matrix calls</source>
         <translation>Эта сборка не может присоединяться к вызовам Matrix.</translation>
     </message>
@@ -26612,7 +26652,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>Не удалось связаться со службой звонков этого домашнего сервера, поэтому звонки недоступны</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>This call has ended</source>
         <translation>Этот звонок завершен</translation>
     </message>
@@ -26707,18 +26747,23 @@ Signing out and signing in again is the only fix.</source>
         <translation>%1 человек на звонке</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+33"/>
         <source>Try again</source>
         <translation>Повторить</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+13"/>
+        <source>Call settings</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>Join</source>
         <translation>Вступить</translation>
     </message>
     <message>
-        <location line="+9"/>
-        <location line="+47"/>
+        <location line="+10"/>
+        <location line="+48"/>
         <source>Move call here</source>
         <translation type="unfinished"></translation>
     </message>
@@ -39380,7 +39425,7 @@ Escape и несколько клавиш, которые использует �
 <context>
     <name>SfuCallController</name>
     <message>
-        <location filename="../src/calls/SfuCallController.cpp" line="+928"/>
+        <location filename="../src/calls/SfuCallController.cpp" line="+931"/>
         <location line="+446"/>
         <location line="+190"/>
         <source>Screen sharing isn&apos;t available on this desktop.</source>
@@ -39449,12 +39494,12 @@ Escape и несколько клавиш, которые использует �
         <translation>В разрешении на камеру отказано. Проверьте настройки конфиденциальности камеры рабочего стола и снова включите камеру.</translation>
     </message>
     <message>
-        <location line="+517"/>
+        <location line="+521"/>
         <source>Calling isn&apos;t available on this homeserver.</source>
         <translation>Вызовы недоступны на этом домашнем сервере.</translation>
     </message>
     <message>
-        <location line="-605"/>
+        <location line="-609"/>
         <source>Too many attempts. Try again in a moment.</source>
         <translation>Слишком много попыток. Повторите попытку через минуту.</translation>
     </message>
@@ -39570,13 +39615,13 @@ Escape и несколько клавиш, которые использует �
     </message>
     <message>
         <location line="+8"/>
-        <location line="+562"/>
+        <location line="+566"/>
         <location line="+371"/>
         <source>Couldn&apos;t connect to the call.</source>
         <translation>Не удалось подключиться к звонку.</translation>
     </message>
     <message>
-        <location line="-931"/>
+        <location line="-935"/>
         <source>The calling service is having trouble.</source>
         <translation>У службы вызовов возникли проблемы.</translation>
     </message>
@@ -39647,12 +39692,12 @@ Escape и несколько клавиш, которые использует �
     </message>
     <message>
         <location line="+6"/>
-        <location line="+105"/>
+        <location line="+107"/>
         <source>This build can&apos;t join Matrix calls.</source>
         <translation>Эта сборка не может присоединяться к вызовам Matrix.</translation>
     </message>
     <message>
-        <location line="-103"/>
+        <location line="-105"/>
         <source>Still checking whether calling is available here. Try again in a moment.</source>
         <translation>Всё ещё проверяем, доступны ли здесь звонки. Попробуйте через некоторое время.</translation>
     </message>
@@ -39673,18 +39718,23 @@ Escape и несколько клавиш, которые использует �
     </message>
     <message>
         <location line="+2"/>
-        <location line="+97"/>
+        <location line="+99"/>
         <location line="+5"/>
         <source>This build has no calling media support.</source>
         <translation>В этой сборке нет поддержки вызовов мультимедиа.</translation>
     </message>
     <message>
-        <location line="-100"/>
+        <location line="-102"/>
         <source>Calls aren&apos;t available while this account uses a proxy.</source>
         <translation>Звонки недоступны, пока эта учётная запись использует прокси.</translation>
     </message>
     <message>
         <location line="+5"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>You don&apos;t have permission to start or join calls in this room. A room admin can raise your power level in it.</source>
         <translation>У вас нет прав начинать или присоединяться к звонкам в этой комнате. Администратор комнаты может повысить ваш уровень прав.</translation>
     </message>
@@ -39699,7 +39749,7 @@ Escape и несколько клавиш, которые использует �
         <translation>Звонок еще не готов.</translation>
     </message>
     <message>
-        <location line="+758"/>
+        <location line="+760"/>
         <source>You can share your screen once the call has reconnected.</source>
         <translation>Демонстрацию экрана можно начать, когда звонок переподключится.</translation>
     </message>
@@ -39709,7 +39759,7 @@ Escape и несколько клавиш, которые использует �
         <translation>Звук звонка остановлен: вывод звука на этом компьютере отключился. Он возобновится, когда вывод снова станет доступен; если нет — выйдите из звонка и присоединитесь снова.</translation>
     </message>
     <message>
-        <location line="+3511"/>
+        <location line="+3696"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>Звук демонстрации экрана отключён: в этом пакете отсутствуют необходимые плагины захвата звука.</translation>
     </message>
@@ -39789,7 +39839,7 @@ Escape и несколько клавиш, которые использует �
         <translation>Звонок был отклонён.</translation>
     </message>
     <message>
-        <location line="+544"/>
+        <location line="+583"/>
         <location line="+141"/>
         <location line="+5"/>
         <location line="+7"/>
@@ -39980,12 +40030,12 @@ Escape и несколько клавиш, которые использует �
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7729"/>
+        <location line="-7957"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>Эта комната зашифрована, и зашифрованные звонки в этой сборке пока недоступны.</translation>
     </message>
     <message>
-        <location line="+285"/>
+        <location line="+289"/>
         <source>Couldn&apos;t announce you in the call.</source>
         <translation>Не удалось объявить вас во время звонка.</translation>
     </message>
@@ -47981,148 +48031,7 @@ Proposed audience
 <context>
     <name>TimelinePane</name>
     <message>
-        <location filename="../qml/SpaceLobby.qml" line="-520"/>
-        <location filename="../qml/TimelinePane.qml" line="+1582"/>
-        <location line="+6023"/>
-        <source>Space</source>
-        <translation>Пространство</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+128"/>
-        <source>%n room(s)</source>
-        <comment>rooms inside a Space</comment>
-        <translation>
-            <numerusform>%n комната</numerusform>
-            <numerusform>%n комнаты</numerusform>
-            <numerusform>%n комнат</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="-310"/>
-        <source>ROOMS AND SPACES</source>
-        <translation>КОМНАТЫ И ПРОСТРАНСТВА</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+11"/>
-        <source>%n selected</source>
-        <translation>
-            <numerusform>Выбрано: %n</numerusform>
-            <numerusform>Выбрано: %n</numerusform>
-            <numerusform>Выбрано: %n</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+21"/>
-        <location filename="../qml/TimelinePane.qml" line="+495"/>
-        <source>Remove</source>
-        <translation>Убрать</translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <location line="+651"/>
-        <source>Mark as not suggested</source>
-        <translation>Снять пометку «рекомендуется»</translation>
-    </message>
-    <message>
-        <location line="-650"/>
-        <location line="+651"/>
-        <source>Mark as suggested</source>
-        <translation>Пометить как рекомендуемую</translation>
-    </message>
-    <message>
-        <location line="-640"/>
-        <source>Search names and descriptions</source>
-        <translation>Поиск по названиям и описаниям</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Search rooms and spaces</source>
-        <translation>Поиск комнат и пространств</translation>
-    </message>
-    <message>
-        <location line="+64"/>
-        <source>No rooms or spaces match “%1”.</source>
-        <translation>Ни одна комната или пространство не совпадает с «%1».</translation>
-    </message>
-    <message>
-        <location line="+26"/>
-        <location line="+265"/>
-        <source>No rooms yet</source>
-        <translation>Комнат пока нет</translation>
-    </message>
-    <message>
-        <location line="-256"/>
-        <source>Create a room here or add one of your existing rooms to organise it under this Space.</source>
-        <translation>Создайте комнату здесь или добавьте одну из существующих, чтобы организовать её в этом пространстве.</translation>
-    </message>
-    <message>
-        <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-7505"/>
-        <location line="+5"/>
-        <location line="+7677"/>
-        <source>Room</source>
-        <translation>Комната</translation>
-    </message>
-    <message>
-        <location line="+256"/>
-        <source>Suggested</source>
-        <translation>Рекомендуется</translation>
-    </message>
-    <message numerus="yes">
-        <location line="-176"/>
-        <source>Space · %n room(s)</source>
-        <translation>
-            <numerusform>Пространство · %n комната</numerusform>
-            <numerusform>Пространство · %n комнаты</numerusform>
-            <numerusform>Пространство · %n комнат</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+4"/>
-        <source>Space · %n room(s) inside</source>
-        <translation>
-            <numerusform>Пространство · внутри %n комната</numerusform>
-            <numerusform>Пространство · внутри %n комнаты</numerusform>
-            <numerusform>Пространство · внутри %n комнат</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location line="+4"/>
-        <source>%n member(s)</source>
-        <translation>
-            <numerusform>%n участник</numerusform>
-            <numerusform>%n участника</numerusform>
-            <numerusform>%n участников</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+65"/>
-        <source>Request pending</source>
-        <translation>Запрос ожидает</translation>
-    </message>
-    <message>
-        <location line="+22"/>
-        <source>Ask to join</source>
-        <translation>Запросить вступление</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Join</source>
-        <translation>Вступить</translation>
-    </message>
-    <message>
-        <location line="+146"/>
-        <source>Select %1</source>
-        <translation>Выбрать %1</translation>
-    </message>
-    <message>
-        <location filename="../qml/TimelinePane.qml" line="-7679"/>
-        <location line="+985"/>
-        <source>Home</source>
-        <translation>Главная</translation>
-    </message>
-    <message>
-        <location line="-515"/>
+        <location filename="../qml/TimelinePane.qml" line="+1068"/>
         <source>Seen by 1 person</source>
         <translation>Прочитал 1 человек</translation>
     </message>
@@ -48141,13 +48050,20 @@ Proposed audience
         </translation>
     </message>
     <message>
-        <location line="+363"/>
-        <location line="+65"/>
-        <source>View profile</source>
-        <translation>Посмотреть профиль</translation>
+        <location filename="../qml/SpaceLobby.qml" line="-520"/>
+        <location filename="../qml/TimelinePane.qml" line="+400"/>
+        <location line="+6023"/>
+        <source>Space</source>
+        <translation>Пространство</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location filename="../qml/TimelinePane.qml" line="-7007"/>
+        <location line="+985"/>
+        <source>Home</source>
+        <translation>Главная</translation>
+    </message>
+    <message>
+        <location line="+47"/>
         <source>Room encrypted</source>
         <translation>Комната зашифрована</translation>
     </message>
@@ -48341,13 +48257,7 @@ Proposed audience
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+4"/>
-        <location line="+301"/>
-        <source>Dismiss</source>
-        <translation>Скрыть</translation>
-    </message>
-    <message>
-        <location line="-296"/>
+        <location line="+9"/>
         <source>Dismiss this call notice</source>
         <translation type="unfinished"></translation>
     </message>
@@ -48437,17 +48347,7 @@ Proposed audience
         <translation>Вступление…</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Join space</source>
-        <translation>Присоединиться к пространству</translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Join the space this room belongs to</source>
-        <translation>Присоединиться к пространству, в которое входит эта комната</translation>
-    </message>
-    <message>
-        <location line="+8"/>
+        <location line="+20"/>
         <source>Dismiss this notice for this Space</source>
         <translation>Скрыть это уведомление для этого пространства</translation>
     </message>
@@ -48573,18 +48473,18 @@ Proposed audience
     </message>
     <message>
         <location line="+3007"/>
-        <source>Downloading files…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+0"/>
         <location line="+27"/>
         <location line="+470"/>
         <source>Loading older messages…</source>
         <translation>Загрузка более старых сообщений…</translation>
     </message>
     <message>
-        <location line="-468"/>
+        <location line="-497"/>
+        <source>Downloading files…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+29"/>
         <source>Offline — older messages need the server</source>
         <translation type="unfinished"></translation>
     </message>
@@ -48663,16 +48563,8 @@ Proposed audience
         <source>Return to the newest message</source>
         <translation>Вернуться к самому свежему сообщению</translation>
     </message>
-    <message>
-        <location line="+81"/>
-        <location line="+218"/>
-        <location line="+1316"/>
-        <location line="+77"/>
-        <source>Cancel</source>
-        <translation>Отмена</translation>
-    </message>
     <message numerus="yes">
-        <location line="-1409"/>
+        <location line="+283"/>
         <source>%n message(s) selected</source>
         <translation>
             <numerusform>Выбрано %n сообщение</numerusform>
@@ -48726,12 +48618,7 @@ Proposed audience
         <translation>Выберите изображение баннера</translation>
     </message>
     <message>
-        <location line="+3"/>
-        <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
-        <translation>Изображения (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
-    </message>
-    <message>
-        <location line="+44"/>
+        <location line="+47"/>
         <source>Crop the banner</source>
         <translation>Обрезать баннер</translation>
     </message>
@@ -48766,7 +48653,31 @@ Proposed audience
         <translation>Не удалось сохранить баннер (%1).</translation>
     </message>
     <message numerus="yes">
-        <location line="+62"/>
+        <location line="+501"/>
+        <source>Remove %n room(s) from %1?</source>
+        <translation>
+            <numerusform>Удалить %n комнату из %1?</numerusform>
+            <numerusform>Удалить %n комнаты из %1?</numerusform>
+            <numerusform>Удалить %n комнат из %1?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+85"/>
+        <source>You are the only administrator. If you leave, nobody will be able to change this Space&apos;s settings or manage its rooms and members. Make someone else an administrator first.</source>
+        <translation>Вы единственный администратор. Если вы выйдете, никто не сможет изменять настройки этого пространства или управлять его комнатами и участниками. Сначала назначьте администратором кого-то другого.</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../qml/SpaceLobby.qml" line="+128"/>
+        <source>%n room(s)</source>
+        <comment>rooms inside a Space</comment>
+        <translation>
+            <numerusform>%n комната</numerusform>
+            <numerusform>%n комнаты</numerusform>
+            <numerusform>%n комнат</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../qml/TimelinePane.qml" line="-524"/>
         <source>%n joined room(s)</source>
         <comment>joined rooms inside a Space</comment>
         <translation>
@@ -48821,17 +48732,27 @@ Proposed audience
         <translation>Показать баннер</translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+295"/>
+        <source>People in this Space</source>
+        <translation>Люди в этом пространстве</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Members of the Space itself. Its rooms each have their own members.</source>
+        <translation>Участники самого пространства. У каждой его комнаты свои участники.</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>Showing the first 60 of %1.</source>
+        <translation>Показаны первые 60 из %1.</translation>
+    </message>
+    <message>
+        <location line="-304"/>
         <source>Choose Space avatar</source>
         <translation>Выберите аватар пространства</translation>
     </message>
     <message>
-        <location line="+3"/>
-        <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</source>
-        <translation>Изображения (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</translation>
-    </message>
-    <message>
-        <location line="+16"/>
+        <location line="+19"/>
         <source>Avatar</source>
         <translation>Аватар</translation>
     </message>
@@ -48846,12 +48767,7 @@ Proposed audience
         <translation>Изменить аватар пространства</translation>
     </message>
     <message>
-        <location line="+5"/>
-        <source>Only Space admins can change this.</source>
-        <translation>Изменить это могут только администраторы пространства.</translation>
-    </message>
-    <message>
-        <location line="+5"/>
+        <location line="+10"/>
         <source>Remove avatar</source>
         <translation>Удалить аватар</translation>
     </message>
@@ -48866,32 +48782,32 @@ Proposed audience
         <translation>Название</translation>
     </message>
     <message>
-        <location line="+20"/>
-        <source>Rename</source>
-        <translation>Переименовать</translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location line="+23"/>
         <source>Space name</source>
         <translation>Название пространства</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-3"/>
+        <source>Rename</source>
+        <translation>Переименовать</translation>
+    </message>
+    <message>
+        <location line="+12"/>
         <source>Topic</source>
         <translation>Тема</translation>
     </message>
     <message>
-        <location line="+19"/>
-        <source>Save</source>
-        <translation>Сохранить</translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location line="+22"/>
         <source>Space topic</source>
         <translation>Тема пространства</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="-3"/>
+        <source>Save</source>
+        <translation>Сохранить</translation>
+    </message>
+    <message>
+        <location line="+27"/>
         <location line="+305"/>
         <source>Leave Space</source>
         <translation>Покинуть пространство</translation>
@@ -48902,58 +48818,176 @@ Proposed audience
         <translation>Выход не удаляет комнаты внутри него.</translation>
     </message>
     <message>
-        <location line="+126"/>
-        <source>People in this Space</source>
-        <translation>Люди в этом пространстве</translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>Members of the Space itself. Its rooms each have their own members.</source>
-        <translation>Участники самого пространства. У каждой его комнаты свои участники.</translation>
-    </message>
-    <message>
-        <location line="+29"/>
-        <source>Showing the first 60 of %1.</source>
-        <translation>Показаны первые 60 из %1.</translation>
+        <location filename="../qml/SpaceLobby.qml" line="-310"/>
+        <source>ROOMS AND SPACES</source>
+        <translation>КОМНАТЫ И ПРОСТРАНСТВА</translation>
     </message>
     <message numerus="yes">
-        <location line="+28"/>
-        <source>Remove %n room(s) from %1?</source>
+        <location line="+11"/>
+        <source>%n selected</source>
         <translation>
-            <numerusform>Удалить %n комнату из %1?</numerusform>
-            <numerusform>Удалить %n комнаты из %1?</numerusform>
-            <numerusform>Удалить %n комнат из %1?</numerusform>
+            <numerusform>Выбрано: %n</numerusform>
+            <numerusform>Выбрано: %n</numerusform>
+            <numerusform>Выбрано: %n</numerusform>
         </translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+21"/>
+        <location filename="../qml/TimelinePane.qml" line="+222"/>
+        <source>Remove</source>
+        <translation>Убрать</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <location line="+651"/>
+        <source>Mark as not suggested</source>
+        <translation>Снять пометку «рекомендуется»</translation>
+    </message>
+    <message>
+        <location line="-650"/>
+        <location line="+651"/>
+        <source>Mark as suggested</source>
+        <translation>Пометить как рекомендуемую</translation>
+    </message>
+    <message>
+        <location line="-640"/>
+        <source>Search names and descriptions</source>
+        <translation>Поиск по названиям и описаниям</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Search rooms and spaces</source>
+        <translation>Поиск комнат и пространств</translation>
+    </message>
+    <message>
+        <location line="+64"/>
+        <source>No rooms or spaces match “%1”.</source>
+        <translation>Ни одна комната или пространство не совпадает с «%1».</translation>
+    </message>
+    <message>
+        <location line="+26"/>
+        <location line="+265"/>
+        <source>No rooms yet</source>
+        <translation>Комнат пока нет</translation>
+    </message>
+    <message>
+        <location line="-256"/>
+        <source>Create a room here or add one of your existing rooms to organise it under this Space.</source>
+        <translation>Создайте комнату здесь или добавьте одну из существующих, чтобы организовать её в этом пространстве.</translation>
+    </message>
+    <message>
+        <location line="+299"/>
+        <location filename="../qml/TimelinePane.qml" line="-7505"/>
+        <location line="+5"/>
+        <location line="+7677"/>
+        <source>Room</source>
+        <translation>Комната</translation>
+    </message>
+    <message>
+        <location line="+256"/>
+        <source>Suggested</source>
+        <translation>Рекомендуется</translation>
+    </message>
+    <message numerus="yes">
+        <location line="-176"/>
+        <source>Space · %n room(s)</source>
+        <translation>
+            <numerusform>Пространство · %n комната</numerusform>
+            <numerusform>Пространство · %n комнаты</numerusform>
+            <numerusform>Пространство · %n комнат</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>Space · %n room(s) inside</source>
+        <translation>
+            <numerusform>Пространство · внутри %n комната</numerusform>
+            <numerusform>Пространство · внутри %n комнаты</numerusform>
+            <numerusform>Пространство · внутри %n комнат</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+4"/>
+        <source>%n member(s)</source>
+        <translation>
+            <numerusform>%n участник</numerusform>
+            <numerusform>%n участника</numerusform>
+            <numerusform>%n участников</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+65"/>
+        <source>Request pending</source>
+        <translation>Запрос ожидает</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Ask to join</source>
+        <translation>Запросить вступление</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Join</source>
+        <translation>Вступить</translation>
+    </message>
+    <message>
+        <location line="+146"/>
+        <source>Select %1</source>
+        <translation>Выбрать %1</translation>
+    </message>
+    <message>
+        <location filename="../qml/TimelinePane.qml" line="-198"/>
+        <source>The rooms keep existing and you stay in them — they just leave this Space&apos;s list.</source>
+        <translation>Комнаты продолжат существовать, и вы останетесь в них — они лишь покинут список этого пространства.</translation>
+    </message>
+    <message>
+        <location line="-1520"/>
+        <location line="+218"/>
+        <location line="+1316"/>
+        <location line="+77"/>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <location line="-6625"/>
+        <location line="+65"/>
+        <source>View profile</source>
+        <translation>Посмотреть профиль</translation>
+    </message>
+    <message>
+        <location line="+5842"/>
+        <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
+        <translation>Изображения (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
+    </message>
+    <message>
+        <location line="+288"/>
+        <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</source>
+        <translation>Изображения (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</translation>
+    </message>
+    <message>
+        <location line="+39"/>
+        <source>Only Space admins can change this.</source>
+        <translation>Изменить это могут только администраторы пространства.</translation>
+    </message>
+    <message>
+        <location line="+352"/>
+        <source>Leave %1?</source>
+        <translation>Покинуть %1?</translation>
+    </message>
+    <message>
+        <location line="-60"/>
         <location line="+61"/>
         <location line="+87"/>
         <source>this Space</source>
         <translation>это пространство</translation>
     </message>
     <message>
-        <location line="-140"/>
-        <source>The rooms keep existing and you stay in them — they just leave this Space&apos;s list.</source>
-        <translation>Комнаты продолжат существовать, и вы останетесь в них — они лишь покинут список этого пространства.</translation>
-    </message>
-    <message>
-        <location line="+52"/>
-        <source>Leave %1?</source>
-        <translation>Покинуть %1?</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="-79"/>
         <source>The rooms inside stay untouched.</source>
         <translation>Комнаты внутри останутся нетронутыми.</translation>
     </message>
     <message>
-        <location line="+14"/>
-        <source>You are the only administrator. If you leave, nobody will be able to change this Space&apos;s settings or manage its rooms and members. Make someone else an administrator first.</source>
-        <translation>Вы единственный администратор. Если вы выйдете, никто не сможет изменять настройки этого пространства или управлять его комнатами и участниками. Сначала назначьте администратором кого-то другого.</translation>
-    </message>
-    <message>
-        <location line="+64"/>
+        <location line="+78"/>
         <source>Add a room to %1</source>
         <translation>Добавить комнату в %1</translation>
     </message>
@@ -48996,6 +49030,22 @@ Proposed audience
         <location line="+189"/>
         <source>Drop files to attach</source>
         <translation>Перетащите файлы, чтобы прикрепить</translation>
+    </message>
+    <message>
+        <location line="-5805"/>
+        <source>Join space</source>
+        <translation>Присоединиться к пространству</translation>
+    </message>
+    <message>
+        <location line="-286"/>
+        <location line="+301"/>
+        <source>Dismiss</source>
+        <translation>Скрыть</translation>
+    </message>
+    <message>
+        <location line="-4"/>
+        <source>Join the space this room belongs to</source>
+        <translation>Присоединиться к пространству, в которое входит эта комната</translation>
     </message>
 </context>
 <context>

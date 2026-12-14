@@ -1591,7 +1591,7 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
     <name>AppController</name>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+441"/>
-        <location filename="../src/app/AppController.cpp" line="+11304"/>
+        <location filename="../src/app/AppController.cpp" line="+11309"/>
         <location line="+25"/>
         <location line="+812"/>
         <location line="+511"/>
@@ -1599,13 +1599,13 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
         <translation>Lightning kann die gespeicherten Anmeldungen dieses Geräts gerade nicht lesen – der System-Schlüsselbund ist gesperrt oder nicht verfügbar. Entsperre ihn und versuche es erneut.</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-11220"/>
-        <location line="+3755"/>
+        <location filename="../src/app/AppController.cpp" line="-11225"/>
+        <location line="+3751"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3754"/>
+        <location line="-3750"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Dies ist eine Testbenachrichtigung. Wenn du sie lesen kannst, funktionieren Desktop-Benachrichtigungen.</translation>
     </message>
@@ -1665,20 +1665,20 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
         <translation>Der Anzeigename konnte nicht gespeichert werden. Bitte versuche es erneut.</translation>
     </message>
     <message>
-        <location line="+55"/>
+        <location line="+51"/>
         <source>Idle</source>
         <translation>Inaktiv</translation>
     </message>
     <message>
         <location line="+1"/>
         <location line="+46"/>
-        <location line="+7762"/>
+        <location line="+7771"/>
         <location line="+1256"/>
         <source>Not connected</source>
         <translation>Nicht verbunden</translation>
     </message>
     <message>
-        <location line="-9061"/>
+        <location line="-9070"/>
         <source>Connecting…</source>
         <translation>Verbindet …</translation>
     </message>
@@ -1728,13 +1728,13 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
         <translation>Die Passphrase ist falsch oder der Schlüsselexport ist beschädigt.</translation>
     </message>
     <message>
-        <location line="-4429"/>
-        <location line="+8252"/>
+        <location line="-4425"/>
+        <location line="+8257"/>
         <source>All tab slots are in use. Close a tab before opening another.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-3819"/>
+        <location line="-3828"/>
         <source>The selected file is not a supported encrypted Matrix room-key export.</source>
         <translation>Die ausgewählte Datei ist kein unterstützter verschlüsselter Matrix-Raumschlüsselexport.</translation>
     </message>
@@ -1750,27 +1750,27 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
     </message>
     <message>
         <location line="+4"/>
-        <location line="+6145"/>
+        <location line="+6154"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>Lightning konnte die ausgewählte Datei nicht lesen.</translation>
     </message>
     <message>
-        <location line="-6151"/>
+        <location line="-6160"/>
         <location line="+23"/>
-        <location line="+6143"/>
+        <location line="+6152"/>
         <source>A room-key import is already in progress.</source>
         <translation>Ein Raumschlüssel-Import läuft bereits.</translation>
     </message>
     <message>
-        <location line="-6163"/>
-        <location line="+6164"/>
+        <location line="-6172"/>
+        <location line="+6173"/>
         <location line="+1276"/>
         <source>Not signed in.</source>
         <translation>Nicht angemeldet.</translation>
     </message>
     <message>
-        <location line="-7438"/>
+        <location line="-7447"/>
         <source>The room-key import stopped because the account changed.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1919,7 +1919,7 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
     </message>
     <message>
         <location line="+8"/>
-        <location line="+2622"/>
+        <location line="+2631"/>
         <location line="+41"/>
         <location line="+201"/>
         <source>This build has no Rust SDK backend.</source>
@@ -2211,15 +2211,15 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
         <translation>Raumeinladung</translation>
     </message>
     <message>
-        <location line="-7356"/>
-        <location line="+7410"/>
+        <location line="-7365"/>
+        <location line="+7419"/>
         <location line="+988"/>
         <location line="+568"/>
         <source>That account is not signed in on this device.</source>
         <translation>Dieses Konto ist auf diesem Gerät nicht angemeldet.</translation>
     </message>
     <message>
-        <location line="-8980"/>
+        <location line="-8989"/>
         <source>That notification&apos;s account is not available, so nothing was sent. Open that account and try again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2279,7 +2279,7 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+5105"/>
+        <location line="+5114"/>
         <source>That account&apos;s sign-in has expired. Sign in to it again.</source>
         <translation>Die Anmeldung dieses Kontos ist abgelaufen. Melde dich erneut an.</translation>
     </message>
@@ -5601,6 +5601,11 @@ EXIF-Ausrichtung: %4</translation>
     </message>
     <message>
         <location line="+3"/>
+        <source>Joining is paused until the identities here are verified</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Joining isn&apos;t available</source>
         <translation>Beitreten nicht verfügbar</translation>
     </message>
@@ -5666,6 +5671,11 @@ EXIF-Ausrichtung: %4</translation>
         <location line="+2"/>
         <source>Encrypted calls aren&apos;t available in this build.</source>
         <translation>Verschlüsselte Anrufe sind in dieser Version nicht verfügbar.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <location line="+4"/>
@@ -6255,6 +6265,11 @@ EXIF-Ausrichtung: %4</translation>
     </message>
     <message>
         <location line="+2"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>This build can&apos;t carry call media.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6677,7 +6692,7 @@ EXIF-Ausrichtung: %4</translation>
 <context>
     <name>CallStage</name>
     <message>
-        <location filename="../qml/CallStage.qml" line="+402"/>
+        <location filename="../qml/CallStage.qml" line="+422"/>
         <source>Nobody to show here yet</source>
         <translation>Hier gibt es noch niemanden zu zeigen</translation>
     </message>
@@ -6697,12 +6712,12 @@ EXIF-Ausrichtung: %4</translation>
         <translation>%1 Personen im Anruf</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>MatrixRTC</source>
         <translation>MatrixRTC</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+7"/>
         <source>MatrixRTC call: media goes through a call server</source>
         <translation>MatrixRTC-Anruf: Medien laufen über einen Anrufserver</translation>
     </message>
@@ -6712,7 +6727,7 @@ EXIF-Ausrichtung: %4</translation>
         <translation>Verbindet neu …</translation>
     </message>
     <message>
-        <location line="-367"/>
+        <location line="-372"/>
         <source>Media from an unidentified participant is being dropped because their call key hasn&apos;t reached this device.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6767,7 +6782,17 @@ EXIF-Ausrichtung: %4</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+385"/>
+        <location line="+344"/>
+        <source>MatrixRTC — identity check pending</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Someone here hasn&apos;t been verified yet, so their media may not be audible or visible.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+39"/>
         <source>This call is end-to-end encrypted.</source>
         <translation>Dieser Anruf ist Ende-zu-Ende-verschlüsselt.</translation>
     </message>
@@ -14388,6 +14413,11 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     </message>
     <message>
         <location line="+3"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>Joining isn&apos;t available.</source>
         <translation>Beitreten nicht verfügbar.</translation>
     </message>
@@ -24086,26 +24116,6 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
 <context>
     <name>QuickSwitcher</name>
     <message>
-        <location filename="../src/models/QuickSwitcherModel.cpp" line="+224"/>
-        <source>Invitation</source>
-        <translation>Einladung</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Space</source>
-        <translation>Space</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Direct message</source>
-        <translation>Direktnachricht</translation>
-    </message>
-    <message>
-        <location line="+37"/>
-        <source>Not in your rooms. Preview it before joining</source>
-        <translation>Nicht in deinen Räumen. Vor dem Beitreten eine Vorschau ansehen</translation>
-    </message>
-    <message>
         <location filename="../qml/QuickSwitcher.qml" line="+162"/>
         <source>Open Settings</source>
         <translation>Einstellungen öffnen</translation>
@@ -24116,7 +24126,80 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Anwendungsaktion</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+92"/>
+        <source>Discover rooms</source>
+        <translation>Räume entdecken</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Browse the public room directory</source>
+        <translation>Das öffentliche Raumverzeichnis durchsuchen</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Join a room by address…</source>
+        <translation>Einem Raum per Adresse beitreten …</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>#room:server, !roomid or a Matrix link</source>
+        <translation>#raum:server, !raumid oder ein Matrix-Link</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Search messages…</source>
+        <translation>Nachrichten suchen …</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Chat background…</source>
+        <translation>Chat-Hintergrund …</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Your own picture behind every room</source>
+        <translation>Dein eigenes Bild hinter jedem Raum</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Chat background for this room…</source>
+        <translation>Chat-Hintergrund für diesen Raum …</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Only the room you have open</source>
+        <translation>Nur der Raum, den du geöffnet hast</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Create your own theme…</source>
+        <translation>Eigenes Design erstellen …</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Colours and gradients, in Appearance</source>
+        <translation>Farben und Verläufe, unter „Erscheinungsbild“</translation>
+    </message>
+    <message>
+        <location line="+123"/>
+        <source>Account</source>
+        <translation>Konto</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <location line="+45"/>
+        <location line="+11"/>
+        <source>Appearance</source>
+        <translation>Erscheinungsbild</translation>
+    </message>
+    <message>
+        <location line="-281"/>
+        <location line="+226"/>
+        <source>Layout</source>
+        <translation>Layout</translation>
+    </message>
+    <message>
+        <location line="-268"/>
         <source>Saved messages</source>
         <translation>Gespeicherte Nachrichten</translation>
     </message>
@@ -24173,13 +24256,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Kompaktes Layout verwenden</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <location line="+226"/>
-        <source>Layout</source>
-        <translation>Layout</translation>
-    </message>
-    <message>
-        <location line="-216"/>
+        <location line="+11"/>
         <source>Move thread to side view</source>
         <translation>Thread in die Seitenansicht verschieben</translation>
     </message>
@@ -24221,67 +24298,12 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Zur ursprünglichen Nachricht springen</translation>
     </message>
     <message>
-        <location line="+10"/>
-        <source>Discover rooms</source>
-        <translation>Räume entdecken</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Browse the public room directory</source>
-        <translation>Das öffentliche Raumverzeichnis durchsuchen</translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>Join a room by address…</source>
-        <translation>Einem Raum per Adresse beitreten …</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>#room:server, !roomid or a Matrix link</source>
-        <translation>#raum:server, !raumid oder ein Matrix-Link</translation>
-    </message>
-    <message>
-        <location line="+10"/>
-        <source>Search messages…</source>
-        <translation>Nachrichten suchen …</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+31"/>
         <source>Server-side history search</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+11"/>
-        <source>Chat background…</source>
-        <translation>Chat-Hintergrund …</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Your own picture behind every room</source>
-        <translation>Dein eigenes Bild hinter jedem Raum</translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Chat background for this room…</source>
-        <translation>Chat-Hintergrund für diesen Raum …</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Only the room you have open</source>
-        <translation>Nur der Raum, den du geöffnet hast</translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <source>Create your own theme…</source>
-        <translation>Eigenes Design erstellen …</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Colours and gradients, in Appearance</source>
-        <translation>Farben und Verläufe, unter „Erscheinungsbild“</translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="+46"/>
         <source>New workspace</source>
         <translation type="unfinished"></translation>
     </message>
@@ -24326,19 +24348,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+14"/>
-        <source>Account</source>
-        <translation>Konto</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <location line="+45"/>
-        <location line="+11"/>
-        <source>Appearance</source>
-        <translation>Erscheinungsbild</translation>
-    </message>
-    <message>
-        <location line="-54"/>
+        <location line="+17"/>
         <source>Chat</source>
         <translation>Chat</translation>
     </message>
@@ -24491,7 +24501,12 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Keine passenden Räume, Personen oder Spaces</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+50"/>
+        <source>No matching rooms</source>
+        <translation>Keine passenden Räume</translation>
+    </message>
+    <message>
+        <location line="-49"/>
         <source>Type to search your rooms</source>
         <translation>Tippe, um deine Räume zu durchsuchen</translation>
     </message>
@@ -24506,12 +24521,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Nach öffentlichen Räumen suchen</translation>
     </message>
     <message>
-        <location line="+12"/>
-        <source>No matching rooms</source>
-        <translation>Keine passenden Räume</translation>
-    </message>
-    <message>
-        <location line="+1"/>
+        <location line="+13"/>
         <source>No matching people</source>
         <translation>Keine passenden Personen</translation>
     </message>
@@ -24552,6 +24562,26 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <location line="+17"/>
         <source>commands</source>
         <translation>Befehle</translation>
+    </message>
+    <message>
+        <location filename="../src/models/QuickSwitcherModel.cpp" line="+224"/>
+        <source>Invitation</source>
+        <translation>Einladung</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Space</source>
+        <translation>Space</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Direct message</source>
+        <translation>Direktnachricht</translation>
+    </message>
+    <message>
+        <location line="+37"/>
+        <source>Not in your rooms. Preview it before joining</source>
+        <translation>Nicht in deinen Räumen. Vor dem Beitreten eine Vorschau ansehen</translation>
     </message>
 </context>
 <context>
@@ -26490,7 +26520,17 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
 <context>
     <name>RoomCallBanner</name>
     <message>
-        <location filename="../qml/RoomCallBanner.qml" line="+38"/>
+        <location filename="../qml/RoomCallBanner.qml" line="+45"/>
+        <source>Stable MatrixRTC call</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Joining is paused until the identities here are verified</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>This build can&apos;t join Matrix calls</source>
         <translation>Diese Version kann Matrix-Anrufen nicht beitreten</translation>
     </message>
@@ -26510,7 +26550,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Der Anrufdienst dieses Homeservers war nicht erreichbar, daher sind Anrufe nicht verfügbar</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>This call has ended</source>
         <translation>Dieser Anruf ist beendet</translation>
     </message>
@@ -26605,18 +26645,23 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>%1 Personen im Anruf</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+33"/>
         <source>Try again</source>
         <translation>Erneut versuchen</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+13"/>
+        <source>Call settings</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>Join</source>
         <translation>Beitreten</translation>
     </message>
     <message>
-        <location line="+9"/>
-        <location line="+47"/>
+        <location line="+10"/>
+        <location line="+48"/>
         <source>Move call here</source>
         <translation type="unfinished"></translation>
     </message>
@@ -39227,7 +39272,7 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
 <context>
     <name>SfuCallController</name>
     <message>
-        <location filename="../src/calls/SfuCallController.cpp" line="+924"/>
+        <location filename="../src/calls/SfuCallController.cpp" line="+927"/>
         <source>Screen sharing permission was denied. Check your desktop’s privacy settings, then try sharing again.</source>
         <translation>Die Berechtigung zur Bildschirmfreigabe wurde verweigert. Prüfe die Datenschutzeinstellungen deines Desktops und versuche dann erneut, zu teilen.</translation>
     </message>
@@ -39402,13 +39447,13 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
     </message>
     <message>
         <location line="+8"/>
-        <location line="+562"/>
+        <location line="+566"/>
         <location line="+371"/>
         <source>Couldn&apos;t connect to the call.</source>
         <translation>Verbindung zum Anruf konnte nicht hergestellt werden.</translation>
     </message>
     <message>
-        <location line="-931"/>
+        <location line="-935"/>
         <source>The calling service is having trouble.</source>
         <translation>Der Anrufdienst hat Probleme.</translation>
     </message>
@@ -39489,12 +39534,12 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
     </message>
     <message>
         <location line="+6"/>
-        <location line="+105"/>
+        <location line="+107"/>
         <source>This build can&apos;t join Matrix calls.</source>
         <translation>Diese Version kann Matrix-Anrufen nicht beitreten.</translation>
     </message>
     <message>
-        <location line="-103"/>
+        <location line="-105"/>
         <source>Still checking whether calling is available here. Try again in a moment.</source>
         <translation>Es wird noch geprüft, ob Anrufe hier verfügbar sind. Versuche es gleich noch einmal.</translation>
     </message>
@@ -39515,13 +39560,13 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
     </message>
     <message>
         <location line="+2"/>
-        <location line="+97"/>
+        <location line="+99"/>
         <location line="+5"/>
         <source>This build has no calling media support.</source>
         <translation>Diese Version hat keine Medienunterstützung für Anrufe.</translation>
     </message>
     <message>
-        <location line="-100"/>
+        <location line="-102"/>
         <source>Calls aren&apos;t available while this account uses a proxy.</source>
         <translation>Anrufe sind nicht verfügbar, solange dieses Konto einen Proxy verwendet.</translation>
     </message>
@@ -39532,6 +39577,11 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
     </message>
     <message>
         <location line="+3"/>
+        <source>Joining is paused until the identities here are verified.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
         <source>You don&apos;t have permission to start or join calls in this room. A room admin can raise your power level in it.</source>
         <translation>Du hast keine Berechtigung, in diesem Raum Anrufe zu starten oder ihnen beizutreten. Ein Raumadministrator kann deine Berechtigungsstufe darin erhöhen.</translation>
     </message>
@@ -39546,7 +39596,7 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
         <translation>Anrufe sind noch nicht bereit.</translation>
     </message>
     <message>
-        <location line="+182"/>
+        <location line="+184"/>
         <source>Couldn&apos;t announce you in the call.</source>
         <translation>Du konntest im Anruf nicht angekündigt werden.</translation>
     </message>
@@ -39571,7 +39621,7 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
         <translation>Anruf-Audio gestoppt: Die Tonausgabe dieses Computers wurde getrennt. Es läuft weiter, sobald wieder eine Ausgabe verfügbar ist; falls nicht, verlasse den Anruf und tritt erneut bei.</translation>
     </message>
     <message>
-        <location line="+3511"/>
+        <location line="+3696"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>Der Ton der Bildschirmfreigabe ist aus: Diesem Paket fehlen die nötigen Audioaufnahme-Plugins.</translation>
     </message>
@@ -39651,7 +39701,7 @@ Escape und einige Tasten, die Lightning selbst verwendet, sind reserviert. Eine 
         <translation>Der Anruf wurde abgelehnt.</translation>
     </message>
     <message>
-        <location line="+544"/>
+        <location line="+583"/>
         <location line="+141"/>
         <location line="+5"/>
         <location line="+7"/>
@@ -47840,9 +47890,18 @@ Vorgeschlagene Zielgruppe
             <numerusform>%n Räume</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location filename="../qml/TimelinePane.qml" line="+25"/>
+        <source>%n joined room(s)</source>
+        <comment>joined rooms inside a Space</comment>
+        <translation>
+            <numerusform>%n beigetretener Raum</numerusform>
+            <numerusform>%n beigetretene Räume</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="+142"/>
-        <location filename="../qml/TimelinePane.qml" line="-7010"/>
+        <location filename="../qml/SpaceLobby.qml" line="+142"/>
+        <location filename="../qml/TimelinePane.qml" line="-7035"/>
         <location line="+5"/>
         <location line="+7677"/>
         <source>Room</source>
@@ -47898,13 +47957,7 @@ Vorgeschlagene Zielgruppe
         <translation>%1 auswählen</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7679"/>
-        <location line="+985"/>
-        <source>Home</source>
-        <translation>Start</translation>
-    </message>
-    <message>
-        <location line="-515"/>
+        <location filename="../qml/TimelinePane.qml" line="-7209"/>
         <source>Seen by 1 person</source>
         <translation>Von 1 Person gesehen</translation>
     </message>
@@ -47928,7 +47981,13 @@ Vorgeschlagene Zielgruppe
         <translation>Profil ansehen</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="-1012"/>
+        <location line="+985"/>
+        <source>Home</source>
+        <translation>Start</translation>
+    </message>
+    <message>
+        <location line="+47"/>
         <source>Room encrypted</source>
         <translation>Raum verschlüsselt</translation>
     </message>
@@ -48122,13 +48181,7 @@ Vorgeschlagene Zielgruppe
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+4"/>
-        <location line="+301"/>
-        <source>Dismiss</source>
-        <translation>Verwerfen</translation>
-    </message>
-    <message>
-        <location line="-296"/>
+        <location line="+9"/>
         <source>Dismiss this call notice</source>
         <translation type="unfinished"></translation>
     </message>
@@ -48218,17 +48271,7 @@ Vorgeschlagene Zielgruppe
         <translation>Beitritt läuft …</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Join space</source>
-        <translation>Space beitreten</translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Join the space this room belongs to</source>
-        <translation>Dem Space beitreten, zu dem dieser Raum gehört</translation>
-    </message>
-    <message>
-        <location line="+8"/>
+        <location line="+20"/>
         <source>Dismiss this notice for this Space</source>
         <translation>Diesen Hinweis für diesen Space ausblenden</translation>
     </message>
@@ -48354,18 +48397,18 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location line="+3007"/>
-        <source>Downloading files…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+0"/>
         <location line="+27"/>
         <location line="+470"/>
         <source>Loading older messages…</source>
         <translation>Ältere Nachrichten werden geladen …</translation>
     </message>
     <message>
-        <location line="-468"/>
+        <location line="-497"/>
+        <source>Downloading files…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+29"/>
         <source>Offline — older messages need the server</source>
         <translation type="unfinished"></translation>
     </message>
@@ -48545,17 +48588,8 @@ Vorgeschlagene Zielgruppe
         <source>The banner could not be saved (%1).</source>
         <translation>Das Banner konnte nicht gespeichert werden (%1).</translation>
     </message>
-    <message numerus="yes">
-        <location line="+62"/>
-        <source>%n joined room(s)</source>
-        <comment>joined rooms inside a Space</comment>
-        <translation>
-            <numerusform>%n beigetretener Raum</numerusform>
-            <numerusform>%n beigetretene Räume</numerusform>
-        </translation>
-    </message>
     <message>
-        <location line="+3"/>
+        <location line="+65"/>
         <source>%1 • %2 unread</source>
         <translation>%1 • %2 ungelesen</translation>
     </message>
@@ -48600,7 +48634,40 @@ Vorgeschlagene Zielgruppe
         <translation>Banner anzeigen</translation>
     </message>
     <message>
+        <location line="+70"/>
+        <source>Only Space admins can change this.</source>
+        <translation>Nur Space-Admins können das ändern.</translation>
+    </message>
+    <message>
+        <location line="+225"/>
+        <source>People in this Space</source>
+        <translation>Personen in diesem Space</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Members of the Space itself. Its rooms each have their own members.</source>
+        <translation>Mitglieder des Space selbst. Seine Räume haben jeweils eigene Mitglieder.</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>Showing the first 60 of %1.</source>
+        <translation>Es werden die ersten 60 von %1 angezeigt.</translation>
+    </message>
+    <message numerus="yes">
         <location line="+28"/>
+        <source>Remove %n room(s) from %1?</source>
+        <translation>
+            <numerusform>%n Raum aus %1 entfernen?</numerusform>
+            <numerusform>%n Räume aus %1 entfernen?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+85"/>
+        <source>You are the only administrator. If you leave, nobody will be able to change this Space&apos;s settings or manage its rooms and members. Make someone else an administrator first.</source>
+        <translation>Du bist der einzige Administrator. Wenn du gehst, kann niemand mehr die Einstellungen dieses Space ändern oder seine Räume und Mitglieder verwalten. Mache zuerst jemand anderen zum Administrator.</translation>
+    </message>
+    <message>
+        <location line="-417"/>
         <source>Choose Space avatar</source>
         <translation>Space-Avatar auswählen</translation>
     </message>
@@ -48625,12 +48692,7 @@ Vorgeschlagene Zielgruppe
         <translation>Den Space-Avatar ändern</translation>
     </message>
     <message>
-        <location line="+5"/>
-        <source>Only Space admins can change this.</source>
-        <translation>Nur Space-Admins können das ändern.</translation>
-    </message>
-    <message>
-        <location line="+5"/>
+        <location line="+10"/>
         <source>Remove avatar</source>
         <translation>Avatar entfernen</translation>
     </message>
@@ -48645,32 +48707,32 @@ Vorgeschlagene Zielgruppe
         <translation>Name</translation>
     </message>
     <message>
-        <location line="+20"/>
-        <source>Rename</source>
-        <translation>Umbenennen</translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location line="+23"/>
         <source>Space name</source>
         <translation>Space-Name</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-3"/>
+        <source>Rename</source>
+        <translation>Umbenennen</translation>
+    </message>
+    <message>
+        <location line="+12"/>
         <source>Topic</source>
         <translation>Thema</translation>
     </message>
     <message>
-        <location line="+19"/>
-        <source>Save</source>
-        <translation>Speichern</translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location line="+22"/>
         <source>Space topic</source>
         <translation>Space-Thema</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="-3"/>
+        <source>Save</source>
+        <translation>Speichern</translation>
+    </message>
+    <message>
+        <location line="+27"/>
         <location line="+305"/>
         <source>Leave Space</source>
         <translation>Space verlassen</translation>
@@ -48681,37 +48743,7 @@ Vorgeschlagene Zielgruppe
         <translation>Beim Verlassen werden die darin enthaltenen Räume nicht entfernt.</translation>
     </message>
     <message>
-        <location line="+126"/>
-        <source>People in this Space</source>
-        <translation>Personen in diesem Space</translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>Members of the Space itself. Its rooms each have their own members.</source>
-        <translation>Mitglieder des Space selbst. Seine Räume haben jeweils eigene Mitglieder.</translation>
-    </message>
-    <message>
-        <location line="+29"/>
-        <source>Showing the first 60 of %1.</source>
-        <translation>Es werden die ersten 60 von %1 angezeigt.</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+28"/>
-        <source>Remove %n room(s) from %1?</source>
-        <translation>
-            <numerusform>%n Raum aus %1 entfernen?</numerusform>
-            <numerusform>%n Räume aus %1 entfernen?</numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <location line="+61"/>
-        <location line="+87"/>
-        <source>this Space</source>
-        <translation>diesen Space</translation>
-    </message>
-    <message>
-        <location line="-140"/>
+        <location line="+201"/>
         <source>The rooms keep existing and you stay in them — they just leave this Space&apos;s list.</source>
         <translation>Die Räume bleiben bestehen, und du bleibst in ihnen – sie verschwinden nur aus der Liste dieses Space.</translation>
     </message>
@@ -48721,17 +48753,19 @@ Vorgeschlagene Zielgruppe
         <translation>%1 verlassen?</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-60"/>
+        <location line="+61"/>
+        <location line="+87"/>
+        <source>this Space</source>
+        <translation>diesen Space</translation>
+    </message>
+    <message>
+        <location line="-79"/>
         <source>The rooms inside stay untouched.</source>
         <translation>Die darin enthaltenen Räume bleiben unberührt.</translation>
     </message>
     <message>
-        <location line="+14"/>
-        <source>You are the only administrator. If you leave, nobody will be able to change this Space&apos;s settings or manage its rooms and members. Make someone else an administrator first.</source>
-        <translation>Du bist der einzige Administrator. Wenn du gehst, kann niemand mehr die Einstellungen dieses Space ändern oder seine Räume und Mitglieder verwalten. Mache zuerst jemand anderen zum Administrator.</translation>
-    </message>
-    <message>
-        <location line="+64"/>
+        <location line="+78"/>
         <source>Add a room to %1</source>
         <translation>Einen Raum zu %1 hinzufügen</translation>
     </message>
@@ -48774,6 +48808,22 @@ Vorgeschlagene Zielgruppe
         <location line="+189"/>
         <source>Drop files to attach</source>
         <translation>Dateien zum Anhängen hier ablegen</translation>
+    </message>
+    <message>
+        <location line="-5805"/>
+        <source>Join space</source>
+        <translation>Space beitreten</translation>
+    </message>
+    <message>
+        <location line="-286"/>
+        <location line="+301"/>
+        <source>Dismiss</source>
+        <translation>Verwerfen</translation>
+    </message>
+    <message>
+        <location line="-4"/>
+        <source>Join the space this room belongs to</source>
+        <translation>Dem Space beitreten, zu dem dieser Raum gehört</translation>
     </message>
 </context>
 <context>

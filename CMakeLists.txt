@@ -2285,6 +2285,7 @@ if(BUILD_TESTING)
     if(Python3_Interpreter_FOUND)
         foreach(_py_contract IN ITEMS
                 camera-fixed-modes
+                combined-workload-sampler
                 followup-app-sources
                 followup-qml-contracts
                 gui5c-regressions)

@@ -93,13 +93,11 @@ Q_DECLARE_METATYPE(CallHandoffOutcome)
 
 // Outcome of releasing one event's media. `keys` counts the event's media
 // source entries dropped, including gallery items and edited-file keys;
-// `queued` counts payloads handed to the backend's store; `blobs` counts
-// payloads the backend's media store actually evicted; `failures` is an
-// immediate refusal the caller must report. Only scratch removals are retried.
+// payload bytes stay in the backend store under the SDK retention policy
+// (no targeted pin-safe delete exists); `failures` is an immediate refusal.
 struct MediaEvictionReport {
     int keys = 0;
     int queued = 0;
-    int blobs = 0;
     int failures = 0;
 };
 
@@ -2459,7 +2457,9 @@ Q_SIGNALS:
     /// base64 raw bytes: C++ memory only, never QML or logs.
     void rtcMediaKeyReceived(const QString &roomId, const QString &sender,
                              const QString &claimedDeviceId, int keyIndex,
-                             const QString &keyBase64);
+                             const QString &keyBase64,
+                             const QString &protocol,
+                             const QString &memberInstance);
     /// One validated inbound handoff control; malformed or stale events are
     /// dropped at the Qt boundary.
     void callHandoffControl(const CallHandoffControl &control);

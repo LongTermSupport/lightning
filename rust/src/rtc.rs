@@ -24,6 +24,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::rooms::{classify_room_error, joined_room, public_ip, require_client};
+use crate::sticky::{StickyMember, StickyView};
 use crate::{enqueue, RustClient};
 
 pub(crate) const EV_MEMBER_LEGACY: &str = "org.matrix.msc3401.call.member";
@@ -792,6 +793,13 @@ pub(crate) struct RtcMember {
     pub display_name: String,
     pub avatar_mxc: String,
     pub event_id: String,
+    /// Wire protocol that produced this row. Stable and legacy rows are
+    /// merged only when the same device is proven on both.
+    pub protocol: RtcProtocol,
+    /// Opaque member instance (stable `member.id`, legacy `membershipID`).
+    pub member_instance: String,
+    /// SDK-proven sending device. Content device claims never fill this.
+    pub authenticated_device: Option<String>,
 }
 
 impl RtcMember {
@@ -810,6 +818,9 @@ impl RtcMember {
             "event_id": self.event_id,
             "kind": self.kind.as_str(),
             "protocol_member_id": self.member_id,
+            "protocol": self.protocol.as_str(),
+            "member_instance": self.member_instance,
+            "authenticated_device": self.authenticated_device,
             "foci": self.foci.iter().map(LivekitTransport::to_json)
                 .collect::<Vec<_>>(),
             "focus_selection": self.focus_selection.as_str(),
@@ -909,10 +920,13 @@ pub(crate) fn parse_session_membership(
         foci: parse_transport_list(object.get("foci_preferred")),
         focus_selection,
         kind: MembershipKind::Session,
-        member_id,
+        member_id: member_id.clone(),
         display_name: String::new(),
         avatar_mxc: String::new(),
         event_id: String::new(),
+        protocol: RtcProtocol::Legacy3401,
+        member_instance: member_id,
+        authenticated_device: None,
     })
 }
 
@@ -923,6 +937,15 @@ pub(crate) enum RtcProtocol {
     #[allow(dead_code)]
     Legacy3401,
     Stable4143,
+}
+
+impl RtcProtocol {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Legacy3401 => "legacy3401",
+            Self::Stable4143 => "stable4143",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -965,6 +988,8 @@ pub(crate) struct StableCallMembership {
     pub transports: Vec<RtcTransport>,
     pub sticky_key: String,
     pub authenticated: Option<AuthenticatedDevice>,
+    pub event_id: String,
+    pub origin_server_ts_ms: u64,
 }
 
 impl StableCallMembership {
@@ -1164,6 +1189,8 @@ pub(crate) fn parse_stable_call_membership(
         transports,
         sticky_key: sticky_key.to_owned(),
         authenticated,
+        event_id: String::new(),
+        origin_server_ts_ms: 0,
     })
 }
 
@@ -1454,6 +1481,163 @@ pub(crate) fn aggregate_session(
     });
     out.truncate(MAX_MEMBERS);
     out
+}
+
+fn legacy_focus(transport: &RtcTransport) -> Option<LivekitTransport> {
+    match transport {
+        RtcTransport::LegacyServiceUrl(transport) => Some(transport.clone()),
+        // The stable m.livekit lane is gated off; its wss URL is not a focus.
+        RtcTransport::Livekit { .. } => None,
+    }
+}
+
+fn stable_member_row(
+    member_id: &str,
+    sender: &str,
+    slot_id: &str,
+    intent: Option<CallIntent>,
+    transports: &[RtcTransport],
+    authenticated_device: Option<String>,
+    event_id: &str,
+    created_ts: u64,
+    expires_at_ms: u64,
+) -> RtcMember {
+    RtcMember {
+        user_id: sender.to_owned(),
+        device_id: authenticated_device.clone().unwrap_or_default(),
+        rtc_identity: member_id.to_owned(),
+        hashed_rtc_identity: None,
+        slot_id: slot_id.to_owned(),
+        intent: match intent {
+            Some(CallIntent::Video) => "video",
+            _ => "audio",
+        },
+        created_ts,
+        expires_at_ms,
+        foci: transports.iter().filter_map(legacy_focus).collect(),
+        focus_selection: FocusSelection::MultiSfu,
+        kind: MembershipKind::Rtc,
+        member_id: member_id.to_owned(),
+        display_name: String::new(),
+        avatar_mxc: String::new(),
+        event_id: event_id.to_owned(),
+        protocol: RtcProtocol::Stable4143,
+        member_instance: member_id.to_owned(),
+        authenticated_device,
+    }
+}
+
+fn sticky_member_row(member: &StickyMember) -> RtcMember {
+    stable_member_row(
+        &member.member_id,
+        &member.sender,
+        &member.slot_id,
+        member.intent,
+        &member.transports,
+        member
+            .authenticated
+            .as_ref()
+            .map(|auth| auth.device_id.clone()),
+        &member.event_id,
+        member.received_at_ms,
+        member.expires_at_ms,
+    )
+}
+
+fn stable_state_row(member: &StableCallMembership) -> RtcMember {
+    stable_member_row(
+        &member.member_id,
+        &member.sender,
+        &member.slot_id,
+        member.intent,
+        &member.transports,
+        member
+            .authenticated
+            .as_ref()
+            .map(|auth| auth.device_id.clone()),
+        &member.event_id,
+        member.origin_server_ts_ms,
+        u64::MAX,
+    )
+}
+
+/// Merges legacy session rows, stable state memberships and an optional
+/// sticky view for one room call. A stable row aliases a legacy row only when
+/// SDK decryption proved the same sending device; an unresolved stable row
+/// stays its own unknown member. Rows from another room or call slot are
+/// stale projections and are dropped.
+pub(crate) fn project_mixed_members(
+    room_id: &str,
+    legacy: Vec<RtcMember>,
+    stable: Vec<StableCallMembership>,
+    sticky: Option<StickyView>,
+    now_ms: u64,
+) -> (Vec<RtcMember>, bool) {
+    let mut legacy_rows: Vec<Option<RtcMember>> = legacy
+        .into_iter()
+        .filter(|member| member.slot_id == SLOT_KEY_LEGACY)
+        .map(Some)
+        .collect();
+    let mut stable_rows: Vec<RtcMember> = Vec::new();
+    let mut incomplete = false;
+    if let Some(view) = sticky {
+        incomplete = view.incomplete;
+        for member in view.members.iter().filter(|member| {
+            member.room_id == room_id && member.slot_id == SLOT_ID_STABLE_ROOM
+        }) {
+            let device = member
+                .authenticated
+                .as_ref()
+                .map(|auth| auth.device_id.clone());
+            if let Some(device) = device.as_ref() {
+                let alias = legacy_rows.iter().position(|row| {
+                    row.as_ref().is_some_and(|legacy| {
+                        legacy.user_id == member.sender
+                            && legacy.device_id == *device
+                    })
+                });
+                if let Some(index) = alias {
+                    let mut existing =
+                        legacy_rows[index].take().expect("alias row is present");
+                    existing.protocol = RtcProtocol::Stable4143;
+                    existing.member_instance = member.member_id.clone();
+                    existing.authenticated_device = Some(device.clone());
+                    if existing.foci.is_empty() {
+                        existing.foci = member
+                            .transports
+                            .iter()
+                            .filter_map(legacy_focus)
+                            .collect();
+                    }
+                    stable_rows.push(existing);
+                    continue;
+                }
+            }
+            if stable_rows.iter().any(|row| {
+                row.user_id == member.sender
+                    && row.member_instance == member.member_id
+            }) {
+                continue;
+            }
+            stable_rows.push(sticky_member_row(member));
+        }
+    }
+    for member in stable.iter().filter(|member| {
+        member.action == MembershipAction::Join
+    }) {
+        let same_instance = |row: &RtcMember| {
+            row.user_id == member.sender
+                && row.member_instance == member.member_id
+        };
+        if stable_rows.iter().any(&same_instance) {
+            continue;
+        }
+        stable_rows.push(stable_state_row(member));
+    }
+    let mut members: Vec<RtcMember> =
+        legacy_rows.into_iter().flatten().collect();
+    members.extend(stable_rows);
+    (aggregate_session(members, now_ms), incomplete)
 }
 
 fn room_call_members(members: Vec<RtcMember>, now_ms: u64) -> Vec<RtcMember> {
@@ -7669,6 +7853,72 @@ mod tests {
     }
 
     #[test]
+    fn simultaneous_lanes_admit_only_their_authenticated_keys_in_any_order() {
+        let mut table = MediaKeyAdmissionTable::default();
+        let room = "!r:x";
+        assert!(matches!(
+            table.admit(
+                1,
+                stable_media_key(room, "member-1", 0),
+                olm_origin("@a:x", "STA", true),
+                1_000,
+            ),
+            MediaKeyAdmission::Quarantine
+        ));
+        let legacy_only = vec![bound_media_member(room, "@a:x", "LEG", Some("@a:x:LEG"))];
+        assert!(
+            table
+                .sync_members(1, room, legacy_only, true, 2_000)
+                .is_empty(),
+            "the legacy lane must not admit the quarantined stable key"
+        );
+        assert!(matches!(
+            table.admit(
+                1,
+                legacy_media_key(room, Some("@a:x:LEG"), "LEG", 17),
+                olm_origin("@a:x", "LEG", true),
+                3_000,
+            ),
+            MediaKeyAdmission::Install(_)
+        ));
+        let both = vec![
+            bound_media_member(room, "@a:x", "LEG", Some("@a:x:LEG")),
+            bound_stable_member(room, "@a:x", "STA", "member-1"),
+        ];
+        let admitted = table.sync_members(1, room, both, true, 4_000);
+        assert_eq!(admitted.len(), 1);
+        assert_eq!(admitted[0].device_id, "STA");
+        assert_eq!(admitted[0].envelope.index(), 0);
+        for index in 17u8..=40 {
+            assert!(
+                matches!(
+                    table.admit(
+                        1,
+                        stable_media_key(room, "member-1", index),
+                        olm_origin("@a:x", "STA", true),
+                        5_000,
+                    ),
+                    MediaKeyAdmission::Install(_)
+                ),
+                "stable rotation {index} was not admitted"
+            );
+        }
+        table.leave_member(1, room, "@a:x", "STA", MediaKeyLane::Stable, 6_000);
+        assert_eq!(
+            match table.admit(
+                1,
+                stable_media_key(room, "member-1", 41),
+                olm_origin("@a:x", "STA", true),
+                7_000,
+            ) {
+                MediaKeyAdmission::Reject(reason) => reason,
+                other => panic!("expected rejection, got {other:?}"),
+            },
+            "member has left"
+        );
+    }
+
+    #[test]
     fn a_member_arriving_after_the_grace_cannot_admit_an_expired_key() {
         let mut table = MediaKeyAdmissionTable::default();
         let room = "!r:x";
@@ -8663,6 +8913,9 @@ mod tests {
             display_name: String::new(),
             avatar_mxc: String::new(),
             event_id: String::new(),
+            protocol: RtcProtocol::Legacy3401,
+            member_instance: format!("{user}:{device}"),
+            authenticated_device: None,
         }
     }
 
