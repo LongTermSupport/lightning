@@ -5719,7 +5719,7 @@ Orientacja EXIF: %4</translation>
         <translation>Połączenie głosowe</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>Video call</source>
         <translation>Połączenie wideo</translation>
     </message>
@@ -48246,7 +48246,7 @@ Proponowani odbiorcy
     </message>
     <message>
         <location line="+21"/>
-        <location filename="../qml/TimelinePane.qml" line="+8085"/>
+        <location filename="../qml/TimelinePane.qml" line="+8115"/>
         <source>Remove</source>
         <translation>Usuń</translation>
     </message>
@@ -48290,8 +48290,8 @@ Proponowani odbiorcy
     </message>
     <message>
         <location line="+29"/>
-        <location filename="../qml/TimelinePane.qml" line="-6512"/>
-        <location line="+6017"/>
+        <location filename="../qml/TimelinePane.qml" line="-6542"/>
+        <location line="+6047"/>
         <source>Space</source>
         <translation>Przestrzeń</translation>
     </message>
@@ -48307,9 +48307,9 @@ Proponowani odbiorcy
     </message>
     <message>
         <location line="+142"/>
-        <location filename="../qml/TimelinePane.qml" line="-6995"/>
+        <location filename="../qml/TimelinePane.qml" line="-7025"/>
         <location line="+5"/>
-        <location line="+7662"/>
+        <location line="+7692"/>
         <source>Room</source>
         <translation>Pokój</translation>
     </message>
@@ -48366,7 +48366,7 @@ Proponowani odbiorcy
         <translation>Wybierz %1</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7194"/>
+        <location filename="../qml/TimelinePane.qml" line="-7224"/>
         <source>Seen by 1 person</source>
         <translation>Widziane przez 1 osobę</translation>
     </message>
@@ -48412,32 +48412,32 @@ Proponowani odbiorcy
         <translation>Pokój publiczny</translation>
     </message>
     <message>
-        <location line="+124"/>
-        <location line="+2"/>
+        <location line="+133"/>
         <source>Start a voice call</source>
         <translation>Rozpocznij połączenie głosowe</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+0"/>
+        <location line="+38"/>
         <location line="+1"/>
-        <location line="+202"/>
+        <location line="+203"/>
         <source>Call options</source>
         <translation>Opcje połączenia</translation>
     </message>
     <message>
-        <location line="-169"/>
+        <location line="-170"/>
         <location line="+2"/>
         <source>Pinned messages</source>
         <translation>Przypięte wiadomości</translation>
     </message>
     <message>
         <location line="+20"/>
-        <location line="+368"/>
+        <location line="+369"/>
         <source>Show thread replies</source>
         <translation>Pokaż odpowiedzi w wątkach</translation>
     </message>
     <message>
-        <location line="-367"/>
+        <location line="-368"/>
         <source>Hide thread replies</source>
         <translation>Ukryj odpowiedzi w wątkach</translation>
     </message>
@@ -48494,18 +48494,18 @@ Proponowani odbiorcy
     <message>
         <location line="+16"/>
         <location line="+2"/>
-        <location line="+4376"/>
+        <location line="+4377"/>
         <source>Room information</source>
         <translation>Informacje o pokoju</translation>
     </message>
     <message>
-        <location line="-4365"/>
+        <location line="-4366"/>
         <location line="+1"/>
         <source>More room actions</source>
         <translation>Więcej działań w pokoju</translation>
     </message>
     <message>
-        <location line="+82"/>
+        <location line="+83"/>
         <source>Room knowledge…</source>
         <translation>Wiedza o pokoju…</translation>
     </message>
@@ -48616,7 +48616,7 @@ Proponowani odbiorcy
         <translation>Odrzuć</translation>
     </message>
     <message>
-        <location line="-1018"/>
+        <location line="-1048"/>
         <source>Pane %1 of %2</source>
         <translation type="unfinished"></translation>
     </message>
@@ -48626,7 +48626,7 @@ Proponowani odbiorcy
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+332"/>
+        <location line="+362"/>
         <source>Summarize unread… (experimental)</source>
         <translation type="unfinished"></translation>
     </message>

@@ -1777,7 +1777,11 @@ private Q_SLOTS:
         QVERIFY(scope.contains(
             QStringLiteral("app.canStartCall(pane.roomId)")));
         QVERIFY(scope.contains(QStringLiteral(
-            "onClicked: app.startCall(pane.roomId, false)")));
+            "if (app.canStartCall(pane.roomId))")));
+        QVERIFY(scope.contains(QStringLiteral(
+            "app.startCall(pane.roomId, false)")));
+        QVERIFY(scope.contains(QStringLiteral(
+            "callFormatMenu.popup(")));
         QVERIFY(scope.contains(QStringLiteral("!app.groupCall.active")));
         QVERIFY(scope.contains(QStringLiteral("enabled: true")));
         QVERIFY2(!norm.contains(QStringLiteral("Voice calls are coming soon")),

@@ -1066,6 +1066,78 @@ private Q_SLOTS:
                  "had at room-open");
     }
 
+    void groupRoomWithoutTransportStillOffersTheCallMenuWithReasons()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller, 0).isEmpty());
+        const QString group = QStringLiteral("!general:mock.local");
+        const auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        bool seenGroup = false;
+        for (const RoomInfo &room : mock->rooms()) {
+            if (room.id != group)
+                continue;
+            seenGroup = true;
+            QVERIFY2(calls::oneToOneDmPeer(room, true).isEmpty(),
+                     "the fixture room must not be a 1:1 DM");
+        }
+        QVERIFY(seenGroup);
+        QVERIFY(!controller.canStartCall(group));
+        const QVariantMap formats = controller.callFormats(group);
+        QVERIFY(!formats.value(QStringLiteral("matrixrtc")).toBool());
+        QVERIFY(!formats.value(QStringLiteral("legacy")).toBool());
+        QCOMPARE(formats.value(QStringLiteral("lane")).toString(), QString());
+
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *root = paneWithEvents(controller, engine, window, group,
+                                          {}, 0, 700, nullptr);
+        QVERIFY(root);
+        root->setSize(QSizeF(1200, 700));
+        QTest::qWait(60);
+        QCoreApplication::processEvents();
+
+        auto *button = root->findChild<QObject *>(
+            QStringLiteral("startVoiceCallButton"));
+        QVERIFY(button);
+        QVERIFY2(button->property("offered").toBool(),
+                 "a group room with no call lane offers no call entry");
+        QVERIFY2(button->property("visible").toBool(),
+                 "the call button is hidden in a room that cannot call");
+        auto *chevron = root->findChild<QObject *>(
+            QStringLiteral("callFormatChevron"));
+        QVERIFY(chevron);
+        QVERIFY(chevron->property("visible").toBool());
+        QVERIFY(!controller.startCall(group, false));
+
+        auto *menu = root->findChild<QObject *>(
+            QStringLiteral("callFormatMenu"));
+        QVERIFY(menu);
+        QVERIFY(QMetaObject::invokeMethod(button, QStringLiteral("clicked")));
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("opened").toBool(), 3000);
+
+        const auto disabledItem = [&menu](const char *name) {
+            auto *item = menu->findChild<QObject *>(QStringLiteral(name));
+            return item != nullptr && !item->property("enabled").toBool();
+        };
+        QVERIFY2(disabledItem("callFormatMenuVoice"),
+                 "Voice call must be greyed when no lane can carry it");
+        QVERIFY2(disabledItem("callFormatMenuVideo"),
+                 "Video call must be greyed when no lane can carry it");
+        QVERIFY2(disabledItem("callFormatMenuMatrixRtc"),
+                 "MatrixRTC must be greyed without a transport");
+        QVERIFY2(disabledItem("callFormatMenuLegacy"),
+                 "Direct must be greyed outside a 1:1 chat");
+        auto *reason = menu->findChild<QObject *>(
+            QStringLiteral("callFormatMenuReason"));
+        QVERIFY(reason);
+        QVERIFY2(reason->property("note").toString().contains(
+                     QStringLiteral("Direct: only in a chat with one other "
+                                    "person.")),
+                 qPrintable(reason->property("note").toString()));
+        QMetaObject::invokeMethod(menu, "close");
+    }
+
     void homeSurfaceShownWithNoRoomAndComposerHidden()
     {
         AppController controller(AppController::MockBackend);
