@@ -14390,7 +14390,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location filename="../qml/MessageDelegate.qml" line="+6943"/>
+        <location filename="../qml/MessageDelegate.qml" line="+6944"/>
         <source>Image %1 of %2</source>
         <translation>Bild %1 von %2</translation>
     </message>
@@ -18494,19 +18494,19 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     <message>
         <location line="+30"/>
         <location line="+1"/>
-        <location line="+1278"/>
+        <location line="+1279"/>
         <source>Underline</source>
         <translation>Unterstrichen</translation>
     </message>
     <message>
-        <location line="-1263"/>
+        <location line="-1264"/>
         <location line="+1"/>
-        <location line="+1271"/>
+        <location line="+1272"/>
         <source>Numbered list</source>
         <translation>Nummerierte Liste</translation>
     </message>
     <message>
-        <location line="-1256"/>
+        <location line="-1257"/>
         <source>Heading</source>
         <translation type="unfinished"></translation>
     </message>
@@ -18522,13 +18522,13 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+1220"/>
+        <location line="+1221"/>
         <source>Switch to Markdown composing</source>
         <translation>Zum Schreiben in Markdown wechseln</translation>
     </message>
     <message>
-        <location line="-1219"/>
-        <location line="+1220"/>
+        <location line="-1220"/>
+        <location line="+1221"/>
         <source>Switch to rich-text composing</source>
         <translation>Zum Schreiben in Rich-Text wechseln</translation>
     </message>
@@ -18798,7 +18798,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
 <context>
     <name>MessageDelegate</name>
     <message>
-        <location filename="../qml/MessageDelegate.qml" line="-6092"/>
+        <location filename="../qml/MessageDelegate.qml" line="-6093"/>
         <source>%1 B</source>
         <translation>%1 B</translation>
     </message>
@@ -18822,14 +18822,14 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <location line="-719"/>
         <location line="+57"/>
         <location line="+659"/>
-        <location line="+5558"/>
+        <location line="+5559"/>
         <location line="+1076"/>
         <location line="+93"/>
         <source>Video</source>
         <translation>Video</translation>
     </message>
     <message>
-        <location line="-7441"/>
+        <location line="-7442"/>
         <source>Voice message</source>
         <translation>Sprachnachricht</translation>
     </message>
@@ -18842,24 +18842,24 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     <message>
         <location line="-712"/>
         <location line="+710"/>
-        <location line="+4667"/>
+        <location line="+4668"/>
         <location line="+468"/>
         <location line="+805"/>
         <source>GIF</source>
         <translation>GIF</translation>
     </message>
     <message>
-        <location line="-6650"/>
+        <location line="-6651"/>
         <location line="+53"/>
         <location line="+656"/>
-        <location line="+5560"/>
+        <location line="+5561"/>
         <source>Image</source>
         <translation>Bild</translation>
     </message>
     <message>
-        <location line="-6268"/>
+        <location line="-6269"/>
         <location line="+712"/>
-        <location line="+5662"/>
+        <location line="+5663"/>
         <location line="+1279"/>
         <location line="+2"/>
         <location line="+29"/>
@@ -18867,7 +18867,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Datei</translation>
     </message>
     <message>
-        <location line="-7683"/>
+        <location line="-7684"/>
         <source>Attachment</source>
         <translation>Anhang</translation>
     </message>
@@ -18952,13 +18952,13 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Absender: %1</translation>
     </message>
     <message>
-        <location line="+1812"/>
+        <location line="+1813"/>
         <source>Back to the room</source>
         <translation>Zurück zum Raum</translation>
     </message>
     <message>
-        <location line="-3866"/>
-        <location line="+3898"/>
+        <location line="-3867"/>
+        <location line="+3899"/>
         <source>in thread</source>
         <translation>im Thread</translation>
     </message>
@@ -18968,7 +18968,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Thread</translation>
     </message>
     <message>
-        <location line="-1779"/>
+        <location line="-1780"/>
         <source>Go to message from %1</source>
         <translation>Zur Nachricht von %1 gehen</translation>
     </message>
@@ -18979,14 +18979,14 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     </message>
     <message>
         <location line="+108"/>
-        <location line="+1137"/>
+        <location line="+1138"/>
         <location line="+1633"/>
         <location line="+1637"/>
         <source>Reply</source>
         <translation>Antworten</translation>
     </message>
     <message>
-        <location line="-4393"/>
+        <location line="-4394"/>
         <source>Original message removed</source>
         <translation>Ursprüngliche Nachricht entfernt</translation>
     </message>
@@ -19085,18 +19085,13 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>%1 • nicht gesendet: Du bist nicht mehr in diesem Raum</translation>
     </message>
     <message>
-        <location line="+17"/>
-        <source>%1 • failed</source>
-        <translation>%1 • fehlgeschlagen</translation>
-    </message>
-    <message>
-        <location line="-2984"/>
-        <location line="+2986"/>
+        <location line="-2967"/>
+        <location line="+2987"/>
         <source>(edited)</source>
         <translation>(bearbeitet)</translation>
     </message>
     <message>
-        <location line="-3343"/>
+        <location line="-3344"/>
         <source>Watch together</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19189,12 +19184,12 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
     <message>
         <location line="+126"/>
         <location line="+30"/>
-        <location line="+2894"/>
+        <location line="+2895"/>
         <source>Review identity</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-929"/>
+        <location line="-930"/>
         <source>Your message, replied to by %1</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19244,7 +19239,12 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+2"/>
+        <source>%1 • not sent: an unknown error occurred</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+15"/>
         <source>You&apos;re no longer in this room. It may have been deleted on the server. Use Leave room to remove it from your list.</source>
         <translation>Du bist nicht mehr in diesem Raum. Er wurde möglicherweise auf dem Server gelöscht. Verwende „Raum verlassen“, um ihn aus deiner Liste zu entfernen.</translation>
     </message>
