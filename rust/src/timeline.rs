@@ -268,12 +268,8 @@ pub(crate) fn shown_by_filter(
         || (show_hidden && is_unredacted_message_like(event))
 }
 
-/// Every timeline is built here: the SDK adds failed-to-parse events whatever
-/// the filter says, so they must never become rows.
 pub(crate) fn lightning_timeline_builder(room: &matrix_sdk::Room) -> TimelineBuilder {
-    TimelineBuilder::new(room)
-        .event_filter(lightning_event_filter)
-        .add_failed_to_parse(false)
+    TimelineBuilder::new(room).event_filter(lightning_event_filter)
 }
 
 fn is_poll_response_or_end(event: &AnySyncTimelineEvent) -> bool {
@@ -8300,6 +8296,11 @@ fn event_item_to_json(
                         );
                     } else {
                         fill_hidden_event(&mut out, &other.event_type().to_string());
+                        if crate::stablepoll::is_response_or_end_type(
+                            &other.event_type().to_string(),
+                        ) {
+                            out["poll_relation"] = true.into();
+                        }
                         // The SDK reads no thread relation from an unknown type, so
                         // C++ keeps such a thread reply out of the main timeline.
                         if let Some(root) = event.original_json().and_then(raw_thread_root) {
@@ -8411,9 +8412,15 @@ fn event_item_to_json(
             }
             out["body"] = state_sentence_english(sentence, &actor, &target).into();
         }
-        TimelineItemContent::FailedToParseMessageLike { .. } => {
-            out["msgtype"] = "unsupported".into();
-            out["body"] = "[unsupported event]".into();
+        TimelineItemContent::FailedToParseMessageLike { event_type, .. } => {
+            let kind = event_type.to_string();
+            if crate::stablepoll::is_response_or_end_type(&kind) {
+                fill_hidden_event(&mut out, &kind);
+                out["poll_relation"] = true.into();
+            } else {
+                out["msgtype"] = "unsupported".into();
+                out["body"] = "[unsupported event]".into();
+            }
         }
         TimelineItemContent::FailedToParseState { event_type, error, .. } => {
             let actor = event.sender().to_string();
@@ -16074,16 +16081,285 @@ mod hidden_event_tests {
             assert!(ids.contains(&shown), "{shown} missing from {ids:?}");
         }
         for hidden in [
-            "$uvote:hidden.example", "$svote:hidden.example", "$uend:hidden.example",
-            "$send:hidden.example", "$uend2:hidden.example", "$send2:hidden.example",
+            "$uvote:hidden.example", "$svote:hidden.example",
+            "$uend2:hidden.example", "$send2:hidden.example",
         ] {
             assert!(!ids.contains(&hidden), "{hidden} is a row: {ids:?}");
+        }
+        // The text-less ends fail to parse in the SDK, so they reach the
+        // bridge as rows — marked poll relations the model omits.
+        for (id, target) in [
+            ("$uend:hidden.example", "org.matrix.msc3381.poll.end"),
+            ("$send:hidden.example", "m.poll.end"),
+        ] {
+            let row = &rows.iter().find(|(row_id, _)| row_id == id)
+                .unwrap_or_else(|| panic!("{id} missing from {ids:?}")).1;
+            assert_eq!(row["poll_relation"], true, "{id}");
+            assert_eq!(row["msgtype"], "state", "{id}");
+            assert_eq!(row["state_kind"], "hidden_event", "{id}");
+            assert_eq!(row["state_target"], target, "{id}");
         }
         assert!(rows.iter().all(|(_, row)| row["msgtype"] != "unsupported"
             && row["body"] != "[unsupported event]"), "{rows:?}");
         let unstable = &rows.iter().find(|(id, _)| id == "$upoll:hidden.example").unwrap().1;
         assert_eq!(unstable["poll_ended"], true, "the parseable end still aggregates");
         assert_eq!(unstable["poll_answers"][0]["count"], 1, "the vote still aggregates");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn failed_to_parse_rows_outside_polls_are_unchanged() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let room_id = room_id!("!failedrows:hidden.example");
+        let mut empty_name = wire("$name:hidden.example", "m.room.name", json!({}));
+        empty_name["state_key"] = json!("");
+        let events = vec![
+            wire("$bad:hidden.example", "m.room.message", json!({})),
+            empty_name,
+            wire("$after:hidden.example", "m.room.message",
+                 json!({"msgtype": "m.text", "body": "after"})),
+        ];
+        let mut response = v5::Response::new("pos-1".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.timeline = events
+            .iter()
+            .map(|v| Raw::from_json_string(v.to_string()).unwrap())
+            .collect();
+        response.rooms.insert(room_id.to_owned(), entry);
+        client
+            .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await
+            .expect("sync processed");
+        let room = client.get_room(room_id).expect("room known");
+        let timeline = super::lightning_timeline_builder(&room)
+            .with_focus(TimelineFocus::Live { hide_threaded_events: true })
+            .build()
+            .await
+            .expect("timeline");
+        let mut rows = Vec::new();
+        for _ in 0..100 {
+            let items = timeline.items().await;
+            rows = items
+                .iter()
+                .filter_map(|item| {
+                    let event = item.as_event()?;
+                    let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
+                    let row = event_item_to_json(
+                        &item.unique_id().0, event, room.room_id().as_str(),
+                        "@me:hidden.example", &registry,
+                    );
+                    Some((row["event_id"].as_str().unwrap_or_default().to_owned(), row))
+                })
+                .collect();
+            if rows.iter().any(|(id, _)| id == "$after:hidden.example") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let bad = &rows.iter().find(|(id, _)| id == "$bad:hidden.example")
+            .expect("the malformed message is still a row").1;
+        assert_eq!(bad["msgtype"], "unsupported");
+        assert_eq!(bad["body"], "[unsupported event]");
+        assert!(bad.get("poll_relation").is_none(), "{bad}");
+        let name = &rows.iter().find(|(id, _)| id == "$name:hidden.example")
+            .expect("the empty room name is still a row").1;
+        assert_eq!(name["msgtype"], "state");
+        assert_eq!(name["state_kind"], "m.room.name");
+        assert_eq!(name["state_sentence"], "room_name_removed");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_decrypted_stable_poll_response_and_end_are_omitted_rows() {
+        use matrix_sdk::ruma::{device_id, user_id};
+        use matrix_sdk_base::crypto::{EncryptionSettings, OlmMachine};
+
+        async fn sealed(
+            machine: &OlmMachine,
+            room: &matrix_sdk::ruma::RoomId,
+            mut event: Value,
+            event_type: &str,
+        ) -> Value {
+            let content = Raw::from_json_string(event["content"].to_string()).unwrap();
+            let sealed = machine
+                .encrypt_room_event_raw(room, event_type, &content)
+                .await
+                .expect("encrypt");
+            event["type"] = json!("m.room.encrypted");
+            event["content"] = serde_json::from_str(sealed.content.json().get()).unwrap();
+            event
+        }
+
+        let server = MatrixMockServer::new().await;
+        let client = server
+            .client_builder()
+            .on_builder(|b| b.with_encryption_settings(crate::encryption_settings()))
+            .build()
+            .await;
+        client.encryption().wait_for_e2ee_initialization_tasks().await;
+        let room_id = room_id!("!pollenc:hidden.example");
+        let alice = OlmMachine::new(
+            user_id!("@alice:hidden.example"), device_id!("ALICEDEVICE")).await;
+        alice
+            .share_room_key(room_id, std::iter::empty(), EncryptionSettings::default())
+            .await
+            .expect("alice room key");
+        let bob = OlmMachine::new(
+            user_id!("@bob:hidden.example"), device_id!("BOBDEVICE")).await;
+        bob.share_room_key(room_id, std::iter::empty(), EncryptionSettings::default())
+            .await
+            .expect("bob room key");
+
+        let reference = json!({"rel_type": "m.reference",
+                               "event_id": "$spoll:hidden.example"});
+        let vote = sealed(&bob, room_id, json!({
+            "type": "m.poll.response",
+            "event_id": "$svote:hidden.example", "sender": "@bob:hidden.example",
+            "origin_server_ts": 1_790_000_000_002u64,
+            "content": {"m.selections": ["a"], "m.relates_to": reference.clone()},
+        }), "m.poll.response").await;
+        let end = sealed(&alice, room_id, json!({
+            "type": "m.poll.end",
+            "event_id": "$send:hidden.example", "sender": "@alice:hidden.example",
+            "origin_server_ts": 1_790_000_000_003u64,
+            "content": {"m.text": [{"body": "Ended"}], "m.relates_to": reference},
+        }), "m.poll.end").await;
+        let events = vec![
+            json!({
+                "type": "m.poll.start",
+                "event_id": "$spoll:hidden.example", "sender": "@alice:hidden.example",
+                "origin_server_ts": 1_790_000_000_001u64,
+                "content": {
+                    "m.text": [{"body": "Lunch?"}],
+                    "m.poll": {"kind": "m.disclosed", "max_selections": 1,
+                        "question": {"m.text": [{"body": "Lunch?"}]},
+                        "answers": [
+                            {"m.id": "a", "m.text": [{"body": "Pizza"}]},
+                            {"m.id": "b", "m.text": [{"body": "Soup"}]},
+                        ]},
+                },
+            }),
+            vote,
+            end,
+            json!({
+                "type": "m.room.message",
+                "event_id": "$after:hidden.example", "sender": "@bob:hidden.example",
+                "origin_server_ts": 1_790_000_000_004u64,
+                "content": {"msgtype": "m.text", "body": "after"},
+            }),
+        ];
+        let mut response = v5::Response::new("pos-1".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.required_state = vec![Raw::from_json_string(
+            json!({
+                "type": "m.room.encryption", "state_key": "",
+                "event_id": "$encryption", "origin_server_ts": 1_790_000_000_000u64,
+                "sender": "@alice:hidden.example",
+                "content": {"algorithm": "m.megolm.v1.aes-sha2"},
+            }).to_string(),
+        ).unwrap()];
+        entry.timeline = events
+            .iter()
+            .map(|v| Raw::from_json_string(v.to_string()).unwrap())
+            .collect();
+        response.rooms.insert(room_id.to_owned(), entry);
+        client
+            .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await
+            .expect("sync processed");
+        let room = client.get_room(room_id).expect("room known");
+        let timeline = super::lightning_timeline_builder(&room)
+            .with_focus(TimelineFocus::Live { hide_threaded_events: true })
+            .build()
+            .await
+            .expect("timeline");
+
+        let rows_of = |items: &matrix_sdk_ui::eyeball_im::Vector<
+            Arc<matrix_sdk_ui::timeline::TimelineItem>,
+        >| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let event = item.as_event()?;
+                    let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
+                    let row = event_item_to_json(
+                        &item.unique_id().0, event, room.room_id().as_str(),
+                        "@me:hidden.example", &registry,
+                    );
+                    Some((row["event_id"].as_str().unwrap_or_default().to_owned(), row))
+                })
+                .collect::<Vec<(String, Value)>>()
+        };
+        let relations = ["$svote:hidden.example", "$send:hidden.example"];
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut rows = Vec::new();
+        loop {
+            rows = rows_of(&timeline.items().await);
+            if rows.iter().any(|(id, _)| id == "$after:hidden.example") {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the room never loaded: {rows:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        for id in relations {
+            let row = &rows.iter().find(|(row_id, _)| row_id == id)
+                .unwrap_or_else(|| panic!("{id} is not a placeholder yet: {rows:?}")).1;
+            assert_eq!(row["msgtype"], "encrypted", "{id} must start undecryptable");
+        }
+
+        for machine in [&alice, &bob] {
+            let keys = machine.store().export_room_keys(|_| true).await.expect("export");
+            let guard = client.olm_machine_for_testing().await;
+            guard
+                .as_ref()
+                .expect("olm machine")
+                .store()
+                .import_exported_room_keys(keys, |_, _| {})
+                .await
+                .expect("import");
+        }
+
+        let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
+        let mut watch = crate::stablepoll::Watch::default();
+        let mut poll_ids: Vec<String> = Vec::new();
+        let rendered = loop {
+            let items = timeline.items().await;
+            let fresh = watch.observe(items.iter());
+            if !fresh.is_empty() {
+                poll_ids = fresh;
+            }
+            if !poll_ids.is_empty() {
+                watch.refresh(&room, &registry.stable_poll_tallies, &poll_ids, || true).await;
+            }
+            rows = rows_of(&items);
+            let settled = !poll_ids.is_empty()
+                && !rows.iter().any(|(id, row)| relations.contains(&id.as_str())
+                    && row["msgtype"] == "encrypted");
+            if settled {
+                if let Some(item) = items.iter().find(|item| {
+                    item.as_event().and_then(|e| e.event_id())
+                        .map(|id| id.as_str() == "$spoll:hidden.example").unwrap_or(false)
+                }) {
+                    let event = item.as_event().unwrap();
+                    let row = event_item_to_json(
+                        &item.unique_id().0, event, room.room_id().as_str(),
+                        "@me:hidden.example", &registry,
+                    );
+                    if row["poll_ended"] == true && row["poll_total_voters"] == 1 {
+                        break row;
+                    }
+                }
+            }
+            assert!(std::time::Instant::now() < deadline, "the tally never settled: {rows:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        assert_eq!(rendered["poll_answers"][0]["count"], 1);
+        assert_eq!(rendered["poll_ended"], true);
+        for (id, row) in &rows {
+            assert_ne!(row["msgtype"], "unsupported", "{id} is visible unsupported: {row}");
+            if relations.contains(&id.as_str()) {
+                assert_eq!(row["poll_relation"], true, "{id} must be omitted rows: {row}");
+            }
+        }
     }
 
     fn removed(id: &str, unsigned: Value) -> Value {

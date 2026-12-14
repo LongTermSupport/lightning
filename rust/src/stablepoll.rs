@@ -26,6 +26,12 @@ pub(crate) const START_TYPE: &str = "m.poll.start";
 const RESPONSE_TYPES: [&str; 2] = ["m.poll.response", "org.matrix.msc3381.poll.response"];
 const END_TYPES: [&str; 2] = ["m.poll.end", "org.matrix.msc3381.poll.end"];
 
+/// A response or end in either namespace: aggregated onto its poll, never a
+/// row of its own.
+pub(crate) fn is_response_or_end_type(kind: &str) -> bool {
+    RESPONSE_TYPES.contains(&kind) || END_TYPES.contains(&kind)
+}
+
 /// A new, unthreaded stable poll. matrix-sdk-ui never marks an "other" row as
 /// threaded, so a threaded one would leak into the main timeline (§8).
 pub(crate) fn is_start(event: &AnySyncTimelineEvent) -> bool {

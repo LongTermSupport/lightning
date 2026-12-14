@@ -236,6 +236,7 @@ TimelineEvent eventFromItemJson(const QJsonObject &item, const QString &roomId)
     e.membershipChange =
         item.value(QStringLiteral("membership_change")).toString();
     e.stateTarget = item.value(QStringLiteral("state_target")).toString();
+    e.pollRelation = item.value(QStringLiteral("poll_relation")).toBool(false);
     e.profileNameChange =
         item.value(QStringLiteral("profile_name_change")).toString();
     e.profileNameOld = boundedProfileName(
