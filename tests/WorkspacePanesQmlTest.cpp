@@ -1,5 +1,6 @@
 #include <QtTest/QtTest>
 
+#include <QColor>
 #include <QGuiApplication>
 #include <QJSValue>
 #include <QQmlComponent>
@@ -704,6 +705,111 @@ private Q_SLOTS:
                  QStringLiteral("w1"));
         QCOMPARE(m_controller->panes()->paneForId(QStringLiteral("p1"))->roomId(),
                  kGeneral);
+    }
+
+    void workspaceCheckSitsInLeadingSlotAndLabelsAlign()
+    {
+        const QString opsId = m_controller->workspaces()->createWorkspace(
+            QStringLiteral("Ops"));
+        QVERIFY(!opsId.isEmpty());
+        const QString longName(64, QLatin1Char('a'));
+        const QString longId =
+            m_controller->workspaces()->createWorkspace(longName);
+        QVERIFY(!longId.isEmpty());
+        QTest::qWait(150);
+        QCOMPARE(m_controller->workspaces()->activeWorkspaceId(), longId);
+        QCOMPARE(workspaceName(longId), longName);
+
+        openAccountMenu();
+
+        QQuickItem *list = m_root->findChild<QQuickItem *>(
+            QStringLiteral("accountWorkspaceList"));
+        QVERIFY(list);
+        QQuickItem *rowDefault =
+            findItem(list, QStringLiteral("accountWorkspaceRow_w1"));
+        QQuickItem *rowOps = findItem(
+            list, QStringLiteral("accountWorkspaceRow_") + opsId);
+        QQuickItem *rowLong = findItem(
+            list, QStringLiteral("accountWorkspaceRow_") + longId);
+        QVERIFY(rowDefault && rowOps && rowLong);
+        QQuickItem *actionNew = m_root->findChild<QQuickItem *>(
+            QStringLiteral("accountWorkspaceNew"));
+        QQuickItem *actionRename = m_root->findChild<QQuickItem *>(
+            QStringLiteral("accountWorkspaceRename"));
+        QVERIFY(actionNew && actionRename);
+
+        const auto labelOf = [](QQuickItem *row) {
+            return findItem(row, QStringLiteral("menuItemLabel"));
+        };
+        const auto iconOf = [](QQuickItem *row) {
+            return findItem(row, QStringLiteral("menuItemIcon"));
+        };
+        QQuickItem *actionLabel = labelOf(actionNew);
+        QQuickItem *actionIcon = iconOf(actionNew);
+        QVERIFY(actionLabel && actionIcon);
+        QTRY_VERIFY(labelOf(rowLong) && labelOf(rowLong)->width() > 0);
+        QTRY_COMPARE(qRound(sceneRect(labelOf(rowLong)).x()),
+                     qRound(sceneRect(actionLabel).x()));
+        QTRY_VERIFY(iconOf(rowLong) && iconOf(rowLong)->width() > 0);
+        QVERIFY(iconOf(rowLong) && iconOf(rowOps) && iconOf(rowDefault));
+        QVERIFY(!rowLong->property("indicator").value<QObject *>());
+        QVERIFY(rowLong->property("checked").toBool());
+        QVERIFY(!rowOps->property("checked").toBool());
+        QVERIFY(!rowDefault->property("checked").toBool());
+        QCOMPARE(iconOf(rowLong)->property("name").toString(),
+                 QStringLiteral("check"));
+        QCOMPARE(iconOf(rowOps)->property("name").toString(), QString());
+        QCOMPARE(iconOf(rowDefault)->property("name").toString(), QString());
+        QVERIFY(!iconOf(rowLong)->property("text").toString().isEmpty());
+        QVERIFY(iconOf(rowOps)->property("text").toString().isEmpty());
+        QVERIFY(iconOf(rowDefault)->property("text").toString().isEmpty());
+
+        QQuickItem *longLabel = labelOf(rowLong);
+        QCOMPARE(longLabel->property("text").toString(), longName);
+        QVERIFY(longLabel->property("truncated").toBool());
+        QVERIFY2(sceneRect(longLabel).right()
+                     <= sceneRect(rowLong).right() + 1,
+                 "the long workspace name runs past its row");
+
+        auto *theme = m_engine->singletonInstance<QObject *>(
+            QStringLiteral("MatrixClient"), QStringLiteral("AppTheme"));
+        QVERIFY2(theme, "no AppTheme singleton: themes cannot be checked");
+        QList<QColor> canvases;
+        for (const int mode : { 1, 11 }) {
+            theme->setProperty("mode", mode);
+            QCOMPARE(theme->property("effectiveTheme").toInt(), mode);
+            QCOMPARE(theme->property("dark").toBool(), mode == 11);
+            canvases.append(theme->property("stormCanvas").value<QColor>());
+            QTest::qWait(150);
+
+            QCOMPARE(qRound(sceneRect(labelOf(actionRename)).x()),
+                     qRound(sceneRect(actionLabel).x()));
+            for (QQuickItem *row : { rowDefault, rowOps, rowLong }) {
+                QQuickItem *label = labelOf(row);
+                QQuickItem *icon = iconOf(row);
+                QVERIFY2(label && icon, qPrintable(row->objectName()));
+                QCOMPARE(qRound(sceneRect(label).x()),
+                         qRound(sceneRect(actionLabel).x()));
+                QVERIFY(icon->isVisible());
+                QCOMPARE(qRound(sceneRect(icon).x()), qRound(sceneRect(actionIcon).x()));
+                QCOMPARE(qRound(icon->width()), qRound(actionIcon->width()));
+                QVERIFY(icon->width() > 0 && label->width() > 0);
+                const QRectF iconRect = sceneRect(icon);
+                const QRectF labelRect = sceneRect(label);
+                QVERIFY2(!iconRect.intersects(labelRect),
+                         qPrintable(QStringLiteral("%1: leading slot %2 "
+                                                   "overlaps label %3")
+                                        .arg(row->objectName())
+                                        .arg(iconRect.x())
+                                        .arg(labelRect.x())));
+                QVERIFY2(iconRect.right() < labelRect.left(),
+                         "the leading slot is not left of the label");
+            }
+            QVERIFY(longLabel->property("truncated").toBool());
+        }
+        QCOMPARE(int(canvases.size()), 2);
+        QVERIFY2(canvases.at(0) != canvases.at(1),
+                 "both theme modes drew the same canvas colour");
     }
 
     void accountMenuKeepsTwelveWorkspacesReachableOnAShortWindow()

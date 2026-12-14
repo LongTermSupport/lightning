@@ -634,7 +634,8 @@ Popup {
                     width: workspaceList.width
                     height: AppTheme.menuItemHeight
                     text: modelData.name
-                    checkable: true
+                    indicator: null
+                    checkSlot: true
                     checked: modelData.active
                     onTriggered: {
                         root.close()
