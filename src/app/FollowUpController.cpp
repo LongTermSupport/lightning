@@ -53,9 +53,29 @@ void FollowUpController::close()
     const bool had = !m_path.isEmpty() || !m_items.isEmpty() || !m_replied.isEmpty();
     m_path.clear();
     m_items.clear();
+    m_shownRoomNames.clear();
     m_replied.clear();
     if (had)
         bump();
+}
+
+QString FollowUpController::shownRoomName(const QString &roomId) const
+{
+    const QString name = m_nameOf ? m_nameOf(roomId) : QString();
+    return name.isEmpty() ? roomId : name;
+}
+
+void FollowUpController::refreshRoomNames()
+{
+    if (m_items.isEmpty())
+        return;
+    QHash<QString, QString> shown;
+    for (const Item &item : std::as_const(m_items))
+        shown.insert(item.roomId, shownRoomName(item.roomId));
+    if (shown == m_shownRoomNames)
+        return;
+    m_shownRoomNames = std::move(shown);
+    bump();
 }
 
 void FollowUpController::bump()
@@ -121,10 +141,9 @@ QVariantList FollowUpController::items() const
                      [](const Item &a, const Item &b) { return a.atMs > b.atMs; });
     QVariantList out;
     for (const Item &item : std::as_const(sorted)) {
-        const QString name = m_nameOf ? m_nameOf(item.roomId) : QString();
         out.append(QVariantMap{
             { QStringLiteral("roomId"), item.roomId },
-            { QStringLiteral("roomName"), name.isEmpty() ? item.roomId : name },
+            { QStringLiteral("roomName"), shownRoomName(item.roomId) },
             { QStringLiteral("eventId"), item.eventId },
             { QStringLiteral("threadRootId"), item.rootId },
             { QStringLiteral("state"), item.state },

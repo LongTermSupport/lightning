@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QObject>
 #include <QSet>
 #include <QString>
@@ -35,6 +36,8 @@ public:
 
     void openFor(const QString &filePath);
     void close();
+    // Room names land with sync, after openFor; re-expose them when they do.
+    void refreshRoomNames();
     QString filePath() const { return m_path; }
 
     int revision() const { return m_revision; }
@@ -61,6 +64,7 @@ Q_SIGNALS:
 
 private:
     static bool validId(const QString &id, QChar sigil);
+    QString shownRoomName(const QString &roomId) const;
     qint64 nowMs() const;
     void load();
     void write();
@@ -70,6 +74,7 @@ private:
     std::function<qint64()> m_now;
     QString m_path;
     QVector<Item> m_items;
+    QHash<QString, QString> m_shownRoomNames;
     QSet<QString> m_replied;
     int m_revision = 0;
 };

@@ -1,6 +1,7 @@
 #include "app/FollowUpController.h"
 
 #include <QFile>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -141,6 +142,40 @@ private Q_SLOTS:
         c.markDone(kRoom, QStringLiteral("$ask"));
         QVERIFY(!c.replied(kRoom, QStringLiteral("$ask")));
         QCOMPARE(c.openCount(), 2);
+    }
+
+    void roomNamesArrivingAfterReopenRefreshTheItems()
+    {
+        QTemporaryDir dir;
+        const QString pathA = dir.filePath(QStringLiteral("a/follow-ups.json"));
+        const QString pathB = dir.filePath(QStringLiteral("b/follow-ups.json"));
+        QHash<QString, QString> names;
+        FollowUpController c;
+        c.setRoomNameSource([&names](const QString &roomId) {
+            return names.value(roomId);
+        });
+        names.insert(kRoom, QStringLiteral("t32 Alpha"));
+        c.openFor(pathA);
+        c.setState(kRoom, QStringLiteral("$a"), QString(), QStringLiteral("reply"));
+
+        // Switch a->b->a: the reopened session exposes no rooms at openFor.
+        names.clear();
+        c.openFor(pathB);
+        c.openFor(pathA);
+        QCOMPARE(c.openCount(), 1);
+        QCOMPARE(c.items().size(), 1);
+        QCOMPARE(c.items().constFirst().toMap().value(QStringLiteral("roomName")).toString(),
+                 kRoom);
+
+        // Sync lands and the names arrive; the binding must be told.
+        QSignalSpy changed(&c, &FollowUpController::changed);
+        names.insert(kRoom, QStringLiteral("t32 Alpha"));
+        c.refreshRoomNames();
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(c.items().constFirst().toMap().value(QStringLiteral("roomName")).toString(),
+                 QStringLiteral("t32 Alpha"));
+        c.refreshRoomNames();
+        QCOMPARE(changed.size(), 1);
     }
 
     void aClosedControllerHoldsAndWritesNothing()
