@@ -1591,6 +1591,16 @@ AppController::AppController(Backend backend, bool screenshotDemo,
             return QStringLiteral("quiet:") + accountUserId;
         return {};
     });
+    // Only the user switching Focus mode off, never an account switch: with no
+    // snapshot (Focus mode was already on at startup) Focus mode itself hid the
+    // lists, so leaving it shows them. Emitted before focusModeChanged.
+    connect(m_settings.get(), &SettingsManager::focusModeToggled, this,
+            [this](bool on) {
+        if (on || m_focusPanelsPrior.valid)
+            return;
+        m_settings->setRoomListVisible(true);
+        m_settings->setSpacesRailVisible(true);
+    });
     connect(m_settings.get(), &SettingsManager::focusModeChanged, this,
             [this] {
         if (!m_settings->focusMode()) {

@@ -1382,6 +1382,7 @@ Q_SIGNALS:
     void imageViewerBlackBackgroundChanged();
     void reducedMotionChanged();
     void focusModeChanged();
+    void focusModeToggled(bool on);
     void lowVisionChanged();
     void lowVisionPriorChanged();
     void highContrastChanged();
