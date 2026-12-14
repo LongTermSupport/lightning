@@ -728,6 +728,8 @@ private slots:
 
     void noRowStateCanChangeARowsHeight()
     {
+        QTest::failOnWarning(QRegularExpression(
+            QStringLiteral(".*IdentityCard.qml.*Binding loop detected.*")));
         QQmlComponent c(m_engine);
         c.setData(QByteArray(R"QML(
 import QtQuick

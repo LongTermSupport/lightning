@@ -126,8 +126,8 @@ Item {
     RowLayout {
         id: body
         anchors.fill: parent
-        anchors.leftMargin: AppTheme.spacing12
-        anchors.rightMargin: root.active ? AppTheme.spacing12 : AppTheme.spacing6
+        anchors.leftMargin: AppTheme.spacing8
+        anchors.rightMargin: root.active ? AppTheme.spacing8 : AppTheme.spacing6
         spacing: AppTheme.spacing8
 
         Item {
@@ -219,43 +219,44 @@ Item {
             id: tick
             objectName: "identityCardActiveTick"
             visible: root.active
-            implicitWidth: AppTheme.scaled(16)
-            implicitHeight: implicitWidth
+            readonly property real diameter: AppTheme.scaled(16)
+            readonly property real dpr: Screen.devicePixelRatio || 1
+            readonly property real pen: Math.max(1, Math.round(diameter * dpr / 10)) / dpr
+            implicitWidth: diameter
+            implicitHeight: diameter
             Layout.alignment: Qt.AlignVCenter
             Accessible.ignored: true
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
-                id: mark
                 strokeColor: AppTheme.bolt
-                readonly property real dpr: tick.Screen.devicePixelRatio || 1
-                strokeWidth: Math.max(1, Math.round(tick.width * dpr / 10)) / dpr
+                strokeWidth: tick.pen
                 fillColor: "transparent"
                 capStyle: ShapePath.RoundCap
                 joinStyle: ShapePath.RoundJoin
                 PathAngleArc {
                     objectName: "activeRing"
-                    centerX: tick.width / 2
-                    centerY: tick.height / 2
-                    radiusX: (tick.width - mark.strokeWidth) / 2
-                    radiusY: radiusX
+                    centerX: tick.diameter / 2
+                    centerY: tick.diameter / 2
+                    radiusX: (tick.diameter - tick.pen) / 2
+                    radiusY: (tick.diameter - tick.pen) / 2
                     startAngle: 0
                     sweepAngle: 360
                     moveToStart: true
                 }
                 PathMove {
                     objectName: "checkStart"
-                    x: tick.width * 0.28
-                    y: tick.height * 0.5
+                    x: tick.diameter * 0.28
+                    y: tick.diameter * 0.5
                 }
                 PathLine {
                     objectName: "checkCorner"
-                    x: tick.width * 0.44
-                    y: tick.height * 0.66
+                    x: tick.diameter * 0.44
+                    y: tick.diameter * 0.66
                 }
                 PathLine {
                     objectName: "checkEnd"
-                    x: tick.width * 0.72
-                    y: tick.height * 0.34
+                    x: tick.diameter * 0.72
+                    y: tick.diameter * 0.34
                 }
             }
         }
