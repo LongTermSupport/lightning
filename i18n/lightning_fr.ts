@@ -617,12 +617,12 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
     </message>
     <message>
         <location line="+7"/>
-        <location line="+283"/>
+        <location line="+284"/>
         <source>Sign out</source>
         <translation>Se déconnecter</translation>
     </message>
     <message>
-        <location line="-341"/>
+        <location line="-342"/>
         <source>Edit status…</source>
         <translation>Modifier le statut…</translation>
     </message>
@@ -719,11 +719,11 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
     </message>
     <message>
         <location line="+29"/>
-        <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer only. Messages stay on the server, and other accounts are not affected.</source>
-        <translation>Supprimer %1 de cet appareil ? Ses données Lightning locales, son magasin de chiffrement et sa connexion sont supprimés de cet ordinateur uniquement. Les messages restent sur le serveur et les autres comptes ne sont pas affectés.</translation>
+        <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer, and this device is signed out on the server. Messages stay on the server, and other accounts are not affected.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="+16"/>
         <location line="+188"/>
         <source>Cancel</source>
         <translation>Annuler</translation>
@@ -1766,12 +1766,12 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         <location line="+1"/>
         <location line="+44"/>
         <location line="+7576"/>
-        <location line="+1300"/>
+        <location line="+1299"/>
         <source>Not connected</source>
         <translation>Non connecté</translation>
     </message>
     <message>
-        <location line="-8917"/>
+        <location line="-8916"/>
         <source>Connecting…</source>
         <translation>Connexion…</translation>
     </message>
@@ -2351,14 +2351,14 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
     </message>
     <message>
         <location line="+598"/>
-        <location line="+1279"/>
+        <location line="+1278"/>
         <location line="+944"/>
         <location line="+20"/>
         <source>Removal did not finish: the account&apos;s data is still in use. Nothing was deleted.</source>
         <translation>La suppression n&apos;a pas abouti : les données du compte sont encore utilisées. Rien n&apos;a été supprimé.</translation>
     </message>
     <message>
-        <location line="-1956"/>
+        <location line="-1955"/>
         <source>This backend cannot change your display name.</source>
         <translation>Ce backend ne peut pas modifier votre nom affiché.</translation>
     </message>
@@ -2386,13 +2386,13 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
     <message>
         <location line="-7111"/>
         <location line="+7273"/>
-        <location line="+983"/>
+        <location line="+982"/>
         <location line="+568"/>
         <source>That account is not signed in on this device.</source>
         <translation>Ce compte n&apos;est pas connecté sur cet appareil.</translation>
     </message>
     <message>
-        <location line="-1526"/>
+        <location line="-1525"/>
         <source>That account&apos;s sign-in has expired. Sign in to it again.</source>
         <translation>La connexion de ce compte a expiré. Reconnectez-vous.</translation>
     </message>
@@ -2402,7 +2402,7 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         <translation>Votre trousseau système ne renvoie plus la connexion enregistrée de ce compte. Rien n&apos;a été supprimé : reconnectez-vous à ce compte pour continuer sur cet appareil.</translation>
     </message>
     <message>
-        <location line="+642"/>
+        <location line="+641"/>
         <location line="+957"/>
         <source>This account can&apos;t be removed while the system keyring can&apos;t be read: its saved sign-in is there and would be left behind. Unlock the keyring, or start it, and try again.</source>
         <translation>Ce compte ne peut pas être supprimé tant que le trousseau système est illisible : sa connexion enregistrée y est encore et serait laissée derrière. Déverrouillez le trousseau, ou démarrez-le, puis réessayez.</translation>
@@ -2450,7 +2450,7 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
     </message>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+441"/>
-        <location filename="../src/app/AppController.cpp" line="-3082"/>
+        <location filename="../src/app/AppController.cpp" line="-3081"/>
         <location line="+25"/>
         <location line="+782"/>
         <location line="+560"/>
@@ -16164,12 +16164,12 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
     <message>
         <location line="-184"/>
         <location line="+193"/>
-        <location line="+551"/>
+        <location line="+552"/>
         <source>Cancel</source>
         <translation>Annuler</translation>
     </message>
     <message>
-        <location line="-549"/>
+        <location line="-550"/>
         <source>Cancel browser sign-in</source>
         <translation>Annuler la connexion par navigateur</translation>
     </message>
@@ -16560,11 +16560,11 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
     </message>
     <message>
         <location line="+36"/>
-        <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer only. Messages stay on the server, and other accounts are not affected.</source>
-        <translation>Supprimer %1 de cet appareil ? Ses données Lightning locales, son magasin de chiffrement et sa connexion sont supprimés de cet ordinateur uniquement. Les messages restent sur le serveur et les autres comptes ne sont pas affectés.</translation>
+        <source>Remove %1 from this device? Its local Lightning data, encryption store, and sign-in are deleted from this computer, and this device is signed out on the server. Messages stay on the server, and other accounts are not affected.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+23"/>
         <source>Remove</source>
         <translation>Supprimer</translation>
     </message>

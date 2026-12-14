@@ -234,7 +234,7 @@ private Q_SLOTS:
                  1);
     }
 
-    void aNonLiveAccountKeepsTodaysRemoval()
+    void aNonLiveAccountIsSignedOutOnTheServerThenRemoved()
     {
         ScriptedLabsBridge bridge;
         BridgeScope bridgeScope(&bridge);
@@ -242,17 +242,60 @@ private Q_SLOTS:
         AppController app(AppController::MockBackend, false, inMemoryKeyring());
         saveAccountsAndSignInAlice(app);
         QVERIFY(startLiveAccounts(app, bridge, { kBob }));
+        const auto identity = identityOf(app, kCarol);
+        QVERIFY(identity.isValid());
+        plantStoreFile(identity);
+        bool storeOnDiskAtSignOut = false;
+        bridge.setLogoutHook([&storeOnDiskAtSignOut, identity](const QString &uid) {
+            if (uid == kCarol)
+                storeOnDiskAtSignOut = QFileInfo::exists(markerOf(identity));
+        });
         NotificationManager *notifications = app.notificationsForTest();
         notifications->recordPayloadForTest(kCarol, 601, cardFor(kCarol));
+        QSignalSpy errors(&app, &AppController::errorReported);
 
         app.removeAccount(kCarol);
 
-        QVERIFY(!app.settings()->hasSavedAccount(kCarol));
         QCOMPARE(notifications->pendingPayloadCountForTest(kCarol), 0);
-        QCOMPARE(bridge.callsFor(QStringLiteral("logout"), kCarol), 0);
-        QVERIFY(app.liveAccountsStepsForTest().contains(
+        QVERIFY2(app.settings()->hasSavedAccount(kCarol),
+                 "the record went before the server sign-out");
+        QVERIFY(!app.liveAccountsStepsForTest().contains(
             QStringLiteral("removal:not-live ") + kCarol));
+
+        QTRY_VERIFY_WITH_TIMEOUT(!app.settings()->hasSavedAccount(kCarol), 20000);
+
+        QCOMPARE(bridge.callsFor(QStringLiteral("revokeSignIn"), kCarol), 1);
+        QCOMPARE(bridge.callsFor(QStringLiteral("logout"), kCarol)
+                     + bridge.callsFor(QStringLiteral("oauthLogout"), kCarol),
+                 0);
+        QCOMPARE(bridge.callsFor(QStringLiteral("createBackground"), kCarol), 0);
+        QVERIFY2(storeOnDiskAtSignOut,
+                 "the store was deleted before the server sign-out");
+        QVERIFY(!QFileInfo::exists(markerOf(identity)));
+        QVERIFY(!anyErrorContains(errors, QStringLiteral("did not finish")));
         QVERIFY(app.sessionPoolForTest()->holdsStore(kBob));
+    }
+
+    void aNonLiveAccountWhoseServerSignOutFailsStillRemovesAndSaysSo()
+    {
+        ScriptedLabsBridge bridge;
+        BridgeScope bridgeScope(&bridge);
+        LabsEnvScope env(true);
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        saveAccountsAndSignInAlice(app);
+        QVERIFY(startLiveAccounts(app, bridge, {}));
+        const auto identity = identityOf(app, kCarol);
+        plantStoreFile(identity);
+        bridge.setRevokeCategory(QStringLiteral("refused"));
+        QSignalSpy errors(&app, &AppController::errorReported);
+
+        app.removeAccount(kCarol);
+
+        QTRY_VERIFY_WITH_TIMEOUT(!app.settings()->hasSavedAccount(kCarol), 20000);
+        QCOMPARE(bridge.callsFor(QStringLiteral("revokeSignIn"), kCarol), 1);
+        QVERIFY(!QFileInfo::exists(markerOf(identity)));
+        QVERIFY(anyErrorContains(errors, QStringLiteral("signing it out on the server did not finish")));
+        QVERIFY(!anyErrorContains(errors, QStringLiteral("Removal did not finish")));
     }
 
     void removalDeletesSavedPositionsUnderTheRecordedRoot()
@@ -582,6 +625,7 @@ private Q_SLOTS:
         QVERIFY(!pool->holdsSignIn(kCarol));
         QVERIFY(!la::HostSignInRetirements::process().hasUnsaved(kCarol));
         QCOMPARE(bridge.callsFor(QStringLiteral("createBackground"), kCarol), 0);
+        QCOMPARE(bridge.callsFor(QStringLiteral("revokeSignIn"), kCarol), 1);
     }
 
     void aRemovalCancelsAnOpenAndASwitchWaitingForIt()
@@ -712,16 +756,17 @@ private Q_SLOTS:
 
         app.removeAccount(kCarol);
 
+        QTRY_VERIFY_WITH_TIMEOUT(
+            anyErrorContains(errors, QStringLiteral("Removal did not finish")), 20000);
         QVERIFY(app.settings()->hasSavedAccount(kCarol));
         QVERIFY(QFileInfo::exists(markerOf(identity)));
-        QVERIFY(anyErrorContains(errors, QStringLiteral("Removal did not finish")));
         QVERIFY(app.liveAccountsStepsForTest().contains(
-            QStringLiteral("removal:refused ") + kCarol));
+            QStringLiteral("removal:5-refused ") + kCarol));
         QVERIFY(!app.accountActivity()->isRemoved(kCarol));
 
         registry.noteClosed(holder, true);
         app.removeAccount(kCarol);
-        QVERIFY(!app.settings()->hasSavedAccount(kCarol));
+        QTRY_VERIFY_WITH_TIMEOUT(!app.settings()->hasSavedAccount(kCarol), 20000);
         QVERIFY(!QFileInfo::exists(markerOf(identity)));
         registry.clearForTest();
     }

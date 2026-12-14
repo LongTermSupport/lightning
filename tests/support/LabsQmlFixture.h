@@ -42,7 +42,16 @@ public:
     { return QStringLiteral("error: inert"); }
     void startSync(void *) override {}
     bool stopSync(void *) override { return true; }
-    QString pollEvent(void *) override { return {}; }
+    QString pollEvent(void *) override
+    {
+        if (!m_revokePending)
+            return {};
+        m_revokePending = false;
+        return QString::fromUtf8(QJsonDocument(QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("refused_sign_in_revoked")},
+            {QStringLiteral("category"), QStringLiteral("revoked")}})
+                                      .toJson(QJsonDocument::Compact));
+    }
     QString pollCommandEvent(void *) override { return {}; }
     bool bgPoll(void *, lightning::accounts::BgStatus *) override { return false; }
     QByteArray bgTake(void *, quint32) override { return {}; }
@@ -55,6 +64,18 @@ public:
     void sessionTokensPersisted(void *, quint64, bool) override {}
     void logout(void *) override {}
     QString oauthLogout(void *) override { return {}; }
+    void *createBootstrap() override
+    {
+        return reinterpret_cast<void *>(quintptr(0x2000 + ++m_bootstrapSeq));
+    }
+    QString revokeSignIn(void *, const QString &, const QString &, const QString &,
+                         const QString &, const QString &, const QString &,
+                         const QString &) override
+    {
+        m_revokePending = true;
+        return {};
+    }
+    void destroyHandle(void *) override { m_revokePending = false; }
     QString shutdownTasks(void *) override { return {}; }
     QString finalSessionTokens(void *) override { return {}; }
     QString destroyAndReport(void *) override { return {}; }
@@ -63,6 +84,10 @@ public:
     void tokenLedgerRelease(void *) override {}
     int storeAnyHeld(const QString &) override { return 0; }
     quint64 handleSerial(void *) override { return 0; }
+
+private:
+    quintptr m_bootstrapSeq = 0;
+    bool m_revokePending = false;
 };
 
 // Read once, in AppController's constructor. Live accounts are on by default;

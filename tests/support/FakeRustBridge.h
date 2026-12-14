@@ -63,6 +63,10 @@ public:
     void setStopSyncDelayMs(int ms) { QMutexLocker l(&m_mutex); m_stopSyncDelayMs = ms; }
     void setDestroyReport(const QString &r) { QMutexLocker l(&m_mutex); m_destroyReport = r; }
     void setLogoutResult(const QString &r) { QMutexLocker l(&m_mutex); m_logoutResult = r; }
+    void setRevokeCategory(const QString &c) { QMutexLocker l(&m_mutex); m_revokeCategory = c; }
+    QString revokeFlow() const { QMutexLocker l(&m_mutex); return m_revokeFlow; }
+    QString revokeUserId() const { QMutexLocker l(&m_mutex); return m_revokeUserId; }
+    QString revokeAccessToken() const { QMutexLocker l(&m_mutex); return m_revokeAccess; }
     void setAnyHeld(const QString &storePath, int verdict)
     {
         QMutexLocker l(&m_mutex);
@@ -319,6 +323,41 @@ public:
         serverSignOut(h, QStringLiteral("oauthLogout"));
         return {};
     }
+    void *createBootstrap() override
+    {
+        count(QStringLiteral("createBootstrap"));
+        QMutexLocker l(&m_mutex);
+        auto h = std::make_unique<FakeHandle>();
+        h->serial = ++m_nextSerial;
+        FakeHandle *raw = h.get();
+        m_handles.push_back(std::move(h));
+        return raw;
+    }
+    QString revokeSignIn(void *h, const QString &, const QString &flow, const QString &,
+                         const QString &userId, const QString &,
+                         const QString &accessToken, const QString &) override
+    {
+        FakeHandle *f = note(h, QStringLiteral("revokeSignIn"));
+        QMutexLocker l(&m_mutex);
+        m_revokeFlow = flow;
+        m_revokeUserId = userId;
+        m_revokeAccess = accessToken;
+        f->events.enqueue(QString::fromUtf8(QJsonDocument(QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("refused_sign_in_revoked")},
+            {QStringLiteral("category"), m_revokeCategory}}).toJson(QJsonDocument::Compact)));
+        f->status.queuedEvents = quint32(f->events.size());
+        return {};
+    }
+    void destroyHandle(void *h) override
+    {
+        QMutexLocker l(&m_mutex);
+        ++m_calls[QStringLiteral("destroyHandle")];
+        auto *f = static_cast<FakeHandle *>(h);
+        if (f) {
+            f->destroyed = true;
+            f->log << QStringLiteral("destroyHandle");
+        }
+    }
     QString shutdownTasks(void *h) override
     {
         FakeHandle *f = noteBlocking(h, QStringLiteral("shutdownTasks"));
@@ -470,6 +509,10 @@ private:
                                              "client_alive=false still_open=none "
                                              "runtime_shutdown=completed");
     QString m_logoutResult = QStringLiteral("ok");
+    QString m_revokeCategory = QStringLiteral("revoked");
+    QString m_revokeFlow;
+    QString m_revokeUserId;
+    QString m_revokeAccess;
     quint64 m_nextSerial = 0;
     quint64 m_takeSeq = 0;
     int m_retireDelayMs = 0;

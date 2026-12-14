@@ -13038,8 +13038,7 @@ void AppController::removeAccount(const QString &userId)
         primaryPane()->pagination()->forgetAccount(target);
     if (m_stickers)
         m_stickers->forgetAccount(target);
-    if (m_sessionPool && target != m_settings->activeAccountUserId()
-        && (m_sessionPool->holdsSignIn(target) || m_liveRemovals.contains(target))) {
+    if (m_sessionPool && target != m_settings->activeAccountUserId()) {
         removeLiveBackgroundAccount(target);
         return;
     }

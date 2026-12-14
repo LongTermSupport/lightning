@@ -117,6 +117,8 @@ private Q_SLOTS:
     void anUnconfirmedForegroundCloseIsStoreBusy();
     void aDelegatedStoreSlugWaitsForTheForegroundInsteadOfStoreBusy();
     void aSignOutWithNoSessionIsNotReportedAsDone();
+    void aNotLiveRemovalRevokesTheSavedSignInOnce();
+    void aNotLiveRemovalWithARefusedRevokeReportsFailed();
     void quitRetiresEveryHostInParallel();
     void aRemovedAccountSignedInAgainMayRunInTheBackgroundAgain();
     void aLiveWriteCancelledOutsideARemovalPausesInsteadOfVanishing();
@@ -1663,7 +1665,8 @@ void SessionPoolTest::unpinThenRemoveFinishesTheHandbackAndWritesNothing()
     });
     QTRY_VERIFY_WITH_TIMEOUT(done, 5000);
     QVERIFY(result.storeFree);
-    QCOMPARE(result.serverSignOut, SessionPool::ServerSignOut::NotLive);
+    QCOMPARE(result.serverSignOut, SessionPool::ServerSignOut::Ok);
+    QCOMPARE(m_fake->calls(QStringLiteral("revokeSignIn")), 1);
     QVERIFY(!pool->keyringForTest()->writeInFlightFor(a));
     QVERIFY(!HostSignInRetirements::process().contains(a));
     QVERIFY(!pool->latchesForTest()->isArmed(a));
@@ -1814,6 +1817,59 @@ void SessionPoolTest::aSignOutWithNoSessionIsNotReportedAsDone()
     });
     QTRY_VERIFY_WITH_TIMEOUT((drain(*pool), done), 10000);
     QCOMPARE(result.serverSignOut, SessionPool::ServerSignOut::Failed);
+    pool->shutdownAsync([] {});
+}
+
+void SessionPoolTest::aNotLiveRemovalRevokesTheSavedSignInOnce()
+{
+    const QString a = uidOf(1);
+    saveAccount(a, QStringLiteral("a-saved-token"));
+    auto pool = makePool();
+    startPool(*pool);
+    QCOMPARE(m_fake->calls(QStringLiteral("createBackground")), 0);
+
+    SessionPool::RemovalResult result;
+    bool done = false;
+    pool->retireForRemoval(a, [&](SessionPool::RemovalResult r) {
+        result = r;
+        done = true;
+    });
+    pool->retireForRemoval(a, [](SessionPool::RemovalResult) {});
+
+    QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
+    QVERIFY(result.storeFree);
+    QCOMPARE(result.serverSignOut, SessionPool::ServerSignOut::Ok);
+    QCOMPARE(m_fake->calls(QStringLiteral("revokeSignIn")), 1);
+    QCOMPARE(m_fake->revokeUserId(), a);
+    QCOMPARE(m_fake->revokeAccessToken(), QStringLiteral("a-saved-token"));
+    QCOMPARE(m_fake->revokeFlow(), QStringLiteral("sso"));
+    QCOMPARE(m_fake->calls(QStringLiteral("createBackground")), 0);
+    QCOMPARE(m_fake->calls(QStringLiteral("logout"))
+                 + m_fake->calls(QStringLiteral("oauthLogout")),
+             0);
+    QVERIFY(m_settings->hasSavedAccount(a));
+    pool->shutdownAsync([] {});
+}
+
+void SessionPoolTest::aNotLiveRemovalWithARefusedRevokeReportsFailed()
+{
+    const QString a = uidOf(1);
+    saveAccount(a, QStringLiteral("a-saved-token"));
+    m_fake->setRevokeCategory(QStringLiteral("refused"));
+    auto pool = makePool();
+    startPool(*pool);
+
+    SessionPool::RemovalResult result;
+    bool done = false;
+    pool->retireForRemoval(a, [&](SessionPool::RemovalResult r) {
+        result = r;
+        done = true;
+    });
+
+    QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
+    QVERIFY(result.storeFree);
+    QCOMPARE(result.serverSignOut, SessionPool::ServerSignOut::Failed);
+    QCOMPARE(m_fake->calls(QStringLiteral("revokeSignIn")), 1);
     pool->shutdownAsync([] {});
 }
 

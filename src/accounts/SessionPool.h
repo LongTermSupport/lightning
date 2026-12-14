@@ -1,6 +1,7 @@
 #pragma once
 
 #include "accounts/BackgroundSessionHost.h"
+#include "accounts/HostRetirementPool.h"
 #include "accounts/LiveSessionTicket.h"
 #include "models/AccountActivityModel.h"
 
@@ -133,6 +134,8 @@ public:
 
     static constexpr int kStoreCloseBudgetMs = 15000;
     static constexpr int kServerSignOutBudgetMs = 15000;
+    static constexpr int kCredentialRevokeBudgetMs = 25000;
+    static constexpr int kCredentialRevokePollMs = 100;
     static constexpr int kAdmitIntervalMs = 1000;
     static constexpr int kVaultLockPollMs = 50;
     SessionScheduler *schedulerForTest() const { return m_scheduler; }
@@ -187,6 +190,8 @@ private:
         bool signOutDispatched = false;
         bool answered = false;
         QDeadlineTimer deadline;
+        void *revokeHandle = nullptr;
+        QTimer *revokePoll = nullptr;
     };
     struct VaultLock {
         std::function<void(VaultLockResult)> done;
@@ -229,6 +234,13 @@ private:
     void resizeRetirementThreads();
     void removalSignedOut(const QString &uid, ServerSignOut outcome);
     void removalRetire(const QString &uid);
+    void removalStartCredentialRevoke(
+        const QString &uid,
+        const QList<HostSignInRetirements::UnsavedHandback> &unsaved);
+    void removalDispatchRevoke(const QString &uid, const QString &accessToken,
+                               const QString &refreshToken, const QString &clientId,
+                               const QString &deviceId);
+    void pollCredentialRevoke(const QString &uid);
     void finishRemoval(const QString &uid, bool latchFree);
     bool stillCurrent(const QString &uid, quint64 epoch) const;
 
