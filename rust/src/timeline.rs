@@ -8412,16 +8412,18 @@ fn event_item_to_json(
             let event_type = event_type.to_string();
             if event_type == "m.reaction" {
                 fill_hidden_event(&mut out, "m.reaction");
-            } else match failed_state_sentence(&event_type, &error.to_string()) {
-                Some(sentence) => {
-                    out["msgtype"] = "state".into();
-                    out["state_kind"] = event_type.into();
-                    out["state_sentence"] = sentence.into();
-                    out["body"] = state_sentence_english(sentence, &actor, "").into();
-                }
-                None => {
-                    out["msgtype"] = "unsupported".into();
-                    out["body"] = "[unsupported event]".into();
+            } else {
+                match failed_state_sentence(&event_type, &error.to_string()) {
+                    Some(sentence) => {
+                        out["msgtype"] = "state".into();
+                        out["state_kind"] = event_type.into();
+                        out["state_sentence"] = sentence.into();
+                        out["body"] = state_sentence_english(sentence, &actor, "").into();
+                    }
+                    None => {
+                        out["msgtype"] = "unsupported".into();
+                        out["body"] = "[unsupported event]".into();
+                    }
                 }
             }
         }
