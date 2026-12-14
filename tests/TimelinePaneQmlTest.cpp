@@ -1117,7 +1117,7 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(menu->property("opened").toBool(), 3000);
 
         const auto disabledItem = [&menu](const char *name) {
-            auto *item = menu->findChild<QObject *>(QStringLiteral(name));
+            auto *item = menu->findChild<QObject *>(QString::fromLatin1(name));
             return item != nullptr && !item->property("enabled").toBool();
         };
         QVERIFY2(disabledItem("callFormatMenuVoice"),
