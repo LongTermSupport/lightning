@@ -196,16 +196,6 @@ pub(crate) fn http_failure_reason(err: &matrix_sdk::HttpError) -> String {
             transport_reason(inner.is_timeout(), inner.is_connect())
         }
         matrix_sdk::HttpError::Cached(inner) => http_failure_reason(inner),
-        // A bare 429 (a proxy's or gateway's own answer, no Matrix error
-        // body) deserialises to no client-api error; the status survives
-        // only in the error's own text.
-        matrix_sdk::HttpError::Api(_)
-            if format!("{err} {err:?}")
-                .split(|c: char| !c.is_ascii_digit())
-                .any(|t| t == "429") =>
-        {
-            "http_429_rate_limited".to_owned()
-        }
         _ => "http_other".to_owned(),
     }
 }
@@ -1320,6 +1310,26 @@ mod tests {
                 None,
             )),
         ))
+    }
+
+    #[test]
+    fn a_cached_connect_failure_on_a_routed_request_keeps_its_reason() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let inner = runtime
+            .block_on(async {
+                reqwest::Client::new()
+                    .get("http://127.0.0.1:1/")
+                    .send()
+                    .await
+            })
+            .expect_err("nothing listens on port 1");
+        let err = matrix_sdk::HttpError::Cached(std::sync::Arc::new(
+            matrix_sdk::HttpError::Reqwest(inner),
+        ));
+        assert_eq!(http_failure_reason(&err), "connect");
     }
 
     #[test]
