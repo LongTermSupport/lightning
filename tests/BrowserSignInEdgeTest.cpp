@@ -33,6 +33,7 @@ class DiscoveryHomeserver : public QObject
 public:
     bool offerSso = false;
     bool offerOAuthMetadata = false;
+    bool oauthRegistrationRedirects = false;
     bool refuseTokenLogin = false;
     int loginDelayMs = 0;
     int logouts = 0;
@@ -85,15 +86,24 @@ private:
                 lines.value(0).trimmed().split(' ').value(1).split('?').value(0);
             const QByteArray body = buffer.mid(headerEnd + 4, length);
             buffer.remove(0, headerEnd + 4 + length);
-            if (path == "/_matrix/client/v1/auth_metadata" && offerOAuthMetadata) {
+            if (path == "/register" && oauthRegistrationRedirects) {
+                socket->write("HTTP/1.1 302 Found\r\n"
+                              "Location: https://127.0.0.1:1/\r\n"
+                              "Content-Length: 0\r\n"
+                              "Connection: close\r\n\r\n");
+            } else if (path == "/_matrix/client/v1/auth_metadata" && offerOAuthMetadata) {
+                const QString registrationEndpoint =
+                    oauthRegistrationRedirects
+                        ? QStringLiteral("http://127.0.0.1:%1/register")
+                              .arg(m_server.serverPort())
+                        : QStringLiteral("https://127.0.0.1:1/register");
                 const QJsonObject metadata{
                     { QStringLiteral("issuer"), QStringLiteral("https://127.0.0.1:1/") },
                     { QStringLiteral("authorization_endpoint"),
                       QStringLiteral("https://127.0.0.1:1/authorize") },
                     { QStringLiteral("token_endpoint"),
                       QStringLiteral("https://127.0.0.1:1/token") },
-                    { QStringLiteral("registration_endpoint"),
-                      QStringLiteral("https://127.0.0.1:1/register") },
+                    { QStringLiteral("registration_endpoint"), registrationEndpoint },
                     { QStringLiteral("revocation_endpoint"),
                       QStringLiteral("https://127.0.0.1:1/revoke") },
                     { QStringLiteral("response_types_supported"), QJsonArray{ QStringLiteral("code") } },
@@ -281,6 +291,28 @@ private Q_SLOTS:
                  "metadata naming unreachable endpoints still offered browser sign-in");
         QVERIFY(!auth.serverOffersSso());
         QVERIFY(!auth.serverCanCreateAccount());
+    }
+
+    void aRedirectingRegistrationEndpointStillCountsAsReachable()
+    {
+        DiscoveryHomeserver homeserver;
+        homeserver.offerOAuthMetadata = true;
+        homeserver.oauthRegistrationRedirects = true;
+        const quint16 port = homeserver.listen();
+        QVERIFY(port != 0);
+        const QString hs = QStringLiteral("http://127.0.0.1:%1").arg(port);
+
+        InMemorySecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        RustSdkMatrixClient client(&settings);
+        AuthManager auth(&client);
+        auth.discoverAuthMethods(hs);
+        QTRY_VERIFY_WITH_TIMEOUT(auth.discoveryState() == QLatin1String("done"), 30000);
+        QVERIFY(auth.serverOffersPassword());
+        QVERIFY2(auth.serverOffersBrowserLogin(),
+                 "a 302 registration endpoint was followed to its unreachable "
+                 "Location instead of counting as reachable");
     }
 
     void aBrowserSignInStoppedAtRegistrationShowsPlainWords()

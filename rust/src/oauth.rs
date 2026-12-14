@@ -414,16 +414,35 @@ pub unsafe extern "C" fn mx_rust_oauth_discover(
                     .and_then(|m| m.registration_endpoint.as_ref())
                 {
                     Some(endpoint) => {
-                        let probe = client
-                            .http_client()
-                            .raw()
-                            .get(endpoint.clone())
-                            .timeout(std::time::Duration::from_secs(5))
-                            .send();
-                        matches!(
-                            tokio::time::timeout(std::time::Duration::from_secs(6), probe).await,
-                            Ok(Ok(_))
-                        )
+                        let probe_client = match crate::route::client_for_builder(&route_of) {
+                            Ok(Some(builder)) => builder
+                                .redirect(reqwest::redirect::Policy::none())
+                                .build()
+                                .ok(),
+                            Ok(None) => reqwest::Client::builder()
+                                .user_agent(crate::USER_AGENT)
+                                .redirect(reqwest::redirect::Policy::none())
+                                .build()
+                                .ok(),
+                            Err(_) => None,
+                        };
+                        match probe_client {
+                            Some(probe_client) => {
+                                let probe = probe_client
+                                    .get(endpoint.clone())
+                                    .timeout(std::time::Duration::from_secs(5))
+                                    .send();
+                                matches!(
+                                    tokio::time::timeout(
+                                        std::time::Duration::from_secs(6),
+                                        probe
+                                    )
+                                    .await,
+                                    Ok(Ok(_))
+                                )
+                            }
+                            None => false,
+                        }
                     }
                     None => false,
                 };

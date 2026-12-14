@@ -588,6 +588,28 @@ private slots:
         QVERIFY(!m_auth->browserLoginRetryable());
     }
 
+    void aForcedRediscoveryWithdrawsTheBrowserRetry()
+    {
+        m_client->answer(kServer, true, true, false, true,
+                         QStringLiteral("https://example.org/"));
+        QTRY_VERIFY(shown(QStringLiteral("browserLoginButton")));
+        click(QStringLiteral("browserLoginButton"));
+        QCOMPARE(m_client->oauthStarts, QStringList{ kServer });
+
+        Q_EMIT m_client->loginFailed(QStringLiteral(
+            "Lightning couldn't reach the server to start sign-in in your "
+            "browser. Check your connection and the server address, then try again."));
+        QTRY_VERIFY(!m_auth->browserLoginInProgress());
+        QVERIFY(m_auth->browserLoginRetryable());
+        QTRY_VERIFY(shown(QStringLiteral("browserLoginRetryButtonNoForm")));
+
+        m_auth->discoverAuthMethods(kServer, true);
+        QCoreApplication::processEvents();
+        QCOMPARE(m_auth->discoveryState(), QStringLiteral("probing"));
+        QVERIFY(!m_auth->browserLoginRetryable());
+        QVERIFY(!shown(QStringLiteral("browserLoginRetryButtonNoForm")));
+    }
+
     void aFailedSsoSignInBeforeThePageOffersRetry()
     {
         m_client->answer(kServer, false, false, true, true,

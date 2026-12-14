@@ -395,13 +395,12 @@ void AuthManager::discoverAuthMethods(const QString &homeserver, bool force)
         && m_discoveryState == QLatin1String("done") && !force)
         return;
     m_ignoreDiscoveryReplies = hs.isEmpty();
-    if (hs != m_discoveredHomeserver) {
+    if (hs != m_discoveredHomeserver)
         setLastError({});
-        m_browserAttemptKind.clear();
-        m_browserAttemptHomeserver.clear();
-        m_browserAttemptIdpId.clear();
-        setBrowserLoginRetryable(false);
-    }
+    m_browserAttemptKind.clear();
+    m_browserAttemptHomeserver.clear();
+    m_browserAttemptIdpId.clear();
+    setBrowserLoginRetryable(false);
     m_discoveredHomeserver = hs;
     m_serverPassword = false;
     m_serverOauth = false;

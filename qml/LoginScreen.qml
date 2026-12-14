@@ -946,7 +946,7 @@ Item {
                                  && !app.auth.browserLoginInProgress
                         text: qsTr("Retry")
                         Accessible.name: qsTr("Retry browser sign-in")
-                        enabled: !app.auth.isLoggingIn
+                        enabled: !app.auth.isLoggingIn && !discoverDebounce.running
                         Layout.fillWidth: true
                         onClicked: app.auth.retryBrowserLogin()
                     }
@@ -1111,7 +1111,7 @@ Item {
                              && !app.auth.browserLoginInProgress
                     text: qsTr("Retry")
                     Accessible.name: qsTr("Retry browser sign-in")
-                    enabled: !app.auth.isLoggingIn
+                    enabled: !app.auth.isLoggingIn && !discoverDebounce.running
                     Layout.fillWidth: true
                     onClicked: app.auth.retryBrowserLogin()
                 }
