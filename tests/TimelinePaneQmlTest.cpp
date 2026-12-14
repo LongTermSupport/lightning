@@ -3434,6 +3434,52 @@ false, rows, threshold));
         QCOMPARE(realWarnings(warnings), QStringList{});
     }
 
+    void rowContextMenuClosesWhenTheTimelineScrolls()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller,0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        auto events = textFixture(roomId, 40, QStringLiteral("scrollmenu"),
+                                  QStringLiteral("scroll closes menu"),
+                                  40000, true);
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QVERIFY(paneWithEvents(controller, engine, window, roomId, events, 0,
+                               400, &timeline) != nullptr);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            timeline->property("contentHeight").toReal()
+                > timeline->property("height").toReal() + 240,
+            "fixture does not scroll", kSignalTimeoutMs);
+        QString actionKey;
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = onScreenMessageRow(timeline, &actionKey)) != nullptr);
+        QPointF settled;
+        QVERIFY(testsupport::settledScenePoint(&window, row, &settled));
+        QVERIFY(QMetaObject::invokeMethod(row, "openContextMenu",
+                                          Q_ARG(QVariant, row->width() / 2),
+                                          Q_ARG(QVariant, row->height() / 2),
+                                          Q_ARG(QVariant, false)));
+        auto *menu = row->findChild<QObject *>(
+            QStringLiteral("messageContextMenu"));
+        QVERIFY(menu != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("opened").toBool(),
+                                 kSignalTimeoutMs);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("openRowMenu").value<QObject *>() == menu,
+            kSignalTimeoutMs);
+
+        const double before = timeline->property("contentY").toDouble();
+        timeline->setProperty("contentY", before - 120);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("contentY").toDouble() < before - 60,
+            kSignalTimeoutMs);
+        QTRY_VERIFY_WITH_TIMEOUT(!menu->property("opened").toBool(),
+                                 kSignalTimeoutMs);
+        QVERIFY(!timeline->property("openRowMenu").value<QObject *>());
+        QCOMPARE(row->property("menuEventId").toString(), QString());
+    }
+
     void pooledDelegateReuseScrubsTransientState()
     {
         AppController controller(AppController::MockBackend);
