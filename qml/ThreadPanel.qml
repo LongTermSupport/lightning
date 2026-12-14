@@ -2016,7 +2016,8 @@ Rectangle {
                         var candidate = itemAtIndex(probe)
                         if (!candidate)
                             break
-                        if (!candidate.isStateActivity) {
+                        if (!candidate.isStateActivity
+                                && !candidate.isVirtualRow) {
                             row = probe
                             it = candidate
                             break

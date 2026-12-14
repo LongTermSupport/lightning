@@ -3416,7 +3416,9 @@ Rectangle {
                         var candidate = itemAtViewRow(probe)
                         if (!candidate)
                             break
-                        if (!candidate.isStateActivity) {
+                        // A divider relocates before the new oldest message when an older page lands.
+                        if (!candidate.isStateActivity
+                                && !candidate.isVirtualRow) {
                             row = probe
                             it = candidate
                             break
@@ -4251,9 +4253,31 @@ Rectangle {
                     stickToBottom = atBottomEdge()
                     ++diagNavigationLandings
                     releaseRestoreHold()
-                    saveRoomPosition()
+                    if (!highlight && !isNaN(pixelOffset) && !stickToBottom
+                            && item && !item.isVirtualRow
+                            && !item.isStateActivity
+                            && stableIdAtViewRow(viewRow) !== "") {
+                        // A clamped landing's physical top is the relocating divider beyond the target.
+                        viewAnchorId = stableIdAtViewRow(viewRow)
+                        viewAnchorOffset = pixelOffset
+                        viewAnchorLastY = anchorPositionForItem(item)
+                        viewAnchorCount = count
+                        viewAnchorRow = viewRow
+                        viewAnchorKind = item.rowKind !== undefined
+                                         ? item.rowKind : ""
+                        viewAnchorContentHeight = contentHeight
+                        if (scrollTrace)
+                            viewAnchorOriginY = originY
+                        if (landedId !== "")
+                            pane.pagination.saveScrollAnchor(pane.roomId,
+                                                             landedId,
+                                                             pixelOffset, false)
+                    } else {
+                        saveRoomPosition()
+                        newestEndInsertedRows = 0
+                        captureViewAnchor()
+                    }
                     newestEndInsertedRows = 0
-                    captureViewAnchor()
                     diagNavigationShape("landed")
                     return true
                 }
