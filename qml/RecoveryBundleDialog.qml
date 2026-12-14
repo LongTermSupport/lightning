@@ -27,6 +27,8 @@ AppDialog {
     property bool includeSettings: true
     property bool previewShown: false
     property bool replaceConsent: false
+    // Kept only until the export settles, so Replace consent needs no retyping.
+    property string stagedPassphrase: ""
     property url target
     property string fileError: ""
     property bool restorePreviewReady: false
@@ -42,6 +44,7 @@ AppDialog {
     onTargetChanged: {
         root.replaceConsent = false
         root.previewShown = false
+        root.stagedPassphrase = ""
     }
 
     readonly property bool selectedEmpty: !allRooms && selectedRooms.length === 0
@@ -55,6 +58,12 @@ AppDialog {
                                         && !bundle.busy && targetReady
                                         && previewShown && passphraseReady
                                         && !selectedEmpty
+    readonly property bool replaceReady: needsReplace && bundle !== null
+                                         && bundle.available && !bundle.busy
+                                         && targetReady && previewShown
+                                         && !selectedEmpty
+                                         && (passphraseReady
+                                             || stagedPassphrase.length > 0)
     readonly property bool canRestore: restore !== null && restore.previewReady
                                         && (restoreRoomKeys || restorePortableSettings)
                                         && (restoreRoomKeys
@@ -73,6 +82,16 @@ AppDialog {
         passphraseField.text = ""
         confirmField.text = ""
         restorePassphrase.text = ""
+        stagedPassphrase = ""
+    }
+
+    function clearStagedIfSettled() {
+        if (!bundle)
+            return
+        var s = bundle.state
+        if (s !== "exporting" && s !== "writing"
+            && s !== "needs_overwrite" && s !== "cancelling")
+            stagedPassphrase = ""
     }
 
     function resetDialog() {
@@ -150,22 +169,35 @@ AppDialog {
         previewShown = true
     }
 
+    function startWithPassphrase(pass, confirmation, consent) {
+        var started = bundle.start(target, pass, confirmation,
+                                   allRooms ? "all" : "selected",
+                                   selectedRoomIds(), includeSettings, consent)
+        replaceConsent = false
+        wipe()
+        stagedPassphrase = started === false ? "" : pass
+        return started
+    }
+
     function startExport() {
         if (!exportReady)
             return
-        var consent = replaceConsent
-        bundle.start(target, passphraseField.text, confirmField.text,
-                     allRooms ? "all" : "selected", selectedRoomIds(),
-                     includeSettings, consent)
-        replaceConsent = false
-        wipe()
+        startWithPassphrase(passphraseField.text, confirmField.text,
+                            replaceConsent)
     }
 
     function replaceExisting() {
-        if (!needsReplace || !exportReady)
+        if (!needsReplace || !bundle || bundle.busy)
             return
-        replaceConsent = true
-        startExport()
+        if (exportReady) {
+            replaceConsent = true
+            startExport()
+            return
+        }
+        if (!previewShown || !targetReady || selectedEmpty
+            || !bundle.available || stagedPassphrase.length === 0)
+            return
+        startWithPassphrase(stagedPassphrase, stagedPassphrase, true)
     }
 
     function chooseRestoreFile(url) {
@@ -200,6 +232,13 @@ AppDialog {
         fileError = ""
         if (bundle && bundle.busy)
             bundle.cancel()
+    }
+
+    Connections {
+        target: root.bundle
+        ignoreUnknownSignals: true
+        function onChanged() { root.clearStagedIfSettled() }
+        function onStateChanged() { root.clearStagedIfSettled() }
     }
 
     Connections {
@@ -328,6 +367,7 @@ AppDialog {
                     onClicked: {
                         root.allRooms = true
                         root.previewShown = false
+                        root.stagedPassphrase = ""
                     }
                 }
                 AppButton {
@@ -340,6 +380,7 @@ AppDialog {
                     onClicked: {
                         root.allRooms = false
                         root.previewShown = false
+                        root.stagedPassphrase = ""
                     }
                 }
             }
@@ -362,6 +403,7 @@ AppDialog {
                     onClicked: {
                         root.toggleRoom(roomId, name)
                         root.previewShown = false
+                        root.stagedPassphrase = ""
                     }
                     contentItem: RowLayout {
                         spacing: AppTheme.spacing8
@@ -415,6 +457,7 @@ AppDialog {
                 onToggled: {
                     root.includeSettings = checked
                     root.previewShown = false
+                    root.stagedPassphrase = ""
                 }
             }
 
@@ -428,7 +471,10 @@ AppDialog {
                 placeholderText: qsTr("Passphrase for the room keys")
                 Accessible.name: qsTr("Passphrase for the room keys")
                 enabled: root.bundle !== null && !root.bundle.busy
-                onTextEdited: root.previewShown = false
+                onTextEdited: {
+                    root.previewShown = false
+                    root.stagedPassphrase = ""
+                }
             }
             AppTextField {
                 id: confirmField
@@ -440,7 +486,10 @@ AppDialog {
                 placeholderText: qsTr("Confirm the passphrase")
                 Accessible.name: qsTr("Confirm the passphrase")
                 enabled: root.bundle !== null && !root.bundle.busy
-                onTextEdited: root.previewShown = false
+                onTextEdited: {
+                    root.previewShown = false
+                    root.stagedPassphrase = ""
+                }
             }
             Label {
                 objectName: "recoveryBundlePassphraseProblem"
@@ -532,7 +581,7 @@ AppDialog {
                     Layout.alignment: Qt.AlignLeft
                     visible: root.needsReplace
                     text: qsTr("Replace existing file")
-                    enabled: root.exportReady && !root.replaceConsent
+                    enabled: root.replaceReady && !root.replaceConsent
                     Accessible.description: qsTr("Replace the existing file at the chosen destination.")
                     onClicked: root.replaceExisting()
                 }
