@@ -756,7 +756,10 @@ bool RtcController::hasStableParticipants(const QString &roomId) const
         return false;
     return std::any_of(it->participants.cbegin(), it->participants.cend(),
                        [](const RtcParticipant &p) {
-                           return !p.ownDevice
+                           const qint64 expiry = p.expiresAtMs;
+                           return (expiry == 0
+                                   || expiry > QDateTime::currentMSecsSinceEpoch())
+                               && !p.ownDevice
                                && p.protocol == QLatin1String("stable4143");
                        });
 }

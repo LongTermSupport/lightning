@@ -2462,13 +2462,17 @@ void SfuCallController::onMembershipPublished(quint64 opId, bool ok,
     if (m_state != State::Preparing)
         return;
     if (!ok) {
-        if (category == QLatin1String("sticky_unsupported")
-            && stablePublicationLatched(m_publicationProtocol)
+        if ((category == QLatin1String("sticky_unsupported")
+             && stablePublicationLatched(m_publicationProtocol))
+            || category == QLatin1String("publication_conflict"))
             && !m_stableFallbackTried && eventId.isEmpty() && m_client) {
-            // Nothing was sent on the stable lane, so this call can still
-            // join on legacy without dual-publishing.
+            // Nothing was sent on the latched lane, so this call can still
+            // join on the other lane without dual-publishing.
             m_stableFallbackTried = true;
-            m_publicationProtocol = QStringLiteral("legacy3401");
+            m_publicationProtocol =
+                stablePublicationLatched(m_publicationProtocol)
+                    ? QStringLiteral("legacy3401")
+                    : QStringLiteral("stable4143");
             m_publishOp = m_client->rtcPublishMembership(
                 m_roomId, m_focusUrl, m_announceIntent,
                 m_rtc && !m_rtc->ownFocusUrlFor().isEmpty()
@@ -5927,7 +5931,9 @@ bool SfuCallController::requestCallKeyRepair(const QString &identity)
         m_rtc && !m_rtc->ownFocusUrlFor().isEmpty()
             && RtcController::sameFocusUrl(m_focusUrl, m_rtc->ownFocusUrlFor())
             && (!m_rtc->usesLegacyFocusFor(m_roomId) || m_publishFallbackTried),
-        true);
+        true,
+        m_publicationProtocol.isEmpty() ? QStringLiteral("legacy3401")
+                                        : m_publicationProtocol);
     if (op == 0) {
         m_keyRepair = {identity, m_callGeneration, 0, KeyRepairStatus::Failed};
         qCWarning(lcSfuCall) << "call key repair could not be dispatched";
