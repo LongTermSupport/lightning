@@ -4044,7 +4044,13 @@ Orientacja EXIF: %4</translation>
 <context>
     <name>AutomationPanel</name>
     <message>
-        <location filename="../qml/AutomationPanel.qml" line="+37"/>
+        <location filename="../qml/AutomationPanel.qml" line="+31"/>
+        <location line="+105"/>
+        <source>Any room</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-83"/>
         <source>Automation rules</source>
         <translation>Reguły automatyzacji</translation>
     </message>
@@ -4095,18 +4101,33 @@ Orientacja EXIF: %4</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+179"/>
+        <location line="+207"/>
         <source>Needs reply</source>
         <translation>Wymaga odpowiedzi</translation>
     </message>
     <message>
-        <location line="-178"/>
-        <location line="+178"/>
+        <location line="-206"/>
+        <location line="+206"/>
         <source>Waiting</source>
         <translation>Oczekuje</translation>
     </message>
     <message>
-        <location line="-166"/>
+        <location line="-200"/>
+        <source>Room</source>
+        <translation type="unfinished">Pokój</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>This room (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>This room</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+13"/>
         <source>Add rule</source>
         <translation>Dodaj regułę</translation>
     </message>
@@ -4126,7 +4147,7 @@ Orientacja EXIF: %4</translation>
         <translation>Zawiera „%1”</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+20"/>
         <source>Disable</source>
         <translation>Wyłącz</translation>
     </message>
@@ -4166,7 +4187,7 @@ Orientacja EXIF: %4</translation>
         <translation>Podgląd</translation>
     </message>
     <message>
-        <location line="+24"/>
+        <location line="+25"/>
         <source>Run log</source>
         <translation>Dziennik uruchomień</translation>
     </message>
