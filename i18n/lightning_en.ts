@@ -23233,15 +23233,15 @@ Signing out and signing in again is the only fix.</source>
     <message numerus="yes">
         <location line="+11"/>
         <source>Results hidden until the poll ends. %n voter(s) have voted.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Results hidden until the poll ends. %n voter has voted.</numerusform>
+            <numerusform>Results hidden until the poll ends. %n voters have voted.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
         <location line="+2"/>
         <source>%n vote(s)</source>
-        <translation type="unfinished">
+        <translation>
             <numerusform>%n vote</numerusform>
             <numerusform>%n votes</numerusform>
         </translation>
@@ -23249,33 +23249,33 @@ Signing out and signing in again is the only fix.</source>
     <message numerus="yes">
         <location line="+3"/>
         <source>Poll, %1 options, %n voter(s), ended. No votes.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Poll, %1 options, %n voter, ended. No votes.</numerusform>
+            <numerusform>Poll, %1 options, %n voters, ended. No votes.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
         <location line="+2"/>
         <source>Poll, %1 options, %n voter(s), ended. Leading: %2, %3.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Poll, %1 options, %n voter, ended. Leading: %2, %3.</numerusform>
+            <numerusform>Poll, %1 options, %n voters, ended. Leading: %2, %3.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
         <location line="+4"/>
         <source>Poll, %1 options, %n voter(s). No votes yet.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Poll, %1 options, %n voter. No votes yet.</numerusform>
+            <numerusform>Poll, %1 options, %n voters. No votes yet.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
         <location line="+2"/>
         <source>Poll, %1 options, %n voter(s). Leading: %2, %3.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Poll, %1 options, %n voter. Leading: %2, %3.</numerusform>
+            <numerusform>Poll, %1 options, %n voters. Leading: %2, %3.</numerusform>
         </translation>
     </message>
     <message>
@@ -23286,17 +23286,17 @@ Signing out and signing in again is the only fix.</source>
     <message numerus="yes">
         <location line="+6"/>
         <source>%1 — %n vote(s) (%2%)</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>%1 — %n vote (%2%)</numerusform>
+            <numerusform>%1 — %n votes (%2%)</numerusform>
         </translation>
     </message>
     <message numerus="yes">
         <location line="+5"/>
         <source>%n voter(s)</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>%n voter</numerusform>
+            <numerusform>%n voters</numerusform>
         </translation>
     </message>
     <message>

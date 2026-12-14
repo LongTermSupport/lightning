@@ -10677,8 +10677,8 @@ mod tests {
     /// Splits on braces as well as semicolons (a block's tail expression has no
     /// `;`) and requires the unwedge in the immediately preceding statement,
     /// so builder chains split by rustfmt still match and a neighbour's unwedge
-    /// cannot satisfy another send. Mutation-checked per site: this catches 10
-    /// of the 11 `unwedge_send_queue` calls; `retry_send`'s is covered by
+    /// cannot satisfy another send. Mutation-checked per site: this catches 11
+    /// of the 12 `unwedge_send_queue` calls; `retry_send`'s is covered by
     /// `retry_send_re_enables_before_unwedging` (its "send" is
     /// `handle.unwedge()`). `Timeline::redact` is absent because Lightning uses
     /// `Room::redact`, which bypasses the queue. The room and thread
@@ -10736,8 +10736,8 @@ mod tests {
             );
         }
         assert_eq!(
-            sends, 10,
-            "expected 10 queue-backed sends in timeline.rs; found {sends}. \
+            sends, 11,
+            "expected 11 queue-backed sends in timeline.rs; found {sends}. \
              If a send was added or removed, update this number AND confirm \
              every site is still guarded."
         );
