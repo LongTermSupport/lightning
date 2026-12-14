@@ -91,7 +91,7 @@ private:
                               "Location: https://127.0.0.1:1/\r\n"
                               "Content-Length: 0\r\n"
                               "Connection: close\r\n\r\n");
-            } else if (path == "/_matrix/client/v1/auth_metadata" && offerOAuthMetadata) {
+            } else if (path.endsWith("/auth_metadata") && offerOAuthMetadata) {
                 const QString registrationEndpoint =
                     oauthRegistrationRedirects
                         ? QStringLiteral("http://127.0.0.1:%1/register")

@@ -602,7 +602,7 @@ private slots:
         QVERIFY(!qml.contains(QStringLiteral("beginBrowserLogin(homeserverField")));
         QVERIFY(!qml.contains(QStringLiteral("beginSsoLogin(homeserverField")));
         QCOMPARE(qml.count(QStringLiteral(
-                     "enabled: !app.auth.isLoggingIn && !discoverDebounce.running")), 4);
+                     "enabled: !app.auth.isLoggingIn && !discoverDebounce.running")), 6);
     }
 
     void anExplicitCommitAsksAnAnsweredServerAgain()
