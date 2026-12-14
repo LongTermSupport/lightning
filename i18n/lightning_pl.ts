@@ -1602,7 +1602,7 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
     <name>AppController</name>
     <message>
         <location filename="../qml/LoginScreen.qml" line="+441"/>
-        <location filename="../src/app/AppController.cpp" line="+11057"/>
+        <location filename="../src/app/AppController.cpp" line="+11060"/>
         <location line="+25"/>
         <location line="+782"/>
         <location line="+560"/>
@@ -1610,13 +1610,13 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
         <translation>Lightning nie może teraz odczytać zapisanych logowań tego urządzenia — systemowy pęk kluczy jest zablokowany lub niedostępny. Odblokuj go i spróbuj ponownie.</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-11040"/>
-        <location line="+3712"/>
+        <location filename="../src/app/AppController.cpp" line="-11043"/>
+        <location line="+3715"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3711"/>
+        <location line="-3714"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>To jest powiadomienie testowe. Jeśli je widzisz, powiadomienia na pulpicie działają.</translation>
     </message>
@@ -1631,7 +1631,7 @@ Nie dotyka kluczy szyfrowania, logowania ani żadnej wiadomości na serwerze i n
         <translation>Rozpoczęto połączenie</translation>
     </message>
     <message>
-        <location line="+147"/>
+        <location line="+150"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>Wylogowanie zostało anulowane, ponieważ konto się zmieniło. Niczego nie zresetowano.</translation>
     </message>
@@ -16981,13 +16981,13 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
     <name>MediaBrowser</name>
     <message>
         <location filename="../qml/MediaBrowser.qml" line="+36"/>
-        <location line="+406"/>
+        <location line="+415"/>
         <location line="+33"/>
         <source>Media</source>
         <translation>Multimedia</translation>
     </message>
     <message>
-        <location line="-438"/>
+        <location line="-447"/>
         <source>Images</source>
         <translation>Obrazy</translation>
     </message>
@@ -17146,7 +17146,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Zachowaj ten pokój do czytania offline</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+27"/>
         <source>Search filename, caption, sender, link…</source>
         <translation>Szukaj nazwy pliku, podpisu, nadawcy, linku…</translation>
     </message>
@@ -17307,7 +17307,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Na razie nic takiego — wczytuj dalej, aby szukać wcześniej.</translation>
     </message>
     <message>
-        <location line="+107"/>
+        <location line="+116"/>
         <source>Try again</source>
         <translation>Spróbuj ponownie</translation>
     </message>
@@ -18063,7 +18063,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
         <translation>Wiadomości w indeksie wyszukiwania tego urządzenia, które linkują do tej wiadomości. Niezindeksowane i niedostępne pokoje nie są przeszukiwane.</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>Showing the newest references only.</source>
         <translation>Pokazywane są tylko najnowsze odwołania.</translation>
     </message>
@@ -20570,7 +20570,7 @@ Jedynym rozwiązaniem jest wylogowanie i ponowne zalogowanie.</translation>
 <context>
     <name>MessageSearchController</name>
     <message>
-        <location filename="../src/models/MessageSearchController.cpp" line="+894"/>
+        <location filename="../src/models/MessageSearchController.cpp" line="+909"/>
         <location line="+8"/>
         <source>Saved searches could not be read. The file was left untouched.</source>
         <translation>Nie udało się odczytać zapisanych wyszukiwań. Plik pozostawiono bez zmian.</translation>
@@ -30822,7 +30822,7 @@ Te powiązania zostają w stanie pokoju. Jeśli chcesz kontynuować w następcy,
         <translation>Na tym serwerze nie ma konta o tej nazwie użytkownika. Sprawdź nazwę lub zaloguj się pełnym identyfikatorem Matrix, np. @nazwa:example.org.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+7"/>
         <source>Too many attempts. Wait a minute and try again.</source>
         <translation>Zbyt wiele prób. Poczekaj minutę i spróbuj ponownie.</translation>
     </message>
@@ -31053,7 +31053,7 @@ Te powiązania zostają w stanie pokoju. Jeśli chcesz kontynuować w następcy,
         <location line="+199"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+6777"/>
+        <location line="+6778"/>
         <location line="+161"/>
         <location line="+48"/>
         <location line="+27"/>
@@ -31062,15 +31062,15 @@ Te powiązania zostają w stanie pokoju. Jeśli chcesz kontynuować w następcy,
         <translation>Nie zalogowano.</translation>
     </message>
     <message>
-        <location line="-7280"/>
+        <location line="-7281"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+7075"/>
+        <location line="+7076"/>
         <source>Unknown room: %1</source>
         <translation>Nieznany pokój: %1</translation>
     </message>
     <message>
-        <location line="-7282"/>
+        <location line="-7283"/>
         <location line="+59"/>
         <location line="+152"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -31228,7 +31228,7 @@ Te powiązania zostają w stanie pokoju. Jeśli chcesz kontynuować w następcy,
         <translation>Wysyłanie Rust SDK nie powiodło się.</translation>
     </message>
     <message>
-        <location line="+49"/>
+        <location line="+50"/>
         <source>Recovery key is empty.</source>
         <translation>Klucz odzyskiwania jest pusty.</translation>
     </message>
@@ -48247,7 +48247,7 @@ Proponowani odbiorcy
     </message>
     <message>
         <location line="+21"/>
-        <location filename="../qml/TimelinePane.qml" line="+8118"/>
+        <location filename="../qml/TimelinePane.qml" line="+8202"/>
         <source>Remove</source>
         <translation>Usuń</translation>
     </message>
@@ -48291,8 +48291,8 @@ Proponowani odbiorcy
     </message>
     <message>
         <location line="+29"/>
-        <location filename="../qml/TimelinePane.qml" line="-6542"/>
-        <location line="+6047"/>
+        <location filename="../qml/TimelinePane.qml" line="-6626"/>
+        <location line="+6131"/>
         <source>Space</source>
         <translation>Przestrzeń</translation>
     </message>
@@ -48308,9 +48308,9 @@ Proponowani odbiorcy
     </message>
     <message>
         <location line="+142"/>
-        <location filename="../qml/TimelinePane.qml" line="-7028"/>
+        <location filename="../qml/TimelinePane.qml" line="-7112"/>
         <location line="+5"/>
-        <location line="+7695"/>
+        <location line="+7779"/>
         <source>Room</source>
         <translation>Pokój</translation>
     </message>
@@ -48367,7 +48367,7 @@ Proponowani odbiorcy
         <translation>Wybierz %1</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7227"/>
+        <location filename="../qml/TimelinePane.qml" line="-7311"/>
         <source>Seen by 1 person</source>
         <translation>Widziane przez 1 osobę</translation>
     </message>
@@ -48916,14 +48916,14 @@ Proponowani odbiorcy
     </message>
     <message>
         <location line="+81"/>
-        <location line="+218"/>
-        <location line="+1316"/>
+        <location line="+289"/>
+        <location line="+1329"/>
         <location line="+77"/>
         <source>Cancel</source>
         <translation>Anuluj</translation>
     </message>
     <message numerus="yes">
-        <location line="-1409"/>
+        <location line="-1422"/>
         <source>%n message(s) selected</source>
         <translation>
             <numerusform>Zaznaczono %n wiadomość</numerusform>
@@ -48937,7 +48937,17 @@ Proponowani odbiorcy
         <translation>Stuknij wiadomości, aby je zaznaczyć</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
+        <source>Remove later…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Schedule removal of the selected messages</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Delete…</source>
         <translation>Usuń…</translation>
     </message>
@@ -48947,7 +48957,7 @@ Proponowani odbiorcy
         <translation>Przekaż…</translation>
     </message>
     <message>
-        <location line="+492"/>
+        <location line="+496"/>
         <source>Room added — waiting for the server to confirm.</source>
         <translation>Dodano pokój — oczekiwanie na potwierdzenie serwera.</translation>
     </message>

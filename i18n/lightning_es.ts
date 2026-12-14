@@ -1590,7 +1590,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12330"/>
+        <location filename="../src/app/AppController.cpp" line="+12333"/>
         <source>Room invitation</source>
         <translation>Invitación a una sala</translation>
     </message>
@@ -1948,13 +1948,13 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>Usa fechas reales en formato YYYY-MM-DD, con «Desde» no posterior a «Hasta».</translation>
     </message>
     <message>
-        <location line="-8415"/>
-        <location line="+3712"/>
+        <location line="-8418"/>
+        <location line="+3715"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3711"/>
+        <location line="-3714"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Esta es una notificación de prueba. Si puedes leerla, las notificaciones de escritorio funcionan.</translation>
     </message>
@@ -1969,7 +1969,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>Llamada iniciada</translation>
     </message>
     <message>
-        <location line="+1077"/>
+        <location line="+1080"/>
         <source>Joined the space</source>
         <translation>Te uniste al espacio</translation>
     </message>
@@ -16919,13 +16919,13 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
     <name>MediaBrowser</name>
     <message>
         <location filename="../qml/MediaBrowser.qml" line="+36"/>
-        <location line="+406"/>
+        <location line="+415"/>
         <location line="+33"/>
         <source>Media</source>
         <translation>Multimedia</translation>
     </message>
     <message>
-        <location line="-438"/>
+        <location line="-447"/>
         <source>Images</source>
         <translation>Imágenes</translation>
     </message>
@@ -17078,7 +17078,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+27"/>
         <source>Search filename, caption, sender, link…</source>
         <translation>Buscar nombre de archivo, pie, remitente, enlace…</translation>
     </message>
@@ -17235,7 +17235,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>Todavía no hay nada de este tipo: sigue cargando para buscar más atrás.</translation>
     </message>
     <message>
-        <location line="+107"/>
+        <location line="+116"/>
         <source>Try again</source>
         <translation>Reintentar</translation>
     </message>
@@ -17991,7 +17991,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>Showing the newest references only.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -20487,7 +20487,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
 <context>
     <name>MessageSearchController</name>
     <message>
-        <location filename="../src/models/MessageSearchController.cpp" line="+894"/>
+        <location filename="../src/models/MessageSearchController.cpp" line="+909"/>
         <location line="+8"/>
         <source>Saved searches could not be read. The file was left untouched.</source>
         <translation type="unfinished"></translation>
@@ -30754,7 +30754,7 @@ Estos enlaces permanecen en el estado de la sala. Abre la sucesora desde el avis
         <translation>No hay ninguna cuenta con ese nombre de usuario en este servidor. Revisa el nombre de usuario o inicia sesión con tu ID de Matrix completo, como @nombre:example.org.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+7"/>
         <source>Too many attempts. Wait a minute and try again.</source>
         <translation>Demasiados intentos. Espera un minuto e inténtalo de nuevo.</translation>
     </message>
@@ -30880,7 +30880,7 @@ Estos enlaces permanecen en el estado de la sala. Abre la sucesora desde el avis
         <location line="+199"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+6777"/>
+        <location line="+6778"/>
         <location line="+161"/>
         <location line="+48"/>
         <location line="+27"/>
@@ -30889,15 +30889,15 @@ Estos enlaces permanecen en el estado de la sala. Abre la sucesora desde el avis
         <translation>No has iniciado sesión.</translation>
     </message>
     <message>
-        <location line="-7280"/>
+        <location line="-7281"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+7075"/>
+        <location line="+7076"/>
         <source>Unknown room: %1</source>
         <translation>Sala desconocida: %1</translation>
     </message>
     <message>
-        <location line="-7282"/>
+        <location line="-7283"/>
         <location line="+59"/>
         <location line="+152"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -31092,7 +31092,7 @@ Estos enlaces permanecen en el estado de la sala. Abre la sucesora desde el avis
         <translation>Falló el envío del SDK de Rust.</translation>
     </message>
     <message>
-        <location line="+49"/>
+        <location line="+50"/>
         <source>Recovery key is empty.</source>
         <translation>La clave de recuperación está vacía.</translation>
     </message>
@@ -48027,12 +48027,12 @@ Audiencia propuesta
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
         <location filename="../qml/TimelinePane.qml" line="+394"/>
-        <location line="+6047"/>
+        <location line="+6131"/>
         <source>Space</source>
         <translation>Espacio</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7025"/>
+        <location filename="../qml/TimelinePane.qml" line="-7109"/>
         <location line="+979"/>
         <source>Home</source>
         <translation>Inicio</translation>
@@ -48539,7 +48539,7 @@ Audiencia propuesta
         <translation>Volver al mensaje más reciente</translation>
     </message>
     <message numerus="yes">
-        <location line="+283"/>
+        <location line="+354"/>
         <source>%n message(s) selected</source>
         <translation>
             <numerusform>%n mensaje seleccionado</numerusform>
@@ -48552,7 +48552,17 @@ Audiencia propuesta
         <translation>Toca los mensajes para seleccionarlos</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
+        <source>Remove later…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Schedule removal of the selected messages</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Delete…</source>
         <translation>Eliminar…</translation>
     </message>
@@ -48562,7 +48572,7 @@ Audiencia propuesta
         <translation>Reenviar…</translation>
     </message>
     <message>
-        <location line="+492"/>
+        <location line="+496"/>
         <source>Room added — waiting for the server to confirm.</source>
         <translation>Sala añadida: esperando la confirmación del servidor.</translation>
     </message>
@@ -48847,9 +48857,9 @@ Audiencia propuesta
     </message>
     <message>
         <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-7523"/>
+        <location filename="../qml/TimelinePane.qml" line="-7607"/>
         <location line="+5"/>
-        <location line="+7695"/>
+        <location line="+7779"/>
         <source>Room</source>
         <translation>Sala</translation>
     </message>
@@ -48908,21 +48918,21 @@ Audiencia propuesta
         <translation>Las salas siguen existiendo y tú sigues en ellas: solo salen de la lista de este espacio.</translation>
     </message>
     <message>
-        <location line="-1520"/>
-        <location line="+218"/>
-        <location line="+1316"/>
+        <location line="-1604"/>
+        <location line="+289"/>
+        <location line="+1329"/>
         <location line="+77"/>
         <source>Cancel</source>
         <translation>Cancelar</translation>
     </message>
     <message>
-        <location line="-6649"/>
+        <location line="-6733"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation>Ver perfil</translation>
     </message>
     <message>
-        <location line="+5866"/>
+        <location line="+5950"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
         <translation>Imágenes (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>
@@ -48999,7 +49009,7 @@ Audiencia propuesta
         <translation>Suelta archivos para adjuntarlos</translation>
     </message>
     <message>
-        <location line="-5799"/>
+        <location line="-5883"/>
         <source>Join space</source>
         <translation>Unirse al espacio</translation>
     </message>

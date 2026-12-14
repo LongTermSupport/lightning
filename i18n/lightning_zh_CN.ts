@@ -1579,7 +1579,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12330"/>
+        <location filename="../src/app/AppController.cpp" line="+12333"/>
         <source>Room invitation</source>
         <translation>房间邀请</translation>
     </message>
@@ -1936,13 +1936,13 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>请使用真实日期，格式为 YYYY-MM-DD，且“从”不能晚于“到”。</translation>
     </message>
     <message>
-        <location line="-8415"/>
-        <location line="+3712"/>
+        <location line="-8418"/>
+        <location line="+3715"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-3711"/>
+        <location line="-3714"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>这是一条测试通知。如果你能看到它，说明桌面通知可以正常工作。</translation>
     </message>
@@ -1957,7 +1957,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>通话已开始</translation>
     </message>
     <message>
-        <location line="+1077"/>
+        <location line="+1080"/>
         <source>Joined the space</source>
         <translation>已加入空间</translation>
     </message>
@@ -16861,13 +16861,13 @@ Signing out and signing in again is the only fix.</source>
     <name>MediaBrowser</name>
     <message>
         <location filename="../qml/MediaBrowser.qml" line="+36"/>
-        <location line="+406"/>
+        <location line="+415"/>
         <location line="+33"/>
         <source>Media</source>
         <translation>媒体</translation>
     </message>
     <message>
-        <location line="-438"/>
+        <location line="-447"/>
         <source>Images</source>
         <translation>图片</translation>
     </message>
@@ -17014,7 +17014,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+27"/>
         <source>Search filename, caption, sender, link…</source>
         <translation>搜索文件名、说明文字、发送者、链接…</translation>
     </message>
@@ -17167,7 +17167,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>目前还没有此类内容 — 请继续加载以向更早处搜索。</translation>
     </message>
     <message>
-        <location line="+107"/>
+        <location line="+116"/>
         <source>Try again</source>
         <translation>重试</translation>
     </message>
@@ -17923,7 +17923,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+9"/>
         <source>Showing the newest references only.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -20408,7 +20408,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>MessageSearchController</name>
     <message>
-        <location filename="../src/models/MessageSearchController.cpp" line="+894"/>
+        <location filename="../src/models/MessageSearchController.cpp" line="+909"/>
         <location line="+8"/>
         <source>Saved searches could not be read. The file was left untouched.</source>
         <translation type="unfinished"></translation>
@@ -30622,7 +30622,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>此服务器上没有该用户名对应的账号。请检查用户名，或使用完整的 Matrix ID 登录，例如 @name:example.org。</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+7"/>
         <source>Too many attempts. Wait a minute and try again.</source>
         <translation>尝试次数过多。请等待一分钟后再试。</translation>
     </message>
@@ -30748,7 +30748,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+199"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+6777"/>
+        <location line="+6778"/>
         <location line="+161"/>
         <location line="+48"/>
         <location line="+27"/>
@@ -30757,15 +30757,15 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>未登录。</translation>
     </message>
     <message>
-        <location line="-7280"/>
+        <location line="-7281"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+7075"/>
+        <location line="+7076"/>
         <source>Unknown room: %1</source>
         <translation>未知房间：%1</translation>
     </message>
     <message>
-        <location line="-7282"/>
+        <location line="-7283"/>
         <location line="+59"/>
         <location line="+152"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -30960,7 +30960,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>Rust SDK 发送失败。</translation>
     </message>
     <message>
-        <location line="+49"/>
+        <location line="+50"/>
         <source>Recovery key is empty.</source>
         <translation>恢复密钥为空。</translation>
     </message>
@@ -47805,12 +47805,12 @@ Proposed audience
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
         <location filename="../qml/TimelinePane.qml" line="+394"/>
-        <location line="+6047"/>
+        <location line="+6131"/>
         <source>Space</source>
         <translation>空间</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7025"/>
+        <location filename="../qml/TimelinePane.qml" line="-7109"/>
         <location line="+979"/>
         <source>Home</source>
         <translation>主页</translation>
@@ -48317,7 +48317,7 @@ Proposed audience
         <translation>返回最新消息</translation>
     </message>
     <message numerus="yes">
-        <location line="+283"/>
+        <location line="+354"/>
         <source>%n message(s) selected</source>
         <translation>
             <numerusform>已选中 %n 条消息</numerusform>
@@ -48329,7 +48329,17 @@ Proposed audience
         <translation>点击消息以选择</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+22"/>
+        <source>Remove later…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Schedule removal of the selected messages</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Delete…</source>
         <translation>删除…</translation>
     </message>
@@ -48339,7 +48349,7 @@ Proposed audience
         <translation>转发…</translation>
     </message>
     <message>
-        <location line="+492"/>
+        <location line="+496"/>
         <source>Room added — waiting for the server to confirm.</source>
         <translation>房间已添加 —— 正在等待服务器确认。</translation>
     </message>
@@ -48620,9 +48630,9 @@ Proposed audience
     </message>
     <message>
         <location line="+299"/>
-        <location filename="../qml/TimelinePane.qml" line="-7523"/>
+        <location filename="../qml/TimelinePane.qml" line="-7607"/>
         <location line="+5"/>
-        <location line="+7695"/>
+        <location line="+7779"/>
         <source>Room</source>
         <translation>房间</translation>
     </message>
@@ -48678,21 +48688,21 @@ Proposed audience
         <translation>这些房间会继续存在，你也仍在其中 —— 它们只是离开这个空间的列表。</translation>
     </message>
     <message>
-        <location line="-1520"/>
-        <location line="+218"/>
-        <location line="+1316"/>
+        <location line="-1604"/>
+        <location line="+289"/>
+        <location line="+1329"/>
         <location line="+77"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location line="-6649"/>
+        <location line="-6733"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation>查看个人资料</translation>
     </message>
     <message>
-        <location line="+5866"/>
+        <location line="+5950"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
         <translation>图片 (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>
@@ -48769,7 +48779,7 @@ Proposed audience
         <translation>拖放文件以添加附件</translation>
     </message>
     <message>
-        <location line="-5799"/>
+        <location line="-5883"/>
         <source>Join space</source>
         <translation>加入空间</translation>
     </message>
