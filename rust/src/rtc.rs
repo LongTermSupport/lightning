@@ -11027,12 +11027,17 @@ mod tests {
     ) -> serde_json::Value {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
         loop {
-            let found = bridge.events.lock().unwrap().iter().find_map(|raw| {
-                let value: serde_json::Value = serde_json::from_str(raw).ok()?;
-                (value["type"] == "rtc_membership_published"
-                    && value["op_id"] == json!(op_id))
-                .then_some(value)
-            });
+            let found = [&bridge.events, &bridge.command_events]
+                .into_iter()
+                .find_map(|queue| {
+                    queue.lock().unwrap().iter().find_map(|raw| {
+                        let value: serde_json::Value =
+                            serde_json::from_str(raw).ok()?;
+                        (value["type"] == "rtc_membership_published"
+                            && value["op_id"] == json!(op_id))
+                        .then_some(value)
+                    })
+                });
             if let Some(value) = found {
                 return value;
             }
@@ -11050,12 +11055,17 @@ mod tests {
     ) -> serde_json::Value {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
         loop {
-            let found = bridge.events.lock().unwrap().iter().find_map(|raw| {
-                let value: serde_json::Value = serde_json::from_str(raw).ok()?;
-                (value["type"] == "rtc_membership_retracted"
-                    && value["op_id"] == json!(op_id))
-                .then_some(value)
-            });
+            let found = [&bridge.events, &bridge.command_events]
+                .into_iter()
+                .find_map(|queue| {
+                    queue.lock().unwrap().iter().find_map(|raw| {
+                        let value: serde_json::Value =
+                            serde_json::from_str(raw).ok()?;
+                        (value["type"] == "rtc_membership_retracted"
+                            && value["op_id"] == json!(op_id))
+                        .then_some(value)
+                    })
+                });
             if let Some(value) = found {
                 return value;
             }
@@ -11454,8 +11464,7 @@ mod tests {
         let server = MatrixMockServer::new().await;
         let client = stable_test_client(
             &server, "@stable-capfail:localhost", "CAPFAILDEV").await;
-        server.mock_versions().error500().mount().await;
-        client.reset_supported_versions().await.expect("versions reset");
+        server.mock_versions().ok().mount().await;
         server
             .mock_room_state_encryption()
             .expect_any_access_token()
@@ -11469,6 +11478,15 @@ mod tests {
                 .to_owned(),
         )
         .await;
+        server.reset().await;
+        server.mock_versions().error500().mount().await;
+        client.reset_supported_versions().await.expect("versions reset");
+        server
+            .mock_room_state_encryption()
+            .expect_any_access_token()
+            .plain()
+            .mount()
+            .await;
         server
             .mock_room_send()
             .ok(matrix_sdk::ruma::event_id!("$stable-event"))
@@ -11710,7 +11728,7 @@ mod tests {
         assert!(url.contains(&format!(
             "org.matrix.msc4354.sticky_duration_ms={STABLE_MEMBERSHIP_TTL_MS}")),
             "{url}");
-        assert_eq!(body["content"]["algorithm"],
+        assert_eq!(body["algorithm"],
                    json!("m.megolm.v1.aes-sha2"), "{body}");
         let wire = body.to_string();
         assert!(!wire.contains("m.call#room"), "plaintext slot leaked: {body}");
