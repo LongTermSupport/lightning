@@ -549,6 +549,29 @@ private Q_SLOTS:
         QVERIFY(events.contains(QStringLiteral("$slashEncoded")));
     }
 
+    void backlinksSkipALongSlashHeavyPermalinkBeforeAValidOne()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        const QString room = QStringLiteral("!general:mock.local");
+        const QString target = QStringLiteral("$_J2BBDdfMoHcekYn_bkaTUY32QfBwG4taTCFtLEfRD8");
+        const QString junk = QStringLiteral("a/").repeated(400);
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$afterJunk"),
+            QStringLiteral("see https://matrix.to/#!") + junk
+                + QStringLiteral("b then https://matrix.to/#!general:mock.local/$_J2BBDdfMoHcekYn_bkaTUY32QfBwG4taTCFtLEfRD8"),
+            1700000001000));
+
+        MessageSearchController model;
+        model.setClient(&client);
+        model.findBacklinks(room, target);
+        QTRY_COMPARE(model.backlinkState(), QStringLiteral("results"));
+        QCOMPARE(model.backlinks().size(), 1);
+        QCOMPARE(model.backlinks().first().toMap()
+                     .value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$afterJunk"));
+    }
+
     void aBacklinkDisappearsWhenItsMessageOrTheTargetIsRedacted()
     {
         MockMatrixClient client;

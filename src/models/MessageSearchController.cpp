@@ -79,6 +79,9 @@ bool bodyLinksToEvent(const QString &body, const QString &roomId,
         for (int split = 1; split < parts.size(); ++split) {
             const QString linkedRoom = QUrl::fromPercentEncoding(
                 parts.mid(0, split).join(QLatin1Char('/')).toUtf8());
+            // Joined prefixes only grow, so a longer room cannot match later.
+            if (linkedRoom.size() > roomId.size())
+                break;
             if (linkedRoom != roomId)
                 continue;
             QString linkedEvent = QUrl::fromPercentEncoding(
