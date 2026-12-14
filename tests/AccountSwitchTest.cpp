@@ -868,6 +868,47 @@ private Q_SLOTS:
         QVERIFY(app.pagination()->hasHistoricalScrollAnchor(shared));
     }
 
+    void hiddenImagesReloadWhenCredentialSignInReplacesTheSession()
+    {
+        AppController app(AppController::MockBackend);
+        FakeSecretStore secrets;
+        app.settings()->setSecretStore(&secrets);
+        app.settings()->saveSession(kHsOne, kAlice,
+                                    QStringLiteral("ALICEDEV"),
+                                    QStringLiteral("alice-token-fixture"));
+        app.settings()->saveSession(kHsTwo, kBob,
+                                    QStringLiteral("BOBDEV"),
+                                    QStringLiteral("bob-token-fixture"));
+        app.switchToAccount(kBob);
+        QTRY_VERIFY(!app.accountSwitching());
+        QTRY_COMPARE(app.auth()->currentUserId(), kBob);
+
+        const QString bobKey = QStringLiteral("$bob-hidden:two.example");
+        const QString aliceKey = QStringLiteral("$alice-hidden:one.example");
+        app.mediaVisibility()->hide(bobKey);
+        QVERIFY(app.mediaVisibility()->isHidden(bobKey));
+        QVERIFY(app.settings()->hiddenMediaKeys().contains(bobKey));
+
+        app.switchToAccount(kAlice);
+        QTRY_VERIFY(!app.accountSwitching());
+        QTRY_COMPARE(app.auth()->currentUserId(), kAlice);
+        QVERIFY(!app.mediaVisibility()->isHidden(bobKey));
+        app.mediaVisibility()->hide(aliceKey);
+
+        // Credential sign-in as bob over alice's live session: the reload
+        // must scope to bob, not to the still-active alice.
+        app.showLogin();
+        app.auth()->login(kHsTwo, QStringLiteral("bob"),
+                          QStringLiteral("pw"));
+        QTRY_COMPARE(app.currentScreen(), AppController::MainScreen);
+        QCOMPARE(app.auth()->currentUserId(), kBob);
+        QCOMPARE(app.settings()->activeAccountUserId(), kBob);
+        QVERIFY2(app.mediaVisibility()->isHidden(bobKey),
+                 "bob's hidden image was not loaded on credential sign-in");
+        QVERIFY2(!app.mediaVisibility()->isHidden(aliceKey),
+                 "alice's hidden image leaked into bob's session");
+    }
+
     void removingBackgroundAccountKeepsActiveSession()
     {
         AppController app(AppController::MockBackend);

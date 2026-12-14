@@ -904,13 +904,17 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   delegate (a timeline row is destroyed the moment it leaves the cache
   buffer). **Persisted locally, per account**: `SettingsManager` stores the
   hidden set under the active account's saved slug, with no global fallback,
-  so one account never inherits another's; it survives restart and sign-out
-  (sign-out drops only the in-memory set) and reloads on sign-in or account
-  switch. No Matrix standard exists, so nothing goes to account data — a
-  local preference, like a collapsed rail folder. The forgotten-image risk is
-  answered in Settings (Privacy & security shows this account's hidden count
-  and a single Show all). Bounded at 4096 keys; at the cap a new hide is
-  refused until one is shown. Hiding starts NO fetch
+  so one account never inherits another's. It reloads at process start for
+  the saved active account, on account switch or saved-account sign-in, and
+  on credential sign-in — the login path sets the active account to the
+  signed-in user before reloading, including when it replaces a live
+  session. Sign-out drops the in-memory set and removes the saved account
+  record, hidden list included, so signing back in starts empty. No Matrix
+  standard exists, so nothing goes to account data — a local preference,
+  like a collapsed rail folder. The forgotten-image risk is answered in
+  Settings (Privacy & security: this account's hidden count, the per-key
+  list with an individual Show per key, and Show all). Bounded at 4096
+  keys; at the cap a new hide is refused until one is shown. Hiding starts NO fetch
   and removes nothing from the cache; the `Image` source is CLEARED (an Image
   with a source still holds the decoded pixmap) and a hidden GIF stops
   animating. Hide is on the action bar and in the menu; once hidden the

@@ -11473,8 +11473,6 @@ void AppController::onLoginSucceeded()
             m_roomInfo->setRoomId(QString{});
         if (m_shortcuts)
             m_shortcuts->reload();
-        if (m_mediaVisibility)
-            m_mediaVisibility->reloadForAccount();
         if (m_moderation)
             m_moderation->resetForAccountChange();
 #ifdef LIGHTNING_ENABLE_LOCAL_AI
@@ -11503,6 +11501,12 @@ void AppController::onLoginSucceeded()
             });
         }
     }
+    // Scoped by the active account, which this path sets only below.
+    if (m_settings && !uid.isEmpty()
+        && m_settings->activeAccountUserId() != uid)
+        m_settings->setActiveAccountUserId(uid);
+    if (m_mediaVisibility)
+        m_mediaVisibility->reloadForAccount();
     refreshStoreProtectionState();
 #ifdef LIGHTNING_ENABLE_LOCAL_AI
     updateAiAdmission();
