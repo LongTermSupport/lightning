@@ -11657,7 +11657,7 @@ mod tests {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use wiremock::{
             Mock, ResponseTemplate,
-            matchers::{method, path_contains},
+            matchers::{method, path_regex},
         };
 
         let server = MatrixMockServer::new().await;
@@ -11695,7 +11695,8 @@ mod tests {
         let publish_key = membership_publish_key(
             "!stable-reconcile:localhost", &state_key);
         Mock::given(method("GET"))
-            .and(path_contains("/state/org.matrix.msc3401.call.member/"))
+            .and(path_regex(
+                r".*/state/org\.matrix\.msc3401\.call\.member/.*"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "type": "org.matrix.msc3401.call.member",
                 "state_key": state_key,
