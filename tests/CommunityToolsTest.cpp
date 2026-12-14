@@ -275,6 +275,48 @@ private Q_SLOTS:
                     .contains(QStringLiteral("no followed list")));
     }
 
+    void staleBanRefusalSurvivesTheRefreshThatRemovesItsCase()
+    {
+        FakeClient client;
+        ModerationQueueController queue;
+        queue.setClient(&client);
+        queue.open(room);
+        QVariantMap other = spamCase();
+        other.insert(QStringLiteral("user"), QStringLiteral("@other:evil.org"));
+        client.finish(true, {{QStringLiteral("cases"), QVariantList{spamCase(), other}},
+                             {QStringLiteral("can_ban"), true}, {QStringLiteral("lists"), 1}});
+        QVERIFY(queue.requestBan(QStringLiteral("@spam:evil.org")));
+        QVERIFY(queue.confirmBan(QStringLiteral("@spam:evil.org"), QStringLiteral("spam")));
+
+        // Rust refuses: the covering rule has gone since the case was shown.
+        client.finish(false, {{QStringLiteral("category"), QStringLiteral("stale")}});
+        QCOMPARE(client.lastAction, QStringLiteral("mod_cases"));
+        // The refresh that follows no longer lists the uncovered person.
+        client.finish(true, {{QStringLiteral("cases"), QVariantList{other}},
+                             {QStringLiteral("can_ban"), true}, {QStringLiteral("lists"), 1}});
+        QCOMPARE(queue.cases().size(), 1);
+        QCOMPARE(queue.cases().first().toMap().value(QStringLiteral("user")).toString(),
+                 QStringLiteral("@other:evil.org"));
+        QVERIFY(queue.cases().first().toMap().value(QStringLiteral("result")).toString().isEmpty());
+        QVERIFY2(queue.message().contains(QStringLiteral("no followed list")),
+                 qPrintable(queue.message()));
+
+        // A later manual refresh of the same queue keeps explaining the refusal.
+        queue.refresh();
+        client.finish(true, {{QStringLiteral("cases"), QVariantList{other}},
+                             {QStringLiteral("can_ban"), true}, {QStringLiteral("lists"), 1}});
+        QVERIFY2(queue.message().contains(QStringLiteral("no followed list")),
+                 qPrintable(queue.message()));
+
+        // Covered again: the header clears and the result is back on its case.
+        queue.refresh();
+        client.finish(true, {{QStringLiteral("cases"), QVariantList{spamCase(), other}},
+                             {QStringLiteral("can_ban"), true}, {QStringLiteral("lists"), 1}});
+        QVERIFY(queue.message().isEmpty());
+        QVERIFY(queue.cases().first().toMap().value(QStringLiteral("result")).toString()
+                    .contains(QStringLiteral("no followed list")));
+    }
+
     void aCaseThatChangedUnderTheConfirmationMustBeReviewedAgain()
     {
         FakeClient client;

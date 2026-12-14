@@ -61,6 +61,8 @@ private:
     QPointer<MatrixClient> m_client;
     QString m_roomId;
     QString m_actUser;
+    // Whose latest action result `message` explains when their case is gone.
+    QString m_lastResultUser;
     QVariantList m_cases;
     QVariantMap m_pending;
     QVariantMap m_results;
