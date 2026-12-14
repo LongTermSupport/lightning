@@ -228,17 +228,10 @@ bool WorkspaceController::switchWorkspace(const QString &id)
     const quint64 epoch = generation();
     const QString user = m_userId;
     QTimer::singleShot(0, this, [this, epoch, user, id] {
-        qCInfo(lcWorkspaces) << "TEMP switchWorkspace fire epoch=" << epoch
-                             << "generation=" << generation() << "user=" << user
-                             << "m_userId=" << m_userId << "id=" << id;
-        if (epoch != generation() || user != m_userId) {
-            qCInfo(lcWorkspaces) << "TEMP switchWorkspace dropped by guard";
+        if (epoch != generation() || user != m_userId)
             return;
-        }
-        if (!m_set.activate(id)) {
-            qCInfo(lcWorkspaces) << "TEMP switchWorkspace activate failed";
+        if (!m_set.activate(id))
             return;
-        }
         if (m_settings && m_settings->roomTabsEnabled())
             m_set.collapseActiveToFocused();
         m_applying = true;
