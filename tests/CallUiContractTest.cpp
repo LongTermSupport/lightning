@@ -4199,8 +4199,8 @@ ApplicationWindow {
                                   CallController::State::Ringing, 3000);
 
         QTRY_VERIFY2_WITH_TIMEOUT(
-            accept->hasActiveFocus(), 3000,
-            "the ring must put keyboard focus on Accept");
+            accept->hasActiveFocus(),
+            "the ring must put keyboard focus on Accept", 3000);
         QVERIFY2(accept->property("visualFocus").toBool(),
                  "Accept must show its focus ring");
         QTest::keyClick(window, Qt::Key_Tab);
