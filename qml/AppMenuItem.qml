@@ -38,8 +38,29 @@ MenuItem {
                                                    : qsTr("Not selected"))
                                   : ""
 
+    // The Basic indicator is placed at leftPadding, outside this layout.
+    indicator: Item {
+        visible: false
+    }
+
     contentItem: RowLayout {
         spacing: AppTheme.menuIconGap
+        Loader {
+            active: root.checkable && !root.radio
+            visible: active
+            sourceComponent: Item {
+                implicitWidth: AppTheme.menuIconSize
+                implicitHeight: AppTheme.menuIconSize
+                Icon {
+                    objectName: "menuItemCheck"
+                    visible: root.checked
+                    name: "check"
+                    size: AppTheme.menuIconSize
+                    anchors.centerIn: parent
+                    color: root._ink
+                }
+            }
+        }
         Loader {
             active: root.radio
             visible: active
