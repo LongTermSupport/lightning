@@ -24,6 +24,7 @@ private Q_SLOTS:
     void mismatchClassifierIsNarrow();
     void aSignInTheKeyringLostIsNeverAResetAndResumesOnlyItsOwnAccount();
     void aPasswordSignInFailureNeverShowsTheBackendsMessage();
+    void aBrowserSignInFailureBeforeThePageNeverShowsTheBackendsMessage();
     void theEventDrainStopsWithTheHandleItPolls();
     void aSignOutIsRecordedBeforeTheServerLogoutAndFinishedAtTheNextStart();
 
@@ -299,6 +300,60 @@ void RustSessionLifecycleTest::aPasswordSignInFailureNeverShowsTheBackendsMessag
     const QString odd = passwordText(QStringLiteral("token=syl_abc <b>"), backend);
     QVERIFY2(!odd.contains(QLatin1String("syl_abc")) && !leaks(odd), qPrintable(odd));
     QVERIFY(!leaks(passwordText(QString(), backend)));
+}
+
+void RustSessionLifecycleTest::aBrowserSignInFailureBeforeThePageNeverShowsTheBackendsMessage()
+{
+    using matrix::login_failure::browserText;
+    const QString backend = QStringLiteral(
+        "Matrix OAuth authorization request failed: client registration "
+        "failed: Request failed");
+    const auto leaks = [&](const QString &text) {
+        return text.contains(QLatin1String("Matrix OAuth"))
+            || text.contains(QLatin1String("registration failed"))
+            || text.contains(QLatin1String("Request failed"));
+    };
+
+    const QString refused = browserText(QStringLiteral("registration_connect"), backend);
+    QVERIFY2(!leaks(refused), qPrintable(refused));
+    QVERIFY2(refused.contains(QLatin1String("browser"))
+                 && refused.contains(QLatin1String("try again")),
+             qPrintable(refused));
+    QVERIFY2(!browserText(QStringLiteral("connect"), backend).contains(
+                 QLatin1String("too long")),
+             "a refused connection read as a timeout");
+    const QString slow = browserText(QStringLiteral("registration_timeout"), backend);
+    QVERIFY2(slow.contains(QLatin1String("too long")) && !leaks(slow), qPrintable(slow));
+    QVERIFY2(!browserText(QStringLiteral("timeout"), backend).contains(
+                 QLatin1String("couldn't reach")),
+             "a timeout read as a refused connection");
+
+    for (const QString &reason : { QStringLiteral("registration_not_supported"),
+                                   QStringLiteral("discovery_not_supported"),
+                                   QStringLiteral("discovery_failed"),
+                                   QStringLiteral("registration_bad_json"),
+                                   QStringLiteral("registration_invalid_client_metadata"),
+                                   QStringLiteral("other") }) {
+        const QString text = browserText(reason, backend);
+        QVERIFY2(!leaks(text), qPrintable(reason + QLatin1String(": ") + text));
+        QVERIFY2(text.contains(QLatin1String("browser sign-in")), qPrintable(text));
+    }
+
+    const QString plain = QStringLiteral("This server does not create accounts from Lightning.");
+    QCOMPARE(browserText(QStringLiteral("prompt_create_unsupported"), plain), plain);
+    QVERIFY2(browserText(QStringLiteral("proxy_unreachable"), backend)
+                 .startsWith(QStringLiteral("Can't reach the proxy.")),
+             "a proxy failure lost its proxy words");
+    const QString unreachable = browserText(
+        QStringLiteral("client_build_failed"),
+        QStringLiteral("failed to build Matrix Rust SDK client: error sending "
+                       "request for url (http://10.0.0.9:18009/.well-known/matrix/client)"));
+    QVERIFY2(unreachable.startsWith(QLatin1String("Can't reach a Matrix server")),
+             qPrintable(unreachable));
+    QVERIFY(!unreachable.contains(QLatin1String("10.0.0.9")));
+    QVERIFY(browserText(QStringLiteral("client_build_failed"),
+                        QStringLiteral("network route unavailable: x"))
+                == browserText(QStringLiteral("route_unavailable"), backend));
 }
 
 void RustSessionLifecycleTest::theEventDrainStopsWithTheHandleItPolls()

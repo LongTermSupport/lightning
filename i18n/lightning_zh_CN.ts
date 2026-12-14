@@ -3961,17 +3961,17 @@ EXIF 方向：%4</translation>
 <context>
     <name>AuthManager</name>
     <message>
-        <location filename="../src/auth/AuthManager.cpp" line="+430"/>
+        <location filename="../src/auth/AuthManager.cpp" line="+442"/>
         <source>This build cannot perform browser sign-in.</source>
         <translation>此版本无法使用浏览器登录。</translation>
     </message>
     <message>
-        <location line="+27"/>
+        <location line="+28"/>
         <source>This server does not create accounts from Lightning.</source>
         <translation>此服务器不支持通过 Lightning 创建账号。</translation>
     </message>
     <message>
-        <location line="+58"/>
+        <location line="+80"/>
         <source>The server has not answered the cancelled sign-in yet. Try again in a moment.</source>
         <translation>服务器尚未响应已取消的登录。请稍后再试。</translation>
     </message>
@@ -3996,7 +3996,7 @@ EXIF 方向：%4</translation>
         <translation>此版本无法执行单点登录。</translation>
     </message>
     <message>
-        <location line="+54"/>
+        <location line="+55"/>
         <source>Lightning can&apos;t keep an account for this server on this device, so it did not open your browser.</source>
         <translation>Lightning 无法为此服务器在本设备上保存账号，因此没有打开你的浏览器。</translation>
     </message>
@@ -16006,12 +16006,12 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+1189"/>
+        <location line="+1212"/>
         <source>Open %1</source>
         <translation>打开 %1</translation>
     </message>
     <message>
-        <location line="-1074"/>
+        <location line="-1097"/>
         <source>Fix this account</source>
         <translation>修复此账号</translation>
     </message>
@@ -16076,12 +16076,12 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+184"/>
+        <location line="+207"/>
         <source>Waiting for your browser…</source>
         <translation>正在等待浏览器…</translation>
     </message>
     <message>
-        <location line="-135"/>
+        <location line="-147"/>
         <source>Or continue with</source>
         <extracomment>Separates the password form from the sign-in-with-your-browser buttons below it. The longer form introduces a grid of provider names.</extracomment>
         <translation>或使用以下方式继续</translation>
@@ -16099,13 +16099,13 @@ Signing out and signing in again is the only fix.</source>
         <translation>%1 将在你的浏览器中使用 %2 为你登录。</translation>
     </message>
     <message>
-        <location line="+57"/>
+        <location line="+69"/>
         <source>Finish signing in with the page that opened in your browser, then return to Lightning.</source>
         <translation>请在浏览器中打开的页面上完成登录，然后返回 Lightning。</translation>
     </message>
     <message>
-        <location line="-184"/>
-        <location line="+193"/>
+        <location line="-207"/>
+        <location line="+216"/>
         <location line="+551"/>
         <source>Cancel</source>
         <translation>取消</translation>
@@ -16116,12 +16116,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>取消浏览器登录</translation>
     </message>
     <message>
-        <location line="-158"/>
+        <location line="-170"/>
         <source>Or</source>
         <translation>或者</translation>
     </message>
     <message>
-        <location line="-457"/>
+        <location line="-468"/>
         <location line="+25"/>
         <source>Server</source>
         <extracomment>Label above the field for the Matrix server the account is on, e.g. matrix.org.</extracomment>
@@ -16187,19 +16187,19 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="-267"/>
         <location line="+288"/>
-        <location line="+797"/>
+        <location line="+820"/>
         <location line="+9"/>
         <source>Try again</source>
         <translation>重试</translation>
     </message>
     <message>
-        <location line="-757"/>
-        <location line="+277"/>
+        <location line="-780"/>
+        <location line="+288"/>
         <source>Opens %1&apos;s sign-in page in your browser.</source>
         <translation>在浏览器中打开 %1 的登录页面。</translation>
     </message>
     <message>
-        <location line="-247"/>
+        <location line="-258"/>
         <location line="+15"/>
         <source>Username</source>
         <translation>用户名</translation>
@@ -16212,18 +16212,18 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="-55"/>
-        <location line="+248"/>
+        <location line="+259"/>
         <location line="+8"/>
         <source>Continue with %1</source>
         <translation>使用 %1 继续</translation>
     </message>
     <message>
-        <location line="-255"/>
+        <location line="-266"/>
         <source>Continue</source>
         <translation>继续</translation>
     </message>
     <message>
-        <location line="+410"/>
+        <location line="+433"/>
         <location line="+2"/>
         <location line="+2"/>
         <source>This local session doesn&apos;t match this account</source>
@@ -16286,7 +16286,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>创建账号</translation>
     </message>
     <message>
-        <location line="-820"/>
+        <location line="-843"/>
         <source>Open offline archive…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16346,12 +16346,18 @@ Signing out and signing in again is the only fix.</source>
         <translation>取消登录</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+9"/>
+        <location line="+165"/>
+        <source>Retry browser sign-in</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-151"/>
         <source>Sign in with your browser instead</source>
         <translation>改用浏览器登录</translation>
     </message>
     <message>
-        <location line="+204"/>
+        <location line="+216"/>
         <source>Opens %1&apos;s sign-up page in your browser.</source>
         <translation>在浏览器中打开 %1 的注册页面。</translation>
     </message>
@@ -16461,7 +16467,9 @@ Signing out and signing in again is the only fix.</source>
         <translation>Lightning 未能完全清理此账号的本地文件。请确认 Lightning 有权限修改自己的数据文件夹，然后重试。</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="-498"/>
+        <location line="+165"/>
+        <location line="+338"/>
         <source>Retry</source>
         <translation>重试</translation>
     </message>
@@ -30528,7 +30536,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="-242"/>
-        <location line="+1007"/>
+        <location line="+1015"/>
         <source>This account&apos;s local storage name collides with a different account already saved on this device. Remove that account first if you want to sign in with this one.</source>
         <translation>此账号的本地存储名称与本设备上已保存的另一个账号冲突。如果要用此账号登录，请先移除那个账号。</translation>
     </message>
@@ -30538,16 +30546,16 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>无法移开此账号中不可用的本地存储。请检查文件系统权限后重试。</translation>
     </message>
     <message>
-        <location line="-1102"/>
+        <location line="-1110"/>
         <location line="+149"/>
         <location line="+152"/>
-        <location line="+954"/>
+        <location line="+962"/>
         <location line="+84"/>
         <source>Rust SDK backend could not be initialized.</source>
         <translation>无法初始化 Rust SDK 后端。</translation>
     </message>
     <message>
-        <location line="-1198"/>
+        <location line="-1206"/>
         <location line="+153"/>
         <source>A homeserver is required.</source>
         <translation>必须填写主服务器。</translation>
@@ -30561,13 +30569,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message>
         <location line="-135"/>
         <location line="+154"/>
-        <location line="+159"/>
-        <location line="+45"/>
+        <location line="+162"/>
+        <location line="+50"/>
         <source>The sign-in could not be completed.</source>
         <translation>登录未能完成。</translation>
     </message>
     <message>
-        <location line="-345"/>
+        <location line="-353"/>
         <location line="+38"/>
         <location line="+116"/>
         <location line="+41"/>
@@ -30611,7 +30619,27 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+35"/>
+        <source>The server took too long to answer while Lightning was starting browser sign-in. Try again in a moment.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Lightning couldn&apos;t reach the server to start sign-in in your browser. Check your connection and the server address, then try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Lightning couldn&apos;t start browser sign-in: this server doesn&apos;t offer one it can use.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Lightning couldn&apos;t start browser sign-in. Try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+18"/>
         <source>Wrong username or password.</source>
         <translation>用户名或密码错误。</translation>
     </message>
@@ -30641,7 +30669,8 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>无法连接服务器。请检查网络连接后重试。</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-63"/>
+        <location line="+72"/>
         <source>Can&apos;t reach a Matrix server at that address. Check the address and your connection, and try again.</source>
         <translation>无法连接到该地址的 Matrix 服务器。请检查地址和网络连接，然后重试。</translation>
     </message>
@@ -30666,7 +30695,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>这不是服务器地址。请输入类似 matrix.org 的地址。</translation>
     </message>
     <message>
-        <location line="+1030"/>
+        <location line="+1038"/>
         <source>This sign-in belongs to another copy of Lightning on this computer. Sign in again.</source>
         <translation>此登录属于这台电脑上的另一个 Lightning 副本。请重新登录。</translation>
     </message>
@@ -30881,7 +30910,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>无法完成投票操作。</translation>
     </message>
     <message>
-        <location line="-8630"/>
+        <location line="-8638"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation>此账号的数据仍被后台会话使用。请稍候再试。</translation>
     </message>
@@ -30911,7 +30940,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>请输入你的密码。</translation>
     </message>
     <message>
-        <location line="+7500"/>
+        <location line="+7508"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation>消息发送失败。你可以通过该消息的“重试”操作再次发送。</translation>
     </message>

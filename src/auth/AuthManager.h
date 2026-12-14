@@ -43,6 +43,8 @@ class AuthManager : public QObject
                    NOTIFY browserLoginInProgressChanged)
     Q_PROPERTY(bool browserLoginUnavailable READ browserLoginUnavailable
                    NOTIFY discoveryChanged)
+    Q_PROPERTY(bool browserLoginRetryable READ browserLoginRetryable
+                   NOTIFY browserLoginRetryableChanged)
 
 public:
     explicit AuthManager(MatrixClient *client, QObject *parent = nullptr);
@@ -86,6 +88,7 @@ public:
     }
     bool browserLoginInProgress() const { return m_browserLoginInProgress; }
     bool browserLoginUnavailable() const { return m_browserLoginUnavailable; }
+    bool browserLoginRetryable() const { return m_browserLoginRetryable; }
 
     static bool isInsecureRemoteUrl(const QString &url);
 
@@ -95,6 +98,7 @@ public:
     Q_INVOKABLE bool openAccountPage();
     Q_INVOKABLE void cancelBrowserLogin();
     Q_INVOKABLE void cancelLogin();
+    Q_INVOKABLE void retryBrowserLogin();
 
     Q_INVOKABLE void login(const QString &homeserver,
                            const QString &user,
@@ -133,6 +137,7 @@ Q_SIGNALS:
     void loginStageChanged();
     void discoveryChanged();
     void browserLoginInProgressChanged();
+    void browserLoginRetryableChanged();
     void loginSucceeded();
     void loginFailed(const QString &reason);
     void loggedOut();
@@ -148,6 +153,9 @@ private:
     void setLoginStage(const QString &stage);
 
     void setBrowserLoginInProgress(bool v);
+    void setBrowserLoginRetryable(bool v);
+    void noteBrowserAttempt(const QString &kind, const QString &homeserver,
+                            const QString &idpId = QString());
     QString browserLaunchFailureText() const;
     bool refuseWhileAbandonedLoginRuns();
     static QString abandonedWaitText();
@@ -178,6 +186,11 @@ private:
     bool m_browserLoginInProgress = false;
     bool m_browserLaunchFailed = false;
     bool m_browserLoginUnavailable = false;
+    bool m_browserLoginRetryable = false;
+    bool m_browserAttemptCancelled = false;
+    QString m_browserAttemptKind;
+    QString m_browserAttemptHomeserver;
+    QString m_browserAttemptIdpId;
     bool m_errorSurvivesRestore = false;
     QElapsedTimer m_abandonedLogin;
     QTimer m_abandonedWaitNote;

@@ -364,7 +364,8 @@ pub unsafe extern "C" fn mx_rust_oauth_discover(
                         Ok(metadata) => (Some(metadata), None),
                         Err(err) => (None, Some(err.to_string())),
                     };
-                let oauth_supported = metadata.is_some();
+                let oauth_supported = metadata.is_some()
+                    && metadata.as_ref().is_some_and(|m| m.registration_endpoint.is_some());
                 let oauth_can_create = metadata.as_ref().is_some_and(|m| {
                     m.prompt_values_supported
                         .iter()
@@ -403,6 +404,47 @@ pub unsafe extern "C" fn mx_rust_oauth_discover(
                         (serde_json::Value::String(detail), kind)
                     }
                     _ => (serde_json::Value::Null, None),
+                };
+
+                // The metadata document comes from the homeserver but names
+                // endpoints elsewhere; offering browser sign-in for endpoints
+                // this device cannot reach only fails at registration time.
+                let oauth_supported = oauth_supported && match metadata
+                    .as_ref()
+                    .and_then(|m| m.registration_endpoint.as_ref())
+                {
+                    Some(endpoint) => {
+                        let probe_client = match crate::route::client_for_builder(&route_of) {
+                            Ok(Some(builder)) => builder
+                                .redirect(reqwest::redirect::Policy::none())
+                                .build()
+                                .ok(),
+                            Ok(None) => reqwest::Client::builder()
+                                .user_agent(crate::USER_AGENT)
+                                .redirect(reqwest::redirect::Policy::none())
+                                .build()
+                                .ok(),
+                            Err(_) => None,
+                        };
+                        match probe_client {
+                            Some(probe_client) => {
+                                let probe = probe_client
+                                    .get(endpoint.clone())
+                                    .timeout(std::time::Duration::from_secs(5))
+                                    .send();
+                                matches!(
+                                    tokio::time::timeout(
+                                        std::time::Duration::from_secs(6),
+                                        probe
+                                    )
+                                    .await,
+                                    Ok(Ok(_))
+                                )
+                            }
+                            None => false,
+                        }
+                    }
+                    None => false,
                 };
 
                 enqueue(

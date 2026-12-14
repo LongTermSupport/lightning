@@ -35,6 +35,9 @@ AuthManager::AuthManager(MatrixClient *client, QObject *parent)
             std::exchange(m_errorSurvivesRestore, false) && !m_loggingIn;
         m_abandonedLogin.invalidate();
         m_browserLaunchFailed = false;
+        m_browserAttemptCancelled = false;
+        m_browserAttemptKind.clear();
+        setBrowserLoginRetryable(false);
         ++m_sessionGeneration;
         setLoggingIn(false);
         setBrowserLoginInProgress(false);
@@ -50,13 +53,17 @@ AuthManager::AuthManager(MatrixClient *client, QObject *parent)
     connect(m_client, &MatrixClient::loginFailed, this, [this](const QString &reason) {
         m_errorSurvivesRestore = m_loggingIn;
         m_abandonedLogin.invalidate();
-        const QString shown =
-            std::exchange(m_browserLaunchFailed, false) ? browserLaunchFailureText()
-                                                        : reason;
+        const bool launchFailed = std::exchange(m_browserLaunchFailed, false);
+        const QString shown = launchFailed ? browserLaunchFailureText() : reason;
+        const bool retryable = m_browserLoginInProgress && !m_browserAttemptKind.isEmpty()
+            && !m_browserAttemptCancelled
+            && m_loginStage != QLatin1String("waiting_for_browser");
+        m_browserAttemptCancelled = false;
         setLoggingIn(false);
         setBrowserLoginInProgress(false);
         setLastError(shown);
         setLoginStage(QStringLiteral("idle"));
+        setBrowserLoginRetryable(retryable);
         Q_EMIT loginFailed(shown);
         runDeferredDiscovery();
         requestMissingSsoProviders();
@@ -390,6 +397,10 @@ void AuthManager::discoverAuthMethods(const QString &homeserver, bool force)
     m_ignoreDiscoveryReplies = hs.isEmpty();
     if (hs != m_discoveredHomeserver)
         setLastError({});
+    m_browserAttemptKind.clear();
+    m_browserAttemptHomeserver.clear();
+    m_browserAttemptIdpId.clear();
+    setBrowserLoginRetryable(false);
     m_discoveredHomeserver = hs;
     m_serverPassword = false;
     m_serverOauth = false;
@@ -438,6 +449,7 @@ void AuthManager::beginBrowserLogin(const QString &homeserver)
     }
     if (!refuseBeforeTheBrowser(hs) || refuseWhileKeyringLocked())
         return;
+    noteBrowserAttempt(QStringLiteral("oauth"), hs);
     m_browserLaunchFailed = false;
     m_errorSurvivesRestore = false;
     setLoggingIn(true);
@@ -460,6 +472,7 @@ void AuthManager::beginBrowserSignUp(const QString &homeserver)
     }
     if (!refuseBeforeTheBrowser(hs) || refuseWhileKeyringLocked())
         return;
+    noteBrowserAttempt(QStringLiteral("signup"), hs);
     m_browserLaunchFailed = false;
     m_errorSurvivesRestore = false;
     setLoggingIn(true);
@@ -506,8 +519,29 @@ void AuthManager::cancelBrowserLogin()
 {
     if (!m_client || !m_browserLoginInProgress)
         return;
+    m_browserAttemptCancelled = true;
     m_client->cancelOAuthLogin();
     m_client->cancelSsoLogin();
+}
+
+void AuthManager::retryBrowserLogin()
+{
+    if (!m_browserLoginRetryable || m_loggingIn || m_browserLoginInProgress)
+        return;
+    const QString kind = m_browserAttemptKind;
+    const QString homeserver = m_browserAttemptHomeserver;
+    const QString idpId = m_browserAttemptIdpId;
+    if (homeserver.isEmpty() || homeserver != m_discoveredHomeserver) {
+        setBrowserLoginRetryable(false);
+        return;
+    }
+    setBrowserLoginRetryable(false);
+    if (kind == QLatin1String("sso"))
+        beginSsoLogin(homeserver, idpId);
+    else if (kind == QLatin1String("signup"))
+        beginBrowserSignUp(homeserver);
+    else
+        beginBrowserLogin(homeserver);
 }
 
 QString AuthManager::abandonedWaitText()
@@ -587,6 +621,7 @@ void AuthManager::beginSsoLogin(const QString &homeserver, const QString &idpId)
     }
     if (!refuseBeforeTheBrowser(hs) || refuseWhileKeyringLocked())
         return;
+    noteBrowserAttempt(QStringLiteral("sso"), hs, idpId);
     m_browserLaunchFailed = false;
     m_errorSurvivesRestore = false;
     setLoggingIn(true);
@@ -650,6 +685,24 @@ void AuthManager::refuseServerAddress()
 {
     setLastError(tr("That is not a server address. Enter one like matrix.org."));
     Q_EMIT loginFailed(m_lastError);
+}
+
+void AuthManager::setBrowserLoginRetryable(bool v)
+{
+    if (m_browserLoginRetryable == v)
+        return;
+    m_browserLoginRetryable = v;
+    Q_EMIT browserLoginRetryableChanged();
+}
+
+void AuthManager::noteBrowserAttempt(const QString &kind, const QString &homeserver,
+                                     const QString &idpId)
+{
+    m_browserAttemptKind = kind;
+    m_browserAttemptHomeserver = homeserver;
+    m_browserAttemptIdpId = idpId;
+    m_browserAttemptCancelled = false;
+    setBrowserLoginRetryable(false);
 }
 
 void AuthManager::setBrowserLoginInProgress(bool v)
