@@ -149,6 +149,17 @@ private Q_SLOTS:
         QVERIFY(!devices.preferredSpeakerMissing());
         QVERIFY(settings.preferredSpeakerId().isEmpty());
 
+        devices.speakers();
+        disconnect(&settings, nullptr, &devices, nullptr);
+        settings.setPreferredSpeakerId(gone);
+        QSignalSpy outputs(&devices,
+                           &CallDeviceController::audioOutputsChanged);
+        devices.refreshDevices();
+        QVERIFY(devices.preferredSpeakerMissing());
+        QCOMPARE(outputs.count(), 1);
+        devices.refreshDevices();
+        QCOMPARE(outputs.count(), 1);
+
         const auto read = [](const char *name) {
             QFile file(QStringLiteral(QML_DIR "/") + QLatin1String(name));
             return file.open(QIODevice::ReadOnly)

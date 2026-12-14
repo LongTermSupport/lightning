@@ -171,9 +171,24 @@ bool CallDeviceController::preferredSpeakerMissing() const
 
 void CallDeviceController::refreshDevices()
 {
+    // A new QMediaDevices re-enumerates; baselines are restored after it so
+    // a change found this way is announced against the last-announced state.
+    const bool hadBackend = m_devices != nullptr;
+    const QString micBefore = m_lastActiveMic;
+    const QString speakerBefore = m_lastActiveSpeaker;
+    const QString cameraBefore = m_lastActiveCamera;
+    const bool cameraMissingBefore = m_lastCameraMissing;
+    const bool speakerMissingBefore = m_lastSpeakerMissing;
+    delete m_devices;
+    m_devices = nullptr;
     ensureBackend();
-    const QString speakerBefore = activeSpeakerId();
-    const bool speakerMissingBefore = preferredSpeakerMissing();
+    if (hadBackend) {
+        m_lastActiveMic = micBefore;
+        m_lastActiveSpeaker = speakerBefore;
+        m_lastActiveCamera = cameraBefore;
+        m_lastCameraMissing = cameraMissingBefore;
+        m_lastSpeakerMissing = speakerMissingBefore;
+    }
     onDeviceListChanged();
     if (activeSpeakerId() != speakerBefore
         || preferredSpeakerMissing() != speakerMissingBefore)

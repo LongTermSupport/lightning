@@ -826,10 +826,12 @@ class OtherRoomDevices : public QObject
     Q_OBJECT
     Q_PROPERTY(bool preferredMicrophoneMissing READ missing CONSTANT)
     Q_PROPERTY(bool preferredMicrophoneUnusable READ unusable CONSTANT)
+    Q_PROPERTY(bool preferredSpeakerMissing READ speakerMissing CONSTANT)
 public:
     using QObject::QObject;
     bool missing() const { return false; }
     bool unusable() const { return false; }
+    bool speakerMissing() const { return false; }
 };
 
 class OtherRoomList : public QObject
