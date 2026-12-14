@@ -895,17 +895,26 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   anything. Live Element interop of sent posters: NOT TESTED
 - **Element-style Hide image / Show image**, on image and sticker rows only.
   PURELY LOCAL: nothing is redacted, edited, deleted or sent, no other client
-  sees anything, and `MediaVisibilityStore` reaches no MatrixClient, no
-  SettingsManager and no QSettings (asserted). THE contract is GEOMETRY —
+  sees anything, and `MediaVisibilityStore` reaches no MatrixClient and writes
+  no account data (asserted). THE contract is GEOMETRY —
   `MediaHiddenPlaceholder` fills the media box and contributes no implicit
   size, so the row keeps the exact rectangle the picture reserved and the
   timeline does not move; a text row in its place would jump every message
   above it. State is keyed by media identity in the STORE, never in the
   delegate (a timeline row is destroyed the moment it leaves the cache
-  buffer). **Session-only, deliberately**: no Matrix standard exists, a hidden
-  image the user has forgotten is content they cannot find, and there is no
-  hidden-media list to un-hide from — bounded at 4096 keys, and the cap
-  releases the OLDEST rather than refusing the newest. Hiding starts NO fetch
+  buffer). **Persisted locally, per account**: `SettingsManager` stores the
+  hidden set under the active account's saved slug, with no global fallback,
+  so one account never inherits another's. It reloads at process start for
+  the saved active account, on account switch or saved-account sign-in, and
+  on credential sign-in — the login path sets the active account to the
+  signed-in user before reloading, including when it replaces a live
+  session. Sign-out drops the in-memory set and removes the saved account
+  record, hidden list included, so signing back in starts empty. No Matrix
+  standard exists, so nothing goes to account data — a local preference,
+  like a collapsed rail folder. The forgotten-image risk is answered in
+  Settings (Privacy & security: this account's hidden count, the per-key
+  list with an individual Show per key, and Show all). Bounded at 4096
+  keys; at the cap a new hide is refused until one is shown. Hiding starts NO fetch
   and removes nothing from the cache; the `Image` source is CLEARED (an Image
   with a source still holds the decoded pixmap) and a hidden GIF stops
   animating. Hide is on the action bar and in the menu; once hidden the
