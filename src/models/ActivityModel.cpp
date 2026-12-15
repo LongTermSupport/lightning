@@ -580,10 +580,18 @@ void ActivityModel::markRoomReadUpTo(const QString &rawRoomId, qint64 timestampM
     for (Entry &e : m_entries) {
         if (e.roomId != roomId)
             continue;
-        if (e.kind == QLatin1String("invite"))
+        if (e.kind == QLatin1String("invite")) {
+            if (!e.seenMark)
+                qCDebug(lcActivity) << "row unseen room=" << redactedRoom(roomId)
+                                    << "kind=invite guard=invite";
             continue;
-        if (!threadRootId.isEmpty() && e.threadRootId != threadRootId)
+        }
+        if (!threadRootId.isEmpty() && e.threadRootId != threadRootId) {
+            if (!e.readMark)
+                qCDebug(lcActivity) << "row unseen room=" << redactedRoom(roomId)
+                                    << "kind=" << e.kind << "guard=thread_mismatch";
             continue;
+        }
         if (e.kind == QLatin1String("reaction") && threadRootId.isEmpty()
             && e.arrivedMs > 0 && e.arrivedMs < readAtMs) {
             changed = !e.readMark || !e.seenMark || changed;
@@ -591,8 +599,15 @@ void ActivityModel::markRoomReadUpTo(const QString &rawRoomId, qint64 timestampM
             e.seenMark = true;
             continue;
         }
-        if (e.timestampMs <= 0 || e.timestampMs > timestampMs)
+        if (e.timestampMs <= 0 || e.timestampMs > timestampMs) {
+            if (!e.readMark)
+                qCDebug(lcActivity) << "row unseen room=" << redactedRoom(roomId)
+                                    << "kind=" << e.kind
+                                    << "guard="
+                                    << (e.timestampMs <= 0 ? "no_timestamp"
+                                                           : "after_receipt");
             continue;
+        }
         changed = !e.readMark || !e.seenMark || changed;
         e.readMark = true;
         e.seenMark = true;
@@ -703,39 +718,59 @@ bool ActivityModel::markRoomReadIfClear(const QString &roomId)
     if (!holds)
         return false;
     const RoomInfo info = m_client->roomInfo(roomId);
-    if (info.id != roomId)
-        return false;
-    // The SDK's client-side counts skip thread events and an encrypted room
-    // has no server count to fall back on, so a clear encrypted room says
-    // nothing about its threads. Fail closed while encryption is unknown.
-    const bool countsCoverThreads = !info.encrypted && info.encryptionKnown;
-    if (info.markedUnread || info.hasUnreadMessages || info.unreadCount > 0
-        || info.highlightCount > 0) {
+    if (info.id != roomId) {
+        qCDebug(lcActivity) << "row unseen room=" << redactedRoom(roomId)
+                            << "guard=room_unknown";
         return false;
     }
-    if (!info.lastActivity.isValid())
+    // Client counts skip thread events; only an unencrypted room's server
+    // counts cover them, so encrypted/unknown thread rows stay fail-closed.
+    const bool countsCoverThreads = !info.encrypted && info.encryptionKnown;
+    // Clear counts cover rows stamped past lastActivity (clock skew, edits).
+    if (info.markedUnread || info.hasUnreadMessages || info.unreadCount > 0
+        || info.highlightCount > 0 || info.unreadThreadsOnly
+        || info.mentionInThreads) {
+        qCDebug(lcActivity) << "row unseen room=" << redactedRoom(roomId)
+                            << "guard=counts_not_clear unread=" << info.unreadCount
+                            << "highlight=" << info.highlightCount
+                            << "marked_unread=" << info.markedUnread
+                            << "has_unread=" << info.hasUnreadMessages
+                            << "unread_threads_only=" << info.unreadThreadsOnly
+                            << "mention_in_threads=" << info.mentionInThreads;
         return false;
-    const qint64 readUpToMs = info.lastActivity.toMSecsSinceEpoch();
-    if (readUpToMs <= 0)
+    }
+    if (info.countsWrittenAtMs <= 0) {
+        qCDebug(lcActivity) << "row unseen room=" << redactedRoom(roomId)
+                            << "guard=no_counts_written";
         return false;
+    }
     int marked = 0;
     qint64 nearestLagMs = -1;
     for (Entry &e : m_entries) {
         if (e.roomId != roomId)
             continue;
-        if (e.kind == QLatin1String("invite"))
+        if (e.kind == QLatin1String("invite")) {
+            if (!e.seenMark)
+                qCDebug(lcActivity) << "row unseen room=" << redactedRoom(roomId)
+                                    << "kind=invite guard=invite";
             continue;
-        if (!e.threadRootId.isEmpty() && !countsCoverThreads)
+        }
+        if (e.readMark)
             continue;
+        if (!e.threadRootId.isEmpty() && !countsCoverThreads) {
+            qCDebug(lcActivity) << "row unseen room=" << redactedRoom(roomId)
+                                << "kind=" << e.kind
+                                << "guard=thread_counts_unavailable";
+            continue;
+        }
         // Only a counter write after the row arrived can speak for it:
         // roomsChanged fires for any room, and a payload from before the row
         // reads as "read" the instant a new mention lands.
-        if (info.countsWrittenAtMs <= e.arrivedMs)
+        if (info.countsWrittenAtMs <= e.arrivedMs) {
+            qCDebug(lcActivity) << "row unseen room=" << redactedRoom(roomId)
+                                << "kind=" << e.kind << "guard=counts_before_row";
             continue;
-        if (e.timestampMs <= 0 || e.timestampMs > readUpToMs)
-            continue;
-        if (e.readMark)
-            continue;
+        }
         e.readMark = true;
         e.seenMark = true;
         ++marked;
