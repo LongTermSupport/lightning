@@ -87,6 +87,14 @@ public:
     virtual void sessionTokensPersisted(void *h, quint64 generation, bool saved) = 0;
     virtual void logout(void *h) = 0;
     virtual QString oauthLogout(void *h) = 0;
+    // Store-less session end by saved credentials (`refused_sign_in_revoked` on pollEvent(h)).
+    virtual void *createBootstrap() = 0;
+    virtual QString revokeSignIn(void *h, const QString &homeserver, const QString &flow,
+                                 const QString &clientId, const QString &userId,
+                                 const QString &deviceId, const QString &accessToken,
+                                 const QString &refreshToken) = 0;
+    virtual void destroyHandle(void *h) = 0;
+    virtual QString setNetworkRoute(void *h, const QByteArray &json) = 0;
     virtual QString shutdownTasks(void *h) = 0;
     virtual QString finalSessionTokens(void *h) = 0;
     virtual QString destroyAndReport(void *h) = 0;
@@ -122,6 +130,12 @@ public:
     void sessionTokensPersisted(void *, quint64, bool) override {}
     void logout(void *) override {}
     QString oauthLogout(void *) override { return refused(); }
+    void *createBootstrap() override { return nullptr; }
+    QString revokeSignIn(void *, const QString &, const QString &, const QString &,
+                         const QString &, const QString &, const QString &,
+                         const QString &) override { return refused(); }
+    void destroyHandle(void *) override {}
+    QString setNetworkRoute(void *, const QByteArray &) override { return refused(); }
     QString shutdownTasks(void *) override { return {}; }
     QString finalSessionTokens(void *) override { return {}; }
     QString destroyAndReport(void *) override { return {}; }
@@ -216,6 +230,29 @@ public:
     }
     void logout(void *h) override { mx_rust_logout(h); }
     QString oauthLogout(void *h) override { return take(mx_rust_oauth_logout(h)); }
+    void *createBootstrap() override { return mx_rust_oauth_bootstrap_create(); }
+    QString revokeSignIn(void *h, const QString &homeserver, const QString &flow,
+                         const QString &clientId, const QString &userId,
+                         const QString &deviceId, const QString &accessToken,
+                         const QString &refreshToken) override
+    {
+        const QByteArray a = homeserver.toUtf8(), b = flow.toUtf8(), c = clientId.toUtf8(),
+                         d = userId.toUtf8(), e = deviceId.toUtf8(), f = accessToken.toUtf8(),
+                         g = refreshToken.toUtf8();
+        return take(mx_rust_revoke_refused_sign_in(h, a.constData(), b.constData(),
+                                                   c.constData(), d.constData(),
+                                                   e.constData(), f.constData(),
+                                                   g.constData()));
+    }
+    void destroyHandle(void *h) override
+    {
+        if (h)
+            mx_rust_destroy(h);
+    }
+    QString setNetworkRoute(void *h, const QByteArray &json) override
+    {
+        return take(mx_rust_set_network_route(h, json.constData()));
+    }
     QString shutdownTasks(void *h) override { return take(mx_rust_shutdown_tasks(h)); }
     QString finalSessionTokens(void *h) override { return take(mx_rust_final_session_tokens(h)); }
     QString destroyAndReport(void *h) override { return take(mx_rust_destroy_and_report(h)); }

@@ -108,6 +108,82 @@ private Q_SLOTS:
             QStringLiteral("\"callDeviceCameraMissing\"")));
     }
 
+    void aChosenSpeakerThatIsNotConnectedIsReportedMissing()
+    {
+        SettingsManager settings;
+        CallDeviceController devices;
+        devices.setSettings(&settings);
+
+        settings.setPreferredSpeakerId(QString());
+        QVERIFY(devices.activeSpeakerId().isEmpty());
+        QVERIFY(!devices.preferredSpeakerMissing());
+        devices.speakers();
+
+        const QString gone = QStringLiteral("lightning-test-missing-speaker");
+        QSignalSpy active(&devices,
+                          &CallDeviceController::activeDevicesChanged);
+        devices.selectSpeaker(gone);
+        QVERIFY2(devices.preferredSpeakerMissing(),
+                 "a removed chosen output left no missing state for the menu");
+        QVERIFY2(devices.activeSpeakerId().isEmpty(),
+                 "the absent chosen output is reported in use");
+        QVERIFY(devices.speakerSelection().id.isEmpty());
+        QCOMPARE(active.count(), 1);
+
+        QSignalSpy selection(&devices,
+                             &CallDeviceController::selectionChanged);
+        devices.refreshDevices();
+        QVERIFY2(!selection.isEmpty(),
+                 "refreshing the device list announced nothing");
+        QVERIFY(devices.preferredSpeakerMissing());
+        QCOMPARE(active.count(), 1);
+
+        for (const QVariant &row : devices.speakers()) {
+            const QVariantMap device = row.toMap();
+            QVERIFY(device.value(QStringLiteral("id")).toString() != gone);
+            QVERIFY2(!device.value(QStringLiteral("chosen")).toBool(),
+                     "a row claims the absent output is chosen");
+        }
+
+        devices.selectSpeaker(QString());
+        QVERIFY(!devices.preferredSpeakerMissing());
+        QVERIFY(settings.preferredSpeakerId().isEmpty());
+
+        devices.speakers();
+        disconnect(&settings, nullptr, &devices, nullptr);
+        settings.setPreferredSpeakerId(gone);
+        QSignalSpy outputs(&devices,
+                           &CallDeviceController::audioOutputsChanged);
+        devices.refreshDevices();
+        QVERIFY(devices.preferredSpeakerMissing());
+        QCOMPARE(outputs.count(), 1);
+        devices.refreshDevices();
+        QCOMPARE(outputs.count(), 1);
+
+        const auto read = [](const char *name) {
+            QFile file(QStringLiteral(QML_DIR "/") + QLatin1String(name));
+            return file.open(QIODevice::ReadOnly)
+                ? QString::fromUtf8(file.readAll()).simplified()
+                : QString();
+        };
+        const QString menu = read("CallDeviceMenu.qml");
+        QVERIFY(!menu.isEmpty());
+        QVERIFY(menu.contains(QStringLiteral("\"callMenuSpeakerMissing\"")));
+        QVERIFY(menu.contains(QStringLiteral(
+            "app.callDevices.preferredSpeakerMissing")));
+        QVERIFY(menu.contains(
+            QStringLiteral("app.callDevices.refreshDevices()")));
+
+        const QString settingsUi = read("CallDeviceSettings.qml");
+        QVERIFY(!settingsUi.isEmpty());
+        QVERIFY(settingsUi.contains(QStringLiteral(
+            "\"callDeviceSpeakerMissing\"")));
+        QVERIFY(settingsUi.contains(QStringLiteral(
+            "active: root.activated && app.callDevices.preferredSpeakerMissing")));
+        QVERIFY(read("CallHeaderBar.qml").contains(QStringLiteral(
+            "warn: app.callDevices.preferredSpeakerMissing")));
+    }
+
     void aPinnedMicrophoneNeverFallsBackToTheDefault()
     {
         SettingsManager settings;

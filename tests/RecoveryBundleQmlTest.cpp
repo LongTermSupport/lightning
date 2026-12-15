@@ -907,6 +907,64 @@ private Q_SLOTS:
         QVERIFY(!dialog.root()->property("replaceConsent").toBool());
     }
 
+    void replaceConsentIsUsableImmediatelyWithoutRetypingOrRechoosing()
+    {
+        QQmlApplicationEngine engine;
+        LoadedDialog dialog(&engine);
+        QVERIFY(dialog.root());
+        QVERIFY(dialog.open());
+        QObject *bundle = createFake(&engine, QByteArray(kExportFake));
+        QVERIFY(bundle);
+        dialog.root()->setProperty("bundle", QVariant::fromValue(bundle));
+        dialog.root()->setProperty("rooms", sampleRooms());
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("out.zip"));
+        {
+            QFile prior(path);
+            QVERIFY(prior.open(QIODevice::WriteOnly));
+            prior.write(QByteArrayLiteral("prior bundle"));
+            prior.close();
+        }
+        const QUrl target = QUrl::fromLocalFile(path);
+        dialog.root()->setProperty("target", target);
+        QObject *pass = dialog.find(QStringLiteral("recoveryBundlePassphraseField"));
+        QObject *confirm = dialog.find(QStringLiteral("recoveryBundleConfirmField"));
+        QVERIFY(pass);
+        QVERIFY(confirm);
+        const QString secret = QStringLiteral("correct horse battery staple");
+        pass->setProperty("text", secret);
+        confirm->setProperty("text", secret);
+        QVERIFY(QMetaObject::invokeMethod(dialog.root(), "showPreview"));
+
+        QVERIFY(QMetaObject::invokeMethod(dialog.root(), "startExport"));
+        QCOMPARE(bundle->property("starts").toInt(), 1);
+        QVERIFY(!bundle->property("replacedExisting").toBool());
+        QVERIFY(pass->property("text").toString().isEmpty());
+        QVERIFY(confirm->property("text").toString().isEmpty());
+        {
+            QFile intact(path);
+            QVERIFY(intact.open(QIODevice::ReadOnly));
+            QCOMPARE(intact.readAll(), QByteArrayLiteral("prior bundle"));
+        }
+
+        bundle->setProperty("state", QStringLiteral("needs_overwrite"));
+        QObject *replace = dialog.find(QStringLiteral("recoveryBundleReplaceButton"));
+        QVERIFY(replace);
+        QTRY_VERIFY(effectiveVisible(replace));
+        QVERIFY(dialog.root()->property("previewShown").toBool());
+        QCOMPARE(dialog.root()->property("target").toUrl(), target);
+        QTRY_VERIFY2(replace->property("enabled").toBool(),
+                     "Replace consent is disabled right after the refusal");
+
+        QVERIFY(QMetaObject::invokeMethod(dialog.root(), "replaceExisting"));
+        QCOMPARE(bundle->property("starts").toInt(), 2);
+        QVERIFY(bundle->property("replacedExisting").toBool());
+        QCOMPARE(bundle->property("lastPassphrase").toString(), secret);
+        QCOMPARE(dialog.root()->property("target").toUrl(), target);
+    }
+
     void restorePreviewListsValidatedSettingChanges()
     {
         QQmlApplicationEngine engine;
@@ -1003,6 +1061,74 @@ private Q_SLOTS:
         QVERIFY(replaced.open(QIODevice::ReadOnly));
         bool zipOk = false;
         lightning::logexport::readZip(replaced.readAll(), &zipOk);
+        QVERIFY(zipOk);
+    }
+
+    void realControllerReplaceConsentNeedsNoRetypingOrNewDestination()
+    {
+        FakeExportClient client;
+        client.writeOnStart = true;
+        RecoveryBundleExportController controller;
+        controller.setClient(&client);
+        controller.setAccountId(QStringLiteral("@alice:example.org"));
+
+        QQmlApplicationEngine engine;
+        LoadedDialog dialog(&engine);
+        QVERIFY(dialog.root());
+        QVERIFY(dialog.open());
+        dialog.root()->setProperty("bundle", QVariant::fromValue(&controller));
+        dialog.root()->setProperty("rooms", sampleRooms());
+        dialog.root()->setProperty("includeSettings", false);
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("out.zip"));
+        {
+            QFile prior(path);
+            QVERIFY(prior.open(QIODevice::WriteOnly));
+            prior.write(QByteArrayLiteral("prior bundle"));
+            prior.close();
+        }
+        const QUrl target = QUrl::fromLocalFile(path);
+        dialog.root()->setProperty("target", target);
+        QObject *pass = dialog.find(QStringLiteral("recoveryBundlePassphraseField"));
+        QObject *confirm = dialog.find(QStringLiteral("recoveryBundleConfirmField"));
+        QVERIFY(pass);
+        QVERIFY(confirm);
+        const QString secret = QStringLiteral("correct horse battery staple");
+        pass->setProperty("text", secret);
+        confirm->setProperty("text", secret);
+        QVERIFY(QMetaObject::invokeMethod(dialog.root(), "showPreview"));
+
+        QVERIFY(QMetaObject::invokeMethod(dialog.root(), "startExport"));
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(),
+                                  QStringLiteral("needs_overwrite"), 8000);
+        {
+            QFile intact(path);
+            QVERIFY(intact.open(QIODevice::ReadOnly));
+            QCOMPARE(intact.readAll(), QByteArrayLiteral("prior bundle"));
+        }
+        QVERIFY(pass->property("text").toString().isEmpty());
+        QVERIFY(confirm->property("text").toString().isEmpty());
+
+        QObject *replace = dialog.find(QStringLiteral("recoveryBundleReplaceButton"));
+        QVERIFY(replace);
+        QTRY_VERIFY(effectiveVisible(replace));
+        QTRY_VERIFY2(replace->property("enabled").toBool(),
+                     "Replace consent is disabled right after the refusal");
+        QCOMPARE(dialog.root()->property("target").toUrl(), target);
+
+        QVERIFY(QMetaObject::invokeMethod(dialog.root(), "replaceExisting"));
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), QStringLiteral("success"),
+                                  8000);
+        QCOMPARE(dialog.root()->property("stagedPassphrase").toString(),
+                 QString());
+        QFile replaced(path);
+        QVERIFY(replaced.open(QIODevice::ReadOnly));
+        const QByteArray written = replaced.readAll();
+        QVERIFY(written != QByteArrayLiteral("prior bundle"));
+        bool zipOk = false;
+        lightning::logexport::readZip(written, &zipOk);
         QVERIFY(zipOk);
     }
 

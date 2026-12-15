@@ -271,8 +271,13 @@ bool PaginationController::initialContentSettled() const
         return false;
     if (m_deferredFill && m_client && !m_client->paginationReady(m_roomId))
         return false;
-    return m_initialHistoryHasSucceeded || m_fillStopped || reachedStart()
-        || failed();
+    if (m_initialHistoryHasSucceeded || m_fillStopped || reachedStart()
+        || failed())
+        return true;
+    // Offline no fill will settle this; the cached rows are all there is.
+    return m_client && m_client->connectionState() == MatrixClient::Offline
+           && m_client->paginationReady(m_roomId) && m_timelineModel
+           && m_timelineModel->eventCount() > 0;
 }
 
 const char *PaginationController::reasonName(Reason reason)

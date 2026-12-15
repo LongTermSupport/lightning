@@ -537,6 +537,7 @@ class CameraDevicesStub : public QObject
                    READ preferredMicrophoneUnusable CONSTANT)
     Q_PROPERTY(bool preferredMicrophoneMissing READ preferredMicrophoneMissing
                    CONSTANT)
+    Q_PROPERTY(bool preferredSpeakerMissing READ preferredSpeakerMissing CONSTANT)
 public:
     using QObject::QObject;
     QVariantList cameras() const
@@ -571,6 +572,8 @@ public:
     QString activeSpeakerId() const { return {}; }
     bool preferredMicrophoneUnusable() const { return false; }
     bool preferredMicrophoneMissing() const { return false; }
+    bool preferredSpeakerMissing() const { return false; }
+    Q_INVOKABLE void refreshDevices() {}
     Q_INVOKABLE void selectCamera(const QString &id)
     {
         selectedId = id;
@@ -825,10 +828,12 @@ class OtherRoomDevices : public QObject
     Q_OBJECT
     Q_PROPERTY(bool preferredMicrophoneMissing READ missing CONSTANT)
     Q_PROPERTY(bool preferredMicrophoneUnusable READ unusable CONSTANT)
+    Q_PROPERTY(bool preferredSpeakerMissing READ speakerMissing CONSTANT)
 public:
     using QObject::QObject;
     bool missing() const { return false; }
     bool unusable() const { return false; }
+    bool speakerMissing() const { return false; }
 };
 
 class OtherRoomList : public QObject
@@ -1307,6 +1312,7 @@ Item {
         property bool preferredMicrophoneMissing: false
         property bool preferredMicrophoneUnusable: false
         property bool preferredCameraMissing: false
+        property bool preferredSpeakerMissing: false
         property string activeMicrophoneId: ""
         property string activeCameraId: ""
         property string activeSpeakerId: ""
@@ -1316,6 +1322,7 @@ Item {
         property var speakers: []
         signal devicesChanged()
         signal selectionChanged()
+        function refreshDevices() {}
         function selectMicrophone(id) {}
         function selectCamera(id) {}
         function selectSpeaker(id) {}

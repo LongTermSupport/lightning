@@ -392,6 +392,7 @@ Rectangle {
                 visible: !root.tight
                 Layout.preferredWidth: visible ? implicitWidth : 0
                 kind: "speaker"
+                warn: app.callDevices.preferredSpeakerMissing
                 accessibleName: qsTr("Choose output device")
                 Layout.alignment: Qt.AlignVCenter
                 Layout.leftMargin: 2

@@ -939,7 +939,7 @@ private Q_SLOTS:
 
         app.removeAccount(kAlice);
 
-        QVERIFY(!app.settings()->hasSavedAccount(kAlice));
+        QTRY_VERIFY_WITH_TIMEOUT(!app.settings()->hasSavedAccount(kAlice), 20000);
         QVERIFY(app.settings()->accessTokenFor(kAlice).isEmpty());
         QVERIFY(!QFileInfo::exists(aliceExpiry));
         QVERIFY(QFileInfo::exists(bobExpiry));
@@ -1138,6 +1138,7 @@ private Q_SLOTS:
         QSignalSpy errors(&app, &AppController::errorReported);
         app.removeAccount(kAlice);
 
+        QTRY_VERIFY_WITH_TIMEOUT(!errors.isEmpty(), 20000);
         QVERIFY(app.settings()->hasSavedAccount(kAlice));
         QVERIFY(QDir(aliceExpiry).exists());
         QVERIFY(QFile::exists(kept));
@@ -1208,7 +1209,7 @@ private Q_SLOTS:
 
         app.removeAccount(kAlice);
 
-        QVERIFY(!QDir(aliceStarredDir).exists());
+        QTRY_VERIFY_WITH_TIMEOUT(!QDir(aliceStarredDir).exists(), 20000);
         QVERIFY(QDir(bobStarredDir).exists());
         QCOMPARE(app.gif()->starredStore()->count(), 1);
         QCOMPARE(app.auth()->currentUserId(), kBob);

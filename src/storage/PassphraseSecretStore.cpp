@@ -1,6 +1,8 @@
 #include "storage/PassphraseSecretStore.h"
 
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -241,6 +243,7 @@ bool PassphraseSecretStore::enroll(const QString &passphrase)
         fail(QStringLiteral("the passphrase is empty"));
         return false;
     }
+    QDir().mkpath(QFileInfo(m_path).absolutePath());
     m_passphrase = passphrase;
     m_state = State::Unlocked;
     m_secrets.clear();

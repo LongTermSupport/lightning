@@ -6951,6 +6951,13 @@ private slots:
         QTRY_VERIFY(toggle->property("enabled").toBool());
         QTRY_VERIFY(!unavailable->isVisible());
 
+        auto *existingButton = item("labsProtectExistingButton");
+        auto *existingUnavailable = item("labsProtectExistingUnavailable");
+        QVERIFY(existingButton && existingUnavailable);
+        QTRY_VERIFY(existingButton->isVisible());
+        QVERIFY(!existingButton->property("enabled").toBool());
+        QTRY_VERIFY(existingUnavailable->isVisible());
+
         QVERIFY(QDir().mkpath(identity.accountRoot));
         {
             QFile vault(vaultPath);

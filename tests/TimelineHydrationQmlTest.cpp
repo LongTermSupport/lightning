@@ -224,6 +224,61 @@ private Q_SLOTS:
                                 .arg(openedAfterMs)));
     }
 
+    void offlineCachedRoomPresentsWithoutWaitingForFill()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller));
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        mock->setConnectionStateForTest(MatrixClient::Offline);
+        mock->setPaginationDelayForTest(3000);
+
+        controller.setCurrentRoomId(kRoom);
+        mock->resetTimelineForTest(
+            kRoom, { makeText(QStringLiteral("@alice:mock.local"),
+                               QStringLiteral("cached one"), 120),
+                     makeText(QStringLiteral("@bob:mock.local"),
+                               QStringLiteral("cached two"), 60) },
+            3);
+        Pane pane;
+        QVERIFY(createPane(controller, pane));
+
+        QTRY_VERIFY_WITH_TIMEOUT(
+            pane.timeline->property("presentationReady").toBool(), 1500);
+        QCOMPARE(controller.timeline()->rowCount(), 2);
+        auto *loading = pane.root->findChild<QQuickItem *>(
+            QStringLiteral("timelineLoadingSurface"));
+        QVERIFY(loading != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(!loading->isVisible(), 1500);
+    }
+
+    void offlineRowsArrivingAfterThePaneCompletedPresent()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller));
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        mock->setConnectionStateForTest(MatrixClient::Offline);
+        mock->setPaginationDelayForTest(3000);
+
+        controller.setCurrentRoomId(kRoom);
+        mock->resetTimelineForTest(kRoom, {}, 3);
+        Pane pane;
+        QVERIFY(createPane(controller, pane));
+        QCOMPARE(pane.timeline->property("presentationReady").toBool(), false);
+
+        mock->appendEventForTest(
+            kRoom, makeText(QStringLiteral("@alice:mock.local"),
+                            QStringLiteral("cached one"), 120));
+        mock->appendEventForTest(
+            kRoom, makeText(QStringLiteral("@bob:mock.local"),
+                            QStringLiteral("cached two"), 60));
+
+        QTRY_VERIFY_WITH_TIMEOUT(
+            pane.timeline->property("presentationReady").toBool(), 1500);
+        QCOMPARE(controller.timeline()->rowCount(), 2);
+    }
+
     void bottomPinnedStaysAtLatestWhileRowsGrow()
     {
         AppController controller(AppController::MockBackend);

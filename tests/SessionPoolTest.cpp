@@ -10,6 +10,7 @@
 #include "accounts/StoreOwnershipRegistry.h"
 #include "app/SettingsManager.h"
 #include "auth/AccountManager.h"
+#include "matrix/NetworkRoute.h"
 #include "models/AccountActivityModel.h"
 #include "notifications/NotificationManager.h"
 #include "storage/AppDataPaths.h"
@@ -117,6 +118,9 @@ private Q_SLOTS:
     void anUnconfirmedForegroundCloseIsStoreBusy();
     void aDelegatedStoreSlugWaitsForTheForegroundInsteadOfStoreBusy();
     void aSignOutWithNoSessionIsNotReportedAsDone();
+    void aNotLiveRemovalRevokesTheSavedSignInOnce();
+    void aNotLiveRemovalWithARefusedRevokeReportsFailed();
+    void aRoutedAccountRemovalRevokesThroughItsRoute();
     void quitRetiresEveryHostInParallel();
     void aRemovedAccountSignedInAgainMayRunInTheBackgroundAgain();
     void aLiveWriteCancelledOutsideARemovalPausesInsteadOfVanishing();
@@ -240,6 +244,10 @@ std::unique_ptr<SessionPool> SessionPoolTest::makePool(NotificationManager *noti
     deps.guiSecretStore = &m_store;
     deps.secretStoreFactory = [this]() -> std::unique_ptr<SecretStore> {
         return std::make_unique<ForwardingSecretStore>(&m_store);
+    };
+    deps.networkRouteJsonForSignIn = [this](const QString &homeserver, const QString &userId) {
+        return matrix::network_route::rustJsonForSignIn(m_settings.get(), &m_store, homeserver,
+                                                        userId);
     };
     deps.appStartMs = 1760000000000;
     deps.monotonicMs = [this] { return m_now; };
@@ -1663,7 +1671,8 @@ void SessionPoolTest::unpinThenRemoveFinishesTheHandbackAndWritesNothing()
     });
     QTRY_VERIFY_WITH_TIMEOUT(done, 5000);
     QVERIFY(result.storeFree);
-    QCOMPARE(result.serverSignOut, SessionPool::ServerSignOut::NotLive);
+    QCOMPARE(result.serverSignOut, SessionPool::ServerSignOut::Ok);
+    QCOMPARE(m_fake->calls(QStringLiteral("revokeSignIn")), 1);
     QVERIFY(!pool->keyringForTest()->writeInFlightFor(a));
     QVERIFY(!HostSignInRetirements::process().contains(a));
     QVERIFY(!pool->latchesForTest()->isArmed(a));
@@ -1814,6 +1823,110 @@ void SessionPoolTest::aSignOutWithNoSessionIsNotReportedAsDone()
     });
     QTRY_VERIFY_WITH_TIMEOUT((drain(*pool), done), 10000);
     QCOMPARE(result.serverSignOut, SessionPool::ServerSignOut::Failed);
+    pool->shutdownAsync([] {});
+}
+
+void SessionPoolTest::aNotLiveRemovalRevokesTheSavedSignInOnce()
+{
+    const QString a = uidOf(1);
+    saveAccount(a, QStringLiteral("a-saved-token"));
+    auto pool = makePool();
+    startPool(*pool);
+    QCOMPARE(m_fake->calls(QStringLiteral("createBackground")), 0);
+
+    SessionPool::RemovalResult result;
+    bool done = false;
+    pool->retireForRemoval(a, [&](SessionPool::RemovalResult r) {
+        result = r;
+        done = true;
+    });
+    pool->retireForRemoval(a, [](SessionPool::RemovalResult) {});
+
+    QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
+    QVERIFY(result.storeFree);
+    QCOMPARE(result.serverSignOut, SessionPool::ServerSignOut::Ok);
+    QCOMPARE(m_fake->calls(QStringLiteral("revokeSignIn")), 1);
+    QCOMPARE(m_fake->revokeUserId(), a);
+    QCOMPARE(m_fake->revokeAccessToken(), QStringLiteral("a-saved-token"));
+    QCOMPARE(m_fake->revokeFlow(), QStringLiteral("sso"));
+    QCOMPARE(m_fake->calls(QStringLiteral("createBackground")), 0);
+    QCOMPARE(m_fake->calls(QStringLiteral("logout"))
+                 + m_fake->calls(QStringLiteral("oauthLogout")),
+             0);
+    QVERIFY(m_settings->hasSavedAccount(a));
+
+    SessionPool::RemovalResult retry;
+    bool retried = false;
+    pool->retireForRemoval(a, [&](SessionPool::RemovalResult r) {
+        retry = r;
+        retried = true;
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(retried, 10000);
+    QCOMPARE(retry.serverSignOut, SessionPool::ServerSignOut::AlreadyInvalid);
+    QCOMPARE(m_fake->calls(QStringLiteral("revokeSignIn")), 1);
+    QCOMPARE(m_fake->calls(QStringLiteral("createBootstrap")), 1);
+    pool->shutdownAsync([] {});
+}
+
+void SessionPoolTest::aNotLiveRemovalWithARefusedRevokeReportsFailed()
+{
+    const QString a = uidOf(1);
+    saveAccount(a, QStringLiteral("a-saved-token"));
+    m_fake->setRevokeCategory(QStringLiteral("refused"));
+    auto pool = makePool();
+    startPool(*pool);
+
+    SessionPool::RemovalResult result;
+    bool done = false;
+    pool->retireForRemoval(a, [&](SessionPool::RemovalResult r) {
+        result = r;
+        done = true;
+    });
+
+    QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
+    QVERIFY(result.storeFree);
+    QCOMPARE(result.serverSignOut, SessionPool::ServerSignOut::Failed);
+    QCOMPARE(m_fake->calls(QStringLiteral("revokeSignIn")), 1);
+    pool->shutdownAsync([] {});
+}
+
+void SessionPoolTest::aRoutedAccountRemovalRevokesThroughItsRoute()
+{
+    const QString a = uidOf(1);
+    saveAccount(a, QStringLiteral("a-saved-token"));
+    matrix::network_route::Route route;
+    route.kind = matrix::network_route::Kind::Socks5;
+    route.host = QStringLiteral("127.0.0.1");
+    route.port = 1080;
+    route.username = QStringLiteral("alice");
+    QCOMPARE(matrix::network_route::save(m_settings.get(), &m_store, a, route,
+                                         matrix::network_route::PasswordChange::Replace,
+                                         QStringLiteral("route-pw")),
+             QString());
+    QVERIFY(m_settings->networkRouteConfigured(a));
+    auto pool = makePool();
+    startPool(*pool);
+
+    SessionPool::RemovalResult result;
+    bool done = false;
+    pool->retireForRemoval(a, [&](SessionPool::RemovalResult r) {
+        result = r;
+        done = true;
+    });
+
+    QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
+    QVERIFY(result.storeFree);
+    QCOMPARE(result.serverSignOut, SessionPool::ServerSignOut::Ok);
+    QCOMPARE(m_fake->calls(QStringLiteral("revokeSignIn")), 1);
+    QCOMPARE(m_fake->calls(QStringLiteral("setNetworkRoute")), 1);
+    FakeHandle *bootstrap = m_fake->lastHandle();
+    QVERIFY(bootstrap);
+    const QStringList log = m_fake->log(bootstrap);
+    QVERIFY(log.indexOf(QStringLiteral("setNetworkRoute")) >= 0);
+    QVERIFY(log.indexOf(QStringLiteral("setNetworkRoute"))
+            < log.indexOf(QStringLiteral("revokeSignIn")));
+    QVERIFY(QString::fromUtf8(bootstrap->networkRouteJson)
+                .contains(QStringLiteral("socks5")));
     pool->shutdownAsync([] {});
 }
 

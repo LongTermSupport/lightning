@@ -1494,6 +1494,11 @@ private:
     QVariant appearanceValue(const char *globalKey,
                              const QVariant &fallback) const;
     void setAppearanceValue(const char *globalKey, const QVariant &value);
+    // Signed in, only the account's own key counts; the global key is never another account's fallback.
+    QVariant appearanceValueStrictAccount(const char *globalKey,
+                                          const QVariant &fallback) const;
+    void setAppearanceValueStrictAccount(const char *globalKey,
+                                         const QVariant &value);
     bool threadPlacementIsExplicit() const;
     QString paneWidthKey(const char *key) const;
     QVariant paneWidthValue(const char *key, int fallback) const;

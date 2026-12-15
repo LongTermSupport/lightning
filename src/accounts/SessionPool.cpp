@@ -12,6 +12,7 @@
 #include "accounts/StoreOwnershipRegistry.h"
 #include "app/SettingsManager.h"
 #include "auth/AccountManager.h"
+#include "matrix/NetworkRoute.h"
 #include "notifications/NotificationManager.h"
 #include "storage/AppDataPaths.h"
 
@@ -122,6 +123,10 @@ SessionPool::SessionPool(Deps deps, QObject *parent)
 
 SessionPool::~SessionPool()
 {
+    for (auto &removal : m_removals) {
+        if (removal.revokeHandle && m_api)
+            m_api->destroyHandle(removal.revokeHandle);
+    }
     for (BackgroundSessionHost *host : std::as_const(m_hosts)) {
         if (host->handle())
             qCWarning(lcSessionPool) << "pool destroyed with a background account still open"
@@ -1384,22 +1389,24 @@ void SessionPool::probeSignIn(const QString &uid, std::function<void(bool lost)>
 
 void SessionPool::retireForRemoval(const QString &uid, std::function<void(RemovalResult)> done)
 {
+    if (m_removals.contains(uid))
+        return;
     m_removing.insert(uid);
     // For the rest of the process no token of this account is written to the
     // keyring from here: AppController deletes its secrets after we answer
     // (§6). A handback already queued answers Cancelled, so
     // an earlier retirement waiting on it still finishes.
     m_keyring->forbidWritesFor(uid);
-    HostSignInRetirements::process().takeUnsaved(uid);
+    const QList<HostSignInRetirements::UnsavedHandback> unsaved =
+        HostSignInRetirements::process().takeUnsaved(uid);
     if (m_reading.contains(uid))
         abandonStart(uid, m_reading.value(uid));
     Removal removal;
     removal.done = std::move(done);
     BackgroundSessionHost *host = m_hosts.value(uid);
     if (!host) {
-        removal.signOut = ServerSignOut::NotLive;
         m_removals.insert(uid, removal);
-        removalSignedOut(uid, ServerSignOut::NotLive);
+        removalStartCredentialRevoke(uid, unsaved);
         return;
     }
     host->setQuiet(true);
@@ -1432,6 +1439,151 @@ void SessionPool::removalRetire(const QString &uid)
     m_retirement->signOut(host->handle(), host->identity().oauth, {});
 }
 
+void SessionPool::removalStartCredentialRevoke(
+    const QString &uid, const QList<HostSignInRetirements::UnsavedHandback> &unsaved)
+{
+    auto removal = m_removals.find(uid);
+    if (removal == m_removals.end())
+        return;
+    removal->timer = new QTimer(this);
+    removal->timer->setSingleShot(true);
+    connect(removal->timer, &QTimer::timeout, this,
+            [this, uid] { removalSignedOut(uid, ServerSignOut::TimedOut); });
+    removal->timer->start(kCredentialRevokeBudgetMs);
+    SettingsManager *settings = m_deps.settings;
+    if (!settings || !settings->hasSavedAccount(uid) || !m_api || !m_api->available()) {
+        removalSignedOut(uid, ServerSignOut::NotLive);
+        return;
+    }
+    KeyringWorker::ReadRequest request;
+    request.userId = uid;
+    request.oauth = settings->isOAuthAccount(uid);
+    m_keyring->read(request,
+                    [this, uid, unsaved](const KeyringWorker::ReadResult &result) {
+        if (!m_removals.contains(uid))
+            return;
+        const bool parked = !unsaved.isEmpty()
+            && !unsaved.last().tokens.accessToken.isEmpty();
+        if (!parked && result.accessToken.isEmpty()) {
+            removalSignedOut(uid,
+                             (result.locked || result.timedOut || !result.ok)
+                                 ? ServerSignOut::Failed
+                                 : ServerSignOut::AlreadyInvalid);
+            return;
+        }
+        const QString presented = parked ? unsaved.last().tokens.accessToken
+                                         : result.accessToken;
+        const QByteArray presentedDigest = custody::accessTokenDigest(presented);
+        if (!presentedDigest.isEmpty()
+            && m_revokedTokenDigests.value(uid) == presentedDigest) {
+            removalSignedOut(uid, ServerSignOut::AlreadyInvalid);
+            return;
+        }
+        QString deviceId = parked ? unsaved.last().deviceId : QString();
+        if (deviceId.isEmpty() && m_deps.settings)
+            deviceId = m_deps.settings->accountRecord(uid)
+                           .value(QStringLiteral("deviceId"))
+                           .toString();
+        removalDispatchRevoke(uid,
+                              parked ? unsaved.last().tokens.accessToken
+                                     : result.accessToken,
+                              parked ? unsaved.last().tokens.refreshToken
+                                     : result.refreshToken,
+                              result.oauthClientId, deviceId);
+    });
+}
+
+void SessionPool::removalDispatchRevoke(const QString &uid, const QString &accessToken,
+                                        const QString &refreshToken, const QString &clientId,
+                                        const QString &deviceId)
+{
+    auto removal = m_removals.find(uid);
+    if (removal == m_removals.end() || removal->signOutDispatched || removal->answered)
+        return;
+    SettingsManager *settings = m_deps.settings;
+    const QString homeserver = homeserverOf(uid);
+    if (!settings || homeserver.isEmpty() || accessToken.isEmpty()) {
+        removalSignedOut(uid, ServerSignOut::Failed);
+        return;
+    }
+    const bool routed = settings->networkRouteConfigured(uid);
+    QByteArray routeJson;
+    if (routed) {
+        if (!m_deps.networkRouteJsonForSignIn) {
+            removalSignedOut(uid, ServerSignOut::Failed);
+            return;
+        }
+        routeJson = m_deps.networkRouteJsonForSignIn(homeserver, uid);
+        const QString state = matrix::network_route::describeJson(routeJson);
+        if (state != QLatin1String("http") && state != QLatin1String("socks5")) {
+            routeJson.fill('\0');
+            removalSignedOut(uid, ServerSignOut::Failed);
+            return;
+        }
+    }
+    void *handle = m_api->createBootstrap();
+    if (!handle) {
+        routeJson.fill('\0');
+        removalSignedOut(uid, ServerSignOut::Failed);
+        return;
+    }
+    removal->signOutDispatched = true;
+    removal->revokeHandle = handle;
+    removal->revokeDigest = custody::accessTokenDigest(accessToken);
+    if (routed) {
+        const QString routeResult = m_api->setNetworkRoute(handle, routeJson);
+        routeJson.fill('\0');
+        routeJson.clear();
+        if (!routeResult.isEmpty()) {
+            removalSignedOut(uid, ServerSignOut::Failed);
+            return;
+        }
+    }
+    const bool oauth = settings->isOAuthAccount(uid);
+    const QString result = m_api->revokeSignIn(
+        handle, homeserver, oauth ? QStringLiteral("oauth") : QStringLiteral("sso"),
+        oauth ? clientId : QString(), uid, deviceId, accessToken, refreshToken);
+    if (!result.isEmpty()) {
+        removalSignedOut(uid, ServerSignOut::Failed);
+        return;
+    }
+    auto poll = m_removals.find(uid);
+    if (poll == m_removals.end())
+        return;
+    poll->revokePoll = new QTimer(this);
+    poll->revokePoll->setInterval(kCredentialRevokePollMs);
+    connect(poll->revokePoll, &QTimer::timeout, this,
+            [this, uid] { pollCredentialRevoke(uid); });
+    poll->revokePoll->start();
+    qCInfo(lcSessionPool) << "background account removal: server sign-out dispatched"
+                          << "flow=" << (oauth ? "oauth" : "matrix")
+                          << "acct=" << slugOf(uid);
+}
+
+void SessionPool::pollCredentialRevoke(const QString &uid)
+{
+    auto removal = m_removals.find(uid);
+    if (removal == m_removals.end() || !removal->revokeHandle)
+        return;
+    const QString raw = m_api->pollEvent(removal->revokeHandle);
+    if (raw.isEmpty())
+        return;
+    const QJsonObject event = QJsonDocument::fromJson(raw.toUtf8()).object();
+    if (event.value(QStringLiteral("type")).toString()
+        != QLatin1String("refused_sign_in_revoked"))
+        return;
+    const QString category = event.value(QStringLiteral("category")).toString();
+    const ServerSignOut outcome = category == QLatin1String("revoked")
+        ? ServerSignOut::Ok
+        : (category == QLatin1String("no_session") ? ServerSignOut::AlreadyInvalid
+            : (category == QLatin1String("timed_out") ? ServerSignOut::TimedOut
+                                                       : ServerSignOut::Failed));
+    if ((outcome == ServerSignOut::Ok || outcome == ServerSignOut::AlreadyInvalid)
+        && !removal->revokeDigest.isEmpty())
+        m_revokedTokenDigests.insert(uid, removal->revokeDigest);
+    removalSignedOut(uid, outcome);
+}
+
 void SessionPool::removalSignedOut(const QString &uid, ServerSignOut outcome)
 {
     auto removal = m_removals.find(uid);
@@ -1441,6 +1593,17 @@ void SessionPool::removalSignedOut(const QString &uid, ServerSignOut outcome)
         removal->timer->stop();
         removal->timer->deleteLater();
         removal->timer = nullptr;
+    }
+    if (removal->revokePoll) {
+        removal->revokePoll->stop();
+        removal->revokePoll->deleteLater();
+        removal->revokePoll = nullptr;
+    }
+    if (removal->revokeHandle) {
+        void *handle = removal->revokeHandle;
+        removal->revokeHandle = nullptr;
+        if (m_api)
+            m_api->destroyHandle(handle);
     }
     if (removal->answered)
         return;

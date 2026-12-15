@@ -361,6 +361,31 @@ private Q_SLOTS:
         QCOMPARE(client.loadOlderCalls, 2);
     }
 
+    void offlineCachedRowsSettleTheInitialContent()
+    {
+        FakeClient client;
+        client.state = MatrixClient::Offline;
+        client.timelines[kRoomA] = makeEvents(3);
+        TimelineModel model;
+        model.setClient(&client);
+        model.setRoomId(kRoomA);
+        QCOMPARE(model.eventCount(), 3);
+        PaginationController controller;
+        controller.setClient(&client);
+        controller.setTimelineModel(&model);
+        controller.setRoomId(kRoomA);
+
+        QVERIFY(controller.initialContentSettled());
+        QCOMPARE(controller.initialHistoryState(),
+                 PaginationController::InitialHistorySettled);
+
+        client.timelineActive = false;
+        QVERIFY(!controller.initialContentSettled());
+        client.timelineActive = true;
+        client.state = MatrixClient::Syncing;
+        QVERIFY(!controller.initialContentSettled());
+    }
+
     void terminalInitialFailureDoesNotAutoRetry()
     {
         FakeClient client;

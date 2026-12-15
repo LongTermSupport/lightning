@@ -26,6 +26,12 @@ pub(crate) const START_TYPE: &str = "m.poll.start";
 const RESPONSE_TYPES: [&str; 2] = ["m.poll.response", "org.matrix.msc3381.poll.response"];
 const END_TYPES: [&str; 2] = ["m.poll.end", "org.matrix.msc3381.poll.end"];
 
+/// A response or end in either namespace: aggregated onto its poll, never a
+/// row of its own.
+pub(crate) fn is_response_or_end_type(kind: &str) -> bool {
+    RESPONSE_TYPES.contains(&kind) || END_TYPES.contains(&kind)
+}
+
 /// A new, unthreaded stable poll. matrix-sdk-ui never marks an "other" row as
 /// threaded, so a threaded one would leak into the main timeline (§8).
 pub(crate) fn is_start(event: &AnySyncTimelineEvent) -> bool {
@@ -358,6 +364,33 @@ mod tests {
         let response: AnySyncTimelineEvent =
             raw(response("$v", "@bob:x", 2000, &["a"], true)).deserialize().unwrap();
         assert!(!crate::timeline::lightning_event_filter(&response, &rules));
+    }
+
+    #[test]
+    fn poll_responses_and_ends_are_never_shown_by_the_filter() {
+        let rules = RoomVersionRules::V11;
+        let unstable_end = json!({"type": "org.matrix.msc3381.poll.end", "event_id": "$e2",
+            "sender": "@alice:x", "origin_server_ts": 2600,
+            "content": {"org.matrix.msc1767.text": "Ended",
+                "m.relates_to": {"rel_type": "m.reference", "event_id": "$poll"}}});
+        let mut redacted_response = response("$v9", "@bob:x", 2700, &["a"], true);
+        redacted_response["unsigned"] = json!({"redacted_because": {
+            "type": "m.room.redaction", "event_id": "$r", "sender": "@mod:x",
+            "origin_server_ts": 2800, "redacts": "$v9", "content": {"redacts": "$v9"}}});
+        for value in [
+            response("$v1", "@bob:x", 2000, &["a"], true),
+            response("$v2", "@bob:x", 2000, &["a"], false),
+            end("$e1", "@alice:x", 2500),
+            unstable_end,
+            redacted_response,
+        ] {
+            let kind = value["type"].as_str().unwrap().to_owned();
+            let event: AnySyncTimelineEvent =
+                raw(value).deserialize().expect("the poll relation parses");
+            assert!(!crate::timeline::shown_by_filter(&event, &rules, false), "{kind} shown");
+            assert!(!crate::timeline::shown_by_filter(&event, &rules, true),
+                    "{kind} shown with hidden events on");
+        }
     }
 
     #[test]

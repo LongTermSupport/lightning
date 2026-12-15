@@ -35,7 +35,9 @@ ColumnLayout {
             app.audioTester.stop();
     }
     onActivatedChanged: {
-        if (!activated)
+        if (activated)
+            app.callDevices.refreshDevices();
+        else
             releaseDeviceTests();
     }
     Component.onDestruction: releaseDeviceTests()
@@ -446,6 +448,19 @@ ColumnLayout {
         activeId: {
             var _ = root.refreshTick;
             return app.callDevices.activeSpeakerId;
+        }
+    }
+
+    Loader {
+        objectName: "callDeviceSpeakerMissing"
+        active: root.activated && app.callDevices.preferredSpeakerMissing
+        visible: active
+        Layout.fillWidth: true
+        sourceComponent: Label {
+            wrapMode: Text.WordWrap
+            color: AppTheme.warning
+            text: qsTr("Your chosen output device isn't connected. Calls use the "
+                       + "system default until it's back.")
         }
     }
 

@@ -1301,7 +1301,7 @@ const QList<CustomThemeStore::Theme> &CustomThemeStore::load() const
         return m_cache;
 
     const QString json =
-        m_settings->appearanceValue(kListKey, QString()).toString();
+        m_settings->appearanceValueStrictAccount(kListKey, QString()).toString();
     if (!json.isEmpty()) {
         const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8());
         if (doc.isArray()) {
@@ -1321,7 +1321,7 @@ const QList<CustomThemeStore::Theme> &CustomThemeStore::load() const
 
     if (m_cache.isEmpty()) {
         const QString legacyJson =
-            m_settings->appearanceValue(kColorsKey, QString()).toString();
+            m_settings->appearanceValueStrictAccount(kColorsKey, QString()).toString();
         const QJsonDocument legacy = QJsonDocument::fromJson(legacyJson.toUtf8());
         const QVariantMap legacyColors =
             legacy.isObject() ? sanitize(legacy.object().toVariantMap())
@@ -1329,22 +1329,22 @@ const QList<CustomThemeStore::Theme> &CustomThemeStore::load() const
         if (!legacyColors.isEmpty()) {
             Theme theme;
             theme.id = QStringLiteral("1");
-            theme.name = m_settings->appearanceValue(kNameKey, QString())
+            theme.name = m_settings->appearanceValueStrictAccount(kNameKey, QString())
                              .toString()
                              .left(kMaxNameLength);
             theme.baseTheme =
-                m_settings->appearanceValue(kBaseKey, SettingsManager::StormTheme)
+                m_settings->appearanceValueStrictAccount(kBaseKey, SettingsManager::StormTheme)
                     .toInt();
             theme.colors = legacyColors;
             m_cache.append(theme);
             // Written through save() so the list exists before the legacy key
             // is cleared — a crash between the two must not lose the theme.
             const_cast<CustomThemeStore *>(this)->save(m_cache, theme.id);
-            m_settings->setAppearanceValue(kColorsKey, QString());
+            m_settings->setAppearanceValueStrictAccount(kColorsKey, QString());
         }
     }
 
-    m_activeId = m_settings->appearanceValue(kActiveKey, QString()).toString();
+    m_activeId = m_settings->appearanceValueStrictAccount(kActiveKey, QString()).toString();
     bool known = false;
     for (const Theme &theme : m_cache) {
         if (theme.id == m_activeId) {
@@ -1401,10 +1401,10 @@ void CustomThemeStore::save(const QList<Theme> &themes, const QString &activeId)
     QJsonArray array;
     for (const Theme &theme : themes)
         array.append(toJson(theme));
-    m_settings->setAppearanceValue(
+    m_settings->setAppearanceValueStrictAccount(
         kListKey, QString::fromUtf8(
                       QJsonDocument(array).toJson(QJsonDocument::Compact)));
-    m_settings->setAppearanceValue(kActiveKey, activeId);
+    m_settings->setAppearanceValueStrictAccount(kActiveKey, activeId);
     m_cache = themes;
     m_activeId = activeId;
     m_loaded = true;
@@ -2160,8 +2160,8 @@ void CustomThemeStore::discard()
         return;
     clearHistory();
     save({}, QString());
-    m_settings->setAppearanceValue(kColorsKey, QString());
-    m_settings->setAppearanceValue(kNameKey, QString());
+    m_settings->setAppearanceValueStrictAccount(kColorsKey, QString());
+    m_settings->setAppearanceValueStrictAccount(kNameKey, QString());
 }
 
 bool CustomThemeStore::isValidColor(const QString &hex) const
