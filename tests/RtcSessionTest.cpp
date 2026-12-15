@@ -187,6 +187,7 @@ private Q_SLOTS:
     void aPokeDuringAnInFlightReadIsNotLost();
     void unchangedSessionDoesNotAnnounceAChange();
     void slotClosedHidesTheSessionEntirely();
+    void endedSessionNeedsParticipantsBehindIt();
     void ownDeviceIsDistinctFromOwnUser();
     void ownOtherDeviceCandidatesAreThisAccountsOtherDevices();
     void theCurrentDeviceIsNeverItsOwnCandidate();
@@ -417,6 +418,41 @@ void RtcSessionTest::slotClosedHidesTheSessionEntirely()
     QVERIFY(controller.participants(kRoom).isEmpty());
     QCOMPARE(controller.joinBlockReason(kRoom),
              QStringLiteral("session_closed"));
+}
+
+void RtcSessionTest::endedSessionNeedsParticipantsBehindIt()
+{
+    FakeClient client;
+    RtcController controller;
+    controller.setClient(&client);
+
+    const auto closedWithPerson = [&]() {
+        RtcSessionData data = sessionFor(
+            kRoom, {person(QStringLiteral("@a:example.org"),
+                           QStringLiteral("D1"))});
+        data.slotPresent = true;
+        data.slotClosed = true;
+        return data;
+    };
+    controller.refresh(kRoom);
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp,
+                                     closedWithPerson());
+    QVERIFY(controller.hasEndedSession(kRoom));
+
+    RtcSessionData closedWithoutPerson = sessionFor(kRoom, {});
+    closedWithoutPerson.slotPresent = true;
+    closedWithoutPerson.slotClosed = true;
+    controller.refresh(kRoom);
+    Q_EMIT client.rtcSessionReceived(client.lastSessionOp,
+                                     closedWithoutPerson);
+    QVERIFY(!controller.hasEndedSession(kRoom));
+
+    controller.refresh(kRoom);
+    Q_EMIT client.rtcSessionReceived(
+        client.lastSessionOp,
+        sessionFor(kRoom, {person(QStringLiteral("@a:example.org"),
+                                   QStringLiteral("D1"))}));
+    QVERIFY(!controller.hasEndedSession(kRoom));
 }
 
 void RtcSessionTest::ownDeviceIsDistinctFromOwnUser()

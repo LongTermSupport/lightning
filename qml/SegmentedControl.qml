@@ -73,6 +73,7 @@ RowLayout {
             contentItem: ControlLabel {
                 id: segText
                 text: segment.segLabel
+                textFormat: Text.PlainText
                 color: {
                     if (root.storm)
                         return !segment.enabled ? AppTheme.stormTextFaint

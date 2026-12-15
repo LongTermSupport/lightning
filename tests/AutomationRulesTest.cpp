@@ -109,6 +109,48 @@ private Q_SLOTS:
         QVERIFY(f.rules.runLog().isEmpty());
     }
 
+    void aRoomScopedRulePersistsAndOnlyAppliesInItsRoom()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString rulesPath = dir.filePath(QStringLiteral("automation-rules.json"));
+        const QString followPath = dir.filePath(QStringLiteral("follow-ups.json"));
+        {
+            FollowUpController followUps;
+            followUps.openFor(followPath);
+            AutomationRulesController rules;
+            rules.setFollowUps(&followUps);
+            rules.openFor(rulesPath);
+            QVERIFY(!rules.addRule(QStringLiteral("Alpha bugs"),
+                                   QStringLiteral("bug"),
+                                   QStringLiteral("!alpha:example.org"),
+                                   QStringLiteral("reply")).isEmpty());
+            const QVariantList stored = rules.rules();
+            QCOMPARE(stored.size(), 1);
+            QCOMPARE(stored.first().toMap().value(QStringLiteral("roomId")).toString(),
+                     QStringLiteral("!alpha:example.org"));
+            QFile file(rulesPath);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QVERIFY(file.readAll().contains("!alpha:example.org"));
+            rules.observe(QStringLiteral("!bravo:example.org"),
+                            QStringLiteral("$bravo"), {}, QStringLiteral("bug"));
+            QVERIFY(followUps.entries().isEmpty());
+            rules.observe(QStringLiteral("!alpha:example.org"),
+                            QStringLiteral("$alpha"), {}, QStringLiteral("bug"));
+            QCOMPARE(followUps.stateOf(QStringLiteral("!alpha:example.org"),
+                                       QStringLiteral("$alpha")),
+                     QStringLiteral("reply"));
+        }
+        FollowUpController followUps;
+        followUps.openFor(followPath);
+        AutomationRulesController rules;
+        rules.setFollowUps(&followUps);
+        rules.openFor(rulesPath);
+        QCOMPARE(rules.entries().size(), 1);
+        QCOMPARE(rules.entries().first().roomId,
+                 QStringLiteral("!alpha:example.org"));
+    }
+
     void anExternalOrUnknownActionIsRefused()
     {
         Fixture f;

@@ -301,6 +301,7 @@ Item {
                     avatarUrl: rowLoader.model.avatarUrl
                     identityColorKey: rowLoader.model.identityColorKey
                     showsAvatar: true
+                    spaceColour: rowLoader.model.spaceColour || ""
                     collapsed: rowLoader.model.collapsed
                     hiddenUnread: rowLoader.model.hiddenUnread
                     hiddenHighlight: rowLoader.model.hiddenHighlight

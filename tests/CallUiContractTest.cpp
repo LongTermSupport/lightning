@@ -76,6 +76,7 @@ public:
     using QObject::QObject;
 
     int count = 0;
+    bool ended = false;
     bool ownDevice = false;
     bool ownUser = false;
     QString block;
@@ -87,6 +88,7 @@ public:
 
     Q_INVOKABLE int participantCount(const QString &) const { return count; }
     Q_INVOKABLE bool hasLiveSession(const QString &) const { return count > 0; }
+    Q_INVOKABLE bool hasEndedSession(const QString &) const { return ended; }
     Q_INVOKABLE bool ownUserInSession(const QString &) const { return ownUser; }
     Q_INVOKABLE bool ownDeviceInSession(const QString &) const
     { return ownDevice; }
@@ -4135,6 +4137,85 @@ Item {
                                   false, 3000);
     }
 
+    void aRingingCallTakesKeyboardFocusAndReturnAccepts()
+    {
+        OfferMediaBackend media;
+        OutboundCallClient client;
+        AppController controller(AppController::MockBackend);
+        QVERIFY(logInMock(controller));
+        controller.calls()->setMediaBackend(&media);
+        controller.calls()->setClient(&client);
+        controller.calls()->setOwnUserId(QStringLiteral("@alice:mock.local"));
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.setData(QByteArray(R"QML(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+ApplicationWindow {
+    width: 800; height: 600
+    TextInput { objectName: "composer"; activeFocusOnTab: true; width: 200; height: 30 }
+    Column {
+        parent: Overlay.overlay
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        IncomingCallPrompt { objectName: "prompt" }
+    }
+}
+)QML"),
+                            QUrl(QStringLiteral("qrc:/ring-focus-scene.qml")));
+        std::unique_ptr<QObject> sceneObject(component.create());
+        QVERIFY2(sceneObject, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(sceneObject.get());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+
+        auto *composer = sceneObject->findChild<QQuickItem *>(
+            QStringLiteral("composer"));
+        auto *accept = sceneObject->findChild<QQuickItem *>(
+            QStringLiteral("incomingCallPromptAccept"));
+        auto *decline = sceneObject->findChild<QQuickItem *>(
+            QStringLiteral("incomingCallPromptDecline"));
+        QVERIFY(composer && accept && decline);
+        composer->forceActiveFocus();
+        QVERIFY(composer->hasActiveFocus());
+
+        MemberInfo self;
+        self.userId = QStringLiteral("@alice:mock.local");
+        client.setRoomMemberForTest(kLegacyCallRoom, self);
+        CallSignal invite;
+        invite.kind = CallSignal::Kind::Invite;
+        invite.roomId = kLegacyCallRoom;
+        invite.eventId = QStringLiteral("$invite-focus");
+        invite.sender = QStringLiteral("@bob:mock.local");
+        invite.callId = QStringLiteral("focus-call");
+        invite.partyId = QStringLiteral("peer-party");
+        invite.lifetimeMs = 60000;
+        invite.originServerTs = QDateTime::currentMSecsSinceEpoch();
+        client.emitCallSignalForTest(invite);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
+                                  CallController::State::Ringing, 3000);
+
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            accept->hasActiveFocus(),
+            "the ring must put keyboard focus on Accept", 3000);
+        QVERIFY2(accept->property("visualFocus").toBool(),
+                 "Accept must show its focus ring");
+        QTest::keyClick(window, Qt::Key_Tab);
+        QVERIFY2(decline->hasActiveFocus(),
+                 "Tab from Accept must reach Decline");
+        QTest::keyClick(window, Qt::Key_Backtab);
+        QVERIFY2(accept->hasActiveFocus(),
+                 "Shift+Tab from Decline must return to Accept");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
+                                  CallController::State::Connecting, 3000);
+    }
+
     void anRtcRingOffersJoinInsteadOfAnAnswerThatCannotWork()
     {
 
@@ -4936,6 +5017,37 @@ Item {
         settle();
         QVERIFY2(!join->property("visible").toBool(),
                  "Join stayed offered for a closed slot");
+    }
+
+    void closedSlotBannerShowsEndedWithoutJoinOrRetry()
+    {
+        QQmlEngine engine;
+        StubApp stub;
+        const QString room = QStringLiteral("!r:mock.local");
+        stub.rtcStub()->ended = true;
+        stub.rtcStub()->capability = QStringLiteral("closed_slot");
+
+        QQuickItem *banner = buildBanner(engine, stub, room);
+        QVERIFY(banner);
+        settle();
+        QVERIFY2(banner->property("visible").toBool(),
+                 "an ended call behind a closed slot lost its banner");
+        auto *join = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallJoinButton"));
+        auto *retry = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallRetryButton"));
+        auto *block = banner->findChild<QQuickItem *>(
+            QStringLiteral("roomCallBlockText"));
+        QVERIFY(join && retry && block);
+        QVERIFY2(!join->property("visible").toBool(),
+                 "Join stayed offered for a closed slot");
+        QVERIFY2(!retry->property("visible").toBool(),
+                 "Try again stayed offered for a closed slot");
+        const QString text = block->property("text").toString();
+        QVERIFY2(text.contains(QStringLiteral("ended")),
+                 qPrintable(QStringLiteral(
+                     "a closed slot banner does not say the call ended: %1")
+                                .arg(text)));
     }
 
     void blockedCapabilitiesHideJoinWithoutLeakingDetails()

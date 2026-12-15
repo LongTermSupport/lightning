@@ -1630,6 +1630,7 @@ Rectangle {
                 // timelineView.hoveredActionsKey; without it the hover toolbar
                 // never appears here.
                 property string hoveredActionsKey: ""
+                property var openRowMenu: null
                 property string transientInteractionOwner: ""
                 function claimTransientInteraction(owner) {
                     if (!owner || owner.length === 0)
@@ -2020,7 +2021,8 @@ Rectangle {
                         var candidate = itemAtIndex(probe)
                         if (!candidate)
                             break
-                        if (!candidate.isStateActivity) {
+                        if (!candidate.isStateActivity
+                                && !candidate.isVirtualRow) {
                             row = probe
                             it = candidate
                             break
@@ -2092,6 +2094,13 @@ Rectangle {
                                 replyList.positionViewAtEnd()
                         })
                         pane.thread.markRead()
+                    }
+                }
+                onContentYChanged: {
+                    if (openRowMenu) {
+                        var stale = openRowMenu
+                        openRowMenu = null
+                        stale.close()
                     }
                 }
                 onMovementEnded: {

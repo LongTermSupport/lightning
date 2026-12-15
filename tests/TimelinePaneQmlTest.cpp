@@ -599,6 +599,42 @@ private:
         return events;
     }
 
+    static TimelineEvent deepDayDivider(const QString &roomId,
+                                        const QDateTime &timestamp)
+    {
+        TimelineEvent divider;
+        divider.itemId = QStringLiteral("uid-deep-divider");
+        divider.roomId = roomId;
+        divider.type = TimelineEvent::DateDivider;
+        divider.timestamp = timestamp;
+        return divider;
+    }
+
+    // The SDK page shape that relocates a day divider: the same divider,
+    // now before twenty older messages of the same day.
+    static QList<TimelineEvent> olderSameDayPage(
+        const QString &roomId, const TimelineEvent &divider,
+        const QDateTime &newestKnown)
+    {
+        QList<TimelineEvent> page;
+        page.append(divider);
+        const QDateTime base = newestKnown.addSecs(-30 * 21);
+        for (int i = 0; i < 20; ++i) {
+            TimelineEvent e;
+            e.eventId = QStringLiteral("$deepold%1").arg(i);
+            e.itemId = QStringLiteral("uid-deepold%1").arg(i);
+            e.roomId = roomId;
+            e.sender = QStringLiteral("@alice:mock.local");
+            e.senderDisplayName = QStringLiteral("Alice");
+            e.body = QStringLiteral("older %1").arg(i);
+            e.timestamp = base.addSecs(i * 30);
+            e.type = TimelineEvent::TextMessage;
+            e.status = TimelineEvent::Sent;
+            page.append(e);
+        }
+        return page;
+    }
+
     static QList<TimelineEvent> hoverTimestampFixture(const QString &roomId,
                                                       const QString &kind,
                                                       int leading,
@@ -3432,6 +3468,52 @@ false, rows, threshold));
                                  kSignalTimeoutMs);
         QCOMPARE(root->property("menuEventId").toString(), QString{});
         QCOMPARE(realWarnings(warnings), QStringList{});
+    }
+
+    void rowContextMenuClosesWhenTheTimelineScrolls()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller,0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        auto events = textFixture(roomId, 40, QStringLiteral("scrollmenu"),
+                                  QStringLiteral("scroll closes menu"),
+                                  40000, true);
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QVERIFY(paneWithEvents(controller, engine, window, roomId, events, 0,
+                               400, &timeline) != nullptr);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            timeline->property("contentHeight").toReal()
+                > timeline->property("height").toReal() + 240,
+            "fixture does not scroll", kSignalTimeoutMs);
+        QString actionKey;
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = onScreenMessageRow(timeline, &actionKey)) != nullptr);
+        QPointF settled;
+        QVERIFY(testsupport::settledScenePoint(&window, row, &settled));
+        QVERIFY(QMetaObject::invokeMethod(row, "openContextMenu",
+                                          Q_ARG(QVariant, row->width() / 2),
+                                          Q_ARG(QVariant, row->height() / 2),
+                                          Q_ARG(QVariant, false)));
+        auto *menu = row->findChild<QObject *>(
+            QStringLiteral("messageContextMenu"));
+        QVERIFY(menu != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("opened").toBool(),
+                                 kSignalTimeoutMs);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("openRowMenu").value<QObject *>() == menu,
+            kSignalTimeoutMs);
+
+        const double before = timeline->property("contentY").toDouble();
+        timeline->setProperty("contentY", before - 120);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("contentY").toDouble() < before - 60,
+            kSignalTimeoutMs);
+        QTRY_VERIFY_WITH_TIMEOUT(!menu->property("opened").toBool(),
+                                 kSignalTimeoutMs);
+        QVERIFY(!timeline->property("openRowMenu").value<QObject *>());
+        QCOMPARE(row->property("menuEventId").toString(), QString());
     }
 
     void pooledDelegateReuseScrubsTransientState()
@@ -7212,6 +7294,148 @@ QVERIFY(timeline->setProperty("stickToBottom", false));
                  "point, or an idle restore — not the mechanism under "
                  "test — could be the reason nothing moved");
         QCOMPARE(realWarnings(warnings), QStringList{});
+    }
+
+    void aCaptureAtTheOldestLoadedEdgeDoesNotAnchorOnTheDivider()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller,0).isEmpty());
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        const QString roomId = QStringLiteral("!general:mock.local");
+        const auto texts = textFixture(roomId, 90, QStringLiteral("deep"),
+                                       QStringLiteral("deep body"), 40000,
+                                       true);
+        const TimelineEvent divider = deepDayDivider(
+            roomId, texts.first().timestamp.addSecs(-30));
+        QList<TimelineEvent> events;
+        events.append(divider);
+        events.append(texts);
+
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QVERIFY(paneWithEvents(controller, engine, window, roomId, events, 0,
+                               600, &timeline) != nullptr);
+        QVERIFY2(waitForRowsToStopArriving(controller),
+                 "the proxy never finished revealing");
+        QVERIFY(timeline->setProperty("stickToBottom", false));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("layoutRowsAtLastPass").toInt()
+                == timeline->property("count").toInt(),
+            5000);
+        QVERIFY(positionAtTopEdge(timeline));
+        QCoreApplication::processEvents();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            QMetaObject::invokeMethod(timeline, "captureViewAnchor")
+                && timeline->property("viewAnchorId").toString()
+                       == texts.first().itemId,
+            5000);
+        QCOMPARE(timeline->property("viewAnchorId").toString(),
+                 texts.first().itemId);
+        QCOMPARE(timeline->property("viewAnchorKind").toString(),
+                 QStringLiteral("event"));
+
+        const double parkedY = timeline->property("contentY").toDouble();
+        const int rowsBefore = controller.timeline()->rowCount();
+        Q_EMIT mock->eventsPrepended(
+            roomId, olderSameDayPage(roomId, divider,
+                                     texts.first().timestamp));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            controller.timeline()->rowCount() > rowsBefore,
+            kSignalTimeoutMs);
+        QVERIFY2(waitForRowsToStopArriving(controller),
+                 "the prepended page never finished revealing");
+        QTest::qWait(300);
+        QVERIFY2(qAbs(timeline->property("contentY").toDouble() - parkedY)
+                     < 1.0,
+                 qPrintable(QStringLiteral(
+                                "the older page carried the reader: "
+                                "contentY %1 -> %2")
+                                .arg(parkedY)
+                                .arg(timeline->property("contentY")
+                                         .toDouble())));
+    }
+
+    void aClampedSavedRestoreAnchorsOnItsTargetMessage()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller,0).isEmpty());
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        const QString roomId = QStringLiteral("!general:mock.local");
+        const auto texts = textFixture(roomId, 90, QStringLiteral("deep"),
+                                       QStringLiteral("deep body"), 40000,
+                                       true);
+        const TimelineEvent divider = deepDayDivider(
+            roomId, texts.first().timestamp.addSecs(-30));
+        QList<TimelineEvent> events;
+        events.append(divider);
+        events.append(texts);
+
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QVERIFY(paneWithEvents(controller, engine, window, roomId, events, 0,
+                               600, &timeline) != nullptr);
+        QVERIFY2(waitForRowsToStopArriving(controller),
+                 "the proxy never finished revealing");
+        QVERIFY(timeline->setProperty("stickToBottom", false));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("layoutRowsAtLastPass").toInt()
+                == timeline->property("count").toInt(),
+            5000);
+
+        constexpr int kTargetSourceRow = 2;
+        QQuickItem *targetItem = itemForSourceRow(timeline,
+                                                  kTargetSourceRow);
+        QVERIFY(targetItem != nullptr);
+        const double anchorPos = targetItem->y() + targetItem->height();
+        double minY = 0.0;
+        double maxY = 0.0;
+        QVERIFY(wheelBounds(timeline, &minY, &maxY));
+        QVERIFY2(anchorPos > maxY,
+                 "fixture assumption: the saved offset must clamp at the "
+                 "oldest loaded edge");
+
+        const int landingsBefore =
+            timeline->property("diagNavigationLandings").toInt();
+        QQmlExpression arm(
+            qmlContext(timeline), timeline,
+            QStringLiteral("beginNavigationLanding(%1, 0, false)")
+                .arg(kTargetSourceRow));
+        arm.evaluate();
+        QVERIFY2(!arm.hasError(), arm.error().toString().toUtf8().constData());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("diagNavigationLandings").toInt()
+                > landingsBefore,
+            5000);
+        QCOMPARE(timeline->property("viewAnchorId").toString(),
+                 texts.at(1).itemId);
+        QCOMPARE(timeline->property("viewAnchorKind").toString(),
+                 QStringLiteral("event"));
+        QVERIFY2(qAbs(timeline->property("viewAnchorOffset").toDouble())
+                     < 1.0,
+                 "the anchor must carry the saved offset, not the clamped "
+                 "physical top's");
+
+        const int rowsBefore = controller.timeline()->rowCount();
+        Q_EMIT mock->eventsPrepended(
+            roomId, olderSameDayPage(roomId, divider,
+                                     texts.first().timestamp));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            controller.timeline()->rowCount() > rowsBefore,
+            kSignalTimeoutMs);
+        QVERIFY2(waitForRowsToStopArriving(controller),
+                 "the prepended page never finished revealing");
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            qAbs(timeline->property("contentY").toDouble() - anchorPos)
+                < 1.0,
+            qPrintable(QStringLiteral(
+                           "contentY %1, saved position %2")
+                           .arg(timeline->property("contentY").toDouble())
+                           .arg(anchorPos)),
+            5000);
     }
 
     void paginationPrependPreservesWheelGlide()

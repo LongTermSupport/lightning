@@ -31,6 +31,7 @@ void ModerationQueueController::reset()
     m_loadOp = 0;
     m_actOp = 0;
     m_actUser.clear();
+    m_lastResultUser.clear();
     m_canBan = false;
     m_truncated = false;
     m_listCount = 0;
@@ -98,8 +99,12 @@ bool ModerationQueueController::confirmBan(const QString &userId, const QString 
         m_roomId, QStringLiteral("mod_act"),
         {{QStringLiteral("user"), userId}, {QStringLiteral("decision"), QStringLiteral("ban")},
          {QStringLiteral("reason"), reason.left(500)}});
-    if (!m_actOp)
-        setResult(userId, describe({}));
+    if (!m_actOp) {
+        const QString text = describe({});
+        setResult(userId, text);
+        m_lastResultUser = userId;
+        m_message = text;
+    }
     Q_EMIT changed();
     return m_actOp != 0;
 }
@@ -159,7 +164,6 @@ void ModerationQueueController::onFinished(quint64 opId, const QString &roomId,
             m_canBan = result.value(QStringLiteral("can_ban")).toBool();
             m_truncated = result.value(QStringLiteral("truncated")).toBool();
             m_listCount = result.value(QStringLiteral("lists")).toInt();
-            m_message.clear();
             const QVariantMap results = m_results;
             for (auto it = results.cbegin(); it != results.cend(); ++it)
                 setResult(it.key(), it.value().toString());
@@ -167,6 +171,10 @@ void ModerationQueueController::onFinished(quint64 opId, const QString &roomId,
             if (!m_pending.isEmpty()
                 && caseFor(m_pending.value(QStringLiteral("user")).toString()) != m_pending)
                 m_pending.clear();
+            // A result with no case left shows in the header message instead.
+            m_message.clear();
+            if (!m_lastResultUser.isEmpty() && caseFor(m_lastResultUser).isEmpty())
+                m_message = m_results.value(m_lastResultUser).toString();
         } else {
             m_message = tr("The moderation queue could not be loaded.");
         }
@@ -179,11 +187,16 @@ void ModerationQueueController::onFinished(quint64 opId, const QString &roomId,
     const QString user = m_actUser;
     m_actUser.clear();
     const QString status = result.value(QStringLiteral("status")).toString();
-    if (ok && status == QLatin1String("banned"))
+    if (ok && status == QLatin1String("banned")) {
         setResult(user, result.value(QStringLiteral("recorded")).toBool()
                             ? tr("Banned.") : tr("Banned. The decision could not be saved."));
-    else if (!ok)
-        setResult(user, describe(result.value(QStringLiteral("category")).toString()));
+        m_lastResultUser = user;
+    } else if (!ok) {
+        const QString text = describe(result.value(QStringLiteral("category")).toString());
+        setResult(user, text);
+        m_lastResultUser = user;
+        m_message = text;
+    }
     Q_EMIT changed();
     refresh();
 }

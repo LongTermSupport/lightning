@@ -764,6 +764,13 @@ bool RtcController::hasStableParticipants(const QString &roomId) const
                        });
 }
 
+bool RtcController::hasEndedSession(const QString &roomId) const
+{
+    const auto it = m_sessions.constFind(roomId);
+    return it != m_sessions.cend() && it->slotClosed
+        && !it->participants.isEmpty();
+}
+
 bool RtcController::ownUserInSession(const QString &roomId) const
 {
     const auto it = m_sessions.constFind(roomId);

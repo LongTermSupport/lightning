@@ -20,7 +20,34 @@ Dialog {
     readonly property var automation:
         typeof app !== "undefined" && app ? app.automation : null
     property string action: "reply"
-    function openPanel() { root.open() }
+    property string roomScope: "any"
+    readonly property string currentRoomId:
+        typeof app !== "undefined" && app ? (app.currentRoomId || "") : ""
+    readonly property string scopedRoomId:
+        root.roomScope === "current" ? root.currentRoomId : ""
+    readonly property bool scopeAvailable:
+        root.roomScope !== "current" || root.currentRoomId !== ""
+    // findRoom() is a Q_INVOKABLE invisible to bindings; bump a revision on
+    // room-list changes so name-dependent bindings re-evaluate.
+    property int roomListRevision: 0
+    Connections {
+        target: typeof app !== "undefined" && app ? (app.roomList || null) : null
+        function onDataChanged() { root.roomListRevision++ }
+        function onModelReset() { root.roomListRevision++ }
+        function onRowsInserted() { root.roomListRevision++ }
+    }
+    function openPanel() { root.roomScope = "any"; root.open() }
+    function roomNameFor(roomId) {
+        if (!roomId)
+            return qsTr("Any room")
+        if (typeof app !== "undefined" && app && app.roomList
+                && typeof app.roomList.findRoom === "function") {
+            var room = app.roomList.findRoom(roomId)
+            if (room && room.name)
+                return room.name
+        }
+        return roomId
+    }
 
     background: Rectangle {
         radius: AppTheme.radiusLg
@@ -110,6 +137,28 @@ Dialog {
                 onActivated: (value) => { root.action = value }
             }
             Item { Layout.preferredWidth: 0 }
+            Label { text: qsTr("Room"); color: AppTheme.stormText }
+            SegmentedControl {
+                objectName: "automationRuleRoomScope"
+                storm: true
+                dense: true
+                Layout.fillWidth: true
+                model: {
+                    var _rev = root.roomListRevision
+                    return [
+                        { value: "any", label: qsTr("Any room") },
+                        { value: "current",
+                          label: root.currentRoomId !== ""
+                                 ? qsTr("This room (%1)")
+                                       .arg(root.roomNameFor(root.currentRoomId))
+                                 : qsTr("This room"),
+                          enabled: root.currentRoomId !== "" }
+                    ]
+                }
+                current: root.roomScope
+                onActivated: (value) => { root.roomScope = value }
+            }
+            Item { Layout.preferredWidth: 0 }
         }
         RowLayout {
             Layout.fillWidth: true
@@ -118,12 +167,13 @@ Dialog {
                 storm: true
                 text: qsTr("Add rule")
                 enabled: root.automation
+                         && root.scopeAvailable
                          && ruleName.text.trim().length > 0
                          && ruleContains.text.trim().length > 0
                 onClicked: {
                     if (!root.automation) return
                     if (root.automation.addRule(ruleName.text, ruleContains.text,
-                                                "", root.action) !== "") {
+                                                root.scopedRoomId, root.action) !== "") {
                         ruleName.text = ""
                         ruleContains.text = ""
                     }
@@ -182,6 +232,17 @@ Dialog {
                             elide: Label.ElideRight
                             Layout.fillWidth: true
                         }
+                        Label {
+                            text: {
+                                var _rev = root.roomListRevision
+                                return root.roomNameFor(modelData.roomId)
+                            }
+                            textFormat: Text.PlainText
+                            color: AppTheme.stormTextMuted
+                            font.pixelSize: AppTheme.textMeta
+                            elide: Label.ElideRight
+                            Layout.fillWidth: true
+                        }
                     }
                     AppButton {
                         storm: true
@@ -230,12 +291,14 @@ Dialog {
                 storm: true
                 kind: "secondary"
                 text: qsTr("Preview")
-                enabled: ruleContains.text.trim().length > 0
+                enabled: root.scopeAvailable
+                         && ruleContains.text.trim().length > 0
                          && sampleBody.text.length > 0
                 onClicked: {
                     if (!root.automation) return
                     var answer = root.automation.previewRule(
-                        ruleContains.text, "", root.action, "", sampleBody.text)
+                        ruleContains.text, root.scopedRoomId, root.action,
+                        root.scopedRoomId, sampleBody.text)
                     previewResult.text = answer.reason || ""
                     previewResult.visible = true
                 }

@@ -341,6 +341,117 @@ RoomsPanel { width: 380; height: 700 }
         QCOMPARE(pointerOpen.count(), 0);
     }
 
+    void inviteRowClickAndEnterOpenItsPreview()
+    {
+        Fixture f;
+        QVERIFY(load(f, kPresenter, 320, 400));
+        auto *mock = f.controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString inviteId = QStringLiteral("!invite-row-click:mock.local");
+        mock->addRoomForTest(inviteId, RoomInfo::Invited);
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((row = [&] {
+            for (auto *r : rowsOf(f.item.get())) {
+                if (r->property("roomId").toString() == inviteId)
+                    return r;
+            }
+            return static_cast<QQuickItem *>(nullptr);
+        }()) != nullptr, kTimeoutMs);
+        QVERIFY(row->property("isInviteRow").toBool());
+
+        QSignalSpy activated(f.item.get(), SIGNAL(roomActivated(QString)));
+        QSignalSpy pointerOpen(f.item.get(), SIGNAL(roomOpenedByPointer(QString)));
+        auto *avatar = byName(row, QStringLiteral("roomAvatar"));
+        QVERIFY(avatar);
+        QTest::mouseClick(&f.window, Qt::LeftButton, Qt::NoModifier,
+                          avatar->mapToScene(QPointF(avatar->width() / 2,
+                                                     avatar->height() / 2)).toPoint());
+        QTRY_COMPARE_WITH_TIMEOUT(activated.count(), 1, kTimeoutMs);
+        QCOMPARE(activated.first().first().toString(), inviteId);
+        QCOMPARE(pointerOpen.count(), 1);
+
+        activated.clear();
+        pointerOpen.clear();
+        row->forceActiveFocus(Qt::TabFocusReason);
+        QVERIFY(row->hasActiveFocus());
+        QTest::keyClick(&f.window, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(activated.count(), 1, kTimeoutMs);
+        QCOMPARE(activated.first().first().toString(), inviteId);
+        QCOMPARE(pointerOpen.count(), 0);
+
+        activated.clear();
+        auto *buttons = byName(row, QStringLiteral("roomInviteButtons"));
+        QVERIFY(buttons && buttons->isVisible());
+        QVERIFY(buttons->childItems().size() >= 2);
+        const QList<QQuickItem *> inviteButtons = buttons->childItems().mid(0, 2);
+        for (QQuickItem *button : inviteButtons) {
+            QTest::mouseClick(&f.window, Qt::LeftButton, Qt::NoModifier,
+                              button->mapToScene(QPointF(button->width() / 2,
+                                                         button->height() / 2)).toPoint());
+            QTest::qWait(100);
+            QCOMPARE(activated.count(), 0);
+        }
+    }
+
+    void compactInviteRowsOpenInsteadOfExpanding()
+    {
+        Fixture f;
+        QVERIFY(load(f, R"QML(
+import QtQuick
+import MatrixClient
+RoomListCompactPresenter { width: 64; height: 600 }
+)QML", 64, 600));
+        auto *mock = f.controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString inviteId = QStringLiteral("!invite-compact-row:mock.local");
+        mock->addRoomForTest(inviteId, RoomInfo::Invited);
+
+        auto compactRowFor = [&](const QString &listName) -> QQuickItem * {
+            auto *list = byName(f.item.get(), listName);
+            if (!list)
+                return nullptr;
+            QList<QQuickItem *> all;
+            visualTree(list, all);
+            for (auto *item : all) {
+                if (item->objectName() == QStringLiteral("compactRoomRow")
+                    && item->property("rowId").toString() == inviteId
+                    && item->isVisible())
+                    return item;
+            }
+            return nullptr;
+        };
+
+        QSignalSpy activated(f.item.get(), SIGNAL(roomActivated(QString)));
+        QSignalSpy expanded(f.item.get(), SIGNAL(expandRequested()));
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (row = compactRowFor(QStringLiteral("compactClassicList"))) != nullptr,
+            kTimeoutMs);
+        QTest::mouseClick(&f.window, Qt::LeftButton, Qt::NoModifier,
+                          row->mapToScene(QPointF(row->width() / 2,
+                                                  row->height() / 2)).toPoint());
+        QTRY_COMPARE_WITH_TIMEOUT(activated.count(), 1, kTimeoutMs);
+        QCOMPARE(activated.first().first().toString(), inviteId);
+        QCOMPARE(expanded.count(), 0);
+
+        auto *settings = f.controller->settings();
+        const int savedLayout = settings->roomNavigationLayout();
+        const auto restoreLayout = qScopeGuard(
+            [settings, savedLayout] { settings->setRoomNavigationLayout(savedLayout); });
+        settings->setRoomNavigationLayout(1);
+        activated.clear();
+        expanded.clear();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (row = compactRowFor(QStringLiteral("compactChannelsList"))) != nullptr,
+            kTimeoutMs);
+        QTest::mouseClick(&f.window, Qt::LeftButton, Qt::NoModifier,
+                          row->mapToScene(QPointF(row->width() / 2,
+                                                  row->height() / 2)).toPoint());
+        QTRY_COMPARE_WITH_TIMEOUT(activated.count(), 1, kTimeoutMs);
+        QCOMPARE(activated.first().first().toString(), inviteId);
+        QCOMPARE(expanded.count(), 0);
+    }
+
     void theScrollBarIsClearOfTheDividerGrabMask()
     {
         Fixture f;
@@ -1101,6 +1212,203 @@ RoomListCompactPresenter { width: 64; height: 320 }
         QVERIFY(setRowHover(f, spaceRow, true));
         QCOMPARE(spacePlate->property("color").value<QColor>().name(),
                  defaultPlate.name());
+        QVERIFY(setRowHover(f, spaceRow, false));
+    }
+
+    void theExpandedSpaceRowWearsItsStoredColourAndLosesItOnClear()
+    {
+        Fixture f;
+        QVERIFY(load(f, R"QML(
+import QtQuick
+import MatrixClient
+RoomChannelsPresenter { width: 320; height: 400 }
+)QML", 320, 400));
+        auto *settings = f.controller->settings();
+        auto *spaceChannels = f.controller->spaceChannels();
+        const QString savedScope = spaceChannels->scopeSpaceId();
+        const auto restoreScope = qScopeGuard(
+            [spaceChannels, savedScope] {
+                spaceChannels->setScopeSpaceId(savedScope);
+            });
+        settings->setSecretStore(nullptr);
+        QVERIFY(settings->saveSession(QStringLiteral("https://mock.local"),
+                                      QStringLiteral("@alice:mock.local"),
+                                      QStringLiteral("MOCKDEV"),
+                                      QStringLiteral("token-fixture")));
+        auto *theme = f.engine.singletonInstance<QObject *>(
+            QStringLiteral("MatrixClient"), QStringLiteral("AppTheme"));
+        QVERIFY(theme);
+        const int savedMode = theme->property("mode").toInt();
+        const auto restoreMode = qScopeGuard(
+            [theme, savedMode] { theme->setProperty("mode", savedMode); });
+        theme->setProperty("mode", 1);
+
+        const QString spaceId = QStringLiteral("!space-team:mock.local");
+        spaceChannels->setScopeSpaceId(spaceId);
+
+        auto *channels = byName(f.item.get(), QStringLiteral("channelList"));
+        QVERIFY(channels);
+        QTRY_VERIFY_WITH_TIMEOUT(channels->isVisible()
+                                     && channels->property("count").toInt() > 0,
+                                 kTimeoutMs);
+        auto findHeader = [&]() -> QQuickItem * {
+            QList<QQuickItem *> items;
+            visualTree(f.item.get(), items);
+            for (QQuickItem *item : items) {
+                if (item->property("headerId").toString() == spaceId
+                    && item->property("showsAvatar").toBool())
+                    return item;
+            }
+            return nullptr;
+        };
+        auto plateOf = [&](QQuickItem *header) -> QQuickItem * {
+            return header ? byName(header, QStringLiteral("channelCategoryPlate"))
+                          : nullptr;
+        };
+        auto plateName = [&]() {
+            auto *plate = plateOf(findHeader());
+            return plate ? plate->property("color").value<QColor>().name()
+                         : QString();
+        };
+        auto plateAlpha = [&]() {
+            auto *plate = plateOf(findHeader());
+            return plate ? plate->property("color").value<QColor>().alpha() : -1;
+        };
+        auto themeColour = [&](const QString &expression) {
+            QQmlExpression evaluate(qmlContext(f.item.get()), f.item.get(),
+                                    expression);
+            return evaluate.evaluate().value<QColor>();
+        };
+        auto plateColour = [&]() {
+            auto *plate = plateOf(findHeader());
+            return plate ? plate->property("color").value<QColor>() : QColor();
+        };
+        auto nameColourName = [&]() {
+            auto *header = findHeader();
+            auto *loader = header ? byName(header, QStringLiteral("channelCategoryName"))
+                                  : nullptr;
+            auto *label = loader ? loader->property("item").value<QQuickItem *>()
+                                 : nullptr;
+            return label ? label->property("color").value<QColor>().name()
+                         : QString();
+        };
+        auto chevronColour = [&]() {
+            auto *header = findHeader();
+            auto *chevron = header ? byName(header, QStringLiteral("channelCategoryChevron"))
+                                   : nullptr;
+            return chevron ? chevron->property("color").value<QColor>() : QColor();
+        };
+        auto nameContrastOnPlate = [&]() {
+            QQmlExpression evaluate(
+                qmlContext(f.item.get()), f.item.get(),
+                QStringLiteral("AppTheme.contrastRatio('%1', '%2')")
+                    .arg(nameColourName(), plateColour().name()));
+            return evaluate.evaluate().toDouble();
+        };
+
+        QQuickItem *spaceRow = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((spaceRow = findHeader()) != nullptr,
+                                 kTimeoutMs);
+        QVERIFY2(spaceRow->metaObject()->indexOfProperty("spaceColour") >= 0,
+                 "the expanded Space header has no spaceColour property");
+        QCOMPARE(spaceRow->property("spaceColour").toString(), QString());
+        QVERIFY(plateOf(spaceRow));
+        QCOMPARE(plateAlpha(), 0);
+
+        QVERIFY2(QMetaObject::invokeMethod(
+                     settings, "setSpaceColour",
+                     Q_ARG(QString, spaceId), Q_ARG(QString, QStringLiteral("accent"))),
+                 "SettingsManager has no setSpaceColour");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (spaceRow = findHeader()) != nullptr
+                && spaceRow->property("spaceColour").toString()
+                       == QLatin1String("accent"),
+            kTimeoutMs);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            plateName(),
+            themeColour(QStringLiteral("AppTheme.spaceColourFor(\"accent\")")).name(),
+            kTimeoutMs);
+        const QColor accentPlate =
+            themeColour(QStringLiteral("AppTheme.spaceColourFor(\"accent\")"));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            nameColourName(),
+            themeColour(QStringLiteral("AppTheme.textPrimary")).name(),
+            kTimeoutMs);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            chevronColour().name(),
+            themeColour(QStringLiteral("AppTheme.textPrimary")).name(),
+            kTimeoutMs);
+        QVERIFY2(nameContrastOnPlate() >= 4.5,
+                 qPrintable(QStringLiteral("name on accent plate contrast %1")
+                                .arg(nameContrastOnPlate(), 0, 'f', 2)));
+        QVERIFY(setRowHover(f, spaceRow, true));
+        QCOMPARE(plateName(), accentPlate.name());
+        QVERIFY(setRowHover(f, spaceRow, false));
+
+        QVERIFY2(QMetaObject::invokeMethod(
+                     settings, "setSpaceColour",
+                     Q_ARG(QString, spaceId), Q_ARG(QString, QStringLiteral("danger"))),
+                 "SettingsManager has no setSpaceColour");
+        QTRY_COMPARE_WITH_TIMEOUT(
+            plateName(),
+            themeColour(QStringLiteral("AppTheme.spaceColourFor(\"danger\")")).name(),
+            kTimeoutMs);
+        QVERIFY(plateName()
+                != accentPlate.name());
+
+        QQuickItem *roomRow = nullptr;
+        {
+            QList<QQuickItem *> items;
+            visualTree(f.item.get(), items);
+            for (QQuickItem *item : items) {
+                if (item->property("roomId").toString()
+                        == QLatin1String("!general:mock.local")
+                    && item->metaObject()->indexOfProperty("channelName") >= 0) {
+                    roomRow = item;
+                    break;
+                }
+            }
+        }
+        QVERIFY(roomRow);
+        QVERIFY2(roomRow->metaObject()->indexOfProperty("spaceColour") < 0,
+                 "a room row carries a Space colour");
+
+        const QString lightDanger = plateName();
+        theme->setProperty("mode", 2);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            plateName(),
+            themeColour(QStringLiteral("AppTheme.spaceColourFor(\"danger\")")).name(),
+            kTimeoutMs);
+        QVERIFY(plateName() != lightDanger);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            nameColourName(),
+            themeColour(QStringLiteral("AppTheme.textPrimary")).name(),
+            kTimeoutMs);
+        QVERIFY2(nameContrastOnPlate() >= 4.5,
+                 qPrintable(QStringLiteral("name on danger plate contrast %1")
+                                .arg(nameContrastOnPlate(), 0, 'f', 2)));
+
+        QVERIFY2(QMetaObject::invokeMethod(settings, "clearSpaceColour",
+                                           Q_ARG(QString, spaceId)),
+                 "SettingsManager has no clearSpaceColour");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (spaceRow = findHeader()) != nullptr
+                && spaceRow->property("spaceColour").toString().isEmpty(),
+            kTimeoutMs);
+        QTRY_COMPARE_WITH_TIMEOUT(plateAlpha(), 0, kTimeoutMs);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            nameColourName(),
+            themeColour(QStringLiteral("AppTheme.channelCategoryText")).name(),
+            kTimeoutMs);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            chevronColour().name(),
+            themeColour(QStringLiteral("AppTheme.channelChevron")).name(),
+            kTimeoutMs);
+        QVERIFY(setRowHover(f, spaceRow, true));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            plateName(),
+            themeColour(QStringLiteral("AppTheme.channelHover")).name(),
+            kTimeoutMs);
         QVERIFY(setRowHover(f, spaceRow, false));
     }
 

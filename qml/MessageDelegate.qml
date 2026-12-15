@@ -5187,6 +5187,8 @@ Item {
                 if (root.timelineView
                         && root.timelineView.claimTransientInteraction)
                     root.timelineView.claimTransientInteraction("menu")
+                if (root.timelineView && ("openRowMenu" in root.timelineView))
+                    root.timelineView.openRowMenu = root.linkMenuItem
             }
             onClosed: {
                 root.menuEventId = ""
@@ -5194,6 +5196,9 @@ Item {
                 if (root.timelineView
                         && root.timelineView.releaseTransientInteraction)
                     root.timelineView.releaseTransientInteraction("menu", "")
+                if (root.timelineView && ("openRowMenu" in root.timelineView)
+                        && root.timelineView.openRowMenu === root.linkMenuItem)
+                    root.timelineView.openRowMenu = null
             }
         }
     }
@@ -5218,6 +5223,8 @@ Item {
                 if (root.timelineView
                         && root.timelineView.claimTransientInteraction)
                     root.timelineView.claimTransientInteraction("menu")
+                if (root.timelineView && ("openRowMenu" in root.timelineView))
+                    root.timelineView.openRowMenu = moreMenu
             }
             onClosed: {
                 root.menuEventId = ""

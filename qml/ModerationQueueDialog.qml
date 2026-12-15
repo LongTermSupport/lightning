@@ -86,6 +86,7 @@ Dialog {
                 onActivated: root.showing = currentValue
             }
             Label {
+                objectName: "moderationQueueMessage"
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 color: AppTheme.textMuted
