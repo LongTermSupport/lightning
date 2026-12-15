@@ -185,19 +185,6 @@ private:
         return expr.evaluate().value<QColor>();
     }
 
-    void selectUser(const QString &userId, const QString &displayName)
-    {
-        auto *picker = m_window->findChild<QObject *>(
-            QStringLiteral("invitePeoplePicker"));
-        QVERIFY(picker);
-        QVERIFY(QMetaObject::invokeMethod(
-            picker, "userSelected",
-            Q_ARG(QString, userId),
-            Q_ARG(QString, displayName),
-            Q_ARG(QString, QString())));
-        QCoreApplication::processEvents();
-    }
-
     ConversationController *conversations() const
     {
         return m_controller->conversations();
