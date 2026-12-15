@@ -14498,7 +14498,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+2"/>
-        <location filename="../qml/MessageDelegate.qml" line="+6939"/>
+        <location filename="../qml/MessageDelegate.qml" line="+6997"/>
         <source>Image %1 of %2</source>
         <translation>Изображение %1 из %2</translation>
     </message>
@@ -18937,7 +18937,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>MessageDelegate</name>
     <message>
-        <location filename="../qml/MessageDelegate.qml" line="-5117"/>
+        <location filename="../qml/MessageDelegate.qml" line="-5137"/>
         <source>Today</source>
         <translation>Сегодня</translation>
     </message>
@@ -18985,14 +18985,14 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+108"/>
-        <location line="+1137"/>
-        <location line="+1625"/>
-        <location line="+1633"/>
+        <location line="+1138"/>
+        <location line="+1632"/>
+        <location line="+1645"/>
         <source>Reply</source>
         <translation>Ответить</translation>
     </message>
     <message>
-        <location line="-4379"/>
+        <location line="-4399"/>
         <source>(original message not loaded)</source>
         <translation>(исходное сообщение не загружено)</translation>
     </message>
@@ -19043,17 +19043,17 @@ Signing out and signing in again is the only fix.</source>
         <translation>Настройки безопасности</translation>
     </message>
     <message>
-        <location line="-2303"/>
+        <location line="-2322"/>
         <source>Link</source>
         <translation>Ссылка</translation>
     </message>
     <message>
-        <location line="+3344"/>
+        <location line="+3364"/>
         <source>Open this thread</source>
         <translation>Открыть это обсуждение</translation>
     </message>
     <message>
-        <location line="-971"/>
+        <location line="-972"/>
         <source>Show the link preview again</source>
         <translation>Показать предварительный просмотр ссылки еще раз</translation>
     </message>
@@ -19084,14 +19084,14 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+15"/>
-        <location line="+3194"/>
+        <location line="+3213"/>
         <location line="+1324"/>
         <location line="+1390"/>
         <source>Retry</source>
         <translation>Повторить</translation>
     </message>
     <message>
-        <location line="-5846"/>
+        <location line="-5865"/>
         <location line="+1640"/>
         <source>Cancel</source>
         <translation>Отмена</translation>
@@ -19103,52 +19103,52 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+224"/>
-        <location line="+2107"/>
+        <location line="+2114"/>
         <source>Hide image</source>
         <translation>Скрыть изображение</translation>
     </message>
     <message>
-        <location line="-2103"/>
+        <location line="-2110"/>
         <source>Hide</source>
         <translation>Скрыть</translation>
     </message>
     <message>
         <location line="+16"/>
-        <location line="+3274"/>
+        <location line="+3293"/>
         <source>React to message</source>
         <translation>Отреагировать на сообщение</translation>
     </message>
     <message>
-        <location line="-3270"/>
-        <location line="+3271"/>
+        <location line="-3289"/>
+        <location line="+3290"/>
         <source>React</source>
         <translation>Реакция</translation>
     </message>
     <message>
-        <location line="-3248"/>
-        <location line="+3261"/>
+        <location line="-3267"/>
+        <location line="+3280"/>
         <source>Reply to message</source>
         <translation>Ответить на сообщение</translation>
     </message>
     <message>
-        <location line="-3215"/>
+        <location line="-3234"/>
         <source>Edit message</source>
         <translation>Изменить сообщение</translation>
     </message>
     <message>
         <location line="+20"/>
-        <location line="+3208"/>
+        <location line="+3227"/>
         <source>More message actions</source>
         <translation>Другие действия с сообщением</translation>
     </message>
     <message>
-        <location line="-3204"/>
-        <location line="+3205"/>
+        <location line="-3223"/>
+        <location line="+3224"/>
         <source>More</source>
         <translation>Ещё</translation>
     </message>
     <message>
-        <location line="-3070"/>
+        <location line="-3089"/>
         <source>%1 and %2</source>
         <translation>%1 и %2</translation>
     </message>
@@ -19204,14 +19204,14 @@ Signing out and signing in again is the only fix.</source>
         <translation>Прочитано %1, %2 и ещё %3</translation>
     </message>
     <message>
-        <location line="+813"/>
+        <location line="+818"/>
         <source>Message · %1 · %2</source>
         <translation>Сообщение · %1 · %2</translation>
     </message>
     <message>
-        <location line="-1408"/>
+        <location line="-1413"/>
         <location line="+4"/>
-        <location line="+1613"/>
+        <location line="+1620"/>
         <source>Reply in thread</source>
         <translation>Ответить в обсуждении</translation>
     </message>
@@ -19309,18 +19309,18 @@ Signing out and signing in again is the only fix.</source>
     <message>
         <location line="+126"/>
         <location line="+30"/>
-        <location line="+2902"/>
+        <location line="+2922"/>
         <source>Review identity</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-2139"/>
+        <location line="-2143"/>
         <location line="+10"/>
         <source>Copied</source>
         <translation type="unfinished">Скопировано</translation>
     </message>
     <message>
-        <location line="+1200"/>
+        <location line="+1203"/>
         <source>Your message, replied to by %1</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19406,12 +19406,12 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+204"/>
-        <location line="+2107"/>
+        <location line="+2114"/>
         <source>Hidden image limit reached</source>
         <translation>Достигнут предел скрытых изображений</translation>
     </message>
     <message numerus="yes">
-        <location line="-1859"/>
+        <location line="-1866"/>
         <source>%1 and %n other(s)</source>
         <translation>
             <numerusform>%1 и ещё %n</numerusform>
@@ -19421,18 +19421,18 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+238"/>
-        <location line="+5383"/>
+        <location line="+5402"/>
         <source>Replies (%1)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-5371"/>
-        <location line="+1203"/>
+        <location line="-5390"/>
+        <location line="+1210"/>
         <source>View replies</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-1123"/>
+        <location line="-1130"/>
         <source>thread (%1)</source>
         <translation type="unfinished"></translation>
     </message>
@@ -19814,8 +19814,8 @@ Signing out and signing in again is the only fix.</source>
         <translation>Местоположение ещё не получено.</translation>
     </message>
     <message>
-        <location line="-4998"/>
-        <location line="+1665"/>
+        <location line="-5017"/>
+        <location line="+1672"/>
         <source>Edit</source>
         <translation>Изменить</translation>
     </message>
@@ -19836,45 +19836,45 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+19"/>
-        <location line="+728"/>
+        <location line="+744"/>
         <source>Sticker</source>
         <translation>Стикер</translation>
     </message>
     <message>
-        <location line="-725"/>
+        <location line="-741"/>
         <source>Voice message</source>
         <translation>Голосовое сообщение</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+722"/>
+        <location line="+738"/>
         <source>Audio</source>
         <translation>Аудио</translation>
     </message>
     <message>
-        <location line="-720"/>
-        <location line="+718"/>
-        <location line="+4655"/>
-        <location line="+468"/>
+        <location line="-736"/>
+        <location line="+734"/>
+        <location line="+4667"/>
+        <location line="+479"/>
         <location line="+805"/>
         <source>GIF</source>
         <translation>GIF</translation>
     </message>
     <message>
-        <location line="-6646"/>
+        <location line="-6685"/>
         <location line="+53"/>
-        <location line="+664"/>
-        <location line="+5548"/>
+        <location line="+680"/>
+        <location line="+5571"/>
         <source>Image</source>
         <translation>Изображение</translation>
     </message>
     <message>
-        <location line="-6263"/>
+        <location line="-6302"/>
         <source>Attachment</source>
         <translation>Вложение</translation>
     </message>
     <message numerus="yes">
-        <location line="+701"/>
+        <location line="+717"/>
         <source>%n image(s)</source>
         <translation>
             <numerusform>%n изображение</numerusform>
@@ -19902,13 +19902,13 @@ Signing out and signing in again is the only fix.</source>
         <translation>Открыть обсуждение</translation>
     </message>
     <message>
-        <location line="+2253"/>
+        <location line="+2254"/>
         <source>Back to the room</source>
         <translation>Вернуться в комнату</translation>
     </message>
     <message>
-        <location line="-3869"/>
-        <location line="+3901"/>
+        <location line="-3889"/>
+        <location line="+3921"/>
         <source>in thread</source>
         <translation>в обсуждении</translation>
     </message>
@@ -19918,7 +19918,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>обсуждение</translation>
     </message>
     <message>
-        <location line="-1468"/>
+        <location line="-1469"/>
         <source>Message deleted</source>
         <translation>Сообщение удалено</translation>
     </message>
@@ -19933,13 +19933,13 @@ Signing out and signing in again is the only fix.</source>
         <translation>%1 • не отправлено: сервер отклонил сообщение</translation>
     </message>
     <message>
-        <location line="-2972"/>
-        <location line="+2994"/>
+        <location line="-2991"/>
+        <location line="+3014"/>
         <source>(edited)</source>
         <translation>(изменено)</translation>
     </message>
     <message>
-        <location line="+2404"/>
+        <location line="+2411"/>
         <source>Add :%1: to my emoji</source>
         <translation>Добавить :%1: в мои смайлики</translation>
     </message>
@@ -19980,14 +19980,14 @@ Signing out and signing in again is the only fix.</source>
         <translation>Пожаловаться на сообщение</translation>
     </message>
     <message>
-        <location line="-2469"/>
+        <location line="-2476"/>
         <location line="+1274"/>
-        <location line="+1209"/>
+        <location line="+1216"/>
         <source>Delete</source>
         <translation>Удалить</translation>
     </message>
     <message>
-        <location line="-1203"/>
+        <location line="-1210"/>
         <source>Remove message?</source>
         <translation>Удалить сообщение?</translation>
     </message>
@@ -20002,7 +20002,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>Удалить</translation>
     </message>
     <message>
-        <location line="+1272"/>
+        <location line="+1279"/>
         <source>Message details</source>
         <translation>Подробности сообщения</translation>
     </message>
@@ -20079,12 +20079,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>Цель ответа</translation>
     </message>
     <message>
-        <location line="-2807"/>
+        <location line="-2815"/>
         <source>Show preview</source>
         <translation>Показать предпросмотр</translation>
     </message>
     <message>
-        <location line="+2645"/>
+        <location line="+2653"/>
         <source>Remove edits?</source>
         <translation>Удалить правки?</translation>
     </message>
@@ -20104,7 +20104,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>Это закроет голосование и опубликует результат. Опрос нельзя открыть снова.</translation>
     </message>
     <message>
-        <location line="-2425"/>
+        <location line="-2432"/>
         <location line="+1274"/>
         <source>Delete message?</source>
         <translation>Удалить сообщение?</translation>
@@ -20116,7 +20116,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>Сообщение будет удалено для всех в комнате. Это нельзя отменить.</translation>
     </message>
     <message>
-        <location line="+1473"/>
+        <location line="+1482"/>
         <source>Open link in browser</source>
         <translation>Открыть ссылку в браузере</translation>
     </message>
@@ -20198,10 +20198,10 @@ Signing out and signing in again is the only fix.</source>
         <translation>Не удалось загрузить стикер — нажмите, чтобы повторить</translation>
     </message>
     <message>
-        <location line="-7067"/>
+        <location line="-7106"/>
         <location line="+57"/>
-        <location line="+667"/>
-        <location line="+5546"/>
+        <location line="+683"/>
+        <location line="+5569"/>
         <location line="+1076"/>
         <location line="+93"/>
         <source>Video</source>
@@ -20214,9 +20214,9 @@ Signing out and signing in again is the only fix.</source>
         <translation>видео</translation>
     </message>
     <message>
-        <location line="-7450"/>
-        <location line="+720"/>
-        <location line="+5650"/>
+        <location line="-7489"/>
+        <location line="+736"/>
+        <location line="+5673"/>
         <location line="+1279"/>
         <location line="+2"/>
         <location line="+29"/>
@@ -47583,7 +47583,7 @@ Proposed audience
 <context>
     <name>ThreadPanel</name>
     <message>
-        <location filename="../qml/ThreadPanel.qml" line="+640"/>
+        <location filename="../qml/ThreadPanel.qml" line="+649"/>
         <location line="+52"/>
         <source>Mark this thread read</source>
         <translation>Отметить это обсуждение прочитанным</translation>
@@ -47603,7 +47603,7 @@ Proposed audience
         </translation>
     </message>
     <message>
-        <location line="-2244"/>
+        <location line="-2264"/>
         <source>This room has been replaced.</source>
         <translation>Эта комната заменена.</translation>
     </message>
@@ -47613,12 +47613,12 @@ Proposed audience
         <translation>У вас нет прав писать в этой комнате.</translation>
     </message>
     <message>
-        <location line="+313"/>
+        <location line="+320"/>
         <source>Yesterday</source>
         <translation>Вчера</translation>
     </message>
     <message>
-        <location line="+209"/>
+        <location line="+211"/>
         <location line="+1"/>
         <source>Back to the room</source>
         <translation>Вернуться в комнату</translation>
@@ -47735,7 +47735,7 @@ Proposed audience
         <translation>Открыть в комнате</translation>
     </message>
     <message>
-        <location line="-902"/>
+        <location line="-911"/>
         <source>Message deleted</source>
         <translation>Сообщение удалено</translation>
     </message>
@@ -47750,8 +47750,8 @@ Proposed audience
         <translation type="unfinished">Скопировано</translation>
     </message>
     <message>
-        <location line="+309"/>
-        <location line="+106"/>
+        <location line="+311"/>
+        <location line="+107"/>
         <source>Open in new pane</source>
         <translation type="unfinished"></translation>
     </message>
