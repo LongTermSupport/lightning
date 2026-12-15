@@ -48265,14 +48265,650 @@ Audience proposée
 <context>
     <name>TimelinePane</name>
     <message>
+        <location filename="../qml/TimelinePane.qml" line="+1068"/>
+        <source>Seen by 1 person</source>
+        <translation>Vu par 1 personne</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Seen by %1 people</source>
+        <translation>Vu par %1 personnes</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+113"/>
+        <source>…and %n more (names not loaded)</source>
+        <translation>
+            <numerusform>…et %n de plus (noms non chargés)</numerusform>
+            <numerusform>…et %n de plus (noms non chargés)</numerusform>
+        </translation>
+    </message>
+    <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
-        <location filename="../qml/TimelinePane.qml" line="+1585"/>
+        <location filename="../qml/TimelinePane.qml" line="+403"/>
         <location line="+6199"/>
         <source>Space</source>
         <translation>Espace</translation>
     </message>
-    <message numerus="yes">
+    <message>
+        <location filename="../qml/TimelinePane.qml" line="-7186"/>
+        <location line="+988"/>
+        <source>Home</source>
+        <translation>Accueil</translation>
+    </message>
+    <message>
+        <location line="+47"/>
+        <source>Room encrypted</source>
+        <translation>Salon chiffré</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not encrypted</source>
+        <translation>Non chiffré</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Public room</source>
+        <translation>Salon public</translation>
+    </message>
+    <message>
+        <location line="+47"/>
+        <source>Pane %1 of %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Pane %1 of %2, %3</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+79"/>
+        <source>Start a voice call</source>
+        <translation>Démarrer un appel vocal</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+38"/>
+        <location line="+1"/>
+        <location line="+203"/>
+        <source>Call options</source>
+        <translation>Options d&apos;appel</translation>
+    </message>
+    <message>
+        <location line="-170"/>
+        <location line="+2"/>
+        <source>Pinned messages</source>
+        <translation>Messages épinglés</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <location line="+369"/>
+        <source>Show thread replies</source>
+        <translation>Afficher les réponses des fils</translation>
+    </message>
+    <message>
+        <location line="-368"/>
+        <source>Hide thread replies</source>
+        <translation>Masquer les réponses des fils</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Threads, mention in a thread</source>
+        <translation>Fils, mention dans un fil</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Threads, unread in a thread</source>
+        <translation>Fils, non lu dans un fil</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Threads</source>
+        <translation>Fils</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Mention in a thread</source>
+        <translation>Mention dans un fil</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Unread in a thread</source>
+        <translation>Non lu dans un fil</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Threads in this room</source>
+        <translation>Fils de ce salon</translation>
+    </message>
+    <message>
+        <location line="+36"/>
+        <source>Search messages</source>
+        <translation>Rechercher des messages</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Search room messages</source>
+        <translation>Rechercher dans les messages du salon</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>Members</source>
+        <translation>Membres</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Room members</source>
+        <translation>Membres du salon</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <location line="+2"/>
+        <location line="+4445"/>
+        <source>Room information</source>
+        <translation>Informations du salon</translation>
+    </message>
+    <message>
+        <location line="-4434"/>
+        <location line="+1"/>
+        <source>More room actions</source>
+        <translation>Autres actions du salon</translation>
+    </message>
+    <message>
+        <location line="+72"/>
+        <source>Summarize unread… (experimental)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Room knowledge…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Reader mode</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Documents…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>New document…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+34"/>
+        <source>Report room…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Chat background…</source>
+        <translation>Arrière-plan de discussion…</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Close pane</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Move pane left</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Move pane right</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+56"/>
+        <source>Thread replies are hidden</source>
+        <translation>Les réponses des fils sont masquées</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Thread: %1</source>
+        <translation>Fil : %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Showing one thread</source>
+        <translation>Un seul fil affiché</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Back to the room</source>
+        <translation>Retour au salon</translation>
+    </message>
+    <message>
+        <location line="+188"/>
+        <location line="+7"/>
+        <source>Redial</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Dismiss this call notice</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+43"/>
+        <source>One member&apos;s identity changed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 members&apos; identities changed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Review</source>
+        <translation type="unfinished">Examiner</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Review identity warnings</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Opens the list of members whose identity changed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+42"/>
+        <source>This room has been upgraded.</source>
+        <translation>Ce salon a été mis à niveau.</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Continue in new room</source>
+        <translation>Continuer dans le nouveau salon</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Continue in the new room</source>
+        <translation>Continuer dans le nouveau salon</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Opens the room that replaced this one, joining it first if you are not already a member.</source>
+        <translation>Ouvre le salon qui a remplacé celui-ci, en le rejoignant d&apos;abord si vous n&apos;en êtes pas déjà membre.</translation>
+    </message>
+    <message>
+        <location line="+32"/>
+        <source>This room replaced an earlier one.</source>
+        <translation>Ce salon en a remplacé un plus ancien.</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Previous room</source>
+        <translation>Salon précédent</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Open the previous room</source>
+        <translation>Ouvrir le salon précédent</translation>
+    </message>
+    <message>
+        <location line="+79"/>
+        <source>Joining adds the Space to your sidebar and lets you see its rooms. It does not join you to any of its other rooms. Other members of the Space can see that you joined it. You can leave at any time, and you can also join later from this room&apos;s info panel.</source>
+        <translation>Rejoindre ajoute l&apos;espace à votre barre latérale et vous permet de voir ses salons. Cela ne vous fait rejoindre aucun de ses autres salons. Les autres membres de l&apos;espace peuvent voir que vous l&apos;avez rejoint. Vous pouvez le quitter à tout moment, et vous pouvez aussi le rejoindre plus tard depuis le panneau d&apos;informations de ce salon.</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Could not join: %1</source>
+        <translation>Impossible de rejoindre : %1</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>This room is in %1. Joining adds the Space to your sidebar; you can leave at any time.</source>
+        <translation>Ce salon fait partie de %1. Rejoindre ajoute l&apos;espace à votre barre latérale ; vous pouvez le quitter à tout moment.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This room is in a Space you have not joined. Joining adds the Space to your sidebar; you can leave at any time.</source>
+        <translation>Ce salon fait partie d&apos;un espace que vous n&apos;avez pas rejoint. Rejoindre ajoute l&apos;espace à votre barre latérale ; vous pouvez le quitter à tout moment.</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Joining…</source>
+        <translation>Adhésion…</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>Dismiss this notice for this Space</source>
+        <translation>Ignorer cet avis pour cet espace</translation>
+    </message>
+    <message>
+        <location line="+39"/>
+        <source>Loaded</source>
+        <translation>Chargés</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>History</source>
+        <translation>Historique</translation>
+    </message>
+    <message>
+        <location line="+35"/>
+        <source>Jump to date</source>
+        <translation>Aller à une date</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Jump to a date in this room</source>
+        <translation>Aller à une date dans ce salon</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>Search this room&apos;s history…</source>
+        <translation>Rechercher dans l&apos;historique de ce salon…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Search visible messages…</source>
+        <translation>Rechercher dans les messages visibles…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Search room history</source>
+        <translation>Rechercher dans l&apos;historique du salon</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Find in loaded messages</source>
+        <translation>Chercher dans les messages chargés</translation>
+    </message>
+    <message>
+        <location line="+31"/>
+        <source>%1 of %2</source>
+        <translation>%1 sur %2</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>No matches</source>
+        <translation>Aucune correspondance</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Previous match</source>
+        <translation>Correspondance précédente</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Next match</source>
+        <translation>Correspondance suivante</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Close find</source>
+        <translation>Fermer la recherche</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>No matches in loaded messages</source>
+        <translation>Aucun résultat dans les messages chargés</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Search all rooms for &apos;%1&apos;</source>
+        <translation>Rechercher « %1 » dans tous les salons</translation>
+    </message>
+    <message>
+        <location line="+28"/>
+        <source>Indexed</source>
+        <translation>Indexé</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Lightning&apos;s own index. Works in encrypted rooms.</source>
+        <translation>L&apos;index propre à Lightning. Fonctionne dans les salons chiffrés.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Server</source>
+        <translation>Serveur</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Your homeserver&apos;s search. Covers history this device has never seen, and cannot read encrypted rooms.</source>
+        <translation>La recherche de votre serveur d&apos;accueil. Couvre l&apos;historique que cet appareil n&apos;a jamais vu, et ne peut pas lire les salons chiffrés.</translation>
+    </message>
+    <message>
+        <location line="+44"/>
+        <source>Jump to message from %1</source>
+        <translation>Aller au message de %1</translation>
+    </message>
+    <message>
+        <location line="+56"/>
+        <source>Searching…</source>
+        <translation>Recherche…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Loading more…</source>
+        <translation>Chargement…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>No messages found in this room&apos;s history</source>
+        <translation>Aucun message trouvé dans l&apos;historique de ce salon</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The search could not be completed.</source>
+        <translation>La recherche n&apos;a pas pu aboutir.</translation>
+    </message>
+    <message>
+        <location line="+3069"/>
+        <location line="+27"/>
+        <location line="+470"/>
+        <source>Loading older messages…</source>
+        <translation>Chargement des messages plus anciens…</translation>
+    </message>
+    <message>
+        <location line="-497"/>
+        <source>Downloading files…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>Offline — older messages need the server</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Could not load older messages —</source>
+        <translation>Impossible de charger les messages plus anciens —</translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>Retry loading older messages</source>
+        <translation>Réessayer de charger les messages plus anciens</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Retry</source>
+        <translation>Réessayer</translation>
+    </message>
+    <message>
         <location line="+128"/>
+        <source>Loading conversation…</source>
+        <translation>Chargement de la conversation…</translation>
+    </message>
+    <message>
+        <location line="+31"/>
+        <source>No messages yet</source>
+        <translation>Aucun message pour l&apos;instant</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>No messages here yet. Say hello.</source>
+        <translation>Aucun message ici pour l&apos;instant. Dites bonjour.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>No messages here yet. Start the conversation.</source>
+        <translation>Aucun message ici pour l&apos;instant. Lancez la conversation.</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Messages are end-to-end encrypted</source>
+        <translation>Les messages sont chiffrés de bout en bout</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Invite people</source>
+        <translation>Inviter des personnes</translation>
+    </message>
+    <message>
+        <location line="+44"/>
+        <source>Jump to first unread message</source>
+        <translation>Aller au premier message non lu</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Go to where you stopped reading</source>
+        <translation>Aller à l&apos;endroit où vous vous êtes arrêté de lire</translation>
+    </message>
+    <message>
+        <location line="+31"/>
+        <source>First unread</source>
+        <translation>Premier non lu</translation>
+    </message>
+    <message>
+        <location line="+50"/>
+        <source>Couldn&apos;t find the first unread message</source>
+        <translation>Impossible de trouver le premier message non lu</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>Jump to latest</source>
+        <translation>Aller au plus récent</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Return to the newest message</source>
+        <translation>Revenir au message le plus récent</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+354"/>
+        <source>%n message(s) selected</source>
+        <translation>
+            <numerusform>%n message sélectionné</numerusform>
+            <numerusform>%n messages sélectionnés</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Tap messages to select them</source>
+        <translation>Appuyez sur des messages pour les sélectionner</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Remove later…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Schedule removal of the selected messages</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Delete…</source>
+        <translation>Supprimer…</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Forward…</source>
+        <translation>Transférer…</translation>
+    </message>
+    <message>
+        <location line="+496"/>
+        <source>Room added — waiting for the server to confirm.</source>
+        <translation>Salon ajouté — en attente de confirmation du serveur.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The room could not be added to this Space.</source>
+        <translation>Le salon n&apos;a pas pu être ajouté à cet espace.</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Room removed from this Space. The room itself is untouched.</source>
+        <translation>Salon retiré de cet espace. Le salon lui-même n&apos;est pas touché.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The room could not be removed — you may not have permission.</source>
+        <translation>Le salon n&apos;a pas pu être retiré — vous n&apos;avez peut-être pas la permission.</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>The suggested flag could not be changed — you may not have permission.</source>
+        <translation>L&apos;indicateur « suggéré » n&apos;a pas pu être modifié — vous n&apos;avez peut-être pas la permission.</translation>
+    </message>
+    <message>
+        <location line="+129"/>
+        <source>Choose a banner image</source>
+        <translation>Choisir une image de bannière</translation>
+    </message>
+    <message>
+        <location line="+47"/>
+        <source>Crop the banner</source>
+        <translation>Recadrer la bannière</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Show the whole banner</source>
+        <translation>Afficher toute la bannière</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>Hide space banners</source>
+        <translation>Masquer les bannières spatiales</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Change banner</source>
+        <translation>Changer la bannière</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Add a banner</source>
+        <translation>Ajouter une bannière</translation>
+    </message>
+    <message>
+        <location line="+17"/>
+        <source>Remove banner</source>
+        <translation>Supprimer la bannière</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>The banner could not be saved (%1).</source>
+        <translation>La bannière n&apos;a pas pu être enregistrée (%1).</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+501"/>
+        <source>Remove %n room(s) from %1?</source>
+        <translation>
+            <numerusform>Retirer %n salon de %1 ?</numerusform>
+            <numerusform>Retirer %n salons de %1 ?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+85"/>
+        <source>You are the only administrator. If you leave, nobody will be able to change this Space&apos;s settings or manage its rooms and members. Make someone else an administrator first.</source>
+        <translation>Vous êtes le seul administrateur. Si vous partez, personne ne pourra modifier les paramètres de cet espace ni gérer ses salons et ses membres. Nommez d&apos;abord quelqu&apos;un d&apos;autre administrateur.</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../qml/SpaceLobby.qml" line="+128"/>
         <source>%n room(s)</source>
         <comment>rooms inside a Space</comment>
         <translation>
@@ -48280,8 +48916,148 @@ Audience proposée
             <numerusform>%n salons</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location filename="../qml/TimelinePane.qml" line="-524"/>
+        <source>%n joined room(s)</source>
+        <comment>joined rooms inside a Space</comment>
+        <translation>
+            <numerusform>%n salon rejoint</numerusform>
+            <numerusform>%n salons rejoints</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="-310"/>
+        <location line="+3"/>
+        <source>%1 • %2 unread</source>
+        <translation>%1 • %2 non lus</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>Create room here</source>
+        <translation>Créer un salon ici</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Invite</source>
+        <translation>Inviter</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Add existing room</source>
+        <translation>Ajouter un salon existant</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Hide people</source>
+        <translation>Masquer les personnes</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>People (%1)</source>
+        <translation>Personnes (%1)</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Hide settings</source>
+        <translation>Masquer les paramètres</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Space settings</source>
+        <translation>Paramètres de l&apos;espace</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Show banner</source>
+        <translation>Afficher la bannière</translation>
+    </message>
+    <message>
+        <location line="+295"/>
+        <source>People in this Space</source>
+        <translation>Personnes dans cet espace</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Members of the Space itself. Its rooms each have their own members.</source>
+        <translation>Membres de l&apos;espace lui-même. Chacun de ses salons a ses propres membres.</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>Showing the first 60 of %1.</source>
+        <translation>Affichage des 60 premiers sur %1.</translation>
+    </message>
+    <message>
+        <location line="-304"/>
+        <source>Choose Space avatar</source>
+        <translation>Choisir l&apos;avatar de l&apos;espace</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>Avatar</source>
+        <translation>Avatar</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Change avatar…</source>
+        <translation>Changer l&apos;avatar…</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Change the Space avatar</source>
+        <translation>Changer l&apos;avatar de l&apos;espace</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Remove avatar</source>
+        <translation>Supprimer l&apos;avatar</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Remove the Space avatar</source>
+        <translation>Supprimer l&apos;avatar de l&apos;espace</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Name</source>
+        <translation>Nom</translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>Space name</source>
+        <translation>Nom de l&apos;espace</translation>
+    </message>
+    <message>
+        <location line="-3"/>
+        <source>Rename</source>
+        <translation>Renommer</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Topic</source>
+        <translation>Sujet</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Space topic</source>
+        <translation>Sujet de l&apos;espace</translation>
+    </message>
+    <message>
+        <location line="-3"/>
+        <source>Save</source>
+        <translation>Enregistrer</translation>
+    </message>
+    <message>
+        <location line="+27"/>
+        <location line="+305"/>
+        <source>Leave Space</source>
+        <translation>Quitter l&apos;espace</translation>
+    </message>
+    <message>
+        <location line="-299"/>
+        <source>Leaving does not remove the rooms inside it.</source>
+        <translation>Quitter l&apos;espace ne supprime pas les salons qu&apos;il contient.</translation>
+    </message>
+    <message>
+        <location filename="../qml/SpaceLobby.qml" line="-310"/>
         <source>ROOMS AND SPACES</source>
         <translation>SALONS ET ESPACES</translation>
     </message>
@@ -48295,7 +49071,7 @@ Audience proposée
     </message>
     <message>
         <location line="+21"/>
-        <location filename="../qml/TimelinePane.qml" line="+495"/>
+        <location filename="../qml/TimelinePane.qml" line="+222"/>
         <source>Remove</source>
         <translation>Retirer</translation>
     </message>
@@ -48395,892 +49171,116 @@ Audience proposée
         <translation>Sélectionner %1</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7858"/>
-        <location line="+988"/>
-        <source>Home</source>
-        <translation type="unfinished"></translation>
+        <location filename="../qml/TimelinePane.qml" line="-198"/>
+        <source>The rooms keep existing and you stay in them — they just leave this Space&apos;s list.</source>
+        <translation>Les salons continuent d&apos;exister et vous y restez — ils quittent seulement la liste de cet espace.</translation>
     </message>
     <message>
-        <location line="-518"/>
-        <source>Seen by 1 person</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Seen by %1 people</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message numerus="yes">
-        <location line="+113"/>
-        <source>…and %n more (names not loaded)</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+366"/>
-        <location line="+65"/>
-        <source>View profile</source>
-        <translation type="unfinished">Voir le profil</translation>
-    </message>
-    <message>
-        <location line="+20"/>
-        <source>Room encrypted</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Not encrypted</source>
-        <translation type="unfinished">Non chiffré</translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>Public room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+47"/>
-        <source>Pane %1 of %2</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>Pane %1 of %2, %3</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+79"/>
-        <source>Start a voice call</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <location line="+38"/>
-        <location line="+1"/>
-        <location line="+203"/>
-        <source>Call options</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="-170"/>
-        <location line="+2"/>
-        <source>Pinned messages</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+20"/>
-        <location line="+369"/>
-        <source>Show thread replies</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="-368"/>
-        <source>Hide thread replies</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+21"/>
-        <source>Threads, mention in a thread</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Threads, unread in a thread</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Threads</source>
-        <translation type="unfinished">Fils</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Mention in a thread</source>
-        <translation type="unfinished">Mention dans un fil</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Unread in a thread</source>
-        <translation type="unfinished">Non lu dans un fil</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Threads in this room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+36"/>
-        <source>Search messages</source>
-        <translation type="unfinished">Rechercher des messages</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Search room messages</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+16"/>
-        <source>Members</source>
-        <translation type="unfinished">Membres</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Room members</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+16"/>
-        <location line="+2"/>
-        <location line="+4445"/>
-        <source>Room information</source>
-        <translation type="unfinished">Informations du salon</translation>
-    </message>
-    <message>
-        <location line="-4434"/>
-        <location line="+1"/>
-        <source>More room actions</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+72"/>
-        <source>Summarize unread… (experimental)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Room knowledge…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>Reader mode</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>Documents…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>New document…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+34"/>
-        <source>Report room…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>Chat background…</source>
-        <translation type="unfinished">Fond de discussion…</translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>Close pane</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>Move pane left</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <source>Move pane right</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+56"/>
-        <source>Thread replies are hidden</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Thread: %1</source>
-        <translation type="unfinished">Fil : %1</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Showing one thread</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>Back to the room</source>
-        <translation type="unfinished">Retour au salon</translation>
-    </message>
-    <message>
-        <location line="+188"/>
-        <location line="+7"/>
-        <source>Redial</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <location line="+301"/>
-        <source>Dismiss</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="-296"/>
-        <source>Dismiss this call notice</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+43"/>
-        <source>One member&apos;s identity changed.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>%1 members&apos; identities changed.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <source>Review</source>
-        <translation type="unfinished">Examiner</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Review identity warnings</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Opens the list of members whose identity changed.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+42"/>
-        <source>This room has been upgraded.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <source>Continue in new room</source>
-        <translation type="unfinished">Continuer dans le nouveau salon</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Continue in the new room</source>
-        <translation type="unfinished">Continuer dans le nouveau salon</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Opens the room that replaced this one, joining it first if you are not already a member.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+32"/>
-        <source>This room replaced an earlier one.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+13"/>
-        <source>Previous room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Open the previous room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+79"/>
-        <source>Joining adds the Space to your sidebar and lets you see its rooms. It does not join you to any of its other rooms. Other members of the Space can see that you joined it. You can leave at any time, and you can also join later from this room&apos;s info panel.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>Could not join: %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>This room is in %1. Joining adds the Space to your sidebar; you can leave at any time.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>This room is in a Space you have not joined. Joining adds the Space to your sidebar; you can leave at any time.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Joining…</source>
-        <translation type="unfinished">Adhésion…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Join space</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Join the space this room belongs to</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>Dismiss this notice for this Space</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+39"/>
-        <source>Loaded</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>History</source>
-        <translation type="unfinished">Historique</translation>
-    </message>
-    <message>
-        <location line="+35"/>
-        <source>Jump to date</source>
-        <translation type="unfinished">Aller à une date</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Jump to a date in this room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+19"/>
-        <source>Search this room&apos;s history…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Search visible messages…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Search room history</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Find in loaded messages</source>
-        <translation type="unfinished">Chercher dans les messages chargés</translation>
-    </message>
-    <message>
-        <location line="+31"/>
-        <source>%1 of %2</source>
-        <translation type="unfinished">%1 sur %2</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>No matches</source>
-        <translation type="unfinished">Aucune correspondance</translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>Previous match</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+10"/>
-        <source>Next match</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>Close find</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+19"/>
-        <source>No matches in loaded messages</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Search all rooms for &apos;%1&apos;</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+28"/>
-        <source>Indexed</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Lightning&apos;s own index. Works in encrypted rooms.</source>
-        <translation type="unfinished">L&apos;index propre à Lightning. Fonctionne dans les salons chiffrés.</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Server</source>
-        <translation type="unfinished">Serveur</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Your homeserver&apos;s search. Covers history this device has never seen, and cannot read encrypted rooms.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+44"/>
-        <source>Jump to message from %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+56"/>
-        <source>Searching…</source>
-        <translation type="unfinished">Recherche…</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Loading more…</source>
-        <translation type="unfinished">Chargement…</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>No messages found in this room&apos;s history</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The search could not be completed.</source>
-        <translation type="unfinished">La recherche n&apos;a pas pu aboutir.</translation>
-    </message>
-    <message>
-        <location line="+3069"/>
-        <source>Downloading files…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <location line="+27"/>
-        <location line="+470"/>
-        <source>Loading older messages…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="-468"/>
-        <source>Offline — older messages need the server</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Could not load older messages —</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+23"/>
-        <source>Retry loading older messages</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>Retry</source>
-        <translation type="unfinished">Réessayer</translation>
-    </message>
-    <message>
-        <location line="+128"/>
-        <source>Loading conversation…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+31"/>
-        <source>No messages yet</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>No messages here yet. Say hello.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>No messages here yet. Start the conversation.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>Messages are end-to-end encrypted</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+13"/>
-        <source>Invite people</source>
-        <translation type="unfinished">Inviter des personnes</translation>
-    </message>
-    <message>
-        <location line="+44"/>
-        <source>Jump to first unread message</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Go to where you stopped reading</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+31"/>
-        <source>First unread</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+50"/>
-        <source>Couldn&apos;t find the first unread message</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+29"/>
-        <source>Jump to latest</source>
-        <translation type="unfinished">Aller au plus récent</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Return to the newest message</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+81"/>
+        <location line="-1604"/>
         <location line="+289"/>
         <location line="+1329"/>
         <location line="+77"/>
         <source>Cancel</source>
-        <translation type="unfinished">Annuler</translation>
-    </message>
-    <message numerus="yes">
-        <location line="-1422"/>
-        <source>%n message(s) selected</source>
-        <translation type="unfinished">
-            <numerusform>%n message sélectionné</numerusform>
-            <numerusform>%n messages sélectionnés</numerusform>
-        </translation>
+        <translation>Annuler</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>Tap messages to select them</source>
-        <translation type="unfinished"></translation>
+        <location line="-6801"/>
+        <location line="+65"/>
+        <source>View profile</source>
+        <translation>Voir le profil</translation>
     </message>
     <message>
-        <location line="+22"/>
-        <source>Remove later…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Schedule removal of the selected messages</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Delete…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>Forward…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+496"/>
-        <source>Room added — waiting for the server to confirm.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The room could not be added to this Space.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+13"/>
-        <source>Room removed from this Space. The room itself is untouched.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The room could not be removed — you may not have permission.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>The suggested flag could not be changed — you may not have permission.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+129"/>
-        <source>Choose a banner image</source>
-        <translation type="unfinished">Choisir une image de bannière</translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location line="+6018"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
-        <translation type="unfinished">Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
+        <translation>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>
     <message>
-        <location line="+44"/>
-        <source>Crop the banner</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Show the whole banner</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+16"/>
-        <source>Hide space banners</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+18"/>
-        <source>Change banner</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Add a banner</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+17"/>
-        <source>Remove banner</source>
-        <translation type="unfinished">Supprimer la bannière</translation>
-    </message>
-    <message>
-        <location line="+20"/>
-        <source>The banner could not be saved (%1).</source>
-        <translation type="unfinished">La bannière n&apos;a pas pu être enregistrée (%1).</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+62"/>
-        <source>%n joined room(s)</source>
-        <comment>joined rooms inside a Space</comment>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>%1 • %2 unread</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+19"/>
-        <source>Create room here</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <source>Invite</source>
-        <translation type="unfinished">Inviter</translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>Add existing room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+13"/>
-        <source>Hide people</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>People (%1)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <source>Hide settings</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Space settings</source>
-        <translation type="unfinished">Paramètres de l&apos;espace</translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Show banner</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+28"/>
-        <source>Choose Space avatar</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location line="+288"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</source>
-        <translation type="unfinished">Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</translation>
+        <translation>Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</translation>
     </message>
     <message>
-        <location line="+16"/>
-        <source>Avatar</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+13"/>
-        <source>Change avatar…</source>
-        <translation type="unfinished">Changer l&apos;avatar…</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Change the Space avatar</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+5"/>
+        <location line="+39"/>
         <source>Only Space admins can change this.</source>
-        <translation type="unfinished">Seuls les administrateurs de l&apos;espace peuvent modifier ceci.</translation>
+        <translation>Seuls les administrateurs de l&apos;espace peuvent modifier ceci.</translation>
     </message>
     <message>
-        <location line="+5"/>
-        <source>Remove avatar</source>
-        <translation type="unfinished">Supprimer l&apos;avatar</translation>
+        <location line="+352"/>
+        <source>Leave %1?</source>
+        <translation>Quitter %1 ?</translation>
     </message>
     <message>
-        <location line="+5"/>
-        <source>Remove the Space avatar</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Name</source>
-        <translation type="unfinished">Nom</translation>
-    </message>
-    <message>
-        <location line="+20"/>
-        <source>Rename</source>
-        <translation type="unfinished">Renommer</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Space name</source>
-        <translation type="unfinished">Nom de l&apos;espace</translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Topic</source>
-        <translation type="unfinished">Sujet</translation>
-    </message>
-    <message>
-        <location line="+19"/>
-        <source>Save</source>
-        <translation type="unfinished">Enregistrer</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Space topic</source>
-        <translation type="unfinished">Sujet de l&apos;espace</translation>
-    </message>
-    <message>
-        <location line="+24"/>
-        <location line="+305"/>
-        <source>Leave Space</source>
-        <translation type="unfinished">Quitter l&apos;espace</translation>
-    </message>
-    <message>
-        <location line="-299"/>
-        <source>Leaving does not remove the rooms inside it.</source>
-        <translation type="unfinished">Quitter l&apos;espace ne supprime pas les salons qu&apos;il contient.</translation>
-    </message>
-    <message>
-        <location line="+126"/>
-        <source>People in this Space</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>Members of the Space itself. Its rooms each have their own members.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+29"/>
-        <source>Showing the first 60 of %1.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message numerus="yes">
-        <location line="+28"/>
-        <source>Remove %n room(s) from %1?</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location line="-60"/>
         <location line="+61"/>
         <location line="+87"/>
         <source>this Space</source>
-        <translation type="unfinished"></translation>
+        <translation>cet espace</translation>
     </message>
     <message>
-        <location line="-140"/>
-        <source>The rooms keep existing and you stay in them — they just leave this Space&apos;s list.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+52"/>
-        <source>Leave %1?</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="-79"/>
         <source>The rooms inside stay untouched.</source>
-        <translation type="unfinished"></translation>
+        <translation>Les salons qu&apos;il contient ne sont pas touchés.</translation>
     </message>
     <message>
-        <location line="+14"/>
-        <source>You are the only administrator. If you leave, nobody will be able to change this Space&apos;s settings or manage its rooms and members. Make someone else an administrator first.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+64"/>
+        <location line="+78"/>
         <source>Add a room to %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Ajouter un salon à %1</translation>
     </message>
     <message>
         <location line="+14"/>
         <source>Search your rooms…</source>
-        <translation type="unfinished"></translation>
+        <translation>Rechercher dans vos salons…</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Search rooms to add</source>
-        <translation type="unfinished"></translation>
+        <translation>Rechercher des salons à ajouter</translation>
     </message>
     <message>
         <location line="+8"/>
         <source>No rooms to add.</source>
-        <translation type="unfinished"></translation>
+        <translation>Aucun salon à ajouter.</translation>
     </message>
     <message>
         <location line="+45"/>
         <source>Already added</source>
-        <translation type="unfinished"></translation>
+        <translation>Déjà ajouté</translation>
     </message>
     <message>
         <location line="+8"/>
         <source>Add</source>
-        <translation type="unfinished">Ajouter</translation>
+        <translation>Ajouter</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Add %1 to the Space</source>
-        <translation type="unfinished"></translation>
+        <translation>Ajouter %1 à l&apos;espace</translation>
     </message>
     <message>
         <location line="+17"/>
         <source>Close</source>
-        <translation type="unfinished">Fermer</translation>
+        <translation>Fermer</translation>
     </message>
     <message>
         <location line="+189"/>
         <source>Drop files to attach</source>
-        <translation type="unfinished"></translation>
+        <translation>Déposez des fichiers pour les joindre</translation>
+    </message>
+    <message>
+        <location line="-5951"/>
+        <source>Join space</source>
+        <translation>Rejoindre l&apos;espace</translation>
+    </message>
+    <message>
+        <location line="-286"/>
+        <location line="+301"/>
+        <source>Dismiss</source>
+        <translation>Ignorer</translation>
+    </message>
+    <message>
+        <location line="-4"/>
+        <source>Join the space this room belongs to</source>
+        <translation>Rejoindre l&apos;espace auquel appartient ce salon</translation>
     </message>
 </context>
 <context>

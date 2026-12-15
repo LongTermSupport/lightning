@@ -48265,14 +48265,650 @@ Proposed audience
 <context>
     <name>TimelinePane</name>
     <message>
+        <location filename="../qml/TimelinePane.qml" line="+1068"/>
+        <source>Seen by 1 person</source>
+        <translation>১ জন দেখেছেন</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Seen by %1 people</source>
+        <translation>%1 জন দেখেছেন</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+113"/>
+        <source>…and %n more (names not loaded)</source>
+        <translation>
+            <numerusform>…এবং আরও %n জন (নাম লোড হয়নি)</numerusform>
+            <numerusform>…এবং আরও %n জন (নাম লোড হয়নি)</numerusform>
+        </translation>
+    </message>
+    <message>
         <location filename="../qml/SpaceLobby.qml" line="-520"/>
-        <location filename="../qml/TimelinePane.qml" line="+1585"/>
+        <location filename="../qml/TimelinePane.qml" line="+403"/>
         <location line="+6199"/>
         <source>Space</source>
         <translation>স্পেস</translation>
     </message>
-    <message numerus="yes">
+    <message>
+        <location filename="../qml/TimelinePane.qml" line="-7186"/>
+        <location line="+988"/>
+        <source>Home</source>
+        <translation>হোম</translation>
+    </message>
+    <message>
+        <location line="+47"/>
+        <source>Room encrypted</source>
+        <translation>রুম এনক্রিপ্টেড</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not encrypted</source>
+        <translation>এনক্রিপ্টেড নয়</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Public room</source>
+        <translation>সর্বজনীন রুম</translation>
+    </message>
+    <message>
+        <location line="+47"/>
+        <source>Pane %1 of %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Pane %1 of %2, %3</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+79"/>
+        <source>Start a voice call</source>
+        <translation>একটি ভয়েস কল শুরু করুন</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <location line="+38"/>
+        <location line="+1"/>
+        <location line="+203"/>
+        <source>Call options</source>
+        <translation>কলের বিকল্প</translation>
+    </message>
+    <message>
+        <location line="-170"/>
+        <location line="+2"/>
+        <source>Pinned messages</source>
+        <translation>পিন করা বার্তা</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <location line="+369"/>
+        <source>Show thread replies</source>
+        <translation>থ্রেডের উত্তর দেখান</translation>
+    </message>
+    <message>
+        <location line="-368"/>
+        <source>Hide thread replies</source>
+        <translation>থ্রেডের উত্তর লুকান</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Threads, mention in a thread</source>
+        <translation>থ্রেড, থ্রেডে উল্লেখ</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Threads, unread in a thread</source>
+        <translation>থ্রেড, থ্রেডে অপঠিত</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Threads</source>
+        <translation>থ্রেড</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Mention in a thread</source>
+        <translation>থ্রেডে উল্লেখ</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Unread in a thread</source>
+        <translation>থ্রেডে অপঠিত</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Threads in this room</source>
+        <translation>এই রুমের থ্রেড</translation>
+    </message>
+    <message>
+        <location line="+36"/>
+        <source>Search messages</source>
+        <translation>বার্তা খুঁজুন</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Search room messages</source>
+        <translation>রুমের বার্তা খুঁজুন</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>Members</source>
+        <translation>সদস্য</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Room members</source>
+        <translation>রুমের সদস্য</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <location line="+2"/>
+        <location line="+4445"/>
+        <source>Room information</source>
+        <translation>রুমের তথ্য</translation>
+    </message>
+    <message>
+        <location line="-4434"/>
+        <location line="+1"/>
+        <source>More room actions</source>
+        <translation>রুমের আরও কাজ</translation>
+    </message>
+    <message>
+        <location line="+72"/>
+        <source>Summarize unread… (experimental)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Room knowledge…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Reader mode</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Documents…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>New document…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+34"/>
+        <source>Report room…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Chat background…</source>
+        <translation>চ্যাট ব্যাকগ্রাউন্ড…</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Close pane</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Move pane left</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Move pane right</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+56"/>
+        <source>Thread replies are hidden</source>
+        <translation>থ্রেডের উত্তর লুকানো আছে</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Thread: %1</source>
+        <translation>থ্রেড: %1</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Showing one thread</source>
+        <translation>একটি থ্রেড দেখানো হচ্ছে</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Back to the room</source>
+        <translation>রুমে ফিরে যান</translation>
+    </message>
+    <message>
+        <location line="+188"/>
+        <location line="+7"/>
+        <source>Redial</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Dismiss this call notice</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+43"/>
+        <source>One member&apos;s identity changed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>%1 members&apos; identities changed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Review</source>
+        <translation type="unfinished">পর্যালোচনা করুন</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Review identity warnings</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Opens the list of members whose identity changed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+42"/>
+        <source>This room has been upgraded.</source>
+        <translation>এই রুমটি আপগ্রেড করা হয়েছে।</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Continue in new room</source>
+        <translation>নতুন রুমে চালিয়ে যান</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Continue in the new room</source>
+        <translation>নতুন রুমে চালিয়ে যান</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Opens the room that replaced this one, joining it first if you are not already a member.</source>
+        <translation>যে রুমটি এটির স্থান নিয়েছে সেটি খোলে; আপনি সদস্য না হলে আগে যোগ দেয়।</translation>
+    </message>
+    <message>
+        <location line="+32"/>
+        <source>This room replaced an earlier one.</source>
+        <translation>এই রুমটি আগের একটি রুমের স্থান নিয়েছে।</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Previous room</source>
+        <translation>আগের রুম</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Open the previous room</source>
+        <translation>আগের রুম খুলুন</translation>
+    </message>
+    <message>
+        <location line="+79"/>
+        <source>Joining adds the Space to your sidebar and lets you see its rooms. It does not join you to any of its other rooms. Other members of the Space can see that you joined it. You can leave at any time, and you can also join later from this room&apos;s info panel.</source>
+        <translation>যোগ দিলে স্পেসটি আপনার সাইডবারে যোগ হয় এবং আপনি এর রুমগুলো দেখতে পান। এটি আপনাকে এর অন্য কোনো রুমে যোগ করে না। স্পেসের অন্য সদস্যরা দেখতে পারেন যে আপনি যোগ দিয়েছেন। আপনি যেকোনো সময় ছেড়ে যেতে পারেন, এবং পরে এই রুমের তথ্য প্যানেল থেকেও যোগ দিতে পারেন।</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Could not join: %1</source>
+        <translation>যোগ দেওয়া যায়নি: %1</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>This room is in %1. Joining adds the Space to your sidebar; you can leave at any time.</source>
+        <translation>এই রুমটি %1-এ আছে। যোগ দিলে স্পেসটি আপনার সাইডবারে যোগ হয়; আপনি যেকোনো সময় ছেড়ে যেতে পারেন।</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>This room is in a Space you have not joined. Joining adds the Space to your sidebar; you can leave at any time.</source>
+        <translation>এই রুমটি এমন একটি স্পেসে আছে যাতে আপনি যোগ দেননি। যোগ দিলে স্পেসটি আপনার সাইডবারে যোগ হয়; আপনি যেকোনো সময় ছেড়ে যেতে পারেন।</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Joining…</source>
+        <translation>যোগ দেওয়া হচ্ছে…</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>Dismiss this notice for this Space</source>
+        <translation>এই স্পেসের জন্য এই নোটিশটি বন্ধ করুন</translation>
+    </message>
+    <message>
+        <location line="+39"/>
+        <source>Loaded</source>
+        <translation>লোড হওয়া</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>History</source>
+        <translation>ইতিহাস</translation>
+    </message>
+    <message>
+        <location line="+35"/>
+        <source>Jump to date</source>
+        <translation>তারিখে যান</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Jump to a date in this room</source>
+        <translation>এই রুমের একটি তারিখে যান</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>Search this room&apos;s history…</source>
+        <translation>এই রুমের ইতিহাসে খুঁজুন…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Search visible messages…</source>
+        <translation>দৃশ্যমান বার্তায় খুঁজুন…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Search room history</source>
+        <translation>রুমের ইতিহাসে খুঁজুন</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Find in loaded messages</source>
+        <translation>লোড হওয়া বার্তায় খুঁজুন</translation>
+    </message>
+    <message>
+        <location line="+31"/>
+        <source>%1 of %2</source>
+        <translation>%2-এর %1</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>No matches</source>
+        <translation>কোনো মিল নেই</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Previous match</source>
+        <translation>আগের মিল</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Next match</source>
+        <translation>পরের মিল</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Close find</source>
+        <translation>খোঁজা বন্ধ করুন</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>No matches in loaded messages</source>
+        <translation>লোড হওয়া বার্তায় কিছু মেলেনি</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Search all rooms for &apos;%1&apos;</source>
+        <translation>সব রুমে &apos;%1&apos; খুঁজুন</translation>
+    </message>
+    <message>
+        <location line="+28"/>
+        <source>Indexed</source>
+        <translation>ইনডেক্স করা</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Lightning&apos;s own index. Works in encrypted rooms.</source>
+        <translation>Lightning-এর নিজস্ব ইনডেক্স। এনক্রিপ্টেড রুমে কাজ করে।</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Server</source>
+        <translation>সার্ভার</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Your homeserver&apos;s search. Covers history this device has never seen, and cannot read encrypted rooms.</source>
+        <translation>আপনার হোমসার্ভারের সার্চ। এই ডিভাইস কখনও দেখেনি এমন ইতিহাসও ধরে, কিন্তু এনক্রিপ্টেড রুম পড়তে পারে না।</translation>
+    </message>
+    <message>
+        <location line="+44"/>
+        <source>Jump to message from %1</source>
+        <translation>%1-এর বার্তায় যান</translation>
+    </message>
+    <message>
+        <location line="+56"/>
+        <source>Searching…</source>
+        <translation>খোঁজা হচ্ছে…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Loading more…</source>
+        <translation>আরও লোড হচ্ছে…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>No messages found in this room&apos;s history</source>
+        <translation>এই রুমের ইতিহাসে কোনো বার্তা পাওয়া যায়নি</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The search could not be completed.</source>
+        <translation>অনুসন্ধান সম্পূর্ণ করা যায়নি।</translation>
+    </message>
+    <message>
+        <location line="+3069"/>
+        <location line="+27"/>
+        <location line="+470"/>
+        <source>Loading older messages…</source>
+        <translation>পুরনো বার্তা লোড হচ্ছে…</translation>
+    </message>
+    <message>
+        <location line="-497"/>
+        <source>Downloading files…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>Offline — older messages need the server</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Could not load older messages —</source>
+        <translation>পুরনো বার্তা লোড করা যায়নি —</translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>Retry loading older messages</source>
+        <translation>পুরনো বার্তা আবার লোড করার চেষ্টা করুন</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Retry</source>
+        <translation>আবার চেষ্টা করুন</translation>
+    </message>
+    <message>
         <location line="+128"/>
+        <source>Loading conversation…</source>
+        <translation>আলাপ লোড হচ্ছে…</translation>
+    </message>
+    <message>
+        <location line="+31"/>
+        <source>No messages yet</source>
+        <translation>এখনও কোনো বার্তা নেই</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>No messages here yet. Say hello.</source>
+        <translation>এখানে এখনও কোনো বার্তা নেই। হ্যালো বলুন।</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>No messages here yet. Start the conversation.</source>
+        <translation>এখানে এখনও কোনো বার্তা নেই। আলাপ শুরু করুন।</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Messages are end-to-end encrypted</source>
+        <translation>বার্তা প্রান্ত-থেকে-প্রান্ত এনক্রিপ্টেড</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Invite people</source>
+        <translation>লোক আমন্ত্রণ করুন</translation>
+    </message>
+    <message>
+        <location line="+44"/>
+        <source>Jump to first unread message</source>
+        <translation>প্রথম অপঠিত বার্তায় যান</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Go to where you stopped reading</source>
+        <translation>যেখানে পড়া থামিয়েছিলেন সেখানে যান</translation>
+    </message>
+    <message>
+        <location line="+31"/>
+        <source>First unread</source>
+        <translation>প্রথম অপঠিত</translation>
+    </message>
+    <message>
+        <location line="+50"/>
+        <source>Couldn&apos;t find the first unread message</source>
+        <translation>প্রথম অপঠিত মেসেজটি খুঁজে পাওয়া যায়নি</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>Jump to latest</source>
+        <translation>সর্বশেষে যান</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Return to the newest message</source>
+        <translation>সর্বশেষ বার্তায় ফিরুন</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+354"/>
+        <source>%n message(s) selected</source>
+        <translation>
+            <numerusform>%nটি বার্তা নির্বাচিত</numerusform>
+            <numerusform>%nটি বার্তা নির্বাচিত</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Tap messages to select them</source>
+        <translation>বার্তা বাছতে সেগুলোতে ট্যাপ করুন</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Remove later…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Schedule removal of the selected messages</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Delete…</source>
+        <translation>মুছুন…</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Forward…</source>
+        <translation>ফরওয়ার্ড করুন…</translation>
+    </message>
+    <message>
+        <location line="+496"/>
+        <source>Room added — waiting for the server to confirm.</source>
+        <translation>রুম যোগ হয়েছে — সার্ভারের নিশ্চিতকরণের অপেক্ষায়।</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The room could not be added to this Space.</source>
+        <translation>রুমটি এই স্পেসে যোগ করা যায়নি।</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Room removed from this Space. The room itself is untouched.</source>
+        <translation>রুমটি এই স্পেস থেকে সরানো হয়েছে। রুমটি নিজে অক্ষত।</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The room could not be removed — you may not have permission.</source>
+        <translation>রুমটি সরানো যায়নি — আপনার অনুমতি না-ও থাকতে পারে।</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>The suggested flag could not be changed — you may not have permission.</source>
+        <translation>“প্রস্তাবিত” চিহ্নটি বদলানো যায়নি — আপনার অনুমতি না-ও থাকতে পারে।</translation>
+    </message>
+    <message>
+        <location line="+129"/>
+        <source>Choose a banner image</source>
+        <translation>একটি ব্যানার ছবি বেছে নিন</translation>
+    </message>
+    <message>
+        <location line="+47"/>
+        <source>Crop the banner</source>
+        <translation>ব্যানার কাটুন</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Show the whole banner</source>
+        <translation>পুরো ব্যানার দেখান</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>Hide space banners</source>
+        <translation>স্থান ব্যানার লুকান</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Change banner</source>
+        <translation>ব্যানার পরিবর্তন করুন</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Add a banner</source>
+        <translation>একটি ব্যানার যোগ করুন</translation>
+    </message>
+    <message>
+        <location line="+17"/>
+        <source>Remove banner</source>
+        <translation>ব্যানার সরান</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>The banner could not be saved (%1).</source>
+        <translation>ব্যানারটি সংরক্ষণ করা যায়নি (%1)।</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+501"/>
+        <source>Remove %n room(s) from %1?</source>
+        <translation>
+            <numerusform>%1 থেকে %nটি রুম সরাবেন?</numerusform>
+            <numerusform>%1 থেকে %nটি রুম সরাবেন?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+85"/>
+        <source>You are the only administrator. If you leave, nobody will be able to change this Space&apos;s settings or manage its rooms and members. Make someone else an administrator first.</source>
+        <translation>আপনিই একমাত্র অ্যাডমিনিস্ট্রেটর। আপনি চলে গেলে কেউ এই স্পেসের সেটিংস বদলাতে বা এর রুম ও সদস্যদের পরিচালনা করতে পারবে না। আগে অন্য কাউকে অ্যাডমিনিস্ট্রেটর করুন।</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../qml/SpaceLobby.qml" line="+128"/>
         <source>%n room(s)</source>
         <comment>rooms inside a Space</comment>
         <translation>
@@ -48280,8 +48916,148 @@ Proposed audience
             <numerusform>%n রুম</numerusform>
         </translation>
     </message>
+    <message numerus="yes">
+        <location filename="../qml/TimelinePane.qml" line="-524"/>
+        <source>%n joined room(s)</source>
+        <comment>joined rooms inside a Space</comment>
+        <translation>
+            <numerusform>%n টি যোগ দেওয়া রুম</numerusform>
+            <numerusform>%n টি যোগ দেওয়া রুম</numerusform>
+        </translation>
+    </message>
     <message>
-        <location line="-310"/>
+        <location line="+3"/>
+        <source>%1 • %2 unread</source>
+        <translation>%1 • %2টি অপঠিত</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>Create room here</source>
+        <translation>এখানে রুম তৈরি করুন</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Invite</source>
+        <translation>আমন্ত্রণ করুন</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Add existing room</source>
+        <translation>বিদ্যমান রুম যোগ করুন</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Hide people</source>
+        <translation>লোক লুকান</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>People (%1)</source>
+        <translation>লোক (%1)</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Hide settings</source>
+        <translation>সেটিংস লুকান</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Space settings</source>
+        <translation>স্পেস সেটিংস</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Show banner</source>
+        <translation>ব্যানার দেখান</translation>
+    </message>
+    <message>
+        <location line="+295"/>
+        <source>People in this Space</source>
+        <translation>এই স্পেসের লোক</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Members of the Space itself. Its rooms each have their own members.</source>
+        <translation>স্পেসেরই সদস্য। এর প্রতিটি রুমের নিজস্ব সদস্য আছে।</translation>
+    </message>
+    <message>
+        <location line="+29"/>
+        <source>Showing the first 60 of %1.</source>
+        <translation>%1 জনের মধ্যে প্রথম ৬০ জন দেখানো হচ্ছে।</translation>
+    </message>
+    <message>
+        <location line="-304"/>
+        <source>Choose Space avatar</source>
+        <translation>স্পেসের অবতার বেছে নিন</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>Avatar</source>
+        <translation>অবতার</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Change avatar…</source>
+        <translation>অবতার বদলান…</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Change the Space avatar</source>
+        <translation>স্পেসের অবতার বদলান</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Remove avatar</source>
+        <translation>অবতার সরান</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Remove the Space avatar</source>
+        <translation>স্পেসের অবতার সরান</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Name</source>
+        <translation>নাম</translation>
+    </message>
+    <message>
+        <location line="+23"/>
+        <source>Space name</source>
+        <translation>স্পেসের নাম</translation>
+    </message>
+    <message>
+        <location line="-3"/>
+        <source>Rename</source>
+        <translation>নাম বদলান</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Topic</source>
+        <translation>বিষয়</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Space topic</source>
+        <translation>স্পেসের বিষয়</translation>
+    </message>
+    <message>
+        <location line="-3"/>
+        <source>Save</source>
+        <translation>সংরক্ষণ করুন</translation>
+    </message>
+    <message>
+        <location line="+27"/>
+        <location line="+305"/>
+        <source>Leave Space</source>
+        <translation>স্পেস ছাড়ুন</translation>
+    </message>
+    <message>
+        <location line="-299"/>
+        <source>Leaving does not remove the rooms inside it.</source>
+        <translation>ছাড়লে এর ভেতরের রুমগুলি সরে যায় না।</translation>
+    </message>
+    <message>
+        <location filename="../qml/SpaceLobby.qml" line="-310"/>
         <source>ROOMS AND SPACES</source>
         <translation>রুম ও স্পেস</translation>
     </message>
@@ -48295,7 +49071,7 @@ Proposed audience
     </message>
     <message>
         <location line="+21"/>
-        <location filename="../qml/TimelinePane.qml" line="+495"/>
+        <location filename="../qml/TimelinePane.qml" line="+222"/>
         <source>Remove</source>
         <translation>সরান</translation>
     </message>
@@ -48395,892 +49171,116 @@ Proposed audience
         <translation>%1 নির্বাচন করুন</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7858"/>
-        <location line="+988"/>
-        <source>Home</source>
-        <translation type="unfinished">হোম</translation>
+        <location filename="../qml/TimelinePane.qml" line="-198"/>
+        <source>The rooms keep existing and you stay in them — they just leave this Space&apos;s list.</source>
+        <translation>রুমগুলি থেকেই যায় এবং আপনি সেগুলিতেই থাকেন — কেবল এই স্পেসের তালিকা থেকে সরে যায়।</translation>
     </message>
     <message>
-        <location line="-518"/>
-        <source>Seen by 1 person</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Seen by %1 people</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message numerus="yes">
-        <location line="+113"/>
-        <source>…and %n more (names not loaded)</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+366"/>
-        <location line="+65"/>
-        <source>View profile</source>
-        <translation type="unfinished">প্রোফাইল দেখুন</translation>
-    </message>
-    <message>
-        <location line="+20"/>
-        <source>Room encrypted</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Not encrypted</source>
-        <translation type="unfinished">এনক্রিপ্টেড নয়</translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>Public room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+47"/>
-        <source>Pane %1 of %2</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>Pane %1 of %2, %3</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+79"/>
-        <source>Start a voice call</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <location line="+38"/>
-        <location line="+1"/>
-        <location line="+203"/>
-        <source>Call options</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="-170"/>
-        <location line="+2"/>
-        <source>Pinned messages</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+20"/>
-        <location line="+369"/>
-        <source>Show thread replies</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="-368"/>
-        <source>Hide thread replies</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+21"/>
-        <source>Threads, mention in a thread</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Threads, unread in a thread</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Threads</source>
-        <translation type="unfinished">থ্রেড</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Mention in a thread</source>
-        <translation type="unfinished">থ্রেডে উল্লেখ</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Unread in a thread</source>
-        <translation type="unfinished">থ্রেডে অপঠিত</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Threads in this room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+36"/>
-        <source>Search messages</source>
-        <translation type="unfinished">বার্তা খুঁজুন</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Search room messages</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+16"/>
-        <source>Members</source>
-        <translation type="unfinished">সদস্য</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Room members</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+16"/>
-        <location line="+2"/>
-        <location line="+4445"/>
-        <source>Room information</source>
-        <translation type="unfinished">রুমের তথ্য</translation>
-    </message>
-    <message>
-        <location line="-4434"/>
-        <location line="+1"/>
-        <source>More room actions</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+72"/>
-        <source>Summarize unread… (experimental)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Room knowledge…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>Reader mode</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>Documents…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <source>New document…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+34"/>
-        <source>Report room…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>Chat background…</source>
-        <translation type="unfinished">চ্যাট ব্যাকগ্রাউন্ড…</translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>Close pane</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>Move pane left</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <source>Move pane right</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+56"/>
-        <source>Thread replies are hidden</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Thread: %1</source>
-        <translation type="unfinished">থ্রেড: %1</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Showing one thread</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>Back to the room</source>
-        <translation type="unfinished">রুমে ফিরে যান</translation>
-    </message>
-    <message>
-        <location line="+188"/>
-        <location line="+7"/>
-        <source>Redial</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <location line="+301"/>
-        <source>Dismiss</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="-296"/>
-        <source>Dismiss this call notice</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+43"/>
-        <source>One member&apos;s identity changed.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>%1 members&apos; identities changed.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <source>Review</source>
-        <translation type="unfinished">পর্যালোচনা করুন</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Review identity warnings</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Opens the list of members whose identity changed.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+42"/>
-        <source>This room has been upgraded.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <source>Continue in new room</source>
-        <translation type="unfinished">নতুন রুমে চালিয়ে যান</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Continue in the new room</source>
-        <translation type="unfinished">নতুন রুমে চালিয়ে যান</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Opens the room that replaced this one, joining it first if you are not already a member.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+32"/>
-        <source>This room replaced an earlier one.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+13"/>
-        <source>Previous room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <source>Open the previous room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+79"/>
-        <source>Joining adds the Space to your sidebar and lets you see its rooms. It does not join you to any of its other rooms. Other members of the Space can see that you joined it. You can leave at any time, and you can also join later from this room&apos;s info panel.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>Could not join: %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>This room is in %1. Joining adds the Space to your sidebar; you can leave at any time.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>This room is in a Space you have not joined. Joining adds the Space to your sidebar; you can leave at any time.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Joining…</source>
-        <translation type="unfinished">যোগ দেওয়া হচ্ছে…</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Join space</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+11"/>
-        <source>Join the space this room belongs to</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>Dismiss this notice for this Space</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+39"/>
-        <source>Loaded</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>History</source>
-        <translation type="unfinished">ইতিহাস</translation>
-    </message>
-    <message>
-        <location line="+35"/>
-        <source>Jump to date</source>
-        <translation type="unfinished">তারিখে যান</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Jump to a date in this room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+19"/>
-        <source>Search this room&apos;s history…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Search visible messages…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Search room history</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Find in loaded messages</source>
-        <translation type="unfinished">লোড হওয়া বার্তায় খুঁজুন</translation>
-    </message>
-    <message>
-        <location line="+31"/>
-        <source>%1 of %2</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>No matches</source>
-        <translation type="unfinished">কোনো মিল নেই</translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>Previous match</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+10"/>
-        <source>Next match</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>Close find</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+19"/>
-        <source>No matches in loaded messages</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Search all rooms for &apos;%1&apos;</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+28"/>
-        <source>Indexed</source>
-        <translation type="unfinished">ইনডেক্স করা</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Lightning&apos;s own index. Works in encrypted rooms.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Server</source>
-        <translation type="unfinished">সার্ভার</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Your homeserver&apos;s search. Covers history this device has never seen, and cannot read encrypted rooms.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+44"/>
-        <source>Jump to message from %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+56"/>
-        <source>Searching…</source>
-        <translation type="unfinished">খোঁজা হচ্ছে…</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>Loading more…</source>
-        <translation type="unfinished">আরও লোড হচ্ছে…</translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>No messages found in this room&apos;s history</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The search could not be completed.</source>
-        <translation type="unfinished">অনুসন্ধান সম্পূর্ণ করা যায়নি।</translation>
-    </message>
-    <message>
-        <location line="+3069"/>
-        <source>Downloading files…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <location line="+27"/>
-        <location line="+470"/>
-        <source>Loading older messages…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="-468"/>
-        <source>Offline — older messages need the server</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Could not load older messages —</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+23"/>
-        <source>Retry loading older messages</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>Retry</source>
-        <translation type="unfinished">আবার চেষ্টা করুন</translation>
-    </message>
-    <message>
-        <location line="+128"/>
-        <source>Loading conversation…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+31"/>
-        <source>No messages yet</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>No messages here yet. Say hello.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>No messages here yet. Start the conversation.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>Messages are end-to-end encrypted</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+13"/>
-        <source>Invite people</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+44"/>
-        <source>Jump to first unread message</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Go to where you stopped reading</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+31"/>
-        <source>First unread</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+50"/>
-        <source>Couldn&apos;t find the first unread message</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+29"/>
-        <source>Jump to latest</source>
-        <translation type="unfinished">সর্বশেষে যান</translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Return to the newest message</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+81"/>
+        <location line="-1604"/>
         <location line="+289"/>
         <location line="+1329"/>
         <location line="+77"/>
         <source>Cancel</source>
-        <translation type="unfinished">বাতিল</translation>
-    </message>
-    <message numerus="yes">
-        <location line="-1422"/>
-        <source>%n message(s) selected</source>
-        <translation type="unfinished">
-            <numerusform>%nটি বার্তা নির্বাচিত</numerusform>
-            <numerusform>%nটি বার্তা নির্বাচিত</numerusform>
-        </translation>
+        <translation>বাতিল</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>Tap messages to select them</source>
-        <translation type="unfinished"></translation>
+        <location line="-6801"/>
+        <location line="+65"/>
+        <source>View profile</source>
+        <translation>প্রোফাইল দেখুন</translation>
     </message>
     <message>
-        <location line="+22"/>
-        <source>Remove later…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Schedule removal of the selected messages</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Delete…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+15"/>
-        <source>Forward…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+496"/>
-        <source>Room added — waiting for the server to confirm.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The room could not be added to this Space.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+13"/>
-        <source>Room removed from this Space. The room itself is untouched.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
-        <source>The room could not be removed — you may not have permission.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>The suggested flag could not be changed — you may not have permission.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+129"/>
-        <source>Choose a banner image</source>
-        <translation type="unfinished">একটি ব্যানার ছবি বেছে নিন</translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location line="+6018"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
-        <translation type="unfinished">ছবি (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
+        <translation>ছবি (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>
     <message>
-        <location line="+44"/>
-        <source>Crop the banner</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>Show the whole banner</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+16"/>
-        <source>Hide space banners</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+18"/>
-        <source>Change banner</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Add a banner</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+17"/>
-        <source>Remove banner</source>
-        <translation type="unfinished">ব্যানার সরান</translation>
-    </message>
-    <message>
-        <location line="+20"/>
-        <source>The banner could not be saved (%1).</source>
-        <translation type="unfinished">ব্যানারটি সংরক্ষণ করা যায়নি (%1)।</translation>
-    </message>
-    <message numerus="yes">
-        <location line="+62"/>
-        <source>%n joined room(s)</source>
-        <comment>joined rooms inside a Space</comment>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>%1 • %2 unread</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+19"/>
-        <source>Create room here</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <source>Invite</source>
-        <translation type="unfinished">আমন্ত্রণ করুন</translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>Add existing room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+13"/>
-        <source>Hide people</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+1"/>
-        <source>People (%1)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+14"/>
-        <source>Hide settings</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+0"/>
-        <source>Space settings</source>
-        <translation type="unfinished">স্পেস সেটিংস</translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Show banner</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+28"/>
-        <source>Choose Space avatar</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
+        <location line="+288"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</source>
-        <translation type="unfinished">ছবি (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</translation>
+        <translation>ছবি (*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg)</translation>
     </message>
     <message>
-        <location line="+16"/>
-        <source>Avatar</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+13"/>
-        <source>Change avatar…</source>
-        <translation type="unfinished">অবতার বদলান…</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Change the Space avatar</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+5"/>
+        <location line="+39"/>
         <source>Only Space admins can change this.</source>
-        <translation type="unfinished">শুধু স্পেস অ্যাডমিনরা এটি বদলাতে পারেন।</translation>
+        <translation>শুধু স্পেস অ্যাডমিনরা এটি বদলাতে পারেন।</translation>
     </message>
     <message>
-        <location line="+5"/>
-        <source>Remove avatar</source>
-        <translation type="unfinished">অবতার সরান</translation>
+        <location line="+352"/>
+        <source>Leave %1?</source>
+        <translation>%1 ছাড়বেন?</translation>
     </message>
     <message>
-        <location line="+5"/>
-        <source>Remove the Space avatar</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Name</source>
-        <translation type="unfinished">নাম</translation>
-    </message>
-    <message>
-        <location line="+20"/>
-        <source>Rename</source>
-        <translation type="unfinished">নাম বদলান</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Space name</source>
-        <translation type="unfinished">স্পেসের নাম</translation>
-    </message>
-    <message>
-        <location line="+9"/>
-        <source>Topic</source>
-        <translation type="unfinished">বিষয়</translation>
-    </message>
-    <message>
-        <location line="+19"/>
-        <source>Save</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Space topic</source>
-        <translation type="unfinished">স্পেসের বিষয়</translation>
-    </message>
-    <message>
-        <location line="+24"/>
-        <location line="+305"/>
-        <source>Leave Space</source>
-        <translation type="unfinished">স্পেস ছাড়ুন</translation>
-    </message>
-    <message>
-        <location line="-299"/>
-        <source>Leaving does not remove the rooms inside it.</source>
-        <translation type="unfinished">ছাড়লে এর ভেতরের রুমগুলি সরে যায় না।</translation>
-    </message>
-    <message>
-        <location line="+126"/>
-        <source>People in this Space</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+8"/>
-        <source>Members of the Space itself. Its rooms each have their own members.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+29"/>
-        <source>Showing the first 60 of %1.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message numerus="yes">
-        <location line="+28"/>
-        <source>Remove %n room(s) from %1?</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location line="-60"/>
         <location line="+61"/>
         <location line="+87"/>
         <source>this Space</source>
-        <translation type="unfinished"></translation>
+        <translation>এই স্পেস</translation>
     </message>
     <message>
-        <location line="-140"/>
-        <source>The rooms keep existing and you stay in them — they just leave this Space&apos;s list.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+52"/>
-        <source>Leave %1?</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+9"/>
+        <location line="-79"/>
         <source>The rooms inside stay untouched.</source>
-        <translation type="unfinished"></translation>
+        <translation>ভেতরের রুমগুলি অক্ষত থাকে।</translation>
     </message>
     <message>
-        <location line="+14"/>
-        <source>You are the only administrator. If you leave, nobody will be able to change this Space&apos;s settings or manage its rooms and members. Make someone else an administrator first.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+64"/>
+        <location line="+78"/>
         <source>Add a room to %1</source>
-        <translation type="unfinished"></translation>
+        <translation>%1-এ একটি রুম যোগ করুন</translation>
     </message>
     <message>
         <location line="+14"/>
         <source>Search your rooms…</source>
-        <translation type="unfinished"></translation>
+        <translation>আপনার রুমগুলিতে খুঁজুন…</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Search rooms to add</source>
-        <translation type="unfinished"></translation>
+        <translation>যোগ করার মতো রুম খুঁজুন</translation>
     </message>
     <message>
         <location line="+8"/>
         <source>No rooms to add.</source>
-        <translation type="unfinished"></translation>
+        <translation>যোগ করার মতো কোনো রুম নেই।</translation>
     </message>
     <message>
         <location line="+45"/>
         <source>Already added</source>
-        <translation type="unfinished"></translation>
+        <translation>ইতিমধ্যেই যোগ করা</translation>
     </message>
     <message>
         <location line="+8"/>
         <source>Add</source>
-        <translation type="unfinished">যোগ করুন</translation>
+        <translation>যোগ করুন</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Add %1 to the Space</source>
-        <translation type="unfinished"></translation>
+        <translation>%1-কে স্পেসে যোগ করুন</translation>
     </message>
     <message>
         <location line="+17"/>
         <source>Close</source>
-        <translation type="unfinished">বন্ধ করুন</translation>
+        <translation>বন্ধ করুন</translation>
     </message>
     <message>
         <location line="+189"/>
         <source>Drop files to attach</source>
-        <translation type="unfinished"></translation>
+        <translation>সংযুক্ত করতে ফাইল ছেড়ে দিন</translation>
+    </message>
+    <message>
+        <location line="-5951"/>
+        <source>Join space</source>
+        <translation>স্পেসে যোগ দিন</translation>
+    </message>
+    <message>
+        <location line="-286"/>
+        <location line="+301"/>
+        <source>Dismiss</source>
+        <translation>বাতিল করুন</translation>
+    </message>
+    <message>
+        <location line="-4"/>
+        <source>Join the space this room belongs to</source>
+        <translation>এই রুম যে স্পেসের অংশ তাতে যোগ দিন</translation>
     </message>
 </context>
 <context>
