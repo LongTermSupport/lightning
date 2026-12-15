@@ -5578,6 +5578,7 @@ pub unsafe extern "C" fn mx_rust_recover_from_backup(
                 }
             };
             if marker.mutation_started().is_err() {
+                marker.finish_before_change();
                 enqueue_recover_start_failure(
                     &events, &client, lifecycle, verified_before,
                 )
@@ -5585,8 +5586,8 @@ pub unsafe extern "C" fn mx_rust_recover_from_backup(
                 return;
             }
             if !timelines.lifecycle_current(lifecycle) {
-                // Leave the claimed record for the next start to reconcile
-                // instead of deleting an interruption record on retirement.
+                // recover() has not run yet, so put back the record this claim replaced.
+                marker.finish_restoring_previous();
                 return;
             }
 
@@ -5666,7 +5667,7 @@ pub unsafe extern "C" fn mx_rust_recover_from_backup(
                         let _ = marker.result_known(post.facts.ssss_key_id.clone());
                     }
                     let notice = if before_import {
-                        marker.finish();
+                        marker.finish_restoring_previous();
                         recovery::RecoveryReconciliation::NoChange
                     } else {
                         drop(marker);

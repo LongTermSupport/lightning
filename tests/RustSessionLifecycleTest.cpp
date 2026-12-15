@@ -260,6 +260,10 @@ void RustSessionLifecycleTest::aPasswordSignInFailureNeverShowsTheBackendsMessag
     QVERIFY2(notFound.contains(QLatin1String("@name:example.org")), qPrintable(notFound));
     QCOMPARE(passwordText(QStringLiteral("http_403_M_FORBIDDEN"), backend),
              QStringLiteral("Wrong username or password."));
+    QCOMPARE(passwordText(QStringLiteral("http_429_rate_limited"), backend),
+             QStringLiteral("Too many attempts. Wait a minute and try again."));
+    QCOMPARE(passwordText(QStringLiteral("http_429_no_errcode"), backend),
+             QStringLiteral("Too many attempts. Wait a minute and try again."));
     QCOMPARE(passwordText(QStringLiteral("connect"), backend),
              QStringLiteral("Can't reach the server. Check your connection and try again."));
 

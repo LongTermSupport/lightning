@@ -72,7 +72,8 @@ inline QString passwordText(const QString &reason, const QString &message)
             "There is no account with that username on this server. Check the "
             "username, or sign in with your full Matrix ID, like "
             "@name:example.org.");
-    if (reason.contains(QLatin1String("M_LIMIT_EXCEEDED")))
+    if (reason.contains(QLatin1String("M_LIMIT_EXCEEDED"))
+        || reason.contains(QLatin1String("http_429")))
         return QCoreApplication::translate(
             "RustSdkMatrixClient", "Too many attempts. Wait a minute and try again.");
     if (reason.contains(QLatin1String("M_USER_DEACTIVATED")))

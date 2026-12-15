@@ -186,6 +186,9 @@ import QtQuick
 import QtQuick.Controls
 import MatrixClient
 Item {
+    property color themeOnline: AppTheme.presenceDot
+    property color themeAway: AppTheme.presenceAway
+    property color themeOffline: AppTheme.presenceOffline
     PresenceDot { objectName: "theDot"; userId: "@x:example.org"; dotSize: 10 }
 }
 )QML"));
@@ -193,21 +196,56 @@ Item {
         auto *disc = item("theDot")->findChild<QQuickItem *>(
             QStringLiteral("presenceDotDisc"));
         QVERIFY(disc);
+        const QColor themeOnline =
+            m_scene->property("themeOnline").value<QColor>();
+        const QColor themeAway =
+            m_scene->property("themeAway").value<QColor>();
+        const QColor themeOffline =
+            m_scene->property("themeOffline").value<QColor>();
+        QVERIFY(themeOnline.isValid() && themeAway.isValid()
+                && themeOffline.isValid());
+        QVERIFY2(themeAway.red() != themeOnline.red()
+                     || themeAway.green() != themeOnline.green()
+                     || themeAway.blue() != themeOnline.blue(),
+                 "away and online themes must differ");
 
         const QColor online = disc->property("color").value<QColor>();
         QCOMPARE(online.alphaF(), 1.0);
+        QVERIFY2(online.red() == themeOnline.red()
+                     && online.green() == themeOnline.green()
+                     && online.blue() == themeOnline.blue(),
+                 qPrintable(online.name() + QStringLiteral(" vs ")
+                            + themeOnline.name()));
+        QCOMPARE(ringBorderWidth(disc), 0);
 
         m_presence.m_state = QStringLiteral("unavailable");
         m_presence.setRevision(m_presence.revision() + 1);
         const QColor away = disc->property("color").value<QColor>();
-        QVERIFY2(away.alphaF() > 0.0 && away.alphaF() < 1.0,
+        QVERIFY2(away.alphaF() > 0.5 && away.alphaF() < 0.6,
                  qPrintable(QString::number(away.alphaF())));
+        QVERIFY2(away.red() == themeAway.red()
+                     && away.green() == themeAway.green()
+                     && away.blue() == themeAway.blue(),
+                 qPrintable(away.name() + QStringLiteral(" vs ")
+                            + themeAway.name()));
+        QVERIFY2(away.red() != online.red() || away.green() != online.green()
+                     || away.blue() != online.blue(),
+                 "away disc must not carry the online colour");
+        QCOMPARE(ringBorderWidth(disc), 0);
 
         m_presence.m_state = QStringLiteral("offline");
         m_presence.setRevision(m_presence.revision() + 1);
         const QColor offline = disc->property("color").value<QColor>();
         QCOMPARE(offline.alphaF(), 0.0);
         QVERIFY(ringBorderWidth(disc) > 0);
+        auto *border = disc->property("border").value<QObject *>();
+        QVERIFY(border);
+        const QColor borderColor = border->property("color").value<QColor>();
+        QVERIFY2(borderColor.red() == themeOffline.red()
+                     && borderColor.green() == themeOffline.green()
+                     && borderColor.blue() == themeOffline.blue(),
+                 qPrintable(borderColor.name() + QStringLiteral(" vs ")
+                            + themeOffline.name()));
     }
 };
 

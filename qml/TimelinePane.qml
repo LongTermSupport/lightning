@@ -1493,6 +1493,9 @@ Rectangle {
                     var budget = width
                                  - (roomHeaderAvatar.visible
                                     ? roomHeaderAvatar.size + spacing : 0)
+                                 - (startVoiceCallButton.offered
+                                    ? spacing + callFormatChevron.implicitWidth
+                                      - AppTheme.spacing4 : 0)
                                  - 2 * spacing
                                  - identityFloor
                     return Math.max(
@@ -1735,7 +1738,10 @@ Rectangle {
                     readonly property var foldedActions: {
                         var live = []
                         for (var i = 0; i < actionButtons.length; ++i)
-                            if (actionButtons[i].available)
+                            if (actionButtons[i].available
+                                || (actionButtons[i].objectName
+                                    === "startVoiceCallButton"
+                                    && actionButtons[i].offered))
                                 live.push(actionButtons[i].objectName)
                         var keep = Math.max(0, header.actionSlots - 1)
                         if (live.length <= keep)
@@ -1755,7 +1761,7 @@ Rectangle {
                         property bool folded:
                             roomHeaderActions.foldedActions
                                 .indexOf(objectName) >= 0
-                        visible: available && !folded
+                        visible: offered && !folded
                         // The revision is read first: a clause after a false
                         // canStartCall() would never be read, so never bound.
                         property bool available:
@@ -1766,13 +1772,39 @@ Rectangle {
                             && (app.calls.state === CallController.Idle
                                 || app.calls.state === CallController.Ended)
                         enabled: true
+                        property bool offered:
+                            pane.roomId !== ""
+                            && !app.groupCall.active
+                            && (app.calls.state === CallController.Idle
+                                || app.calls.state === CallController.Ended)
                         iconName: "call"
-                        property string actionLabel: qsTr("Start a voice call")
+                        property string actionLabel: available
+                            ? qsTr("Start a voice call") : qsTr("Call options")
                         Accessible.name: actionLabel
-                        ToolTip.text: qsTr("Start a voice call")
+                        ToolTip.text: actionLabel
                         ToolTip.visible: hovered
                         ToolTip.delay: 500
-                        onClicked: app.startCall(pane.roomId, false)
+                        onClicked: {
+                            if (app.canStartCall(pane.roomId)) {
+                                app.startCall(pane.roomId, false)
+                            } else if (startVoiceCallButton.folded) {
+                                Qt.callLater(function () {
+                                    callFormatMenu.popup(
+                                        roomHeaderOverflowButton,
+                                        roomHeaderOverflowButton.width
+                                        - callFormatMenu.width,
+                                        roomHeaderOverflowButton.height
+                                        + AppTheme.spacing4)
+                                })
+                            } else {
+                                callFormatMenu.popup(
+                                    startVoiceCallButton,
+                                    startVoiceCallButton.width
+                                    - callFormatMenu.width,
+                                    startVoiceCallButton.height
+                                    + AppTheme.spacing4)
+                            }
+                        }
                     }
                     AbstractButton {
                         id: callFormatChevron
@@ -1987,6 +2019,7 @@ Rectangle {
                         AppMenuItem {
                             objectName: "overflowCallOptions"
                             visible: startVoiceCallButton.folded
+                                     && startVoiceCallButton.available
                             iconName: "videocam"
                             text: qsTr("Call options")
                             onTriggered: Qt.callLater(function () {
@@ -6791,6 +6824,77 @@ Rectangle {
             Layout.fillWidth: true
             implicitHeight: visible ? selectionRow.implicitHeight
                                       + AppTheme.spacing8 * 2 : 0
+            // selectedCount carries the dependency for selectedEventIds()
+            readonly property bool expiryEligible: {
+                if (!app.messageExpiry || !app.settings
+                        || app.settings.labsMessageExpiry !== true)
+                    return false
+                app.messageExpiry.revision
+                if (app.forward.selectedCount === 0 || !pane.timeline)
+                    return false
+                const ids = app.forward.selectedEventIds()
+                if (ids.length === 0)
+                    return false
+                const threadModel = pane.thread ? pane.thread.model : null
+                const models = [pane.timeline, threadModel]
+                let roomId = ""
+                for (let i = 0; i < ids.length; ++i) {
+                    const id = ids[i]
+                    let model = null
+                    let idRoom = ""
+                    for (let m = 0; m < models.length; ++m) {
+                        const candidate = models[m]
+                        if (!candidate
+                                || (candidate.roomId || "").indexOf("\u001fctx\u001f") >= 0)
+                            continue
+                        const candidateRoom = candidate.realRoomIdForEvent(id)
+                        if (candidateRoom !== "") {
+                            model = candidate
+                            idRoom = candidateRoom
+                            break
+                        }
+                    }
+                    if (!model)
+                        return false
+                    if (roomId === "")
+                        roomId = idRoom
+                    else if (roomId !== idRoom)
+                        return false
+                    const threadRoot = threadModel && model === threadModel
+                          ? (pane.thread.rootEventId || "")
+                          : (model.messageDetails(id).threadRootId || "")
+                    if (!app.messageExpiry.canSchedule(idRoom, id, threadRoot))
+                        return false
+                }
+                return true
+            }
+            property var expiryDialogItem: null
+            function openExpiryDialog() {
+                const ids = app.forward.selectedEventIds()
+                if (ids.length === 0 || !pane.timeline)
+                    return
+                if (!expiryDialogItem)
+                    expiryDialogItem = expiryDialogComponent.createObject(selectionBar)
+                const account = app.accounts && app.accounts.activeUserId
+                                ? app.accounts.activeUserId
+                                : (app.messageExpiry
+                                   ? app.messageExpiry.accountUserId : "")
+                const threadModel = pane.thread ? pane.thread.model : null
+                let explicitRoot = ""
+                if (threadModel) {
+                    for (let i = 0; i < ids.length; ++i) {
+                        if (pane.timeline.realRoomIdForEvent(ids[i]) === ""
+                                && threadModel.realRoomIdForEvent(ids[i]) !== "") {
+                            explicitRoot = pane.thread.rootEventId || ""
+                            break
+                        }
+                    }
+                }
+                const roomId = pane.timeline.realRoomIdForEvent(ids[0])
+                               || (threadModel
+                                   ? threadModel.realRoomIdForEvent(ids[0]) : "")
+                expiryDialogItem.openFor(roomId, ids, explicitRoot, account)
+            }
             color: AppTheme.surface
             RowLayout {
                 id: selectionRow
@@ -6823,6 +6927,15 @@ Rectangle {
                     onClicked: app.forward.cancelSelecting()
                 }
                 AppButton {
+                    objectName: "bulkRedactionRemoveLater"
+                    visible: selectionBar.expiryEligible
+                    text: qsTr("Remove later…")
+                    kind: "secondary"
+                    size: "sm"
+                    Accessible.name: qsTr("Schedule removal of the selected messages")
+                    onClicked: selectionBar.openExpiryDialog()
+                }
+                AppButton {
                     objectName: "deleteSelectedButton"
                     text: qsTr("Delete…")
                     kind: "ghost"
@@ -6845,6 +6958,10 @@ Rectangle {
                     enabled: app.forward.selectedCount > 0
                     onClicked: forwardSelectionDialog.openDialog()
                 }
+            }
+            Component {
+                id: expiryDialogComponent
+                MessageExpiryDialog {}
             }
             function ownsSubmitFocus() {
                 for (let focused = root.Window.activeFocusItem; focused; focused = focused.parent) {

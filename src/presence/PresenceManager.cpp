@@ -197,11 +197,11 @@ void PresenceManager::watch(const QString &userId)
 {
     if (userId.isEmpty())
         return;
-    const int refs = ++m_watched[userId];
+    ++m_watched[userId];
     const auto cached = m_cache.constFind(userId);
     const bool stale = cached == m_cache.constEnd()
-        || m_clock.elapsed() - cached->receivedAtMs >= kFreshWatchMs;
-    if (refs == 1 && stale && active() && pollingWanted()) {
+        || m_clock.elapsed() - cached->receivedAtMs >= m_freshWatchMs;
+    if (stale && active() && pollingWanted()) {
         m_burstPending.insert(userId);
         if (!m_burstTimer.isActive())
             m_burstTimer.start();
@@ -514,7 +514,13 @@ void PresenceManager::applyBatch(quint64 opId, const QVariantList &entries)
             cached.statusMsg =
                 displaySafeStatus(entry.value(QStringLiteral("statusMsg")).toString());
             cached.receivedAtMs = m_clock.elapsed();
+            const auto previous = m_cache.constFind(userId);
+            const QString previousState = previous == m_cache.constEnd()
+                ? QStringLiteral("(none)") : previous->state;
             m_cache.insert(userId, cached);
+            if (previousState != state)
+                qCInfo(lcPresence) << "presence" << userId
+                                   << previousState << "->" << state;
             changed = true;
             continue;
         }

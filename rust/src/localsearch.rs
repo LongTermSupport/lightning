@@ -2592,6 +2592,24 @@ mod tests {
     }
 
     #[test]
+    fn raw_and_percent_encoded_permalinks_are_both_searchable() {
+        let ix = index();
+        let target = "$_J2BBDdfMoHcekYn_bkaTUY32QfBwG4taTCFtLEfRD8";
+        add(&ix, "$raw", "!r:x",
+            "see https://matrix.to/#!r:x/$_J2BBDdfMoHcekYn_bkaTUY32QfBwG4taTCFtLEfRD8", 1000);
+        add(&ix, "$encoded", "!r:x",
+            "see https://matrix.to/#/%21r%3Ax/%24_J2BBDdfMoHcekYn_bkaTUY32QfBwG4taTCFtLEfRD8", 2000);
+        add(&ix, "$formattedOnly", "!r:x", "see this message", 3000);
+        let raw_hits = ix.search(target, "", 10, 0).unwrap();
+        assert!(raw_hits.iter().any(|h| h.event_id == "$raw"), "raw permalink form");
+        let encoded_hits =
+            ix.search("%24_J2BBDdfMoHcekYn_bkaTUY32QfBwG4taTCFtLEfRD8", "", 10, 0).unwrap();
+        assert!(encoded_hits.iter().any(|h| h.event_id == "$encoded"), "percent-encoded form");
+        assert!(!raw_hits.iter().any(|h| h.event_id == "$formattedOnly"));
+        assert!(!encoded_hits.iter().any(|h| h.event_id == "$formattedOnly"));
+    }
+
+    #[test]
     fn ftsOperatorsTypedByAUserAreCharactersNotOperators() {
         let ix = index();
         add(&ix, "$1", "!r:x", "deploy AND release notes", 1000);

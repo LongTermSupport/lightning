@@ -2904,8 +2904,10 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     {
         const auto updateTesterCallState = [this] {
             const CallController::State legacy = m_calls->state();
-            const bool legacyBusy = legacy != CallController::State::Idle
-                && legacy != CallController::State::Ended;
+            // Ringing holds no media yet; answering re-blocks via Connecting.
+            const bool legacyBusy = legacy == CallController::State::Inviting
+                || legacy == CallController::State::Connecting
+                || legacy == CallController::State::Active;
             m_audioTester->setCallActive(m_groupCall->active() || legacyBusy);
         };
         // The tester is the CONTEXT object, not `this`: it is declared after
@@ -3074,6 +3076,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                                 roomId, callId, title, body,
 true, ringSeconds, acceptOffered,
                                 rtcLane,true);
+                            m_callSounds->noteAnnouncedRing(callId);
 #else
                             qCWarning(lcApp)
                                 << "own ringer not playing (sound thread "
@@ -3087,6 +3090,8 @@ true, ringSeconds, acceptOffered,
                                 rtcLane,true);
 #endif
                         });
+                } else if (plan.ring) {
+                    m_callSounds->noteAnnouncedRing(callId);
                 }
             });
     connect(m_notifications.get(),

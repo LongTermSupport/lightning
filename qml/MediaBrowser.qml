@@ -238,6 +238,7 @@ Item {
 
             AppTextField {
                 id: searchField
+                objectName: "mediaBrowserSearch"
                 Layout.fillWidth: true
                 placeholderText: qsTr("Search filename, caption, sender, link…")
                 onTextChanged: if (root.model) root.model.query = text
@@ -429,83 +430,92 @@ Item {
                 }
             }
 
-            GridView {
-                id: grid
+            FocusScope {
+                id: resultsScope
+                objectName: "mediaBrowserResultsScope"
                 anchors.fill: parent
-                anchors.leftMargin: AppTheme.spacing12 - 2
-                visible: root.gridMode
-                model: root.model
-                clip: true
                 activeFocusOnTab: true
-                keyNavigationEnabled: true
-                Accessible.role: Accessible.List
-                Accessible.name: qsTr("Media")
-                Keys.onReturnPressed: root.activate(currentIndex)
-                Keys.onEnterPressed: root.activate(currentIndex)
-                Keys.onSpacePressed: root.activate(currentIndex)
-                Keys.onMenuPressed: if (currentItem) currentItem.openMenu()
-                Keys.onPressed: (event) => root.navigate(this, event)
-                cellWidth: Math.max(96, Math.floor(width / Math.max(1,
-                    Math.floor(width / 116))))
-                cellHeight: cellWidth
-                ScrollBar.vertical: AppScrollBar {}
-                SmoothWheelArea {}
-                onContentYChanged: {
-                    if (contentY + height > contentHeight - cellHeight * 2)
-                        root.requestMore()
-                }
-                delegate: MediaBrowserTile {
-                    width: grid.cellWidth
-                    height: grid.cellHeight
-                    onActivated: { grid.currentIndex = index; root.activate(index) }
-                    onJumpRequested: root.jumpToEventRequested(eventId)
-                }
-            }
+                onActiveFocusChanged: if (activeFocus)
+                    (root.gridMode ? grid : list).forceActiveFocus()
 
-            ListView {
-                id: list
-                anchors.fill: parent
-                visible: !root.gridMode
-                model: root.model
-                clip: true
-                spacing: 0
-                activeFocusOnTab: true
-                keyNavigationEnabled: true
-                Accessible.role: Accessible.List
-                Accessible.name: qsTr("Media")
-                Keys.onReturnPressed: root.activate(currentIndex)
-                Keys.onEnterPressed: root.activate(currentIndex)
-                Keys.onSpacePressed: root.activate(currentIndex)
-                Keys.onMenuPressed: if (currentItem) currentItem.openMenu()
-                Keys.onPressed: (event) => root.navigate(this, event)
-                ScrollBar.vertical: AppScrollBar {}
-                SmoothWheelArea {}
-                onContentYChanged: {
-                    if (contentY + height > contentHeight - height)
-                        root.requestMore()
-                }
-                section.property: "dateGroup"
-                section.criteria: ViewSection.FullString
-                section.delegate: Rectangle {
-                    width: ListView.view.width
-                    height: sectionLabel.implicitHeight + AppTheme.spacing8 * 2
-                    color: AppTheme.background
-                    Label {
-                        id: sectionLabel
-                        anchors.left: parent.left
-                        anchors.leftMargin: AppTheme.spacing12
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: section
-                        textFormat: Text.PlainText
-                        color: AppTheme.textMuted
-                        font.pixelSize: AppTheme.textMeta
-                        font.weight: AppTheme.weightStrong
+                GridView {
+                    id: grid
+                    anchors.fill: parent
+                    anchors.leftMargin: AppTheme.spacing12 - 2
+                    visible: root.gridMode
+                    model: root.model
+                    clip: true
+                    activeFocusOnTab: false
+                    keyNavigationEnabled: true
+                    Accessible.role: Accessible.List
+                    Accessible.name: qsTr("Media")
+                    Keys.onReturnPressed: root.activate(currentIndex)
+                    Keys.onEnterPressed: root.activate(currentIndex)
+                    Keys.onSpacePressed: root.activate(currentIndex)
+                    Keys.onMenuPressed: if (currentItem) currentItem.openMenu()
+                    Keys.onPressed: (event) => root.navigate(this, event)
+                    cellWidth: Math.max(96, Math.floor(width / Math.max(1,
+                        Math.floor(width / 116))))
+                    cellHeight: cellWidth
+                    ScrollBar.vertical: AppScrollBar {}
+                    SmoothWheelArea {}
+                    onContentYChanged: {
+                        if (contentY + height > contentHeight - cellHeight * 2)
+                            root.requestMore()
+                    }
+                    delegate: MediaBrowserTile {
+                        width: grid.cellWidth
+                        height: grid.cellHeight
+                        onActivated: { grid.currentIndex = index; root.activate(index) }
+                        onJumpRequested: root.jumpToEventRequested(eventId)
                     }
                 }
-                delegate: MediaBrowserRow {
-                    width: ListView.view.width
-                    onActivated: { list.currentIndex = index; root.activate(index) }
-                    onJumpRequested: root.jumpToEventRequested(eventId)
+
+                ListView {
+                    id: list
+                    anchors.fill: parent
+                    visible: !root.gridMode
+                    model: root.model
+                    clip: true
+                    spacing: 0
+                    activeFocusOnTab: false
+                    keyNavigationEnabled: true
+                    Accessible.role: Accessible.List
+                    Accessible.name: qsTr("Media")
+                    Keys.onReturnPressed: root.activate(currentIndex)
+                    Keys.onEnterPressed: root.activate(currentIndex)
+                    Keys.onSpacePressed: root.activate(currentIndex)
+                    Keys.onMenuPressed: if (currentItem) currentItem.openMenu()
+                    Keys.onPressed: (event) => root.navigate(this, event)
+                    ScrollBar.vertical: AppScrollBar {}
+                    SmoothWheelArea {}
+                    onContentYChanged: {
+                        if (contentY + height > contentHeight - height)
+                            root.requestMore()
+                    }
+                    section.property: "dateGroup"
+                    section.criteria: ViewSection.FullString
+                    section.delegate: Rectangle {
+                        width: ListView.view.width
+                        height: sectionLabel.implicitHeight + AppTheme.spacing8 * 2
+                        color: AppTheme.background
+                        Label {
+                            id: sectionLabel
+                            anchors.left: parent.left
+                            anchors.leftMargin: AppTheme.spacing12
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: section
+                            textFormat: Text.PlainText
+                            color: AppTheme.textMuted
+                            font.pixelSize: AppTheme.textMeta
+                            font.weight: AppTheme.weightStrong
+                        }
+                    }
+                    delegate: MediaBrowserRow {
+                        width: ListView.view.width
+                        onActivated: { list.currentIndex = index; root.activate(index) }
+                        onJumpRequested: root.jumpToEventRequested(eventId)
+                    }
                 }
             }
 
