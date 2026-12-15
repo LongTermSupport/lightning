@@ -124,12 +124,12 @@ pub(crate) fn send_policy_refusal(err: &matrix_sdk::Error) -> Option<SendPolicyR
         matrix_sdk::Error::OlmError(error) => match &**error {
             OlmError::SessionRecipientCollectionError(error) => Some(match error {
                 SessionRecipientCollectionError::CrossSigningNotSetup => {
-                    Some(("cross_signing_missing", Vec::new()))
+                    ("cross_signing_missing", Vec::new())
                 }
                 SessionRecipientCollectionError::SendingFromUnverifiedDevice => {
-                    Some(("own_session_unverified", Vec::new()))
+                    ("own_session_unverified", Vec::new())
                 }
-                SessionRecipientCollectionError::VerifiedUserChangedIdentity(users) => Some((
+                SessionRecipientCollectionError::VerifiedUserChangedIdentity(users) => (
                     "verified_identity_changed",
                     refusal_users(users.iter().cloned()),
                 ),
