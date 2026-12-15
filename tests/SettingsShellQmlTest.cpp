@@ -6479,6 +6479,7 @@ private slots:
             {"collapseEmbedsCheck", "chat"}, {"timelineWheelSpeedCombo", "chat"},
             {"conversationReturnCombo", "chat"}, {"showSelectionOnReturnCheck", "chat"},
             {"enterInsertsNewlineCheck", "chat"}, {"spellCheckEnabledCheck", "chat"},
+            {"showAccountCueCheck", "chat"},
             {"sendTextAsCaptionCheck", "chat"}, {"emojiShortcodeAutoConvertCheck", "chat"},
             {"composerButtonsHeading", "chat"}, {"stickerPacksSettings", "chat"},
         };

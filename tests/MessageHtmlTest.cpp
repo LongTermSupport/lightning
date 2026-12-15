@@ -823,6 +823,21 @@ private Q_SLOTS:
                  QStringLiteral("<a href=\"https://example.com/x\">site</a>"));
     }
 
+    void mxcLinksSurviveAndInvalidOnesBecomePlainText()
+    {
+        const QString kept = sanitize(QStringLiteral(
+            "<a href=\"mxc://gui.pilot/abc123\">pic</a>"));
+        QVERIFY2(kept.contains(QStringLiteral("<a href=\"mxc://gui.pilot/abc123\">")),
+                 qPrintable(kept));
+        for (const char *bad : { "mxc://e.org/a/b", "mxc://e.org/a?x=1",
+                                 "mxc://user@e.org/a" }) {
+            const QString out = sanitize(
+                QStringLiteral("<a href=\"") + QString::fromLatin1(bad)
+                + QStringLiteral("\">pic</a>"));
+            QVERIFY2(!out.contains(QStringLiteral("<a")), qPrintable(out));
+        }
+    }
+
     void matrixUriLinksSurviveAndAUserOneBecomesAMention()
     {
         const QString room = QStringLiteral(

@@ -3607,6 +3607,59 @@ private Q_SLOTS:
         QCOMPARE(client.byteSends, 0);
     }
 
+    void aHostileEntitySvgFailsRetryableAndRetryRefusesAgain()
+    {
+        lightning::svgraster::hooks().inProcess = true;
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        AttachmentQueueModel *model = composer.attachments();
+
+        QTemporaryDir dir;
+        composer.addAttachment(QUrl::fromLocalFile(writeFile(
+            dir, QStringLiteral("hostile.svg"),
+            QByteArrayLiteral(
+                "<?xml version=\"1.0\"?>"
+                "<!DOCTYPE svg [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>"
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" "
+                "height=\"10\"><text>&xxe;</text></svg>"))));
+        QCOMPARE(model->rowCount(), 1);
+        composer.send();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            model->data(model->index(0, 0), AttachmentQueueModel::StateRole)
+                .toString(),
+            QStringLiteral("failed"), 10000);
+        const QString error =
+            model->data(model->index(0, 0), AttachmentQueueModel::ErrorRole)
+                .toString();
+        QCOMPARE(error,
+                 lightning::svgraster::userMessage(QStringLiteral("entities")));
+        QVERIFY2(error.endsWith(QStringLiteral("convert.")),
+                 qPrintable(error));
+        QVERIFY2(model->data(model->index(0, 0),
+                             AttachmentQueueModel::RetryableRole).toBool(),
+                 "a refused hostile SVG offers no Retry");
+        QCOMPARE(client.fileSends, 0);
+        QCOMPARE(client.imageThumbSends, 0);
+        QCOMPARE(client.byteSends, 0);
+
+        model->retryAt(0);
+        composer.send();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            model->data(model->index(0, 0), AttachmentQueueModel::StateRole)
+                .toString(),
+            QStringLiteral("failed"), 10000);
+        QCOMPARE(model->data(model->index(0, 0),
+                             AttachmentQueueModel::ErrorRole).toString(),
+                 error);
+        QVERIFY(model->data(model->index(0, 0),
+                            AttachmentQueueModel::RetryableRole).toBool());
+        QCOMPARE(client.fileSends, 0);
+        QCOMPARE(client.imageThumbSends, 0);
+        QCOMPARE(client.byteSends, 0);
+    }
+
     void aConvertedSvgPastTheUploadLimitFails()
     {
         if (!lightning::svgraster::available())

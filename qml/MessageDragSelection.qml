@@ -28,13 +28,23 @@ Item {
     property point lastPoint
     property var touched: []
     readonly property real edge: 40
+    property bool holdArmed: false
+    property string pendingStable: ""
+    property point pressPoint
 
     // touched can hold rows the view has since destroyed; calling one throws.
     function live(item) {
         return !!item && typeof item.applyDragSelection === "function"
     }
 
+    function cancelHold() {
+        holdTimer.stop()
+        pendingStable = ""
+        holdArmed = false
+    }
+
     function clear() {
+        cancelHold()
         var rows = touched
         touched = []
         for (var i = 0; i < rows.length; ++i)
@@ -49,13 +59,53 @@ Item {
         originStable = ""
         var hit = rowAt ? rowAt(sp) : null
         var text = hit && hit.item.dragTextItemAt ? hit.item.dragTextItemAt(sp) : null
-        if (!text)
+        if (text) {
+            originText = text
+            var local = text.mapFromItem(null, sp.x, sp.y)
+            originPos = text.positionAt(local.x, local.y)
+            lastPoint = sp
+            originStable = model.stableIdAt(hit.row)
             return
-        originText = text
-        var local = text.mapFromItem(null, sp.x, sp.y)
-        originPos = text.positionAt(local.x, local.y)
-        lastPoint = sp
-        originStable = model.stableIdAt(hit.row)
+        }
+        if (!hit || !hit.item.nearestDragText || pressModifiers !== Qt.NoModifier)
+            return
+        var localPress = hit.item.mapFromItem(null, sp.x, sp.y)
+        if (localPress.y < 0 || localPress.y >= hit.item.height)
+            return
+        pendingStable = model.stableIdAt(hit.row)
+        pressPoint = sp
+        holdTimer.restart()
+    }
+
+    function armHold() {
+        var stable = pendingStable
+        pendingStable = ""
+        if (!pointer.active || !visible || !enabled || !stable)
+            return
+        var hit = rowAt(pressPoint)
+        if (!hit || model.stableIdAt(hit.row) !== stable)
+            return
+        var nearest = hit.item.nearestDragText(pressPoint)
+        if (!nearest)
+            return
+        originText = nearest.item
+        originPos = nearest.pos
+        originStable = stable
+        lastPoint = pressPoint
+        holdArmed = true
+        originText.select(originPos, originPos)
+    }
+
+    function pointerMoved(sp) {
+        if (holdTimer.running) {
+            var dx = sp.x - pressPoint.x
+            var dy = sp.y - pressPoint.y
+            var threshold = Qt.styleHints.startDragDistance
+            if (dx * dx + dy * dy >= threshold * threshold)
+                cancelHold()
+            return
+        }
+        update(sp)
     }
 
     function update(sp) {
@@ -128,7 +178,14 @@ Item {
                 target = direct
                 var targetLocal = target.mapFromItem(null, lastPoint.x, lastPoint.y)
                 targetPos = target.positionAt(targetLocal.x, targetLocal.y)
-            } else {
+            } else if (holdArmed && hit.item && hit.item.nearestDragText) {
+                var near = hit.item.nearestDragText(lastPoint)
+                if (near) {
+                    target = near.item
+                    targetPos = near.pos
+                }
+            }
+            if (!target) {
                 var snapped = nearestDragTextTarget(hit.item, lastPoint,
                                                     originScene)
                 if (snapped) {
@@ -139,12 +196,14 @@ Item {
             for (var k = 0; k < touched.length; ++k)
                 if (live(touched[k]) && touched[k] !== originItem)
                     touched[k].applyDragSelection("none", null, null)
-            if (target && target !== originText && originItem
+            if (target && originItem
+                    && (target !== originText || holdArmed)
                     && typeof originItem.applyDragTextRange === "function") {
                 originItem.applyDragTextRange(originText, originPos, target,
                                               targetPos)
                 touched = [originItem]
-                ids = [model.eventIdAt(origin)]
+                ids = target === originText && targetPos === originPos
+                        ? [] : [model.eventIdAt(origin)]
                 currentStable = model.stableIdAt(hit.row)
             } else {
                 for (var j = 0; j < touched.length; ++j)
@@ -243,6 +302,13 @@ Item {
     }
 
     Timer {
+        id: holdTimer
+        interval: 350
+        repeat: false
+        onTriggered: root.armHold()
+    }
+
+    Timer {
         id: autoScroll
         property real depth: 0
         property bool started: false
@@ -265,6 +331,8 @@ Item {
 
     PointHandler {
         id: pointer
+        objectName: "holdSelectCursor"
+        cursorShape: root.holdArmed ? Qt.IBeamCursor : undefined
         acceptedButtons: Qt.LeftButton
         onActiveChanged: {
             if (pointer.active) {
@@ -272,9 +340,10 @@ Item {
                 root.begin(pointer.point.scenePressPosition)
             } else {
                 root.finish()
+                root.cancelHold()
                 root.released(root.pressModifiers)
             }
         }
-        onPointChanged: if (pointer.active) root.update(pointer.point.scenePosition)
+        onPointChanged: if (pointer.active) root.pointerMoved(pointer.point.scenePosition)
     }
 }

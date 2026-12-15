@@ -1562,6 +1562,12 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_followUps->setRoomNameSource([this](const QString &roomId) {
         return m_client ? m_client->roomInfo(roomId).name : QString();
     });
+    connect(m_client.get(), &MatrixClient::roomsChanged, m_followUps.get(),
+            &FollowUpController::refreshRoomNames);
+    connect(m_client.get(), &MatrixClient::roomUpdated, m_followUps.get(),
+            &FollowUpController::refreshRoomNames);
+    connect(m_client.get(), &MatrixClient::initialSyncDoneChanged, m_followUps.get(),
+            &FollowUpController::refreshRoomNames);
     m_meetingNotes = std::make_unique<MeetingNotesController>(this);
     m_meetingNotes->setRoomNameSource([this](const QString &roomId) {
         return m_client ? m_client->roomInfo(roomId).name : QString();
@@ -8290,6 +8296,8 @@ QString AppController::sessionTrustStateFor(const QString &sdkVerificationState,
                                  : QStringLiteral("Not verified");
     if (!ownIdentityAvailable)
         return QStringLiteral("Cross-signing unavailable");
+    if (sdkVerificationState == QLatin1String("unknown"))
+        return QStringLiteral("Unknown");
     if (sdkVerificationState == QLatin1String("unverified") || !deviceCrossSigned)
         return QStringLiteral("Not verified");
     return QStringLiteral("Verified");

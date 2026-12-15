@@ -381,6 +381,13 @@ bool hasEmoticonMarker(const QString &rawInside)
     return re.match(rawInside).hasMatch();
 }
 
+bool isValidMxcUri(const QString &src)
+{
+    static const QRegularExpression mxcShape(QStringLiteral(
+        "^mxc://[A-Za-z0-9.:\\[\\]-]+/[A-Za-z0-9_-]+$"));
+    return mxcShape.match(src).hasMatch();
+}
+
 bool isSafeHttp(const QUrl &url)
 {
     const QString scheme = url.scheme().toLower();
@@ -1005,12 +1012,8 @@ QString MessageHtml::sanitize(
             // An mxc URI is `mxc://<server>/<media id>` and the media id is
             // ASCII alphanumerics, `_` and `-` only: no extra path, query,
             // fragment, credentials or traversal (PACK-PRO-027).
-            {
-                static const QRegularExpression mxcShape(QStringLiteral(
-                    "^mxc://[A-Za-z0-9.:\\[\\]-]+/[A-Za-z0-9_-]+$"));
-                if (!mxcShape.match(src).hasMatch())
-                    continue;
-            }
+            if (!isValidMxcUri(src))
+                continue;
             const auto decoded = [](QString v) {
                 v.replace(QLatin1String("&quot;"), QLatin1String("\""));
                 v.replace(QLatin1String("&#39;"), QLatin1String("'"));
@@ -1118,7 +1121,7 @@ QString MessageHtml::sanitize(
             const QUrl u(href);
             QUrl matrixUri(href.trimmed());
             const bool isMatrix = isMatrixUri(matrixUri);
-            if (isSafeHttp(u) || isMatrix) {
+            if (isSafeHttp(u) || isMatrix || isValidMxcUri(href)) {
                 const QString linkInk = mentionStyle.linkColor.isEmpty()
                     ? mentionStyle.accentColor
                     : mentionStyle.linkColor;

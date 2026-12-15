@@ -290,6 +290,12 @@ Rectangle {
             app.openMatrixLink(link)
             return
         }
+        var mxcKey = app.linkPreviews && app.linkPreviews.activateMxcLink
+            ? app.linkPreviews.activateMxcLink(link) : ""
+        if (mxcKey.length > 0) {
+            panel.openImage(mxcKey, "")
+            return
+        }
         app.media.openWebUrl(link)
     }
     function copyInlineCode(code) {
@@ -1801,6 +1807,7 @@ Rectangle {
                         rangeAnchorEventId = ""
                 }
                 property Item dragSelection: threadDragSelection
+                interactive: !threadDragSelection.holdArmed
                 function dragRowAt(scenePoint) {
                     var p = contentItem.mapFromItem(null, scenePoint.x, scenePoint.y)
                     var row = indexAt(width / 2, p.y)

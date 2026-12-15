@@ -360,7 +360,7 @@ private Q_SLOTS:
                          "previewRoomId, so it can never find the dismissal "
                          "it is meant to undo: %1").arg(args.simplified())));
         }
-        QCOMPARE(found, 8);
+        QCOMPARE(found, 9);
     }
 
     void copyRoomLinkAndLeaveRoomAreSignalRouted()

@@ -664,6 +664,64 @@ true,false));
         QCOMPARE(m_browser.opened, QStringList{});
     }
 
+    void anMxcImageLinkRendersInlineAndOpensTheViewer()
+    {
+        const QString mxcUrl = QStringLiteral("mxc://gui.pilot/abc123XYZ");
+        FakePreviewClient fake;
+        AppController controller(AppController::MockBackend);
+        usePreviews(controller, fake);
+        const QVariantMap row = controller.linkPreviews()->previewForEvent(
+            kRoomId, QStringLiteral("$mxc"),
+            QStringLiteral("t10 link mxc image %1").arg(mxcUrl), false);
+        QCOMPARE(row.value(QStringLiteral("state")).toString(), QStringLiteral("loaded"));
+        QCOMPARE(fake.requestedUrls, QStringList{});
+
+        Delegate d;
+        QVERIFY(createDelegate(controller, row, d));
+        QQuickItem *embed = find(d, QStringLiteral("directMediaPreview"));
+        QVERIFY2(embed, "an mxc image link is not drawn as inline media");
+        QVERIFY(embed->isVisible());
+        QQuickItem *openButton = find(d, QStringLiteral("directMediaOpenInBrowser"));
+        QVERIFY(openButton);
+        QVERIFY(!openButton->isVisible());
+
+        QVERIFY(QMetaObject::invokeMethod(
+            d.root, "openMessageLink", Q_ARG(QVariant, mxcUrl)));
+        QCOMPARE(d.host->property("openCount").toInt(), 1);
+        QCOMPARE(d.host->property("openedKey").toString(),
+                 LinkPreviewController::mediaKeyForUrl(mxcUrl));
+        QCOMPARE(m_browser.opened, QStringList{});
+
+        QVERIFY(click(d, embed));
+        QCOMPARE(d.host->property("openCount").toInt(), 2);
+        QCOMPARE(m_browser.opened, QStringList{});
+        QCOMPARE(d.warnings, QStringList{});
+    }
+
+    void anMxcLinkWithInlineMediaOffStillOpensTheViewer()
+    {
+        const QString mxcUrl = QStringLiteral("mxc://gui.pilot/abc123XYZ");
+        FakePreviewClient fake;
+        AppController controller(AppController::MockBackend);
+        usePreviews(controller, fake);
+        const QVariantMap row = controller.linkPreviews()->previewForEvent(
+            kRoomId, QStringLiteral("$mxc-off"),
+            QStringLiteral("t10 link mxc image %1").arg(mxcUrl), false);
+        controller.linkPreviews()->setInlineMedia(false);
+
+        Delegate d;
+        QVERIFY(createDelegate(controller, row, d));
+        QQuickItem *card = find(d, QStringLiteral("linkPreviewCard"));
+        QVERIFY2(card, "inline media off shows no card for an mxc link");
+        QVERIFY(!find(d, QStringLiteral("directMediaPreview")));
+        QVERIFY(click(d, card));
+        QCOMPARE(d.host->property("openCount").toInt(), 1);
+        QCOMPARE(d.host->property("openedKey").toString(),
+                 LinkPreviewController::mediaKeyForUrl(mxcUrl));
+        QCOMPARE(m_browser.opened, QStringList{});
+        QCOMPARE(d.warnings, QStringList{});
+    }
+
     void theViewerShowsALinkImageFromTheBridge()
     {
         FakePreviewClient fake;

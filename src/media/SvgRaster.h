@@ -422,16 +422,16 @@ inline Result rasterize(const QByteArray &bytes, Policy policy,
     return out;
 }
 
-/// Whether trying the same file again can turn out differently. A refusal that
-/// is a property of the file's content (too large, external references, no
-/// size, ...) is final: only removing the attachment helps. A crashed or
-/// failed helper, a timeout and an allocation failure are about the moment.
+/// Whether a retry is offered for this refusal. Momentary failures and
+/// entities are retried; other content refusals (too large, external
+/// references, no size, ...) are final: only removing the attachment helps.
 inline bool isRetryable(const QString &reason)
 {
     return reason == QLatin1String("crashed")
         || reason == QLatin1String("helper_failed")
         || reason == QLatin1String("timeout")
-        || reason == QLatin1String("allocation");
+        || reason == QLatin1String("allocation")
+        || reason == QLatin1String("entities");
 }
 
 /// The sentence shown for a refusal code. Every code `screen`, `rasterize`

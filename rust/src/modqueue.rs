@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::{
     community::{err, text},
-    policy::{find_match, read_rules, read_subscriptions, Rule},
+    policy::{find_matches, read_rules, read_subscriptions, Rule},
     rooms::{joined_room, moderation_plan_row},
 };
 
@@ -27,7 +27,7 @@ type Result<T> = std::result::Result<T, String>;
 fn evidence(lists: &[(String, Vec<Rule>)], user: &str) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     for (list, rules) in lists {
-        if let Some(rule) = find_match(rules, "user", user) {
+        for rule in find_matches(rules, "user", user) {
             let item = json!({ "list": list, "kind": rule.kind, "entity": rule.entity, "reason": rule.reason });
             if !out.contains(&item) {
                 out.push(item);
@@ -210,6 +210,29 @@ mod tests {
         assert_eq!(cases[0]["user"], "@spammer:evil.org");
         assert_eq!(cases[0]["evidence"].as_array().unwrap().len(), 2);
         assert_eq!(cases[0]["status"], "open");
+    }
+
+    #[test]
+    fn two_rules_in_one_list_matching_the_same_member_are_both_evidence() {
+        let lists = vec![("!list:x.org".to_owned(), vec![
+            rule("user", "*@*:gui.pilot", "t31 glob users"),
+            rule("server", "gui.pilot", "t31 server"),
+            Rule { recommendation: "org.example.warn".into(), ..rule("user", "*@*:gui.pilot", "warn only") },
+            rule("user", "@other:example.org", "someone else"),
+        ])];
+        let (cases, truncated) = group_cases(
+            &members(&["@t31user:gui.pilot"]), &lists, &[], "!r:x.org", "@me:example.org");
+        assert!(!truncated);
+        assert_eq!(cases.len(), 1);
+        let found = cases[0]["evidence"].as_array().unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0]["kind"], "user");
+        assert_eq!(found[0]["entity"], "*@*:gui.pilot");
+        assert_eq!(found[0]["reason"], "t31 glob users");
+        assert_eq!(found[1]["kind"], "server");
+        assert_eq!(found[1]["entity"], "gui.pilot");
+        assert_eq!(found[1]["reason"], "t31 server");
+        assert!(found.iter().all(|e| e["list"] == "!list:x.org"));
     }
 
     #[test]

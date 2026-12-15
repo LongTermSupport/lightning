@@ -6,6 +6,14 @@
 namespace matrix::link_preview {
 
 QString firstPreviewableUrl(const QString &body);
+// Canonical mxc:// for a bare mxc link or a homeserver media download/
+// thumbnail URL in the body, else empty. Fetched as media, never as a web
+// preview or a browser target.
+QString firstMxcMediaUrl(const QString &body);
+QString mxcFromMediaDownloadUrl(const QString &url);
+bool isValidMxcUrl(const QString &url);
+// Earliest of the https preview candidate and the mxc candidate.
+QString firstPreviewCandidateUrl(const QString &body);
 
 QString sanitizedHost(const QString &url);
 QString linkifiedMessageHtml(const QString &body);

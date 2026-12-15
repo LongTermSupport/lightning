@@ -38,6 +38,7 @@
 #include <QTextDocument>
 
 #include "app/AppController.h"
+#include "storage/InMemorySecretStore.h"
 #include "app/DraftStore.h"
 #include "app/RoomInfoController.h"
 #include "app/SnippetStore.h"
@@ -658,6 +659,65 @@ private slots:
     void loadsWithoutQmlWarnings()
     {
         QCOMPARE(m_warnings, QStringList{});
+    }
+
+    void accountCueFollowsSignedInCountAndSetting()
+    {
+        auto *settings = m_controller->settings();
+        auto *accounts = m_controller->accounts();
+        QVERIFY(settings && accounts);
+        InMemorySecretStore secrets;
+        auto *previous = settings->secretStore();
+        settings->setSecretStore(&secrets);
+        const QString alice = QStringLiteral("@alice:mock.local");
+        const QString bob = QStringLiteral("@bob:mock.local");
+        const bool oldSetting = settings->showAccountCue();
+        const auto restore = qScopeGuard([&] {
+            accounts->clearSessionRevoked(bob);
+            settings->setShowAccountCue(oldSetting);
+            if (settings->hasSavedAccount(bob))
+                settings->clearSessionForAccount(bob);
+            if (settings->hasSavedAccount(alice))
+                settings->clearSessionForAccount(alice);
+            settings->setSecretStore(previous);
+        });
+
+        QVERIFY(settings->saveSession(QStringLiteral("https://mock.local"),
+                                      alice, QStringLiteral("DEVICE"),
+                                      QStringLiteral("token-fixture")));
+        QVERIFY(settings->saveSession(QStringLiteral("https://mock.local"),
+                                      bob, QStringLiteral("BOBDEV"),
+                                      QString()));
+        settings->setActiveAccountUserId(alice);
+        QVERIFY(settings->hasSavedAccount(bob));
+        QCOMPARE(accounts->signedInUserIds(), QStringList({alice}));
+
+        QQuickItem *bar = item("composerBar");
+        QQuickItem *cue = item("composerAccountCue");
+        QVERIFY(bar && cue);
+        QTRY_VERIFY(!bar->property("showAccountCue").toBool());
+        QTRY_VERIFY(!cue->property("visible").toBool());
+
+        QVERIFY(settings->saveSession(QStringLiteral("https://mock.local"),
+                                      bob, QStringLiteral("BOBDEV"),
+                                      QStringLiteral("bob-token-fixture")));
+        settings->setActiveAccountUserId(alice);
+        QCOMPARE(accounts->signedInUserIds(), QStringList({alice, bob}));
+        QTRY_VERIFY(bar->property("showAccountCue").toBool());
+        QTRY_VERIFY(cue->property("visible").toBool());
+
+        accounts->markSessionRevoked(bob);
+        QTRY_VERIFY(!cue->isVisible());
+        accounts->clearSessionRevoked(bob);
+        QTRY_VERIFY(cue->isVisible());
+
+        settings->setShowAccountCue(false);
+        QTRY_VERIFY(!bar->property("showAccountCue").toBool());
+        QTRY_VERIFY(!cue->property("visible").toBool());
+
+        settings->setShowAccountCue(true);
+        QTRY_VERIFY(bar->property("showAccountCue").toBool());
+        QTRY_VERIFY(cue->property("visible").toBool());
     }
 
     void aRequestedQuoteIsInsertedAtTheCaret()
@@ -3145,6 +3205,79 @@ private slots:
         QMetaObject::invokeMethod(queue, "clearAll");
         QTest::qWait(80);
         m_controller->setCurrentRoomId(previousRoom);
+    }
+
+    void aRefusedHostileSvgChipShowsFullReasonAndRetry()
+    {
+        const QString previousRoom = m_controller->currentRoomId();
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        QTest::qWait(30);
+        auto *composer = m_controller->composer();
+        QVERIFY(composer);
+        auto *queue = composer->attachments();
+        QVERIFY(queue);
+        const auto cleanup = qScopeGuard([&] {
+            queue->clearAll();
+            QTest::qWait(80);
+            m_controller->setCurrentRoomId(previousRoom);
+        });
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString svg = writeFile(
+            dir, QStringLiteral("hostile.svg"),
+            QByteArrayLiteral(
+                "<?xml version=\"1.0\"?>"
+                "<!DOCTYPE svg [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>"
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" "
+                "height=\"10\"><text>&xxe;</text></svg>"));
+        QVERIFY(!svg.isEmpty());
+        composer->addAttachment(QUrl::fromLocalFile(svg));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            queue->data(queue->index(0, 0),
+                        AttachmentQueueModel::StateRole).toString(),
+            QStringLiteral("failed"), 10000);
+        const QString error =
+            queue->data(queue->index(0, 0),
+                        AttachmentQueueModel::ErrorRole).toString();
+        QVERIFY2(error.endsWith(QStringLiteral("convert.")),
+                 qPrintable(error));
+        QVERIFY(queue->data(queue->index(0, 0),
+                            AttachmentQueueModel::RetryableRole).toBool());
+        QTest::qWait(80);
+
+        QList<QQuickItem *> retries;
+        QTRY_VERIFY((retries.clear(),
+                     collectItems(m_window->contentItem(),
+                                  QStringLiteral("composerAttachmentRetry"),
+                                  retries),
+                     retries.size() == 1));
+        QVERIFY(retries[0]->isVisible());
+        QVERIFY(retries[0]->isEnabled());
+        QCOMPARE(QQmlProperty::read(retries[0],
+                                     QStringLiteral("Accessible.name"),
+                                     qmlContext(retries[0])).toString(),
+                 QStringLiteral("Retry sending hostile.svg"));
+
+        QList<QQuickItem *> errors;
+        collectItems(m_window->contentItem(),
+                     QStringLiteral("composerAttachmentError"), errors);
+        QCOMPARE(errors.size(), 1);
+        QCOMPARE(QQmlProperty::read(errors[0],
+                                     QStringLiteral("Accessible.name"),
+                                     qmlContext(errors[0])).toString(),
+                 error);
+        QCOMPARE(QQmlProperty::read(errors[0],
+                                     QStringLiteral("ToolTip.text"),
+                                     qmlContext(errors[0])).toString(),
+                 error);
+        QVERIFY(errors[0]->property("elide").toInt()
+                != int(Qt::ElideRight));
+        QVERIFY2(errors[0]->property("implicitHeight").toReal() > 24,
+                 qPrintable(QStringLiteral(
+                     "the error is still one elided line (%1 px)")
+                                .arg(errors[0]->property("implicitHeight")
+                                         .toReal())));
     }
 
     void backspaceOnAnEmptyComposerRemovesTheLastAttachment_data()

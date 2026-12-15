@@ -369,8 +369,8 @@ private Q_SLOTS:
         QVERIFY(!source.isEmpty());
 
         const int fn = source.indexOf(
-            QStringLiteral("function viewportFillCheck()"));
-        QVERIFY2(fn >= 0, "viewportFillCheck is gone; re-point this contract");
+            QStringLiteral("function runViewportFillCheck()"));
+        QVERIFY2(fn >= 0, "runViewportFillCheck is gone; re-point this contract");
         const QString body = bracedBody(source, fn);
         QVERIFY(!body.isEmpty());
 
@@ -1287,9 +1287,11 @@ private Q_SLOTS:
         QVERIFY2(delegate.contains(QStringLiteral("readonly property real contentInnerCap")),
                  "MessageDelegate lost contentInnerCap — the one cap every "
                  "width-bounded child is supposed to share");
-        QVERIFY2(delegate.contains(QStringLiteral("bubbleRow.width - root.avatarGutterWidth")),
-                 "contentInnerCap no longer derives from bubbleRow, which is "
+        QVERIFY2(delegate.contains(QStringLiteral("root.width - layout.x")),
+                 "contentInnerCap no longer derives from root.width, which is "
                  "the only end of the chain that cannot feed its own input");
+        QVERIFY2(delegate.contains(QStringLiteral("- root.avatarGutterWidth)")),
+                 "contentInnerCap no longer subtracts the avatar gutter");
         QVERIFY(pane.contains(QStringLiteral("available > 0 ? available : 640")));
         QVERIFY(delegate.contains(QStringLiteral("objectName: \"messageBody\"")));
     }

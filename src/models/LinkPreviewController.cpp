@@ -61,6 +61,11 @@ qint64 heldBytesOf(const QVariantMap &fields)
         ? static_cast<qint64>(src.size()) * 2 : 0;
 }
 
+bool isMxcLink(const QString &url)
+{
+    return url.startsWith(QLatin1String("mxc://"));
+}
+
 bool fieldsHavePreview(const QVariantMap &fields)
 {
     const auto text = [&fields](const char *key) {
@@ -145,12 +150,40 @@ QString LinkPreviewController::mediaKeyForUrl(const QString &url)
                                   .left(40));
 }
 
+void LinkPreviewController::ensureMxcEntry(const QString &mxc)
+{
+    if (!m_urls.contains(mxc)) {
+        UrlEntry entry;
+        entry.state = QStringLiteral("loaded");
+        entry.fields = {
+            { QStringLiteral("previewKind"), QStringLiteral("direct_media") },
+            { QStringLiteral("imageSource"), mxc },
+            { QStringLiteral("imageMxc"), mxc },
+        };
+        m_urls.insert(mxc, entry);
+        m_urlOrder.append(mxc);
+    }
+    m_mediaKeys.insert(mediaKeyForUrl(mxc), mxc);
+    evictIfNeeded(mxc);
+}
+
+QString LinkPreviewController::activateMxcLink(const QString &link)
+{
+    const QString mxc = matrix::link_preview::mxcFromMediaDownloadUrl(link);
+    if (mxc.isEmpty())
+        return {};
+    ensureMxcEntry(mxc);
+    return mediaKeyForUrl(mxc);
+}
+
 QVariantMap LinkPreviewController::resolveLinkMedia(const QString &mediaKey) const
 {
-    if (!m_inlineMedia)
-        return {};
     const QString url = m_mediaKeys.value(mediaKey);
     if (url.isEmpty())
+        return {};
+    // Inline-off hides the card, not the viewer: an mxc link has no browser
+    // target, so the viewer still resolves it as media.
+    if (!m_inlineMedia && !isMxcLink(url))
         return {};
     const auto it = m_urls.constFind(url);
     if (it == m_urls.constEnd() || it->state != QLatin1String("loaded"))
@@ -191,10 +224,10 @@ QVariantMap LinkPreviewController::resolveLinkMedia(const QString &mediaKey) con
 
 bool LinkPreviewController::linkMediaAvailable(const QString &mediaKey) const
 {
-    if (!m_inlineMedia)
-        return false;
     const QString url = m_mediaKeys.value(mediaKey);
     if (url.isEmpty())
+        return false;
+    if (!m_inlineMedia && !isMxcLink(url))
         return false;
     const auto it = m_urls.constFind(url);
     return it != m_urls.constEnd() && it->state == QLatin1String("loaded");
@@ -229,7 +262,7 @@ QVariantMap LinkPreviewController::previewFor(const QString &itemKey,
         if (m_items.size() >= kMaxTrackedItems)
             m_items.clear();
         ItemEntry item;
-        item.url = matrix::link_preview::firstPreviewableUrl(body);
+        item.url = matrix::link_preview::firstPreviewCandidateUrl(body);
         item.encrypted = roomEncrypted;
         it = m_items.insert(itemKey, item);
     }
@@ -251,6 +284,13 @@ QVariantMap LinkPreviewController::previewFor(const QString &itemKey,
     const bool autoAllowed =
         item.encrypted ? m_allowEncrypted : m_autoLoadUnencrypted;
     const bool known = m_urls.contains(item.url);
+    if (isMxcLink(item.url)) {
+        if (!known && (autoAllowed || item.consented))
+            ensureMxcEntry(item.url);
+        if (!m_urlItems[item.url].contains(itemKey))
+            m_urlItems[item.url].append(itemKey);
+        return stateFor(item);
+    }
     // An issue/PR link gets a card built from the URL before any preview
     // policy applies. It costs no request; the consent path below still loads
     // the ordinary preview when the user asks.
@@ -300,7 +340,8 @@ QVariantMap LinkPreviewController::previewForEvent(const QString &roomId,
     if (key.isEmpty())
         return { { QStringLiteral("state"), QStringLiteral("none") } };
 
-    const QString canonicalUrl = matrix::link_preview::firstPreviewableUrl(body);
+    const QString canonicalUrl =
+        matrix::link_preview::firstPreviewCandidateUrl(body);
     auto existing = m_items.find(key);
     if (existing != m_items.end()
         && (existing->url != canonicalUrl || existing->encrypted != roomEncrypted)) {
@@ -314,14 +355,17 @@ QVariantMap LinkPreviewController::previewForEvent(const QString &roomId,
 void LinkPreviewController::requestPreview(const QString &itemKey)
 {
     auto it = m_items.find(itemKey);
-    if (it == m_items.end() || it->url.isEmpty() || !supported())
+    if (it == m_items.end() || it->url.isEmpty()
+        || (!supported() && !isMxcLink(it->url)))
         return;
     // Explicit user gesture (the encrypted-room consent path); the site is
     // contacted only from here on.
     it->consented = true;
     if (!m_urlItems[it->url].contains(itemKey))
         m_urlItems[it->url].append(itemKey);
-    if (!m_urls.contains(it->url))
+    if (isMxcLink(it->url))
+        ensureMxcEntry(it->url);
+    else if (!m_urls.contains(it->url))
         dispatch(it->url);
     Q_EMIT previewChanged(itemKey);
 }
@@ -514,11 +558,13 @@ QVariantMap LinkPreviewController::stateFor(const ItemEntry &item) const
             || entry.category == QLatin1String("request_failure")
             || entry.category == QLatin1String("timeout")
             || entry.category == QLatin1String("http_transient");
-        if (!retryable) {
+        // http_terminal stays visible without Retry: the fetch was answered, so hiding it would look like nothing was attempted.
+        const bool terminalHttp = entry.category == QLatin1String("http_terminal");
+        if (!retryable && !terminalHttp) {
             out.insert(QStringLiteral("state"), QStringLiteral("none"));
             return out;
         }
-        out.insert(QStringLiteral("retryable"), true);
+        out.insert(QStringLiteral("retryable"), retryable);
         out.insert(QStringLiteral("category"), entry.category);
         return out;
     }

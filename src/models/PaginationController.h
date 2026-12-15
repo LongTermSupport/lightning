@@ -56,6 +56,7 @@ class PaginationController : public QObject
     Q_PROPERTY(bool offline READ offline NOTIFY stateChanged)
     Q_PROPERTY(PresentationState presentationState READ presentationState NOTIFY stateChanged)
     Q_PROPERTY(InitialHistoryState initialHistoryState READ initialHistoryState NOTIFY stateChanged)
+    Q_PROPERTY(bool viewportFillEnabled READ viewportFillEnabled WRITE setViewportFillEnabled)
     Q_PROPERTY(bool fillStopped READ fillStopped NOTIFY stateChanged)
     Q_PROPERTY(int emptyFillPages READ emptyFillPages NOTIFY stateChanged)
     Q_PROPERTY(bool initialContentSettled READ initialContentSettled
@@ -131,6 +132,8 @@ public:
     bool offline() const;
     PresentationState presentationState() const;
     InitialHistoryState initialHistoryState() const;
+    bool viewportFillEnabled() const { return m_viewportFillEnabled; }
+    void setViewportFillEnabled(bool enabled) { m_viewportFillEnabled = enabled; }
     bool fillStopped() const { return m_fillStopped; }
     int emptyFillPages() const { return m_emptyFillPages; }
     bool initialContentSettled() const;
@@ -140,6 +143,7 @@ public:
     { return m_navigationPurpose == NavigationPurpose::Reply; }
 
     Q_INVOKABLE void requestViewportFill();
+    Q_INVOKABLE void finishViewportFill(bool budgetExhausted);
     Q_INVOKABLE void requestNearTop(bool userInitiated = false);
     Q_INVOKABLE void retry();
     Q_INVOKABLE void jumpToEvent(const QString &eventId);
@@ -235,6 +239,7 @@ private:
     void scheduleNearTopContinuation();
     int batchRowGrowth() const;
     void scheduleAutomaticRetry();
+    void endFillRun(const char *reason, bool reachedStart);
     void continueNavigation(bool reachedStart);
     void failNavigation(bool tooFar = false);
     bool restoreThroughContext();
@@ -253,6 +258,7 @@ private:
     int m_batchInserted = 0;
     int m_batchStartRows = 0;
     QSet<QString> m_batchStableIds;
+    bool m_viewportFillEnabled = true;
     bool m_deferredFill = false;
     int m_suppressedSinceDispatch = 0;
     QString m_suppressedReason;
@@ -283,6 +289,9 @@ private:
     int m_nearTopEmptyStrikes = 0;
     int m_nearTopContinuationDelayMs = 250;
     bool m_continuationPending = false;
+    QElapsedTimer m_fillRunTimer;
+    int m_fillRunPages = 0;
+    int m_fillRunRows = 0;
 
     NavigationPurpose m_navigationPurpose = NavigationPurpose::None;
     QString m_navigationEventId;

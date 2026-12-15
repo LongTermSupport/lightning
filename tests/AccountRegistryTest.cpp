@@ -482,6 +482,34 @@ private Q_SLOTS:
         QCOMPARE(manager.activeUserId(), kAliceId);
     }
 
+    void signedInUserIdsExcludesSignedOutAndRevokedAccounts()
+    {
+        FakeSecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        AccountManager manager(&settings);
+
+        saveAlice(settings);
+        QVERIFY(settings.saveSession(kHsOne, kBobId, QStringLiteral("BOBDEV"),
+                                     QString()));
+        saveCarol(settings);
+
+        QCOMPARE(manager.knownUserIds(),
+                 QStringList({kAliceId, kBobId, kCarolId}));
+        QVERIFY(manager.needsSignIn(kBobId));
+        QCOMPARE(manager.signedInUserIds(), QStringList({kAliceId, kCarolId}));
+
+        manager.markSessionRevoked(kCarolId);
+        QCOMPARE(manager.signedInUserIds(), QStringList({kAliceId}));
+
+        manager.clearSessionRevoked(kCarolId);
+        QCOMPARE(manager.signedInUserIds(), QStringList({kAliceId, kCarolId}));
+        QVERIFY(settings.saveSession(kHsTwo, kCarolId, QStringLiteral("CAROLDEV"),
+                                     QString()));
+        QVERIFY(settings.hasSavedAccount(kCarolId));
+        QCOMPARE(manager.signedInUserIds(), QStringList({kAliceId}));
+    }
+
 private:
     QTemporaryDir m_configHome;
 };

@@ -1138,6 +1138,10 @@ private Q_SLOTS:
         sdk("unknown");
         snapshot(false, false);
         QCOMPARE(app.sessionTrustState(), QStringLiteral("Not verified"));
+        snapshot(true, false);
+        QCOMPARE(app.sessionTrustState(), QStringLiteral("Not verified"));
+        snapshot(true, true);
+        QCOMPARE(app.sessionTrustState(), QStringLiteral("Unknown"));
 
         sdk("verified");
         snapshot(true, false);

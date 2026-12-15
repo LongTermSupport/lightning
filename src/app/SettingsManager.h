@@ -389,6 +389,8 @@ class SettingsManager : public QObject
                    NOTIFY vimComposerChanged)
     Q_PROPERTY(bool vimShowModeBadge READ vimShowModeBadge
                    WRITE setVimShowModeBadge NOTIFY vimShowModeBadgeChanged)
+    Q_PROPERTY(bool showAccountCue READ showAccountCue
+                   WRITE setShowAccountCue NOTIFY showAccountCueChanged)
     Q_PROPERTY(QString composerMode READ composerMode WRITE setComposerMode
                    NOTIFY composerModeChanged)
     Q_PROPERTY(bool spellCheckEnabled READ spellCheckEnabled
@@ -1025,6 +1027,8 @@ public:
     void setVimComposer(bool enabled);
     bool vimShowModeBadge() const;
     void setVimShowModeBadge(bool show);
+    bool showAccountCue() const;
+    void setShowAccountCue(bool show);
     QString composerMode() const;
     bool spellCheckEnabled() const;
     void setSpellCheckEnabled(bool enabled);
@@ -1424,6 +1428,7 @@ Q_SIGNALS:
     void undoSendSecondsChanged();
     void vimComposerChanged();
     void vimShowModeBadgeChanged();
+    void showAccountCueChanged();
     void composerModeChanged();
     void spellCheckEnabledChanged();
     void spellCheckLanguageChanged();

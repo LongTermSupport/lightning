@@ -3674,6 +3674,7 @@ Rectangle {
                 property bool selectionDetached: false
 
                 property Item dragSelection: messageDragSelection
+                interactive: !messageDragSelection.holdArmed
                 function dragRowAt(scenePoint) {
                     if (count <= 0)
                         return null
@@ -5590,6 +5591,17 @@ Rectangle {
                            && timeline.Window.active === true
                 }
 
+                readonly property bool viewportUsable: visible && height > 0
+                onViewportUsableChanged: {
+                    if (viewportUsable)
+                        maybeFillViewport()
+                }
+                Binding {
+                    target: pane.pagination
+                    property: "viewportFillEnabled"
+                    value: timeline.viewportUsable
+                }
+
                 property bool viewportFillCheckScheduled: false
                 readonly property int maxViewportFillRetries: 8
                 // Hidden rows are delegates too: this bounds what a fill instantiates.
@@ -5606,11 +5618,13 @@ Rectangle {
                     repeat: false
                     onTriggered: timeline.maybeFillViewport()
                 }
+                // A child Timer dies with the pane; a queued Qt.callLater fires into a torn-down pane.
                 Timer {
                     id: viewportFillCheckTimer
                     interval: 0
                     repeat: false
-                    onTriggered: timeline.viewportFillCheck()
+                    onTriggered: timeline.runViewportFillCheck()
+                }
                 }
                 function maybeFillViewport() {
                     if (viewportFillCheckScheduled)
@@ -5618,8 +5632,12 @@ Rectangle {
                     viewportFillCheckScheduled = true
                     viewportFillCheckTimer.restart()
                 }
-                function viewportFillCheck() {
+                function runViewportFillCheck() {
                     viewportFillCheckScheduled = false
+                    if (!timeline.viewportUsable) {
+                        pane.pagination.finishViewportFill(false)
+                        return
+                    }
                     if (pane.roomId === ""
                         || contentHeight >= height) {
                         viewportFillRetries = 0
@@ -5628,6 +5646,7 @@ Rectangle {
                         viewportFillLastRows = -1
                         viewportFillLastEmptyPages = -1
                         viewportFillRetryTimer.stop()
+                        pane.pagination.finishViewportFill(false)
                         return
                     }
                     if (pane.pagination.busy) {
@@ -5670,6 +5689,7 @@ Rectangle {
                     viewportFillLastEmptyPages = emptyPages
                     var decline = declineReason()
                     if (decline !== "") {
+                        pane.pagination.finishViewportFill(true)
                         if (scrollTrace) {
                             console.log("fill-declined reason=" + decline
                                 + " rows=" + loadedRows

@@ -209,6 +209,25 @@ Item {
         }
         return null
     }
+    function nearestDragText(scenePoint) {
+        var items = dragTextItems()
+        var nearest = null
+        var distance = Infinity
+        for (var i = 0; i < items.length; ++i) {
+            var item = items[i]
+            var p = item.mapFromItem(null, scenePoint.x, scenePoint.y)
+            var dy = Math.max(0, -p.y, p.y - item.height)
+            if (dy >= distance)
+                continue
+            distance = dy
+            var pos = p.y < 0 ? 0 : p.y >= item.height ? item.length
+                    : p.x <= 0 ? 0 : p.x >= item.width ? item.length
+                    : item.positionAt(p.x, p.y)
+            nearest = { item: item, pos: pos }
+        }
+        return nearest
+    }
+
     // A drag inside one row can cross its separate text items (prose segment,
     // code block), which a single TextEdit cannot select by itself.
     function applyDragTextRange(fromItem, fromPos, toItem, toPos) {
@@ -946,15 +965,20 @@ Item {
     function openLinkMedia() {
         var p = root.preview || {}
         var key = p.mediaKey || ""
-        if (key.length === 0)
-            return
-        if (!app.linkPreviews.linkMediaAvailable(key)
-                || !root.timelineView || !root.timelineView.openImage) {
-            if ((p.url || "").length > 0)
-                app.media.openWebUrl(p.url)
+        if (key.length > 0 && app.linkPreviews.linkMediaAvailable(key)
+                && root.timelineView && root.timelineView.openImage) {
+            root.timelineView.openImage(key, "")
             return
         }
-        root.timelineView.openImage(key, "")
+        var mxcKey = app.linkPreviews.activateMxcLink
+            ? app.linkPreviews.activateMxcLink(p.url || "") : ""
+        if (mxcKey.length > 0 && root.timelineView
+                && root.timelineView.openImage) {
+            root.timelineView.openImage(mxcKey, "")
+            return
+        }
+        if (mxcKey.length === 0 && (p.url || "").length > 0)
+            app.media.openWebUrl(p.url)
     }
     readonly property string searchHighlight:
         root.timelineModel && root.timelineModel.searchActive === true
@@ -1303,6 +1327,17 @@ Item {
         if (isMatrixLink && !isUserLink) {
             app.openMatrixLink(link)
             return
+        }
+        var mxcKey = app.linkPreviews && app.linkPreviews.activateMxcLink
+            ? app.linkPreviews.activateMxcLink(link) : ""
+        if (mxcKey.length > 0) {
+            if ((root.preview.url || "").indexOf("mxc://") === 0)
+                app.linkPreviews.requestPreviewForEvent(
+                            root.previewRoomId, root.actionKey)
+            if (root.timelineView && root.timelineView.openImage) {
+                root.timelineView.openImage(mxcKey, "")
+                return
+            }
         }
         app.media.openWebUrl(link)
     }
@@ -1777,8 +1812,11 @@ Item {
         ? receiptStripLoader.rowWidth + AppTheme.spacingXS
         : 0
 
+    // From root.width, not bubbleRow.width: the polished row width lags a resize.
     readonly property real contentInnerCap: {
-        var avail = Math.max(1, bubbleRow.width - root.avatarGutterWidth)
+        var avail = Math.max(1, root.width - layout.x
+                                 - root.threadTagRailWidth
+                                 - root.avatarGutterWidth)
         if (root.bubbleMode)
             avail = Math.max(60, avail - 40 - root.bubbleReceiptInset)
         return Math.max(1, avail - root.bubblePad * 2)
@@ -6172,6 +6210,7 @@ Item {
                 return Math.max(1, Math.min(widthHint, maxWidth))
             }
             readonly property string sourceText: p.imageSource || ""
+            readonly property bool mxcLink: (p.url || "").indexOf("mxc://") === 0
             readonly property string imageMime: p.imageMime || ""
             readonly property bool animationCandidate:
                 (imageMime === "image/gif" && p.gifOversized !== true)
@@ -6293,6 +6332,7 @@ Item {
                     IconButton {
                         id: directOpenButton
                         objectName: "directMediaOpenInBrowser"
+                        visible: !directMedia.mxcLink
                         size: "sm"
                         iconName: "link"
                         iconColorOverride: AppTheme.scrimInk
@@ -6338,7 +6378,12 @@ Item {
             onViewRequested: root.openLinkMedia()
             onConsentGiven: app.linkPreviews.requestPreviewForEvent(
                                 root.previewRoomId, root.actionKey)
-            onOpenInBrowserRequested: app.media.openWebUrl(root.preview.url)
+            onOpenInBrowserRequested: {
+                if ((root.preview.url || "").indexOf("mxc://") === 0)
+                    root.openLinkMedia()
+                else
+                    app.media.openWebUrl(root.preview.url)
+            }
             onDismissRequested: app.linkPreviews.dismissPreviewForEvent(
                                     root.previewRoomId, root.actionKey)
         }
@@ -6424,7 +6469,12 @@ Item {
                          && (card.p.url || "").length > 0
                          && root.rowActionsEnabled
                 cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                onClicked: app.media.openWebUrl(card.p.url)
+                onClicked: {
+                    if ((card.p.url || "").indexOf("mxc://") === 0)
+                        root.openLinkMedia()
+                    else
+                        app.media.openWebUrl(card.p.url)
+                }
             }
 
             IconButton {
