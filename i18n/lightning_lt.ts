@@ -1279,7 +1279,7 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
 <context>
     <name>ActivityModel</name>
     <message>
-        <location filename="../src/models/ActivityModel.cpp" line="+923"/>
+        <location filename="../src/models/ActivityModel.cpp" line="+958"/>
         <location line="+316"/>
         <source>Encrypted message</source>
         <translation>Šifruota žinutė</translation>

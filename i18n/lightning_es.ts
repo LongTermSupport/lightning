@@ -1269,7 +1269,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
 <context>
     <name>ActivityModel</name>
     <message>
-        <location filename="../src/models/ActivityModel.cpp" line="+923"/>
+        <location filename="../src/models/ActivityModel.cpp" line="+958"/>
         <location line="+316"/>
         <source>Encrypted message</source>
         <translation>Mensaje cifrado</translation>
