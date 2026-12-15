@@ -187,6 +187,7 @@ private Q_SLOTS:
     void messageLayoutAndTextScalePersistAndClamp();
     void layoutPresetIsAReversibleProfile();
     void layoutPresetIsPerAccount();
+    void verificationWarningDismissalIsPerAccount();
     void lowBandwidthMediaProfileBundlesTheAutoLoadingChoicesAndRestoresThem();
     void anExplicitChoiceUnderTheLowBandwidthProfileSurvivesTurningItOff();
     void theLowBandwidthProfileSwitchStaysOutOfExportsAndSync();
@@ -1713,6 +1714,29 @@ void SettingsSessionTest::layoutPresetIsPerAccount()
     settings.setActiveAccountUserId(alice);
     QCOMPARE(settings.layoutPreset(), 1);
     QCOMPARE(settings.messageSpacing(), SettingsManager::kSpacingRoomy);
+}
+
+void SettingsSessionTest::verificationWarningDismissalIsPerAccount()
+{
+    FakeSecretStore secrets;
+    SettingsManager settings;
+    settings.setSecretStore(&secrets);
+    const QString alice = QStringLiteral("@alice:matrix.example");
+    const QString bob = QStringLiteral("@bob:matrix.example");
+    settings.saveSession(QStringLiteral("https://matrix.example"), alice,
+                         QStringLiteral("ALICEDEVICE"),
+                         QStringLiteral("alice-token-fixture"));
+    settings.saveSession(QStringLiteral("https://matrix.example"), bob,
+                         QStringLiteral("BOBDEVICE"),
+                         QStringLiteral("bob-token-fixture"));
+    settings.setActiveAccountUserId(alice);
+    QVERIFY(!settings.verificationWarningDismissed());
+    settings.setVerificationWarningDismissed(true);
+    QVERIFY(settings.verificationWarningDismissed());
+    settings.setActiveAccountUserId(bob);
+    QVERIFY(!settings.verificationWarningDismissed());
+    settings.setActiveAccountUserId(alice);
+    QVERIFY(settings.verificationWarningDismissed());
 }
 
 void SettingsSessionTest::lowBandwidthMediaProfileBundlesTheAutoLoadingChoicesAndRestoresThem()

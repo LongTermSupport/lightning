@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import MatrixClient
 
 Item {
@@ -396,6 +397,7 @@ Item {
             return [app.shortcuts.sequenceFor("pane.openInNew")]
         }
         enabled: !app.appLock.locked && app.loggedIn && app.workspaces.canOpenPane
+                 && !app.settings.roomTabsEnabled
                  && app.currentRoomId !== "" && !quickSwitcher.visible
         onActivated: app.workspaces.openInNewPane(app.currentRoomId, "")
     }
@@ -422,6 +424,43 @@ Item {
                  && app.currentScreen === 1 && app.thread.active
                  && !quickSwitcher.visible && !shellRoot.closeThreadKeyCopies()
         onActivated: app.thread.close()
+    }
+
+    Shortcut {
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("tabs.next")]
+        }
+        enabled: app.settings.roomTabsEnabled && !!app.roomTabs
+                 && app.roomTabs.count > 1 && !quickSwitcher.visible
+        onActivated: app.roomTabs.activateNext()
+    }
+    Shortcut {
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("tabs.prev")]
+        }
+        enabled: app.settings.roomTabsEnabled && !!app.roomTabs
+                 && app.roomTabs.count > 1 && !quickSwitcher.visible
+        onActivated: app.roomTabs.activatePrevious()
+    }
+    Shortcut {
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("tabs.close")]
+        }
+        enabled: app.settings.roomTabsEnabled && !!app.roomTabs
+                 && app.roomTabs.count > 0 && !quickSwitcher.visible
+        onActivated: app.roomTabs.closeActiveTab()
+    }
+    Shortcut {
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("tabs.openInNew")]
+        }
+        enabled: app.settings.roomTabsEnabled && app.loggedIn
+                 && !quickSwitcher.visible
+        onActivated: quickSwitcher.openNewTabMode()
     }
 
     Shortcut {
@@ -894,19 +933,32 @@ Item {
             }
         }
 
-        WorkspacePanes {
-            id: timelinePane
+        ColumnLayout {
+            id: timelineColumn
             SplitView.fillWidth: true
             SplitView.minimumWidth: 320
-            onNewConversationRequested:
-                (mode, options) => roomsPanel.startConversation(mode, options)
-            onSearchAllRoomsRequested:
-                (query) => messageSearchDialog.openDialog(query)
-            onDiscoverAddressRequested: roomsPanel.openDiscover("address")
-            onDiscoverRoomsRequested: roomsPanel.openDiscover("browse")
-            onReplacePaneRequested: (paneId) => {
-                quickSwitcher.replacePaneId = paneId
-                quickSwitcher.open()
+            spacing: 0
+
+            RoomTabBar {
+                id: roomTabBar
+                Layout.fillWidth: true
+                Layout.preferredHeight: implicitHeight
+            }
+
+            WorkspacePanes {
+                id: timelinePane
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                onNewConversationRequested:
+                    (mode, options) => roomsPanel.startConversation(mode, options)
+                onSearchAllRoomsRequested:
+                    (query) => messageSearchDialog.openDialog(query)
+                onDiscoverAddressRequested: roomsPanel.openDiscover("address")
+                onDiscoverRoomsRequested: roomsPanel.openDiscover("browse")
+                onReplacePaneRequested: (paneId) => {
+                    quickSwitcher.replacePaneId = paneId
+                    quickSwitcher.open()
+                }
             }
         }
     }

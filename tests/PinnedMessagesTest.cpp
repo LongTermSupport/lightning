@@ -305,6 +305,80 @@ private Q_SLOTS:
         QCOMPARE(client.fetchCalls, after);
     }
 
+    void remotePokeReReadsAuthoritatively()
+    {
+        FakeClient client;
+        PinnedMessagesController ctl;
+        ctl.setClient(&client);
+        seed(ctl, client);
+
+        Q_EMIT client.pinnedEventsChanged(kRoom);
+        QVERIFY(client.fetchAllowRemote.last());
+
+        const int inFlight = client.fetchCalls;
+        Q_EMIT client.pinnedEventsChanged(kRoom);
+        QCOMPARE(client.fetchCalls, inFlight);
+        Q_EMIT client.pinnedReceived(client.lastFetchOp, kRoom,
+                                     snapshot(true, { kEventA },
+                                              { entry(kEventA) }));
+        QCOMPARE(client.fetchCalls, inFlight + 1);
+        QVERIFY(client.fetchAllowRemote.last());
+    }
+
+    void failedReadUpdatesPermissionButKeepsTheList()
+    {
+        FakeClient client;
+        PinnedMessagesController ctl;
+        ctl.setClient(&client);
+        seed(ctl, client, false);
+        QVERIFY(!ctl.canPin());
+
+        ctl.refresh();
+        Q_EMIT client.pinnedReceived(
+            client.lastFetchOp, kRoom,
+            snapshot(true, {}, {}, 0, false, false));
+
+        QVERIFY(ctl.canPin());
+        QCOMPARE(ctl.entries().size(), 1);
+        QVERIFY(ctl.isPinned(kEventA));
+        QVERIFY(ctl.canTogglePin(kEventB, true));
+        QVERIFY(!ctl.loading());
+    }
+
+    void manyPinsKeepEveryIdForTheMenu()
+    {
+        FakeClient client;
+        PinnedMessagesController ctl;
+        ctl.setClient(&client);
+        ctl.setRoomId(kRoom);
+
+        QStringList ids;
+        QVariantList entries;
+        for (int i = 1; i <= 34; ++i) {
+            const QString id = QStringLiteral("$c%1:example.org")
+                                   .arg(i, 2, 10, QLatin1Char('0'));
+            ids.append(id);
+            if (i >= 3)
+                entries.append(entry(id));
+        }
+        Q_EMIT client.pinnedReceived(
+            client.lastFetchOp, kRoom,
+            snapshot(true, ids, entries, 34, true));
+
+        QCOMPARE(ctl.total(), 34);
+        QVERIFY(ctl.truncated());
+        QCOMPARE(ctl.entries().size(), 32);
+        QCOMPARE(ctl.ids().size(), 34);
+        QVERIFY(ctl.isPinned(ids.first()));
+        QVERIFY(ctl.isPinned(ids.last()));
+        QVERIFY(!ctl.isPinned(QStringLiteral("$c35:example.org")));
+        QVERIFY(!ctl.canTogglePin(ids.first(), true));
+        QVERIFY(ctl.canTogglePin(ids.first(), false));
+        QVERIFY(!ctl.canTogglePin(ids.last(), true));
+        QVERIFY(ctl.canTogglePin(ids.last(), false));
+        QVERIFY(ctl.canTogglePin(QStringLiteral("$c35:example.org"), true));
+    }
+
     void memberPokeReReadsCanPinForTheCurrentRoomOnly()
     {
         FakeClient client;

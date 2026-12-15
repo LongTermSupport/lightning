@@ -231,5 +231,10 @@ bool bindStoreSlug(AccountIdentity *identity, const QString &storeSlug);
 QStringList findCaseVariantStoreSlugs(const AccountIdentity &identity);
 
 QString delegatedHomeserverStoreSlug(const AccountIdentity &identity);
+// The user id a sign-in typed against the homeserver URL derives (bare
+// localpart on the URL's server name) when that differs from the recorded
+// canonical identity; empty otherwise. Keys created before the server's
+// canonical answer arrive under this owner.
+QString delegatedHomeserverUserId(const AccountIdentity &identity);
 
 }

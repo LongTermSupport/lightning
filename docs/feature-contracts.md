@@ -673,13 +673,35 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   untouched. NOT TESTED
 - **Unverified-session prompts**: `sessionVerificationNeeded` is true for
   exactly one actionable state — signed in, crypto-capable backend,
-  `sessionTrustState == "Not verified"`. "Unknown" and "Cross-signing
-  unavailable" deliberately do NOT prompt. `sessionVerificationWarning` adds
+  `sessionTrustState == "Not verified"`. An SDK "unknown" with a snapshot
+  that is not cross-signed is that state (a fresh account with no
+  cross-signing identity sits there for good); only a cross-signed snapshot
+  contradicting the SDK stays "Unknown", and "Cross-signing unavailable"
+  (no SDK state yet) does not prompt. `sessionVerificationWarning` adds
   the per-account dismissal and ONLY the badges read it — the Sessions page
   states the fact from the undismissible property, so silencing the reminder
   never hides the truth. The dismissal is strictly account-scoped (NOT
   `appearanceValue`, which mirrors into a shared global fallback) and clears
   on verification, so it can never silence a later unverified session
+
+### Room tabs (opt-in workspace)
+
+- **One tab per room.** Opening a room from the list or switcher navigates the
+  active tab and replaces its room when the room is not already open in another
+  tab; only "Open in new tab" (room menu, Ctrl+Enter in the switcher) appends.
+  The list is capped at 8 and refuses another tab instead of evicting one.
+- **A tab owns its thread panel and reading anchor.** The thread is a real root
+  event id, never the composite internal timeline id. Leaving records the top
+  visible event (empty at the live edge); returning jumps there once the
+  timeline is ready. While a restore is in flight the read hold suppresses
+  marking; a failed restore lands at the live edge, releases the hold, shows
+  one notice line, and normal visibility rules decide marking from there.
+  Tab switches send no receipt of their own.
+- Stored per account as `accounts/<slug>/workspace` JSON v1, never exported or
+  synced and deleted with the account. Tabs for rooms no longer joined are
+  dropped only after initial sync. A newer version's JSON is never overwritten
+  before the user changes tabs. The lab is off by default and writes nothing
+  while off.
 
 ### Workspaces and side-by-side panes
 
@@ -722,8 +744,9 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
 
 - **Pinned messages** (`m.room.pinned_events`). Lightning invents NO storage
   format: **the list IS the state event**, read via
-  `Room::pinned_event_ids()` with `Room::load_pinned_events()` as the
-  `/state` fallback (probe spent once per room per session), written via
+  `Room::pinned_event_ids()` with `Room::load_pinned_events()` re-reading
+  `/state` authoritatively on the once-per-room probe and on change pokes
+  (a store copy alone can lag or lack the state), written via
   `Room::pin_event()`/`unpin_event()`, **which do the read-modify-send
   themselves** — a concurrent change can never be clobbered by a stale list
   of ours. Each pinned id resolves through `Room::load_or_fetch_event()`
@@ -895,17 +918,26 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   anything. Live Element interop of sent posters: NOT TESTED
 - **Element-style Hide image / Show image**, on image and sticker rows only.
   PURELY LOCAL: nothing is redacted, edited, deleted or sent, no other client
-  sees anything, and `MediaVisibilityStore` reaches no MatrixClient, no
-  SettingsManager and no QSettings (asserted). THE contract is GEOMETRY —
+  sees anything, and `MediaVisibilityStore` reaches no MatrixClient and writes
+  no account data (asserted). THE contract is GEOMETRY —
   `MediaHiddenPlaceholder` fills the media box and contributes no implicit
   size, so the row keeps the exact rectangle the picture reserved and the
   timeline does not move; a text row in its place would jump every message
   above it. State is keyed by media identity in the STORE, never in the
   delegate (a timeline row is destroyed the moment it leaves the cache
-  buffer). **Session-only, deliberately**: no Matrix standard exists, a hidden
-  image the user has forgotten is content they cannot find, and there is no
-  hidden-media list to un-hide from — bounded at 4096 keys, and the cap
-  releases the OLDEST rather than refusing the newest. Hiding starts NO fetch
+  buffer). **Persisted locally, per account**: `SettingsManager` stores the
+  hidden set under the active account's saved slug, with no global fallback,
+  so one account never inherits another's. It reloads at process start for
+  the saved active account, on account switch or saved-account sign-in, and
+  on credential sign-in — the login path sets the active account to the
+  signed-in user before reloading, including when it replaces a live
+  session. Sign-out drops the in-memory set and removes the saved account
+  record, hidden list included, so signing back in starts empty. No Matrix
+  standard exists, so nothing goes to account data — a local preference,
+  like a collapsed rail folder. The forgotten-image risk is answered in
+  Settings (Privacy & security: this account's hidden count, the per-key
+  list with an individual Show per key, and Show all). Bounded at 4096
+  keys; at the cap a new hide is refused until one is shown. Hiding starts NO fetch
   and removes nothing from the cache; the `Image` source is CLEARED (an Image
   with a source still holds the decoded pixmap) and a hidden GIF stops
   animating. Hide is on the action bar and in the menu; once hidden the

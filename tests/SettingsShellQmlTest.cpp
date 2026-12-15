@@ -3036,6 +3036,35 @@ private slots:
         QVERIFY(anchors.contains(QStringLiteral("skipSingleReplyPickerCheck")));
     }
 
+    void settingsSearchFindsTheTrustOnboardingCard()
+    {
+        m_controller->showSettingsSection(QStringLiteral("privacy"));
+        QTRY_VERIFY(item("settingsSearchField"));
+        auto *screen = item("settingsScreenRoot");
+        QVERIFY(screen);
+        auto *search = item("settingsSearchField");
+        const auto anchorsFor = [&](const QString &query) {
+            search->setProperty("text", query);
+            QCoreApplication::processEvents();
+            QStringList anchors;
+            const QVariantList hits =
+                screen->property("matchedSearchResults").toList();
+            for (const QVariant &hit : hits)
+                anchors.append(hit.toMap().value(QStringLiteral("anchor"))
+                                   .toString());
+            return anchors;
+        };
+        QVERIFY2(anchorsFor(QStringLiteral("Step 1 of 2"))
+                     .contains(QStringLiteral("trustOnboardingCard")),
+                 "searching \"Step 1 of 2\" does not return the onboarding card");
+        QVERIFY2(anchorsFor(QStringLiteral("Get set up on this device"))
+                     .contains(QStringLiteral("trustOnboardingCard")),
+                 "searching \"Get set up on this device\" does not return "
+                 "the onboarding card");
+        search->setProperty("text", QString());
+        QCoreApplication::processEvents();
+    }
+
     void settingsSearchFindsShortcutActionsAndTheirKeys()
     {
         m_controller->showSettingsSection(QStringLiteral("appearance"));

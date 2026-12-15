@@ -33,6 +33,14 @@ AppMenu {
     signal selectRoomRequested()
 
     AppMenuItem {
+        objectName: "roomOpenInNewTabItem"
+        visible: app.settings.roomTabsEnabled && !root.isInvite
+        enabled: visible
+        iconName: "open_in_full"
+        text: qsTr("Open in new tab")
+        onTriggered: app.openRoomInNewTab(root.roomId)
+    }
+    AppMenuItem {
         objectName: "roomSelectItem"
         visible: root.selectable && !root.isInvite
         iconName: "check_circle"
@@ -41,7 +49,7 @@ AppMenu {
     }
     AppMenuItem {
         objectName: "roomOpenInNewPaneItem"
-        visible: !root.isInvite
+        visible: !root.isInvite && !app.settings.roomTabsEnabled
         enabled: app.workspaces.canOpenPane
         iconName: "open_in_full"
         text: qsTr("Open in new pane")

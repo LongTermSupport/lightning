@@ -3386,7 +3386,8 @@ Item {
                                             if (why === "verified_user_unsigned_device")
                                                 return qsTr("%1 • not sent: a recipient's device is unsigned")
                                                     .arg(ts)
-                                            return qsTr("%1 • failed").arg(ts)
+                                            return qsTr("%1 • not sent: an unknown error occurred")
+                                                .arg(ts)
                                         }
                                         if (model.edited) return qsTr("(edited)")
                                         return ""

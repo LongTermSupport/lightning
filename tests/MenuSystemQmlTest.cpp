@@ -128,6 +128,9 @@ ApplicationWindow {
         AppMenuItem { objectName: "threadItem"; text: "Reply in thread"; iconName: "forum"; accel: "T" }
         AppMenuSeparator { objectName: "groupSeparator" }
         AppMenuItem { objectName: "copyItem"; text: "Copy text"; iconName: "content_copy"; accel: "Ctrl+C" }
+        AppMenuItem { objectName: "checkedNoIconItem"; text: "Default"; checkable: true; checked: true }
+        AppMenuItem { objectName: "uncheckedNoIconItem"; text: "Ops"; checkable: true; checked: false }
+        AppMenuItem { objectName: "checkedIconItem"; text: "Dictate"; iconName: "graphic_eq"; checkable: true; checked: true }
         AppMenu {
             id: flyout
             objectName: "flyout"
@@ -799,6 +802,73 @@ private slots:
                  token("tokStormDanger"));
         QCOMPARE(leadingIcon(deleteItem)->property("color").value<QColor>(),
                  token("tokStormDanger"));
+        closeMenu();
+    }
+
+    void checkedMenuItemCheckClearsTheLabel()
+    {
+        openMenu();
+        auto *checked = item("checkedNoIconItem");
+        QVERIFY(checked);
+        QVERIFY(checked->property("checked").toBool());
+        auto *indicator =
+            checked->property("indicator").value<QQuickItem *>();
+        QVERIFY2(!indicator || !indicator->isVisible(),
+                 "the Basic MenuItem indicator must not draw over the "
+                 "custom row layout");
+        auto *check = rowChild(checked, "menuItemCheck");
+        QVERIFY2(check, "a checked row must draw its check in the layout");
+        QTRY_VERIFY(check->isVisible());
+        QTRY_VERIFY(check->width() > 0);
+        auto *checkedLabel = label(checked);
+        QVERIFY(checkedLabel);
+        QTRY_VERIFY(checkedLabel->width() > 0);
+        const QRectF checkRect = check->mapRectToItem(
+            checked, QRectF(QPointF(0, 0), check->size()));
+        const QRectF labelRect = checkedLabel->mapRectToItem(
+            checked, QRectF(QPointF(0, 0), checkedLabel->size()));
+        QVERIFY2(checkRect.right() <= labelRect.left() + 0.5,
+                 qPrintable(QStringLiteral("check ends at %1, label starts "
+                                           "at %2")
+                                .arg(checkRect.right())
+                                .arg(labelRect.left())));
+
+        auto *unchecked = item("uncheckedNoIconItem");
+        QVERIFY(unchecked);
+        QVERIFY(!unchecked->property("checked").toBool());
+        auto *uncheckedCheck = rowChild(unchecked, "menuItemCheck");
+        QVERIFY(uncheckedCheck);
+        QVERIFY(!uncheckedCheck->isVisible());
+        auto *uncheckedLabel = label(unchecked);
+        QVERIFY(uncheckedLabel);
+        QTRY_VERIFY(uncheckedLabel->width() > 0);
+        const QRectF uncheckedRect = uncheckedLabel->mapRectToItem(
+            unchecked,
+            QRectF(QPointF(0, 0), uncheckedLabel->size()));
+        QVERIFY2(qAbs(uncheckedRect.left() - labelRect.left()) <= 0.5,
+                 "an unchecked checkable row must reserve the same column");
+
+        auto *iconRow = item("checkedIconItem");
+        QVERIFY(iconRow);
+        auto *iconCheck = rowChild(iconRow, "menuItemCheck");
+        QVERIFY(iconCheck);
+        QTRY_VERIFY(iconCheck->isVisible());
+        auto *icon = rowChild(iconRow, "menuItemIcon");
+        QVERIFY(icon);
+        QVERIFY(icon->isVisible());
+        auto *iconLabel = label(iconRow);
+        QVERIFY(iconLabel);
+        QTRY_VERIFY(iconLabel->width() > 0);
+        const QRectF iconCheckRect = iconCheck->mapRectToItem(
+            iconRow, QRectF(QPointF(0, 0), iconCheck->size()));
+        const QRectF iconRect = icon->mapRectToItem(
+            iconRow, QRectF(QPointF(0, 0), icon->size()));
+        const QRectF iconLabelRect = iconLabel->mapRectToItem(
+            iconRow, QRectF(QPointF(0, 0), iconLabel->size()));
+        QVERIFY2(iconCheckRect.right() <= iconRect.left() + 0.5,
+                 "the check must clear the leading icon");
+        QVERIFY2(iconRect.right() <= iconLabelRect.left() + 0.5,
+                 "the leading icon must clear the label");
         closeMenu();
     }
 

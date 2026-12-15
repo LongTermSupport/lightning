@@ -204,6 +204,58 @@ Resolution read(SecretStore *store, const AccountBinding &account,
     return out;
 }
 
+Resolution readOrAdopt(SecretStore *store, const AccountBinding &account,
+                       const AccountBinding &alternate, StoreKeyKind kind)
+{
+    Resolution out = read(store, account, kind);
+    if (out.state != ResolutionState::AbsentConfirmed)
+        return out;
+    if (!alternate.isBound() || alternate.secretOwner == account.secretOwner)
+        return out;
+    Resolution held = read(store, alternate, kind);
+    if (held.state != ResolutionState::Present)
+        return out;
+    QByteArray hex = held.key.toHex();
+    QString encoded = QString::fromLatin1(hex);
+    scrub(hex);
+    const bool stored = store && store->isAvailable()
+        && store->storeSecret(account.secretOwner,
+                              QLatin1String(nameFor(kind)), encoded);
+    scrub(encoded);
+    if (!stored) {
+        scrub(held.key);
+        return out;
+    }
+    Resolution confirmed = read(store, account, kind);
+    const bool same = confirmed.state == ResolutionState::Present
+                      && confirmed.key == held.key;
+    scrub(held.key);
+    if (!same)
+        return out;
+    confirmed.adopted = true;
+    // The alternate copy is dropped only once this owner holds the same key.
+    store->deleteSecret(alternate.secretOwner, QLatin1String(nameFor(kind)));
+    return confirmed;
+}
+
+int adoptKeys(SecretStore *store, const AccountBinding &from,
+              const AccountBinding &to)
+{
+    if (!from.isBound() || !to.isBound()
+        || from.secretOwner == to.secretOwner)
+        return 0;
+    int adopted = 0;
+    const StoreKeyKind kinds[] = {
+        StoreKeyKind::State, StoreKeyKind::EventCache, StoreKeyKind::Crypto,
+        StoreKeyKind::Media, StoreKeyKind::Search,
+    };
+    for (const StoreKeyKind kind : kinds) {
+        if (readOrAdopt(store, to, from, kind).adopted)
+            ++adopted;
+    }
+    return adopted;
+}
+
 Resolution resolve(SecretStore *store, const AccountBinding &account,
                    StoreKeyKind kind, bool freshOwnership)
 {

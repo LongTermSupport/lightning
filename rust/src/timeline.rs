@@ -262,6 +262,9 @@ pub(crate) fn shown_by_filter(
     if is_rtc_membership_event(event) {
         return false;
     }
+    if crate::stablepoll::is_threaded_start(event) {
+        return false;
+    }
     default_event_filter(event, rules)
         || is_visible_room_message(event)
         || crate::stablepoll::is_start(event)
@@ -8266,6 +8269,11 @@ fn event_item_to_json(
                     );
                 }
                 MsgLikeKind::Other(other) => {
+                    // The SDK reads no thread relation from an unknown type, so
+                    // C++ keeps such a thread reply out of the main timeline.
+                    if let Some(root) = event.original_json().and_then(raw_thread_root) {
+                        out["thread_root_id"] = root.into();
+                    }
                     let stable_poll = (other.event_type().to_string()
                         == crate::stablepoll::START_TYPE)
                         .then(|| event.original_json().and_then(crate::stablepoll::parse_start))
@@ -8283,11 +8291,6 @@ fn event_item_to_json(
                         );
                     } else {
                         fill_hidden_event(&mut out, &other.event_type().to_string());
-                        // The SDK reads no thread relation from an unknown type, so
-                        // C++ keeps such a thread reply out of the main timeline.
-                        if let Some(root) = event.original_json().and_then(raw_thread_root) {
-                            out["thread_root_id"] = root.into();
-                        }
                     }
                 }
                 MsgLikeKind::LiveLocation(state) => {
@@ -10308,6 +10311,29 @@ mod tests {
             false,
         );
         assert_eq!(failure.category, "cross_verification_required");
+        assert!(failure.users.is_empty());
+    }
+
+    #[test]
+    fn send_refusal_flattened_wedge_keeps_its_policy_cause_on_the_timeline() {
+        let failure = send_failure(
+            &queue_failure(matrix_sdk::QueueWedgeError::GenericApiError {
+                msg: "Other unrecoverable error: Own verification is required".to_owned(),
+            }),
+            false,
+        );
+        assert_eq!(failure.category, "cross_verification_required");
+        assert!(failure.users.is_empty());
+
+        let failure = send_failure(
+            &queue_failure(matrix_sdk::QueueWedgeError::GenericApiError {
+                msg: "encryption failed due to an error collecting the recipient devices: \
+                      Encryption failed because cross-signing is not set up on your account"
+                    .to_owned(),
+            }),
+            false,
+        );
+        assert_eq!(failure.category, "cross_signing_missing");
         assert!(failure.users.is_empty());
     }
 
@@ -15920,6 +15946,39 @@ mod hidden_event_tests {
             assert_eq!(row["state_target"], kind);
             assert_eq!(row["body"], format!("Unsupported event ({kind})"));
             assert!(row.get("formatted_body").is_none());
+        }
+    }
+
+    fn threaded_stable_poll() -> Value {
+        wire("$tpoll:hidden.example", "m.poll.start", json!({
+            "m.text": [{"body": "Threaded?"}],
+            "m.poll": {"kind": "m.disclosed", "max_selections": 1,
+                "question": {"m.text": [{"body": "Threaded?"}]},
+                "answers": [{"m.id": "a", "m.text": [{"body": "Alpha"}]},
+                            {"m.id": "b", "m.text": [{"body": "Beta"}]}]},
+            "m.relates_to": {"rel_type": "m.thread", "event_id": ROOT,
+                "is_falling_back": false, "m.in_reply_to": {"event_id": ROOT}},
+        }))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_threaded_stable_poll_never_becomes_a_main_timeline_row() {
+        for show_hidden in [false, true] {
+            let (_timeline, rows) = live_timeline_of(
+                vec![
+                    wire(ROOT, "m.room.message", json!({ "msgtype": "m.text", "body": "root" })),
+                    threaded_stable_poll(),
+                    wire("$after:hidden.example", "m.room.message",
+                         json!({ "msgtype": "m.text", "body": "after" })),
+                ],
+                show_hidden,
+            )
+            .await;
+            let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
+            assert!(ids.contains(&ROOT), "{show_hidden}: {ids:?}");
+            assert!(ids.contains(&"$after:hidden.example"), "{show_hidden}: {ids:?}");
+            assert!(!ids.contains(&"$tpoll:hidden.example"),
+                    "show_hidden={show_hidden}: threaded stable poll leaked as a main row: {rows:?}");
         }
     }
 

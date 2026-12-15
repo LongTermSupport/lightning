@@ -1250,7 +1250,7 @@ private Q_SLOTS:
         QTest::addColumn<QString>("phrase");
         QTest::newRow("rejected") << "rejected" << "the server refused it";
         QTest::newRow("network") << "network" << "connection problem";
-        QTest::newRow("unknown") << "" << "failed";
+        QTest::newRow("unknown") << "" << "an unknown error occurred";
     }
     void aFailedEchoSaysWhyItFailed()
     {

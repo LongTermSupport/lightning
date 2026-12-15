@@ -369,8 +369,8 @@ private Q_SLOTS:
         QVERIFY(!source.isEmpty());
 
         const int fn = source.indexOf(
-            QStringLiteral("function maybeFillViewport()"));
-        QVERIFY2(fn >= 0, "maybeFillViewport is gone; re-point this contract");
+            QStringLiteral("function viewportFillCheck()"));
+        QVERIFY2(fn >= 0, "viewportFillCheck is gone; re-point this contract");
         const QString body = bracedBody(source, fn);
         QVERIFY(!body.isEmpty());
 

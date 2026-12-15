@@ -928,12 +928,23 @@ Item {
           keywords: QT_TR_NOOP("verify verification sas cross-signing"),
           section: "sessions", breadcrumb: qsTr("Sessions"),
           anchor: "verificationStatusCard" },
+        { title: qsTr("Get set up on this device"),
+          keywords: QT_TR_NOOP("get set up step 1 of 2 trust onboarding "
+                         + "verify setup this device"),
+          section: "privacy",
+          breadcrumb: qsTr("Privacy & security · Device trust"),
+          anchor: "trustOnboardingCard" },
 
         { title: qsTr("Microphone noise suppression"),
           keywords: QT_TR_NOOP("noise suppression cancellation microphone background "
                          + "webrtc rnnoise deepfilternet denoise"),
           section: "labs", breadcrumb: qsTr("Labs"),
           anchor: "noiseSuppressionCard" },
+        { title: qsTr("Room tabs"),
+          keywords: QT_TR_NOOP("tabs tab rooms open restore remember session thread "
+                         + "workspace"),
+          section: "labs", breadcrumb: qsTr("Labs"),
+          anchor: "roomTabsLabSwitch" },
         { title: qsTr("Run several accounts at once"),
           keywords: QT_TR_NOOP("accounts several multiple background always signed "
                          + "in live keep running switch"),
@@ -12829,6 +12840,45 @@ Item {
                             objectName: "musicActivityCard"
                             MusicActivitySettings {
                                 width: parent.width
+                            }
+                        }
+                        SettingsCard {
+                            objectName: "roomTabsLabCard"
+                            RowLayout {
+                                width: parent.width
+                                spacing: AppTheme.spacing12
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: AppTheme.spacing4
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Room tabs")
+                                        color: AppTheme.stormText
+                                        font.weight: AppTheme.weightStrong
+                                        wrapMode: Text.WordWrap
+                                        lineHeight: AppTheme.lineHeightBody
+                                        lineHeightMode: Text.ProportionalHeight
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Keep open rooms as tabs above "
+                                                   + "the conversation. Each account "
+                                                   + "restores its own tabs and open "
+                                                   + "thread.")
+                                        color: AppTheme.stormTextMuted
+                                        font.pixelSize: AppTheme.settingsHintSize
+                                        wrapMode: Text.WordWrap
+                                        lineHeight: AppTheme.lineHeightBody
+                                        lineHeightMode: Text.ProportionalHeight
+                                    }
+                                }
+                                AppSwitch {
+                                    objectName: "roomTabsLabSwitch"
+                                    checked: app.settings.roomTabsEnabled
+                                    Accessible.name: qsTr("Room tabs")
+                                    onToggled: app.settings.roomTabsEnabled =
+                                        !(app.settings.roomTabsEnabled === true)
+                                }
                             }
                         }
                         LabsConcurrentAccountsCard {}

@@ -1341,6 +1341,15 @@ Rectangle {
                 root.stopAutoscroll()
             }
         }
+        function onRoomTabsRestoreFailed() {
+            timeline.releaseRestoreHold()
+            timeline.cancelWheelMotion()
+            root.stopAutoscroll()
+            timeline.stickToBottom = true
+            timeline.viewAnchorId = ""
+            timeline.viewAnchorLastY = 0
+            scrollToEndTimer.restart()
+        }
     }
     Connections {
         target: app.about
@@ -3220,6 +3229,11 @@ Rectangle {
                     var newest = viewRowAtContentY(Math.max(0, contentY))
                     viewportNewestRow = newest < 0 ? 0 : newest
                     viewportOldestRow = viewRowAtPhysicalTop()
+                    if (app.roomTabs) {
+                        var anchorId = atBottomEdge() ? ""
+                            : eventIdAtViewRow(viewportOldestRow)
+                        app.roomTabs.noteAnchorCandidate(anchorId, pane.roomId)
+                    }
                 }
                 function scheduleVisibleRowRange() {
                     visibleRowRangeTimer.restart()
@@ -5481,6 +5495,7 @@ Rectangle {
                     value: timeline.visible && timeline.presentationReady
                            && pane.visible && !root.paneUnavailable
                            && !root.paneLoading && pane.roomId !== ""
+                           && !app.roomTabsRestoringAnchor
                 }
                 Binding {
                     target: pane.readReceipts
@@ -5534,87 +5549,93 @@ Rectangle {
                     repeat: false
                     onTriggered: timeline.maybeFillViewport()
                 }
+                Timer {
+                    id: viewportFillCheckTimer
+                    interval: 0
+                    repeat: false
+                    onTriggered: timeline.viewportFillCheck()
+                }
                 function maybeFillViewport() {
                     if (viewportFillCheckScheduled)
                         return
                     viewportFillCheckScheduled = true
-                    Qt.callLater(function() {
-                        if (!timeline) return
-                        viewportFillCheckScheduled = false
-                        if (pane.roomId === ""
-                            || contentHeight >= height) {
-                            viewportFillRetries = 0
-                            viewportFillEmptyPages = 0
-                            viewportFillLastHeight = -1
-                            viewportFillLastRows = -1
-                            viewportFillLastEmptyPages = -1
-                            viewportFillRetryTimer.stop()
-                            return
-                        }
-                        if (pane.pagination.busy) {
-                            viewportFillRetryTimer.restart()
-                            return
-                        }
-                        function declineReason() {
-                            if (pane.pagination.reachedStart) return "reachedStart"
-                            if (pane.pagination.fillStopped) return "fillStopped"
-                            if (pane.pagination.failed) return "failed"
-                            if ((pane.timeline ? pane.timeline.count : 0)
-                                    >= maxViewportFillRows)
-                                return "rowBudget"
-                            if (viewportFillRetries >= maxViewportFillRetries
-                                    && (pane.timeline ? pane.timeline.count : 0) > 0)
-                                return "noProgressBudget"
-                            if (viewportFillEmptyPages >= maxEmptyFillPages)
-                                return "emptyPageBudget"
-                            return ""
-                        }
-                        var loadedRows = pane.timeline ? pane.timeline.count : 0
-                        var emptyPages = pane.pagination
-                                ? pane.pagination.emptyFillPages : 0
-                        var grewHeight = viewportFillLastHeight >= 0
-                                && contentHeight > viewportFillLastHeight + 1
-                        var grewRows = viewportFillLastRows >= 0
-                                && loadedRows > viewportFillLastRows
-                        var walkedFilteredHistory =
-                                viewportFillLastEmptyPages >= 0
-                                && emptyPages > viewportFillLastEmptyPages
-                        if (grewHeight) {
-                            viewportFillRetries = 0
-                            viewportFillEmptyPages = 0
-                        } else if (grewRows || walkedFilteredHistory) {
-                            viewportFillRetries = 0
-                            ++viewportFillEmptyPages
-                        }
-                        viewportFillLastHeight = contentHeight
-                        viewportFillLastRows = loadedRows
-                        viewportFillLastEmptyPages = emptyPages
-                        var decline = declineReason()
-                        if (decline !== "") {
-                            if (scrollTrace) {
-                                console.log("fill-declined reason=" + decline
-                                    + " rows=" + loadedRows
-                                    + " contentH=" + Math.round(contentHeight)
-                                    + " height=" + Math.round(height)
-                                    + " noProgress=" + viewportFillRetries
-                                    + " emptyPages=" + viewportFillEmptyPages)
-                            }
-                            return
-                        }
-                        ++viewportFillRetries
-                        pane.pagination.requestViewportFill()
+                    viewportFillCheckTimer.restart()
+                }
+                function viewportFillCheck() {
+                    viewportFillCheckScheduled = false
+                    if (pane.roomId === ""
+                        || contentHeight >= height) {
+                        viewportFillRetries = 0
+                        viewportFillEmptyPages = 0
+                        viewportFillLastHeight = -1
+                        viewportFillLastRows = -1
+                        viewportFillLastEmptyPages = -1
+                        viewportFillRetryTimer.stop()
+                        return
+                    }
+                    if (pane.pagination.busy) {
+                        viewportFillRetryTimer.restart()
+                        return
+                    }
+                    function declineReason() {
+                        if (pane.pagination.reachedStart) return "reachedStart"
+                        if (pane.pagination.fillStopped) return "fillStopped"
+                        if (pane.pagination.failed) return "failed"
+                        if ((pane.timeline ? pane.timeline.count : 0)
+                                >= maxViewportFillRows)
+                            return "rowBudget"
+                        if (viewportFillRetries >= maxViewportFillRetries
+                                && (pane.timeline ? pane.timeline.count : 0) > 0)
+                            return "noProgressBudget"
+                        if (viewportFillEmptyPages >= maxEmptyFillPages)
+                            return "emptyPageBudget"
+                        return ""
+                    }
+                    var loadedRows = pane.timeline ? pane.timeline.count : 0
+                    var emptyPages = pane.pagination
+                            ? pane.pagination.emptyFillPages : 0
+                    var grewHeight = viewportFillLastHeight >= 0
+                            && contentHeight > viewportFillLastHeight + 1
+                    var grewRows = viewportFillLastRows >= 0
+                            && loadedRows > viewportFillLastRows
+                    var walkedFilteredHistory =
+                            viewportFillLastEmptyPages >= 0
+                            && emptyPages > viewportFillLastEmptyPages
+                    if (grewHeight) {
+                        viewportFillRetries = 0
+                        viewportFillEmptyPages = 0
+                    } else if (grewRows || walkedFilteredHistory) {
+                        viewportFillRetries = 0
+                        ++viewportFillEmptyPages
+                    }
+                    viewportFillLastHeight = contentHeight
+                    viewportFillLastRows = loadedRows
+                    viewportFillLastEmptyPages = emptyPages
+                    var decline = declineReason()
+                    if (decline !== "") {
                         if (scrollTrace) {
-                            console.log("fill-requested rows=" + loadedRows
+                            console.log("fill-declined reason=" + decline
+                                + " rows=" + loadedRows
                                 + " contentH=" + Math.round(contentHeight)
                                 + " height=" + Math.round(height)
-                                + " grewRows=" + (grewRows ? 1 : 0)
-                                + " grewHeight=" + (grewHeight ? 1 : 0)
-                                + " filtered=" + (walkedFilteredHistory ? 1 : 0)
                                 + " noProgress=" + viewportFillRetries
                                 + " emptyPages=" + viewportFillEmptyPages)
                         }
-                        viewportFillRetryTimer.restart()
-                    })
+                        return
+                    }
+                    ++viewportFillRetries
+                    pane.pagination.requestViewportFill()
+                    if (scrollTrace) {
+                        console.log("fill-requested rows=" + loadedRows
+                            + " contentH=" + Math.round(contentHeight)
+                            + " height=" + Math.round(height)
+                            + " grewRows=" + (grewRows ? 1 : 0)
+                            + " grewHeight=" + (grewHeight ? 1 : 0)
+                            + " filtered=" + (walkedFilteredHistory ? 1 : 0)
+                            + " noProgress=" + viewportFillRetries
+                            + " emptyPages=" + viewportFillEmptyPages)
+                    }
+                    viewportFillRetryTimer.restart()
                 }
                 onContentHeightChanged: {
                     contentHeightSeen = contentHeight
@@ -5842,6 +5863,29 @@ Rectangle {
                         presentationGuard.restart()
                     recomputePresentationReady()
                 }
+                // Timers die with the pane; a queued callLater fires into a dead context.
+                property int resetRestoreEpoch: -1
+                property int resetRestoreReaderEpoch: -1
+                Timer {
+                    id: resetRestoreTimer
+                    interval: 0
+                    repeat: false
+                    onTriggered: {
+                        if (timeline.resetEpoch !== timeline.resetRestoreEpoch
+                                || timeline.navigationEpoch
+                                        !== timeline.resetRestoreReaderEpoch)
+                            return
+                        pane.pagination.restoreConversation(
+                            pane.roomId,
+                            app.settings.conversationReturnMode)
+                    }
+                }
+                Timer {
+                    id: resetFillTimer
+                    interval: 0
+                    repeat: false
+                    onTriggered: timeline.maybeFillViewport()
+                }
                 Connections {
                     target: pane.timeline
                     function onModelAboutToBeReset() {
@@ -5891,21 +5935,11 @@ Rectangle {
                             restoreHoldGuard.restart()
                         else
                             restoreHoldGuard.stop()
-                        var resetEpoch = ++timeline.resetEpoch
-                        var readerEpoch = timeline.navigationEpoch
-                        Qt.callLater(function() {
-                            if (!timeline || !app
-                                    || timeline.resetEpoch !== resetEpoch
-                                    || timeline.navigationEpoch !== readerEpoch)
-                                return
-                            pane.pagination.restoreConversation(
-                                pane.roomId,
-                                app.settings.conversationReturnMode)
-                        })
-                        Qt.callLater(function() {
-                            if (timeline)
-                                timeline.maybeFillViewport()
-                        })
+                        timeline.resetRestoreEpoch = ++timeline.resetEpoch
+                        timeline.resetRestoreReaderEpoch =
+                                timeline.navigationEpoch
+                        resetRestoreTimer.restart()
+                        resetFillTimer.restart()
                         presentationResetSettledTimer.restart()
                     }
                 }

@@ -247,6 +247,45 @@ private Q_SLOTS:
         QVERIFY(model.encryptedRoom());
     }
 
+    void undecryptableArrivalsAfterACompleteWalkJoinTheCount()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        MediaHistoryModel model;
+        model.setClient(&client);
+        const QString room = QStringLiteral("!r:example.org");
+        model.setRoomId(room);
+
+        Q_EMIT client.mediaHistoryPage(0, room, {}, 3, 3, 0, true, true);
+        QVERIFY(model.complete());
+        QCOMPARE(model.undecryptableCount(), 0);
+
+        TimelineEvent late;
+        late.eventId = QStringLiteral("$late-utd");
+        late.undecryptable = true;
+        Q_EMIT client.eventAppended(room, late);
+        QCOMPARE(model.undecryptableCount(), 1);
+
+        // A second append of the same event must not count it twice.
+        Q_EMIT client.eventAppended(room, late);
+        QCOMPARE(model.undecryptableCount(), 1);
+
+        TimelineEvent elsewhere = late;
+        elsewhere.eventId = QStringLiteral("$elsewhere");
+        Q_EMIT client.eventAppended(QStringLiteral("!other:example.org"), elsewhere);
+        QCOMPARE(model.undecryptableCount(), 1);
+
+        Q_EMIT client.eventDecrypted(room, late);
+        QCOMPARE(model.undecryptableCount(), 0);
+
+        TimelineEvent redactedLate = late;
+        redactedLate.eventId = QStringLiteral("$redacted-utd");
+        Q_EMIT client.eventAppended(room, redactedLate);
+        QCOMPARE(model.undecryptableCount(), 1);
+        Q_EMIT client.eventRedacted(room, redactedLate.eventId);
+        QCOMPARE(model.undecryptableCount(), 0);
+    }
+
     void theMediaCategoryIsVisualOnly()
     {
         MockMatrixClient client;
