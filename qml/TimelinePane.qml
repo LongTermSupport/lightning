@@ -5625,7 +5625,6 @@ Rectangle {
                     repeat: false
                     onTriggered: timeline.runViewportFillCheck()
                 }
-                }
                 function maybeFillViewport() {
                     if (viewportFillCheckScheduled)
                         return
