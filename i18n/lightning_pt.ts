@@ -1269,7 +1269,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
 <context>
     <name>ActivityModel</name>
     <message>
-        <location filename="../src/models/ActivityModel.cpp" line="+923"/>
+        <location filename="../src/models/ActivityModel.cpp" line="+958"/>
         <location line="+316"/>
         <source>Encrypted message</source>
         <translation>Mensagem encriptada</translation>

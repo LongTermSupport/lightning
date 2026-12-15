@@ -1269,7 +1269,7 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
 <context>
     <name>ActivityModel</name>
     <message>
-        <location filename="../src/models/ActivityModel.cpp" line="+923"/>
+        <location filename="../src/models/ActivityModel.cpp" line="+958"/>
         <location line="+316"/>
         <source>Encrypted message</source>
         <translation>Message chiffré</translation>

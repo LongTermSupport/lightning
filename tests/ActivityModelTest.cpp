@@ -821,6 +821,167 @@ private Q_SLOTS:
         QCOMPARE(h.model.unseenCount(), 0);
     }
 
+    void aClearRoomClearsARowStampedAfterItsLastActivity()
+    {
+        Harness h;
+        TimelineEvent skewed = text(QStringLiteral("$sk1"),
+                                     QStringLiteral("@bob:mock.local"),
+                                     QStringLiteral("hey @me later"), 9000);
+        skewed.mentionsMe = true;
+        QVERIFY(h.model.ingest(skewed, QStringLiteral("Lounge")));
+        QCOMPARE(h.model.unseenCount(), 1);
+
+        RoomInfo read;
+        read.id = kRoom;
+        read.name = QStringLiteral("Lounge");
+        read.raiseActivity(QDateTime::fromMSecsSinceEpoch(3000));
+        h.client.roomSet = { h.fresh(read) };
+        Q_EMIT h.client.roomsChanged();
+        QCOMPARE(h.model.unseenCount(), 0);
+    }
+
+    void aClearRoomClearsARowWhenTheRoomHasNoActivityTime()
+    {
+        Harness h;
+        TimelineEvent e = text(QStringLiteral("$sk2"),
+                                QStringLiteral("@bob:mock.local"),
+                                QStringLiteral("hey @me"), 1000);
+        e.mentionsMe = true;
+        QVERIFY(h.model.ingest(e, QStringLiteral("Lounge")));
+        QCOMPARE(h.model.unseenCount(), 1);
+
+        RoomInfo read;
+        read.id = kRoom;
+        read.name = QStringLiteral("Lounge");
+        h.client.roomSet = { h.fresh(read) };
+        Q_EMIT h.client.roomsChanged();
+        QCOMPARE(h.model.unseenCount(), 0);
+    }
+
+    void aClearEncryptedRoomClearsItsMainRowsPastLastActivity()
+    {
+        Harness h;
+        TimelineEvent skewed = text(QStringLiteral("$sk3"),
+                                     QStringLiteral("@bob:mock.local"),
+                                     QStringLiteral("hey @me later"), 9000);
+        skewed.mentionsMe = true;
+        QVERIFY(h.model.ingest(skewed, QStringLiteral("Lounge")));
+        QCOMPARE(h.model.unseenCount(), 1);
+
+        RoomInfo read;
+        read.id = kRoom;
+        read.name = QStringLiteral("Lounge");
+        read.encrypted = true;
+        read.raiseActivity(QDateTime::fromMSecsSinceEpoch(3000));
+        h.client.roomSet = { h.fresh(read) };
+        Q_EMIT h.client.roomsChanged();
+        QCOMPARE(h.model.unseenCount(), 0);
+    }
+
+    void aClearRoomClearsThreadRowsPastItsLastActivity()
+    {
+        Harness h;
+        TimelineEvent reply = text(QStringLiteral("$sk4"),
+                                    QStringLiteral("@bob:mock.local"),
+                                    QStringLiteral("hey @me thread"), 9000);
+        reply.mentionsMe = true;
+        reply.threadRootId = QStringLiteral("$root");
+        QVERIFY(h.model.ingest(reply, QStringLiteral("Lounge")));
+        QCOMPARE(h.model.unseenCount(), 1);
+
+        RoomInfo read;
+        read.id = kRoom;
+        read.name = QStringLiteral("Lounge");
+        read.raiseActivity(QDateTime::fromMSecsSinceEpoch(3000));
+        h.client.roomSet = { h.fresh(read) };
+        Q_EMIT h.client.roomsChanged();
+        QCOMPARE(h.model.unseenCount(), 0);
+    }
+
+    void threadCountsKeepARoomUnclear()
+    {
+        Harness h;
+        TimelineEvent reply = text(QStringLiteral("$sk5"),
+                                    QStringLiteral("@bob:mock.local"),
+                                    QStringLiteral("hey @me thread"), 1000);
+        reply.mentionsMe = true;
+        reply.threadRootId = QStringLiteral("$root");
+        QVERIFY(h.model.ingest(reply, QStringLiteral("Lounge")));
+        QCOMPARE(h.model.unseenCount(), 1);
+
+        RoomInfo room;
+        room.id = kRoom;
+        room.name = QStringLiteral("Lounge");
+        room.unreadThreadsOnly = true;
+        room.mentionInThreads = true;
+        room.raiseActivity(QDateTime::fromMSecsSinceEpoch(5000));
+        h.client.roomSet = { h.fresh(room) };
+        Q_EMIT h.client.roomsChanged();
+        QCOMPARE(h.model.unseenCount(), 1);
+
+        room.unreadThreadsOnly = false;
+        room.mentionInThreads = false;
+        h.client.roomSet = { h.fresh(room) };
+        Q_EMIT h.client.roomsChanged();
+        QCOMPARE(h.model.unseenCount(), 0);
+    }
+
+    void aClearRoomNeverClearsAnInvitePastItsLastActivity()
+    {
+        Harness h;
+        const QString roomId = QStringLiteral("!invited2:mock.local");
+        RoomInfo invited;
+        invited.id = roomId;
+        invited.name = QStringLiteral("Secret Club");
+        invited.membership = RoomInfo::Invited;
+        QVERIFY(h.model.noteInvite(invited));
+
+        TimelineEvent mention = text(QStringLiteral("$sk6"),
+                                      QStringLiteral("@bob:mock.local"),
+                                      QStringLiteral("hey @me"), 9000);
+        mention.roomId = roomId;
+        mention.mentionsMe = true;
+        QVERIFY(h.model.ingest(mention, QStringLiteral("Secret Club")));
+        QCOMPARE(h.model.unseenCount(), 2);
+
+        invited.raiseActivity(QDateTime::fromMSecsSinceEpoch(3000));
+        h.client.roomSet = { h.fresh(invited) };
+        Q_EMIT h.client.roomsChanged();
+        QCOMPARE(h.model.unseenCount(), 1);
+        QString unseenKind;
+        for (int i = 0; i < h.model.count(); ++i) {
+            const QVariantMap row = h.model.entryAt(i);
+            if (!row.value(QStringLiteral("seen")).toBool())
+                unseenKind = row.value(QStringLiteral("kind")).toString();
+        }
+        QCOMPARE(unseenKind, QStringLiteral("invite"));
+    }
+
+    void aSkippedThreadRowNamesItsGuardInTheTrace()
+    {
+        Harness h;
+        TimelineEvent reply = text(QStringLiteral("$sk7"),
+                                    QStringLiteral("@bob:mock.local"),
+                                    QStringLiteral("hey @me in a thread"), 5000);
+        reply.mentionsMe = true;
+        reply.threadRootId = QStringLiteral("$root");
+        QVERIFY(h.model.ingest(reply, QStringLiteral("Lounge")));
+        QCOMPARE(h.model.unseenCount(), 1);
+
+        RoomInfo room;
+        room.id = kRoom;
+        room.name = QStringLiteral("Lounge");
+        room.encrypted = true;
+        room.raiseActivity(QDateTime::fromMSecsSinceEpoch(5000));
+        h.client.roomSet = { h.fresh(room) };
+        QTest::ignoreMessage(
+            QtDebugMsg,
+            QRegularExpression(
+                QStringLiteral("row unseen.*guard=thread_counts_unavailable")));
+        Q_EMIT h.client.roomsChanged();
+        QCOMPARE(h.model.unseenCount(), 1);
+    }
+
     void readingARoomNeverMarksAnEntryItCannotCompare()
     {
         Harness h;
@@ -1832,6 +1993,24 @@ private Q_SLOTS:
             "ThreadController::threadReadSent")));
         QVERIFY(src.contains(QStringLiteral("RoomListModel::roomMarkedRead")));
         QVERIFY(src.contains(QStringLiteral("markRoomReadNow(roomId)")));
+    }
+
+    void extraPanesAreWiredToTheBell()
+    {
+        QFile f(QStringLiteral(SOURCE_DIR "/src/app/AppController.cpp"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QString src = QString::fromUtf8(f.readAll());
+        const int begin = src.indexOf(
+            QStringLiteral("void AppController::wireExtraPane("));
+        QVERIFY(begin >= 0);
+        const int end = src.indexOf(
+            QStringLiteral("void AppController::showThread("), begin);
+        QVERIFY(end > begin);
+        const QString body = src.mid(begin, end - begin);
+        QVERIFY(body.contains(QStringLiteral("ThreadController::threadReadSent")));
+        QVERIFY(body.contains(
+            QStringLiteral("ReadReceiptCoordinator::receiptSent")));
+        QVERIFY(body.contains(QStringLiteral("markRoomReadUpTo")));
     }
 
     void aLiveMentionAlsoLearnsItsSenderName()

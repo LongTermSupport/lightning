@@ -1259,7 +1259,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>ActivityModel</name>
     <message>
-        <location filename="../src/models/ActivityModel.cpp" line="+923"/>
+        <location filename="../src/models/ActivityModel.cpp" line="+958"/>
         <location line="+316"/>
         <source>Encrypted message</source>
         <translation>加密消息</translation>
