@@ -114,8 +114,17 @@ private slots:
                  "the composer has no account cue");
         QVERIFY2(src.contains(QStringLiteral("knownUserIds.length > 1")),
                  "the cue does not key on the account count");
+        QVERIFY2(src.contains(QStringLiteral("app.liveAccountCount > 1")),
+                 "the cue ignores live sessions");
+        QVERIFY2(src.contains(QStringLiteral("signedInUserIds.length > 1")),
+                 "the cue does not key on the signed-in account count");
+        QVERIFY2(src.contains(QStringLiteral("app.settings.showAccountCue")),
+                 "the cue ignores the show-account setting");
         QVERIFY2(src.contains(QStringLiteral("Sending as")),
                  "the cue has no accessible name");
+        QVERIFY2(src.contains(QRegularExpression(QStringLiteral(
+                     "composerAccountCue[\\s\\S]*?\\|\\| \\(app\\.accounts\\.activeUserId"))),
+                 "an account with no display name reads as a bare ?, not its id");
     }
     void eventSourceScrollsByMouseAndKeyboard()
     {

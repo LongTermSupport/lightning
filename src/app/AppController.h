@@ -4,6 +4,7 @@
 #include "app/ConversationPane.h"
 #include "app/PaneManager.h"
 #include "app/WorkspaceController.h"
+#include "app/RoomTabsController.h"
 #include "app/RoomDiscoveryController.h"
 #include "app/DraftStore.h"
 #include "app/SnippetStore.h"
@@ -206,6 +207,9 @@ class AppController : public QObject
 
     Q_PROPERTY(Screen currentScreen READ currentScreen NOTIFY currentScreenChanged)
     Q_PROPERTY(QString currentRoomId READ currentRoomId WRITE setCurrentRoomId NOTIFY currentRoomIdChanged)
+    Q_PROPERTY(RoomTabsController* roomTabs READ roomTabs CONSTANT)
+    Q_PROPERTY(bool roomTabsRestoringAnchor READ roomTabsRestoringAnchor
+                   NOTIFY roomTabsRestoreChanged)
     Q_PROPERTY(bool loggedIn READ loggedIn NOTIFY loggedInChanged)
     Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     // The colour emoji family, or empty when the host has none. Here rather
@@ -601,6 +605,9 @@ public:
 
     Screen currentScreen() const { return m_currentScreen; }
     QString currentRoomId() const { return m_currentRoomId; }
+    RoomTabsController *roomTabs() const { return m_roomTabs.get(); }
+    bool roomTabsRestoringAnchor() const;
+    int roomTabsAnchorRestoresForTest() const;
     bool loggedIn() const;
     QString appVersion() const { return QStringLiteral(APP_VERSION); }
     QString emojiFontFamily() const;
@@ -1213,6 +1220,7 @@ public:
     Q_INVOKABLE void reloadCurrentRoomTimeline(int limit = 30);
     Q_INVOKABLE void showThread(const QString &roomId,
                                 const QString &rootEventId);
+    Q_INVOKABLE bool openRoomInNewTab(const QString &roomId);
     Q_INVOKABLE void dismissStatusError();
     static int statusErrorExpiryMs(int length);
     void setStatusErrorExpiryMsForTest(int ms);
@@ -1383,6 +1391,8 @@ Q_SIGNALS:
     void archiveViewerRequested();
     void ownDisplayNameSaved();
     void currentRoomIdChanged();
+    void roomTabsRestoreChanged();
+    void roomTabsRestoreFailed();
     void focusedPaneChanged();
     void composerFocusRequested(const QString &roomId);
     void startupComposerFocusRequested(const QString &roomId);
@@ -1594,7 +1604,7 @@ private:
     void finishLiveBackgroundRemoval(
         const QString &userId,
         const matrix::app_data::AccountIdentity &identity, bool resolved,
-        bool storeFree, int serverSignOut);
+        bool storeFree, int serverSignOut, const QString &expectedDeviceId);
     void onLiveSwitchReleased(const QString &target, int result);
     void abandonLiveRelease(const QString &userId);
     void endLiveSwitchWithoutSession();
@@ -1623,12 +1633,32 @@ private:
     QString m_externalMatrixLink;
     lightning::RoomHistory m_roomHistory;
     bool m_roomHistoryNavigating = false;
+    std::unique_ptr<RoomTabsController> m_roomTabs;
+    bool m_roomTabsOpenInNewTab = false;
+    bool m_workspaceRestoringRoom = false;
+    QString m_workspaceRestoreRoom;
+    QString m_workspaceRestoreAnchor;
+    QString m_workspaceRestoreThread;
+    QString m_lastThreadRoom;
+    bool m_workspaceRestorePanel = false;
+    bool m_workspaceJumpPending = false;
+    bool m_workspaceJumpIssued = false;
+    bool m_workspaceReadHold = false;
+    bool m_workspacePrunedAfterSync = false;
     QString m_restoreRoomId;
     int m_restoreWindowMs = 30000;
     bool m_reopeningRestoredRoom = false;
     bool m_restoreComposerFocus = false;
     QString m_startupComposerFocusRoom;
     void armRestoreRoom(const QString &roomId);
+    void activateRoomTab(int index, const QString &roomId,
+                         const QString &thread, const QString &anchor,
+                         bool threadPanel);
+    void scheduleRoomTabsRestore(const QString &roomId);
+    void finishWorkspaceAnchorRestore(bool located);
+    void pruneWorkspaceAfterInitialSync();
+    void noteWorkspaceReadHold(bool hold);
+    void syncRoomTabThread();
     void clearRestoreRoom();
     void scheduleStartupComposerFocus();
     bool stepRoomHistory(bool forward);

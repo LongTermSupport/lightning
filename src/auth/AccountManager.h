@@ -13,6 +13,7 @@ class AccountManager : public QObject
 
     Q_PROPERTY(QString activeUserId READ activeUserId NOTIFY activeUserIdChanged)
     Q_PROPERTY(QStringList knownUserIds READ knownUserIds NOTIFY accountsChanged)
+    Q_PROPERTY(QStringList signedInUserIds READ signedInUserIds NOTIFY accountsChanged)
     Q_PROPERTY(bool hasActiveAccount READ hasActiveAccount NOTIFY activeUserIdChanged)
     Q_PROPERTY(QVariantList accounts READ accounts NOTIFY accountsChanged)
 
@@ -21,6 +22,7 @@ public:
 
     QString activeUserId() const;
     QStringList knownUserIds() const;
+    QStringList signedInUserIds() const;
     bool hasActiveAccount() const { return !activeUserId().isEmpty(); }
     QVariantList accounts() const;
 

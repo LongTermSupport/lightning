@@ -174,7 +174,10 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   Settings > Labs is ON by default and is the way to turn it off: it runs
   unless `labsConcurrentAccounts` is stored false (and the Rust bridge is
   built in); switched off, nothing of it is constructed and the Rust switch
-  is never set. No account keeps running until the user pins it.
+  is never set. No account keeps running until the user pins it. An account
+  that is not running still shows, in the account switcher and on the rail
+  tile, the unread and mention counts it had when it was last in front, until
+  it next runs in the background or is opened and read.
   `LIGHTNING_LABS_LIVE_ACCOUNTS=0` forces it off (test override). The card
   is where the "always signed in" accounts are chosen. Binding: one store, one handle (the store registry's claims are
   enforced and Rust reserves the store before touching a file, keyed by its
@@ -186,7 +189,10 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   `mx_rust_session_tokens_persisted`) and the retirement reads the token
   ledger after the destroy; the worker's keyring store reads the account's
   recorded backend (356668cb); background accounts send no receipts, typing
-  or presence; removal of a live one also signs it out on the server. Phase
+  or presence; with live accounts on, removal of a background account also
+  signs its device out on the server (a live one's own session, a not-live
+  one's saved credentials through a store-less revoke, once each), and with
+  live accounts off removal deletes local state only. Phase
   1 switching retires the host and then runs today's switch. The switches
   are not portable (not exported, not synced). Live: NOT TESTED.
 - **Unified inbox (#35, 2026-11-18; default with live accounts).** With live accounts on, the
@@ -673,13 +679,35 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   untouched. NOT TESTED
 - **Unverified-session prompts**: `sessionVerificationNeeded` is true for
   exactly one actionable state — signed in, crypto-capable backend,
-  `sessionTrustState == "Not verified"`. "Unknown" and "Cross-signing
-  unavailable" deliberately do NOT prompt. `sessionVerificationWarning` adds
+  `sessionTrustState == "Not verified"`. An SDK "unknown" with a snapshot
+  that is not cross-signed is that state (a fresh account with no
+  cross-signing identity sits there for good); only a cross-signed snapshot
+  contradicting the SDK stays "Unknown", and "Cross-signing unavailable"
+  (no SDK state yet) does not prompt. `sessionVerificationWarning` adds
   the per-account dismissal and ONLY the badges read it — the Sessions page
   states the fact from the undismissible property, so silencing the reminder
   never hides the truth. The dismissal is strictly account-scoped (NOT
   `appearanceValue`, which mirrors into a shared global fallback) and clears
   on verification, so it can never silence a later unverified session
+
+### Room tabs (opt-in workspace)
+
+- **One tab per room.** Opening a room from the list or switcher navigates the
+  active tab and replaces its room when the room is not already open in another
+  tab; only "Open in new tab" (room menu, Ctrl+Enter in the switcher) appends.
+  The list is capped at 8 and refuses another tab instead of evicting one.
+- **A tab owns its thread panel and reading anchor.** The thread is a real root
+  event id, never the composite internal timeline id. Leaving records the top
+  visible event (empty at the live edge); returning jumps there once the
+  timeline is ready. While a restore is in flight the read hold suppresses
+  marking; a failed restore lands at the live edge, releases the hold, shows
+  one notice line, and normal visibility rules decide marking from there.
+  Tab switches send no receipt of their own.
+- Stored per account as `accounts/<slug>/workspace` JSON v1, never exported or
+  synced and deleted with the account. Tabs for rooms no longer joined are
+  dropped only after initial sync. A newer version's JSON is never overwritten
+  before the user changes tabs. The lab is off by default and writes nothing
+  while off.
 
 ### Workspaces and side-by-side panes
 
@@ -722,8 +750,9 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
 
 - **Pinned messages** (`m.room.pinned_events`). Lightning invents NO storage
   format: **the list IS the state event**, read via
-  `Room::pinned_event_ids()` with `Room::load_pinned_events()` as the
-  `/state` fallback (probe spent once per room per session), written via
+  `Room::pinned_event_ids()` with `Room::load_pinned_events()` re-reading
+  `/state` authoritatively on the once-per-room probe and on change pokes
+  (a store copy alone can lag or lack the state), written via
   `Room::pin_event()`/`unpin_event()`, **which do the read-modify-send
   themselves** — a concurrent change can never be clobbered by a stale list
   of ours. Each pinned id resolves through `Room::load_or_fetch_event()`
@@ -895,17 +924,26 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   anything. Live Element interop of sent posters: NOT TESTED
 - **Element-style Hide image / Show image**, on image and sticker rows only.
   PURELY LOCAL: nothing is redacted, edited, deleted or sent, no other client
-  sees anything, and `MediaVisibilityStore` reaches no MatrixClient, no
-  SettingsManager and no QSettings (asserted). THE contract is GEOMETRY —
+  sees anything, and `MediaVisibilityStore` reaches no MatrixClient and writes
+  no account data (asserted). THE contract is GEOMETRY —
   `MediaHiddenPlaceholder` fills the media box and contributes no implicit
   size, so the row keeps the exact rectangle the picture reserved and the
   timeline does not move; a text row in its place would jump every message
   above it. State is keyed by media identity in the STORE, never in the
   delegate (a timeline row is destroyed the moment it leaves the cache
-  buffer). **Session-only, deliberately**: no Matrix standard exists, a hidden
-  image the user has forgotten is content they cannot find, and there is no
-  hidden-media list to un-hide from — bounded at 4096 keys, and the cap
-  releases the OLDEST rather than refusing the newest. Hiding starts NO fetch
+  buffer). **Persisted locally, per account**: `SettingsManager` stores the
+  hidden set under the active account's saved slug, with no global fallback,
+  so one account never inherits another's. It reloads at process start for
+  the saved active account, on account switch or saved-account sign-in, and
+  on credential sign-in — the login path sets the active account to the
+  signed-in user before reloading, including when it replaces a live
+  session. Sign-out drops the in-memory set and removes the saved account
+  record, hidden list included, so signing back in starts empty. No Matrix
+  standard exists, so nothing goes to account data — a local preference,
+  like a collapsed rail folder. The forgotten-image risk is answered in
+  Settings (Privacy & security: this account's hidden count, the per-key
+  list with an individual Show per key, and Show all). Bounded at 4096
+  keys; at the cap a new hide is refused until one is shown. Hiding starts NO fetch
   and removes nothing from the cache; the `Image` source is CLEARED (an Image
   with a source still holds the decoded pixmap) and a hidden GIF stops
   animating. Hide is on the action bar and in the menu; once hidden the
@@ -2010,6 +2048,13 @@ per-SHA evidence is at the top of `docs/matrixrtc.md`.
   `m.poll.start` itself and it reaches the timeline as an "other" row (a
   threaded one stays hidden: the SDK never marks an "other" row as threaded,
   so it would leak into main, §8);
+  responses and ends of either namespace are never visible timeline rows:
+  the filter refuses them, and the few the SDK still surfaces as rows (an
+  end missing its text field, which fails to parse; a stable response or
+  end decrypted after arriving undecryptable) carry a `poll_relation`
+  marker that `TimelineModel` omits — in plaintext and encrypted rooms
+  alike. Every other failed-to-parse event keeps its row exactly as
+  before;
   `rust/src/stablepoll.rs` reads the poll from that row's JSON and tallies
   responses of BOTH namespaces from the room's event cache with ruma's
   `compile_poll_results` (latest response per user, a spoiled vote counts for
@@ -2317,7 +2362,9 @@ advice) by `rust/src/profilefields.rs` and `ProfileFieldsManager`
   (`chat.commet.profile_color_scheme.color`) tints the banner strip, which
   carries no text, so its `brightness` is not needed; animal identity
   (`pet.plz.me`/`my`/`gib`) is one plain line. "Show profile colours from other
-  users" (Appearance, default on) turns both colours off.
+  users" (Appearance, default on) turns both colours off, and with it off
+  `AppTheme.userColor()` ignores `org.lightning.name_color` too, so timeline
+  names use the theme/hash colour.
 - Editing is offered when the `m.profile_fields` capability does not refuse
   the key; a server without the capability is tried and a refusal closes the
   editor. Everything is plain text, bounded, with control and bidi characters
@@ -2372,8 +2419,9 @@ advice) by `rust/src/profilefields.rs` and `ProfileFieldsManager`
   room-activity group, italic, never their content. They stay visible when
   room activity is hidden.
 - Still hidden: MatrixRTC membership (a call room carries thousands);
-  redacted reactions. State events already show as room activity under their
-  own toggles.
+  redacted reactions; reactions whose content fails to parse (the SDK adds
+  those items past the filter, so the model omits them). State events already
+  show as room activity under their own toggles.
 - Reactions, edits and redactions are folded by the SDK and never get rows of
   their own.
 - §8 holds: hidden events inside threads are not shown anywhere, in either
@@ -2724,6 +2772,10 @@ for all rooms), the visible source (indexed or server) and the filter map in
 and 64 KiB. Applying a view restores that scope; a room that is no longer
 available keeps its exact room id, so an empty result can never become an
 all-rooms one, and a file belonging to another signed-in user is refused. The
+index keeps a departed room's rows, so indexed hits (saved view or global)
+whose room is no longer joined are not shown, and a result list on screen loses
+them when membership is lost; rows that are shown fall back to the room id when
+the room has no name yet. The
 index's newest-first order and the server's own result order are kept, so a
 view has no separate sort choice.
 

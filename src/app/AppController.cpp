@@ -71,6 +71,7 @@ void connectSummaryResults(lightning::ai::AiController *ai,
 #include "matrix/CppHttpMatrixClient.h"
 #include "matrix/MockMatrixClient.h"
 #endif
+#include "matrix/NetworkRoute.h"
 #include "matrix/PresentableName.h"
 #include "matrix/RoomUnreadRule.h"
 #include "media/ImageFormatSupport.h"
@@ -454,6 +455,20 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     // Wire the SecretStore before anything reads accessToken(); this also
     // migrates a legacy plaintext token.
     m_settings->setSecretStore(m_secretStore.get());
+    m_roomTabs = std::make_unique<RoomTabsController>(this);
+    m_roomTabs->setSettings(m_settings.get());
+    m_roomTabs->setEnabled(m_settings->roomTabsEnabled());
+    connect(m_roomTabs.get(), &RoomTabsController::activationRequested, this,
+            [this](int, const QString &room, const QString &thread,
+                   const QString &anchor, bool threadPanel) {
+                activateRoomTab(-1, room, thread, anchor, threadPanel);
+            });
+    connect(m_roomTabs.get(), &RoomTabsController::tabLimitReached, this,
+            [this] {
+                Q_EMIT errorReported(
+                    tr("All tab slots are in use. Close a tab before opening "
+                       "another."));
+            });
 
     if (qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
         auto *hints = QGuiApplication::styleHints();
@@ -486,6 +501,32 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                     m_settings->globalShortcutsEnabled());
             });
     m_globalShortcuts->setEnabled(m_settings->globalShortcutsEnabled());
+    connect(m_settings.get(), &SettingsManager::roomTabsEnabledChanged, this,
+            [this] {
+                const bool on = m_settings->roomTabsEnabled();
+                m_roomTabs->setEnabled(on);
+                if (!on) {
+                    m_roomTabs->endAccount();
+                    m_workspaceRestoreRoom.clear();
+                    m_workspaceJumpPending = false;
+                    noteWorkspaceReadHold(false);
+                    return;
+                }
+                if (!m_client || m_screenshotDemo)
+                    return;
+                const QString uid = m_client->currentUserId();
+                if (uid.isEmpty())
+                    return;
+                m_roomTabs->startAccount(uid,
+                                          m_settings->lastOpenedRoom(uid));
+                if (m_workspaces)
+                    m_workspaces->collapseActiveToFocused();
+                pruneWorkspaceAfterInitialSync();
+                if (!m_currentRoomId.isEmpty()) {
+                    m_roomTabs->noteRoomOpened(m_currentRoomId, false);
+                    scheduleRoomTabsRestore(m_currentRoomId);
+                }
+            });
     m_railLayout = std::make_unique<RailLayoutStore>(m_settings.get(), this);
     m_railEntries = std::make_unique<RailEntryModel>(this);
     m_mediaVisibility = std::make_unique<MediaVisibilityStore>(this);
@@ -532,6 +573,15 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 m_roomList->inviterNameChanged(userId);
             });
     m_allRooms->setDirectAvatarResolver(m_directAvatars.get());
+    m_roomTabs->setRoomSummaryProvider([this](const QString &roomId) {
+        QVariantMap room = m_roomList->findRoom(roomId);
+        const RoomInfo info = m_client->roomInfo(roomId);
+        room.insert(QStringLiteral("highlightCount"), info.highlightCount);
+        room.insert(QStringLiteral("hasUnread"),
+                    info.hasUnreadMessages || info.unreadCount > 0
+                        || info.highlightCount > 0);
+        return room;
+    });
     m_quickSwitcher = std::make_unique<QuickSwitcherModel>(this);
     m_primaryAnchorStore = std::make_unique<ScrollAnchorStore>(this);
     m_primaryPane = std::make_unique<ConversationPane>(this);
@@ -1077,6 +1127,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_savedMessages = std::make_unique<SavedMessagesController>(this);
     m_roomUpgrade  = std::make_unique<RoomUpgradeController>(this);
     connect(primaryPane()->thread(), &ThreadController::stateChanged, this, [this] {
+        syncRoomTabThread();
         if (m_roomHistoryNavigating || m_currentRoomId.isEmpty())
             return;
         if (primaryPane()->thread()->active()) {
@@ -1512,6 +1563,12 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     m_followUps->setRoomNameSource([this](const QString &roomId) {
         return m_client ? m_client->roomInfo(roomId).name : QString();
     });
+    connect(m_client.get(), &MatrixClient::roomsChanged, m_followUps.get(),
+            &FollowUpController::refreshRoomNames);
+    connect(m_client.get(), &MatrixClient::roomUpdated, m_followUps.get(),
+            &FollowUpController::refreshRoomNames);
+    connect(m_client.get(), &MatrixClient::initialSyncDoneChanged, m_followUps.get(),
+            &FollowUpController::refreshRoomNames);
     m_meetingNotes = std::make_unique<MeetingNotesController>(this);
     m_meetingNotes->setRoomNameSource([this](const QString &roomId) {
         return m_client ? m_client->roomInfo(roomId).name : QString();
@@ -1590,6 +1647,16 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                                  mention))
             return QStringLiteral("quiet:") + accountUserId;
         return {};
+    });
+    // Only the user switching Focus mode off, never an account switch: with no
+    // snapshot (Focus mode was already on at startup) Focus mode itself hid the
+    // lists, so leaving it shows them. Emitted before focusModeChanged.
+    connect(m_settings.get(), &SettingsManager::focusModeToggled, this,
+            [this](bool on) {
+        if (on || m_focusPanelsPrior.valid)
+            return;
+        m_settings->setRoomListVisible(true);
+        m_settings->setSpacesRailVisible(true);
     });
     connect(m_settings.get(), &SettingsManager::focusModeChanged, this,
             [this] {
@@ -2537,6 +2604,8 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                 m_joinedRoomIds.remove(room.id);
         }
         m_joinedRoomIds.unite(joined);
+        m_roomTabs->refreshSummaries();
+        pruneWorkspaceAfterInitialSync();
         m_inviteNotices.observe(current, m_client->initialSyncDone(),
                                 QDateTime::currentMSecsSinceEpoch());
         processInviteNotices();
@@ -2554,11 +2623,13 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                     const bool focusComposer =
                         std::exchange(m_restoreComposerFocus, false);
                     qCInfo(lcApp) << "reopening the last room for this account";
+                    m_workspaceRestoringRoom = true;
                     // A restore must not claim the room for whatever Space
                     // scope happens to be active.
                     const QScopedValueRollback restoring(
                         m_reopeningRestoredRoom, true);
                     openRoom(target);
+                    m_workspaceRestoringRoom = false;
                     if (focusComposer) {
                         m_startupComposerFocusRoom = target;
                         scheduleStartupComposerFocus();
@@ -2603,7 +2674,10 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     connect(m_client.get(), &MatrixClient::roomsChanged, this,
             [this] { m_trayUnreadCoalesce.start(); });
     connect(m_client.get(), &MatrixClient::roomUpdated, this,
-            [this](const QString &) { m_trayUnreadCoalesce.start(); });
+            [this](const QString &) {
+                m_trayUnreadCoalesce.start();
+                m_roomTabs->refreshSummaries();
+            });
     if (m_settings)
         connect(m_settings.get(), &SettingsManager::roomNotificationModeChanged, this,
                 [this](const QString &) { m_trayUnreadCoalesce.start(); });
@@ -2837,8 +2911,10 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     {
         const auto updateTesterCallState = [this] {
             const CallController::State legacy = m_calls->state();
-            const bool legacyBusy = legacy != CallController::State::Idle
-                && legacy != CallController::State::Ended;
+            // Ringing holds no media yet; answering re-blocks via Connecting.
+            const bool legacyBusy = legacy == CallController::State::Inviting
+                || legacy == CallController::State::Connecting
+                || legacy == CallController::State::Active;
             m_audioTester->setCallActive(m_groupCall->active() || legacyBusy);
         };
         // The tester is the CONTEXT object, not `this`: it is declared after
@@ -3007,6 +3083,7 @@ AppController::AppController(Backend backend, bool screenshotDemo,
                                 roomId, callId, title, body,
 true, ringSeconds, acceptOffered,
                                 rtcLane,true);
+                            m_callSounds->noteAnnouncedRing(callId);
 #else
                             qCWarning(lcApp)
                                 << "own ringer not playing (sound thread "
@@ -3020,6 +3097,8 @@ true, ringSeconds, acceptOffered,
                                 rtcLane,true);
 #endif
                         });
+                } else if (plan.ring) {
+                    m_callSounds->noteAnnouncedRing(callId);
                 }
             });
     connect(m_notifications.get(),
@@ -3797,6 +3876,49 @@ true, ringSeconds, acceptOffered,
         return m_eventContext->open(m_currentRoomId, eventId, restoreOffset);
     });
     primaryPane()->pagination()->setContextCloser([this] { m_eventContext->close(); });
+    connect(this, &AppController::roomTimelineReady, this,
+            [this](const QString &roomId) {
+                if (!m_roomTabs || !m_roomTabs->enabled()
+                    || roomId != m_currentRoomId
+                    || roomId != m_workspaceRestoreRoom
+                    || m_workspaceJumpIssued) {
+                    return;
+                }
+                m_workspaceJumpIssued = true;
+                if (m_workspaceRestorePanel
+                    && !m_workspaceRestoreThread.isEmpty()) {
+                    showThread(roomId, m_workspaceRestoreThread);
+                }
+                PaginationController *pagination =
+                    focusedPane() ? focusedPane()->pagination() : nullptr;
+                if (!m_workspaceRestoreAnchor.isEmpty() && pagination) {
+                    m_workspaceJumpPending = true;
+                    m_roomTabs->noteAnchorRestoreForTest();
+                    noteWorkspaceReadHold(true);
+                    pagination->jumpToEvent(m_workspaceRestoreAnchor);
+                } else {
+                    noteWorkspaceReadHold(false);
+                }
+            });
+    connect(primaryPane()->pagination(), &PaginationController::targetLocated, this,
+            [this](int, qreal, bool) { finishWorkspaceAnchorRestore(true); });
+    connect(m_eventContext.get(), &ContextController::targetLocated, this,
+            [this](int) {
+                if (m_workspaceJumpPending
+                    && m_eventContext->roomId() == m_workspaceRestoreRoom
+                    && m_eventContext->eventId() == m_workspaceRestoreAnchor)
+                    finishWorkspaceAnchorRestore(true);
+            });
+    connect(primaryPane()->pagination(), &PaginationController::navigationChanged, this,
+            [this] {
+                if (!m_workspaceJumpPending
+                    || primaryPane()->pagination()->navigating())
+                    return;
+                QTimer::singleShot(0, this, [this] {
+                    if (m_workspaceJumpPending)
+                        finishWorkspaceAnchorRestore(false);
+                });
+            });
     connect(m_eventContext.get(), &ContextController::openFailed, this,
             [this](const QString &roomId, const QString &eventId,
                    const QString &) {
@@ -4262,6 +4384,8 @@ true, ringSeconds, acceptOffered,
             [this] { refreshStoredNotificationModes(); });
     connect(m_client.get(), &MatrixClient::initialSyncDoneChanged, this, [this, refreshConnectionStatus] {
         refreshConnectionStatus();
+        if (m_client->initialSyncDone())
+            pruneWorkspaceAfterInitialSync();
         Q_EMIT initialSyncDoneChanged();
         if (m_client->initialSyncDone()) {
             refreshStoredNotificationModes();
@@ -5499,6 +5623,10 @@ void AppController::showThread(const QString &roomId,
 {
     if (roomId.isEmpty() || rootEventId.isEmpty())
         return;
+    if (m_roomTabs && m_roomTabs->enabled()) {
+        m_lastThreadRoom = roomId;
+        m_roomTabs->setThread(roomId, rootEventId, true);
+    }
     ConversationPane *pane = nullptr;
     if (m_panes) {
         for (ConversationPane *candidate : m_panes->panes()) {
@@ -5584,6 +5712,11 @@ void AppController::prepareForShutdown()
     if (m_shuttingDown)
         return;
     m_shuttingDown = true;
+    if (m_roomTabs) {
+        if (!m_currentRoomId.isEmpty())
+            m_roomTabs->captureAnchor(m_currentRoomId);
+        m_roomTabs->saveNow();
+    }
     if (m_callCaptions)
         m_callCaptions->setEnabledForCall(false);
 #ifdef LIGHTNING_ENABLE_LOCAL_AI
@@ -8159,9 +8292,13 @@ QString AppController::sessionTrustStateFor(const QString &sdkVerificationState,
         return deviceCrossSigned ? QStringLiteral("Verified")
                                  : QStringLiteral("Not verified");
     if (sdkVerificationState == QLatin1String("unknown"))
-        return QStringLiteral("Unknown");
+        // Not cross-signed, an SDK "unknown" is settled: not verified.
+        return deviceCrossSigned ? QStringLiteral("Unknown")
+                                 : QStringLiteral("Not verified");
     if (!ownIdentityAvailable)
         return QStringLiteral("Cross-signing unavailable");
+    if (sdkVerificationState == QLatin1String("unknown"))
+        return QStringLiteral("Unknown");
     if (sdkVerificationState == QLatin1String("unverified") || !deviceCrossSigned)
         return QStringLiteral("Not verified");
     return QStringLiteral("Verified");
@@ -8518,6 +8655,7 @@ void AppController::syncFocusedPaneFlags()
 
 void AppController::applyRoomGlobals(const QString &roomId)
 {
+    const QString previousRoom = m_currentRoomId;
     m_currentRoomId = roomId;
     retireDateJumps();
     ++m_currentRoomOpenSerial;
@@ -8540,6 +8678,13 @@ void AppController::applyRoomGlobals(const QString &roomId)
     }
     if (!m_roomHistoryNavigating)
         m_roomHistory.visit(roomId);
+    if (!roomId.isEmpty() && !m_accountSwitching) {
+        m_roomTabs->captureAnchor(previousRoom);
+        const bool newTab = std::exchange(m_roomTabsOpenInNewTab, false);
+        if (m_roomTabs->noteRoomOpened(roomId, newTab,
+                                        !m_workspaceRestoringRoom))
+            scheduleRoomTabsRestore(roomId);
+    }
     if (!roomId.isEmpty() && m_client) {
         const RoomInfo info = m_client->roomInfo(roomId);
         m_currentRoomListed =
@@ -8598,6 +8743,147 @@ void AppController::applyRoomGlobals(const QString &roomId)
     Q_EMIT currentRoomIdChanged();
 }
 
+bool AppController::roomTabsRestoringAnchor() const
+{
+    return m_workspaceReadHold;
+}
+
+int AppController::roomTabsAnchorRestoresForTest() const
+{
+    return m_roomTabs ? m_roomTabs->anchorRestoresForTest() : 0;
+}
+
+bool AppController::openRoomInNewTab(const QString &roomId)
+{
+    if (!m_settings || !m_settings->roomTabsEnabled() || m_screenshotDemo
+        || !m_roomTabs || roomId.isEmpty()) {
+        return false;
+    }
+    if (!m_roomTabs->canOpenInNewTab(roomId)) {
+        Q_EMIT errorReported(
+            tr("All tab slots are in use. Close a tab before opening another."));
+        return false;
+    }
+    m_roomTabsOpenInNewTab = true;
+    openRoom(roomId);
+    if (m_roomTabsOpenInNewTab) {
+        // setCurrentRoomId() was a no-op for the room already showing.
+        m_roomTabsOpenInNewTab = false;
+        if (m_roomTabs->noteRoomOpened(roomId, true))
+            scheduleRoomTabsRestore(roomId);
+    }
+    return true;
+}
+
+void AppController::activateRoomTab(int index, const QString &roomId,
+                                    const QString &thread,
+                                    const QString &anchor,
+                                    bool threadPanel)
+{
+    Q_UNUSED(index);
+    if (roomId.isEmpty() || !m_settings || !m_settings->roomTabsEnabled())
+        return;
+    ConversationPane *pane = focusedPane();
+    if (roomId == m_currentRoomId && pane) {
+        m_roomTabs->setThread(roomId, thread, threadPanel);
+        if (threadPanel && !thread.isEmpty())
+            showThread(roomId, thread);
+        else if (!threadPanel && pane->thread()->active()
+                 && pane->thread()->roomId() == roomId)
+            pane->thread()->close();
+        if (!anchor.isEmpty() && pane->timeline()->roomId() == roomId) {
+            m_workspaceRestoreRoom = roomId;
+            m_workspaceRestoreAnchor = anchor;
+            m_workspaceJumpPending = true;
+            m_workspaceJumpIssued = true;
+            m_roomTabs->noteAnchorRestoreForTest();
+            noteWorkspaceReadHold(true);
+            pane->pagination()->jumpToEvent(anchor);
+        }
+        return;
+    }
+    m_roomTabsOpenInNewTab = false;
+    openRoom(roomId);
+}
+
+void AppController::scheduleRoomTabsRestore(const QString &roomId)
+{
+    if (!m_roomTabs || !m_settings
+        || !m_settings->roomTabsEnabled() || roomId.isEmpty())
+        return;
+    const lightning::WorkspaceState::Tab tab = m_roomTabs->activeTab();
+    if (tab.room != roomId)
+        return;
+    m_workspaceRestoreRoom = roomId;
+    m_workspaceRestoreAnchor = tab.anchor;
+    m_workspaceRestoreThread = tab.thread;
+    m_workspaceRestorePanel = tab.threadPanel;
+    m_workspaceJumpPending = false;
+    m_workspaceJumpIssued = false;
+    noteWorkspaceReadHold(false);
+}
+
+void AppController::finishWorkspaceAnchorRestore(bool located)
+{
+    if (!m_workspaceJumpPending)
+        return;
+    m_workspaceJumpPending = false;
+    m_workspaceJumpIssued = false;
+    m_workspaceRestoreAnchor.clear();
+    if (located) {
+        noteWorkspaceReadHold(false);
+        return;
+    }
+    Q_EMIT roomTabsRestoreFailed();
+    noteWorkspaceReadHold(false);
+    Q_EMIT errorReported(
+        tr("That message is no longer available; showing the latest "
+           "messages."));
+}
+
+void AppController::noteWorkspaceReadHold(bool hold)
+{
+    if (m_workspaceReadHold == hold)
+        return;
+    m_workspaceReadHold = hold;
+    Q_EMIT roomTabsRestoreChanged();
+}
+
+void AppController::pruneWorkspaceAfterInitialSync()
+{
+    if (!m_roomTabs || m_workspacePrunedAfterSync || !m_client
+        || !m_client->initialSyncDone() || !m_settings
+        || !m_settings->roomTabsEnabled()) {
+        return;
+    }
+    m_workspacePrunedAfterSync = true;
+    QSet<QString> joined;
+    for (const RoomInfo &room : m_client->rooms()) {
+        if (room.membership == RoomInfo::Joined)
+            joined.insert(room.id);
+    }
+    m_roomTabs->pruneUnjoined(
+        [&joined](const QString &roomId) { return joined.contains(roomId); });
+}
+
+void AppController::syncRoomTabThread()
+{
+    if (!m_roomTabs || !m_roomTabs->enabled() || m_accountSwitching)
+        return;
+    ConversationPane *pane = focusedPane();
+    if (!pane)
+        return;
+    ThreadController *thread = pane->thread();
+    if (thread->active() && !thread->roomId().isEmpty()) {
+        m_lastThreadRoom = thread->roomId();
+        m_roomTabs->setThread(thread->roomId(), thread->rootEventId(), true);
+    } else if (!m_lastThreadRoom.isEmpty()
+               && pane->roomId() == m_lastThreadRoom) {
+        m_roomTabs->setThread(m_lastThreadRoom, {}, false);
+        m_lastThreadRoom.clear();
+    }
+}
+
 ConversationPane *AppController::createDetachedPaneForTest()
 {
     auto pane = std::make_unique<ConversationPane>(this);
@@ -8641,6 +8927,7 @@ void AppController::onFocusedPaneChanged()
         return;
     syncFocusedPaneFlags();
     applyFocusedPaneGlobals();
+    syncRoomTabThread();
 #ifdef ENABLE_RUST_SDK_BACKEND
     if (m_backend == RustBackend && m_currentScreen == MainScreen && m_panes
         && m_panes->visiblePaneCount() == 1
@@ -8660,6 +8947,10 @@ void AppController::setCurrentRoomId(const QString &roomId)
     ConversationPane *pane = focusedPane();
     if (m_currentRoomId == roomId && pane && pane->roomId() == roomId)
         return;
+    if (m_roomTabs && m_roomTabs->enabled() && !m_currentRoomId.isEmpty()
+        && m_currentRoomId != roomId) {
+        m_roomTabs->captureAnchor(m_currentRoomId);
+    }
     if (roomId.isEmpty()) {
         if (m_panes && pane)
             m_panes->setPaneTarget(pane->paneId(), QString(), QString());
@@ -9479,6 +9770,8 @@ void AppController::openRoom(const QString &roomId)
 void AppController::openSpaceHome(const QString &spaceId)
 {
     clearRestoreRoom();
+    if (m_roomTabs && !m_currentRoomId.isEmpty())
+        m_roomTabs->captureAnchor(m_currentRoomId);
     if (!m_currentRoomId.isEmpty()) {
 #ifdef ENABLE_RUST_SDK_BACKEND
         if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get()))
@@ -11473,8 +11766,6 @@ void AppController::onLoginSucceeded()
             m_roomInfo->setRoomId(QString{});
         if (m_shortcuts)
             m_shortcuts->reload();
-        if (m_mediaVisibility)
-            m_mediaVisibility->reloadForAccount();
         if (m_moderation)
             m_moderation->resetForAccountChange();
 #ifdef LIGHTNING_ENABLE_LOCAL_AI
@@ -11503,6 +11794,12 @@ void AppController::onLoginSucceeded()
             });
         }
     }
+    // Scoped by the active account, which this path sets only below.
+    if (m_settings && !uid.isEmpty()
+        && m_settings->activeAccountUserId() != uid)
+        m_settings->setActiveAccountUserId(uid);
+    if (m_mediaVisibility)
+        m_mediaVisibility->reloadForAccount();
     refreshStoreProtectionState();
 #ifdef LIGHTNING_ENABLE_LOCAL_AI
     updateAiAdmission();
@@ -11553,13 +11850,35 @@ void AppController::onLoginSucceeded()
     m_lastFocusedPane = focusedPane();
     if (focusedPane() != focusBeforeLoad)
         Q_EMIT focusedPaneChanged();
+    m_workspacePrunedAfterSync = false;
+    m_lastThreadRoom.clear();
+    m_workspaceRestoreRoom.clear();
+    m_workspaceJumpPending = false;
+    m_workspaceJumpIssued = false;
+    noteWorkspaceReadHold(false);
+    const QString lastRoom = m_settings->lastOpenedRoom(uid);
+    if (m_settings->roomTabsEnabled() && !m_screenshotDemo)
+        m_roomTabs->startAccount(uid, lastRoom);
+    else
+        m_roomTabs->endAccount();
     if (!m_auth->lastSignInWasInteractive() && !m_screenshotDemo && m_settings
         && m_currentRoomId.isEmpty()) {
-        const QString focused = m_workspaces ? m_workspaces->focusedRoom()
-                                             : QString();
-        armRestoreRoom(focused.isEmpty() ? m_settings->lastOpenedRoom(uid)
-                                         : focused);
+        QString target = m_workspaces ? m_workspaces->focusedRoom() : QString();
+        if (m_settings->roomTabsEnabled()) {
+            const lightning::WorkspaceState::Tab active =
+                m_roomTabs->activeTab();
+            if (!active.room.isEmpty())
+                target = active.room;
+        }
+        if (target.isEmpty())
+            target = lastRoom;
+        armRestoreRoom(target);
+    } else if (m_settings->roomTabsEnabled()
+               && !m_currentRoomId.isEmpty()) {
+        m_roomTabs->noteRoomOpened(m_currentRoomId, false);
+        scheduleRoomTabsRestore(m_currentRoomId);
     }
+    pruneWorkspaceAfterInitialSync();
     setLocalRustResetRequired(false);
     clearLocalSessionFailure();
     m_switchFallbackUserId.clear();
@@ -11709,6 +12028,25 @@ void AppController::refreshTrayUnread()
                 m_notifications->observeRoomUnreadFor(liveForeground, room.id,
                                                       roomUnread);
         });
+    if (m_accountActivity && m_settings && !liveForeground.isEmpty()
+        && m_client->isLoggedIn() && m_client->initialSyncDone()) {
+        AccountActivityModel::Summary retained;
+        for (const RoomInfo &room : m_client->rooms()) {
+            if (room.membership == RoomInfo::Invited) {
+                ++retained.invites;
+                continue;
+            }
+            if (room.membership != RoomInfo::Joined || room.isSpace
+                || !roomunread::rawUnread(room))
+                continue;
+            const int mode = m_settings->roomUnreadPolicyFor(liveForeground, room.id);
+            if (!roomunread::countsAsUnread(room, mode))
+                continue;
+            ++retained.unreadRooms;
+            retained.mentions += roomunread::mentionCount(room, mode);
+        }
+        m_accountActivity->setRetainedSummary(liveForeground, retained);
+    }
     int total = unread.total;
     bool anyUnread = unread.any;
     if (m_accountActivity) {
@@ -11756,6 +12094,14 @@ void AppController::onLoggedOut()
     m_playback->forgetResumePositions();
     m_stagedImages.clear();
     m_imageCrop.clearSession();
+    if (!m_accountSwitching) {
+        m_roomTabs->endAccount();
+        m_lastThreadRoom.clear();
+        m_workspaceRestoreRoom.clear();
+        m_workspaceJumpPending = false;
+        m_workspaceJumpIssued = false;
+        noteWorkspaceReadHold(false);
+    }
     primaryPane()->setTarget(QString(), {}, false);
     Q_EMIT currentRoomIdChanged();
     if (m_accountSwitching) {
@@ -11839,6 +12185,11 @@ void AppController::onLoggedOut()
         }
     }
     m_accounts->clearActiveUser();
+    if (m_accountActivity) {
+        if (!m_lastSessionUserId.isEmpty())
+            m_accountActivity->setRetainedSummary(m_lastSessionUserId,
+                                                  AccountActivityModel::Summary{});
+    }
     m_lastSessionUserId.clear();
     m_sessionAccountRoot.clear();
     refreshTrayAccountLabel();
@@ -11980,6 +12331,12 @@ void AppController::clearCrossAccountCaches()
         m_spaces->abandonPendingChildOps();
     resetSessionNotificationState();
     m_roomHistory.clear();
+    m_roomTabs->endAccount();
+    m_lastThreadRoom.clear();
+    m_workspaceRestoreRoom.clear();
+    m_workspaceJumpPending = false;
+    m_workspaceJumpIssued = false;
+    noteWorkspaceReadHold(false);
     if (m_draftStore)
         m_draftStore->clearMemoryDrafts();
     primaryPane()->composer()->discardAllAttachments();
@@ -12283,6 +12640,12 @@ void AppController::endRevokedSession(const QString &userId)
         m_groupCall->leave();
     setCurrentRoomId(QString{});
     m_roomHistory.clear();
+    m_roomTabs->endAccount();
+    m_lastThreadRoom.clear();
+    m_workspaceRestoreRoom.clear();
+    m_workspaceJumpPending = false;
+    m_workspaceJumpIssued = false;
+    noteWorkspaceReadHold(false);
     m_roomInfo->setRoomId(QString{});
     primaryPane()->composer()->setRoomId({});
     // A local end only: no server logout (the server already ended it), and
@@ -12441,6 +12804,11 @@ void AppController::switchToAccountImpl(const QString &userId,
     trace::stepBegin(trace::Step::S2);
     if (m_groupCall)
         m_groupCall->leave();
+    if (m_roomTabs) {
+        if (!m_currentRoomId.isEmpty())
+            m_roomTabs->captureAnchor(m_currentRoomId);
+        m_roomTabs->saveNow();
+    }
 
     setCurrentRoomId(QString{});
     m_roomInfo->setRoomId(QString{});
@@ -13038,8 +13406,7 @@ void AppController::removeAccount(const QString &userId)
         primaryPane()->pagination()->forgetAccount(target);
     if (m_stickers)
         m_stickers->forgetAccount(target);
-    if (m_sessionPool && target != m_settings->activeAccountUserId()
-        && (m_sessionPool->holdsSignIn(target) || m_liveRemovals.contains(target))) {
+    if (m_sessionPool && target != m_settings->activeAccountUserId()) {
         removeLiveBackgroundAccount(target);
         return;
     }
@@ -13465,6 +13832,10 @@ void AppController::startLiveAccounts()
     deps.guiSecretStore = guiSecretStore;
     deps.secretStoreFactory = [factory = m_secretStoreFactory] {
         return makeSecretStore(factory, nullptr);
+    };
+    deps.networkRouteJsonForSignIn = [settings = m_settings.get(), store = guiSecretStore](
+                                         const QString &homeserver, const QString &userId) {
+        return matrix::network_route::rustJsonForSignIn(settings, store, homeserver, userId);
     };
     deps.appStartMs = m_appStartWallMs;
     m_sessionPool = std::make_unique<la::SessionPool>(std::move(deps), this);
@@ -14035,21 +14406,26 @@ void AppController::removeLiveBackgroundAccount(const QString &userId)
         qCWarning(lcApp) << "removal could not resolve an account layout"
                          << "slug=" << matrix::app_data::safeUserSlug(userId);
     noteLiveAccountsStep(QStringLiteral("removal:3-retire"), userId);
+    const QString expectedDeviceId = m_settings->accountRecord(userId)
+                                         .value(QStringLiteral("deviceId"))
+                                         .toString();
     QPointer<AppController> self(this);
     m_sessionPool->retireForRemoval(
         userId,
-        [self, userId, identity,
-         resolved](lightning::accounts::SessionPool::RemovalResult result) {
+        [self, userId, identity, resolved,
+         expectedDeviceId](lightning::accounts::SessionPool::RemovalResult result) {
             if (self)
                 self->finishLiveBackgroundRemoval(userId, identity, resolved,
                                                   result.storeFree,
-                                                  int(result.serverSignOut));
+                                                  int(result.serverSignOut),
+                                                  expectedDeviceId);
         });
 }
 
 void AppController::finishLiveBackgroundRemoval(
     const QString &userId, const matrix::app_data::AccountIdentity &identity,
-    bool resolved, bool storeFree, int serverSignOut)
+    bool resolved, bool storeFree, int serverSignOut,
+    const QString &expectedDeviceId)
 {
     using SignOut = lightning::accounts::SessionPool::ServerSignOut;
     m_liveRemovals.remove(userId);
@@ -14068,6 +14444,30 @@ void AppController::finishLiveBackgroundRemoval(
     if (!storeFree) {
         m_settings->clearPendingSignOut(userId);
         noteLiveAccountsStep(QStringLiteral("removal:4-still-held"), userId);
+        reopenLiveAccountActivity(userId);
+        Q_EMIT errorReported(
+            tr("Removal did not finish: the account's data is still in use. "
+               "Nothing was deleted."));
+        if (m_appLock)
+            m_appLock->accountRemovalFinished(userId, false);
+        return;
+    }
+    bool superseded = userId == m_settings->activeAccountUserId();
+    if (!superseded && resolved) {
+        matrix::app_data::AccountIdentity now;
+        superseded = !m_settings->resolveSavedIdentity(userId, &now)
+            || now.homeserver != identity.homeserver
+            || now.rustStorePath != identity.rustStorePath
+            || now.effectiveStoreSlug() != identity.effectiveStoreSlug();
+    }
+    if (!superseded && !expectedDeviceId.isEmpty())
+        superseded = m_settings->accountRecord(userId)
+                         .value(QStringLiteral("deviceId"))
+                         .toString()
+                     != expectedDeviceId;
+    if (superseded) {
+        m_settings->clearPendingSignOut(userId);
+        noteLiveAccountsStep(QStringLiteral("removal:re-signed-in"), userId);
         reopenLiveAccountActivity(userId);
         Q_EMIT errorReported(
             tr("Removal did not finish: the account's data is still in use. "
@@ -14106,6 +14506,21 @@ void AppController::finishLiveBackgroundRemoval(
     if (cleanupOk) {
         m_settings->clearPendingSignOut(userId);
         m_settings->clearAppLockCleanupIdentity(userId);
+    }
+    if (m_localSessionFailureUserId == userId && !m_settings->hasSavedAccount(userId)) {
+        setLocalRustResetRequired(false);
+        m_auth->clearLastError();
+        if (cleanupOk) {
+            m_removalRetryIdentity = {};
+            m_removalLeftovers.clear();
+            clearLocalSessionFailure();
+        } else if (identity.isValid()) {
+            m_removalRetryIdentity = identity;
+            m_removalLeftovers = accountRemovalLeftoversFor(identity);
+            setLocalSessionFailure(QStringLiteral("removal_incomplete"), userId,
+                                   identity.homeserver);
+            Q_EMIT localSessionFailureChanged();
+        }
     }
     if (signOut == SignOut::Failed || signOut == SignOut::TimedOut) {
         Q_EMIT errorReported(

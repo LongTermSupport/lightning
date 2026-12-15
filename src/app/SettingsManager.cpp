@@ -185,6 +185,7 @@ constexpr auto kEnterNewline        = "composer/enterInsertsNewline";
 constexpr auto kUndoSendSeconds     = "composer/undoSendSeconds";
 constexpr auto kVimComposer         = "composer/vimEditing";
 constexpr auto kVimShowModeBadge    = "composer/vimShowModeBadge";
+constexpr auto kShowAccountCue      = "composer/showAccountCue";
 constexpr auto kComposerMode        = "composer/mode";
 constexpr auto kComposerMarkdownMarker = "composer/markdownDefaultMigrated";
 constexpr auto kSpellCheckEnabled   = "composer/spellCheck";
@@ -224,6 +225,7 @@ constexpr auto kAccountIndexAllOffer = "indexAllOffer";
 constexpr auto kAccountLastRoom = "lastRoom";
 constexpr auto kAccountPollCloseSchedule = "pollCloseSchedule";
 constexpr auto kAccountPendingPollCloses = "pendingPollCloses";
+constexpr auto kAccountWorkspace = "workspace";
 constexpr auto kAccountWorkspaces = "workspaces";
 constexpr auto kAccountLastRooms = "lastRoomByScope";
 constexpr auto kAccountKeepRunning  = "keepRunning";
@@ -233,6 +235,7 @@ constexpr auto kPendingNetworkRoute = "pendingNetworkRoute";
 constexpr auto kAccountDismissedSpaceBanners = "dismissedSpaceBanners";
 constexpr auto kLabsConcurrentAccounts = "labs/concurrentAccounts";
 constexpr auto kLabsConcurrentAccountsWarmSlot = "labs/concurrentAccountsWarmSlot";
+constexpr auto kRoomTabsEnabled      = "ui/roomTabs";
 constexpr auto kLabsProtectFreshStores = "labs/protectFreshStores";
 constexpr auto kLabsMessageExpiry = "labs/messageExpiry";
 constexpr auto kActivityReadHorizonDays = "ui/activityReadHorizonDays";
@@ -1009,6 +1012,33 @@ void SettingsManager::setPendingPollCloses(const QString &userId,
         m_store->remove(key);
     else
         m_store->setValue(key, json);
+    m_store->sync();
+}
+
+QString SettingsManager::workspaceJson(const QString &userId) const
+{
+    const QString slug = slugForSavedAccount(userId);
+    if (slug.isEmpty())
+        return {};
+    return m_store->value(accountKey(slug, kAccountWorkspace)).toString();
+}
+
+void SettingsManager::setWorkspaceJson(const QString &userId,
+                                       const QString &json)
+{
+    const QString slug = slugForSavedAccount(userId);
+    if (slug.isEmpty())
+        return;
+    const QString key = accountKey(slug, kAccountWorkspace);
+    if (json.isEmpty()) {
+        if (!m_store->contains(key))
+            return;
+        m_store->remove(key);
+    } else {
+        if (m_store->value(key).toString() == json)
+            return;
+        m_store->setValue(key, json);
+    }
     m_store->sync();
 }
 
@@ -2315,6 +2345,28 @@ void SettingsManager::setAppearanceValue(const char *globalKey,
         m_store->setValue(global, value);
 }
 
+QVariant SettingsManager::appearanceValueStrictAccount(
+    const char *globalKey, const QVariant &fallback) const
+{
+    const QString slug = slugForSavedAccount(activeAccountUserId());
+    if (!slug.isEmpty()) {
+        const QString key = accountKey(slug, globalKey);
+        return m_store->contains(key) ? m_store->value(key) : fallback;
+    }
+    return m_store->value(QLatin1String(globalKey), fallback);
+}
+
+void SettingsManager::setAppearanceValueStrictAccount(const char *globalKey,
+                                                      const QVariant &value)
+{
+    const QString slug = slugForSavedAccount(activeAccountUserId());
+    if (slug.isEmpty()) {
+        m_store->setValue(QLatin1String(globalKey), value);
+        return;
+    }
+    m_store->setValue(accountKey(slug, globalKey), value);
+}
+
 QVariant SettingsManager::accountScopedValue(const char *globalKey,
                                              const QVariant &fallback) const
 {
@@ -2367,6 +2419,13 @@ SettingsManager::Theme SettingsManager::theme() const
     const int stored = appearanceValue(kTheme, SystemTheme).toInt();
     if (stored < 0 || stored > kMaxThemeId)
         return SystemTheme;
+    // An inherited Custom choice names another account's themes, which this account lacks.
+    if (stored == CustomTheme) {
+        const QString slug = slugForSavedAccount(activeAccountUserId());
+        if (!slug.isEmpty()
+            && !m_store->contains(accountKey(slug, kTheme)))
+            return SystemTheme;
+    }
     return static_cast<Theme>(stored);
 }
 
@@ -2377,7 +2436,10 @@ void SettingsManager::setTheme(Theme t)
         t = SystemTheme;
     if (theme() == t)
         return;
-    setAppearanceValue(kTheme, static_cast<int>(t));
+    if (t == CustomTheme)
+        setAppearanceValueStrictAccount(kTheme, static_cast<int>(t));
+    else
+        setAppearanceValue(kTheme, static_cast<int>(t));
     Q_EMIT themeChanged();
 }
 
@@ -3012,6 +3074,19 @@ void SettingsManager::setLabsConcurrentAccountsWarmSlot(bool on)
         return;
     m_store->setValue(QLatin1String(kLabsConcurrentAccountsWarmSlot), on);
     Q_EMIT labsConcurrentAccountsWarmSlotChanged();
+}
+
+bool SettingsManager::roomTabsEnabled() const
+{
+    return m_store->value(QLatin1String(kRoomTabsEnabled), false).toBool();
+}
+
+void SettingsManager::setRoomTabsEnabled(bool on)
+{
+    if (roomTabsEnabled() == on)
+        return;
+    m_store->setValue(QLatin1String(kRoomTabsEnabled), on);
+    Q_EMIT roomTabsEnabledChanged();
 }
 
 bool SettingsManager::labsProtectFreshStores() const
@@ -5761,6 +5836,7 @@ void SettingsManager::setFocusMode(bool v)
     if (focusMode() == v)
         return;
     setAppearanceValue(kFocusMode, v);
+    Q_EMIT focusModeToggled(v);
     Q_EMIT focusModeChanged();
 }
 
@@ -6232,6 +6308,19 @@ void SettingsManager::setVimShowModeBadge(bool show)
         return;
     m_store->setValue(kVimShowModeBadge, show);
     Q_EMIT vimShowModeBadgeChanged();
+}
+
+bool SettingsManager::showAccountCue() const
+{
+    return m_store->value(kShowAccountCue, true).toBool();
+}
+
+void SettingsManager::setShowAccountCue(bool show)
+{
+    if (showAccountCue() == show)
+        return;
+    m_store->setValue(kShowAccountCue, show);
+    Q_EMIT showAccountCueChanged();
 }
 
 QString SettingsManager::composerMode() const
@@ -6777,6 +6866,8 @@ bool SettingsManager::saveSession(const QString &homeserverUrl_,
     // status() keeps the first error, so only one that appears here is ours.
     const bool storeWasHealthy = m_store->status() == QSettings::NoError;
 
+    if (accessToken_.isEmpty())
+        forgetTokenPresenceFor(uidCanonical);
     if (!upsertAccountRecord(uidCanonical, hsCanonical, deviceId_)) {
         qCWarning(lcSettings) << "saveSession rejected: unsafe user id";
         if (m_secretStore)
@@ -6817,6 +6908,7 @@ bool SettingsManager::saveSession(const QString &homeserverUrl_,
     if (hsChanged)
         Q_EMIT homeserverUrlChanged();
     Q_EMIT sessionChanged();
+    Q_EMIT themeChanged();
     return true;
 }
 

@@ -410,6 +410,49 @@ private Q_SLOTS:
                  "an unavailable room scope was silently widened to all rooms");
     }
 
+    void aSavedViewForALeftRoomReturnsNoIndexedHits()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("saved-searches.json"));
+        const QString room = QStringLiteral("!t10:mock.local");
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        client.addRoomForTest(room);
+        client.setRoomNameForTest(room, QStringLiteral("T10 Leaving"));
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$leavehit"),
+            QStringLiteral("leaveterm from bob"), 1700000001000));
+
+        MessageSearchController model;
+        model.setDebounceMs(0);
+        model.setClient(&client);
+        model.openSavedSearches(path);
+        model.setSource(QStringLiteral("local"));
+        model.setRoomId(room);
+        model.setQuery(QStringLiteral("leaveterm"));
+        QTRY_COMPARE(model.state(), QStringLiteral("results"));
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.rowAt(0).value(QStringLiteral("roomName")).toString(),
+                 QStringLiteral("T10 Leaving"));
+        QVERIFY(model.saveSearchView(QStringLiteral("T10 leave saved")));
+
+        // The timeline the mock searches stands in for the index, which keeps
+        // a left room's rows; leaving only drops the room from the room list.
+        client.removeRoomForTest(room);
+        QCOMPARE(model.rowCount(), 0);
+
+        QVERIFY(model.applySearchView(QStringLiteral("T10 leave saved")));
+        QCOMPARE(model.roomId(), room);
+        QTRY_COMPARE(model.state(), QStringLiteral("no_results"));
+        QCOMPARE(model.rowCount(), 0);
+
+        model.setRoomId(QString());
+        model.search();
+        QTRY_COMPARE(model.state(), QStringLiteral("no_results"));
+        QCOMPARE(model.rowCount(), 0);
+    }
+
     void aSavedViewFromAnotherAccountIsRefused()
     {
         QTemporaryDir dir;
@@ -483,6 +526,93 @@ private Q_SLOTS:
         QVERIFY(!events.contains(QStringLiteral("$bareId")));
         QCOMPARE(model.backlinkRoomId(), room);
         QCOMPARE(model.backlinkEventId(), target);
+    }
+
+    void backlinksFindRawAndEncodedPermalinksForHashedIds()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        const QString room = QStringLiteral("!general:mock.local");
+        const QString target = QStringLiteral("$_J2BBDdfMoHcekYn_bkaTUY32QfBwG4taTCFtLEfRD8");
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$raw"),
+            QStringLiteral("t10 referrer raw link https://matrix.to/#!general:mock.local/$_J2BBDdfMoHcekYn_bkaTUY32QfBwG4taTCFtLEfRD8"),
+            1700000001000));
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$encoded"),
+            QStringLiteral("t10 referrer percent link https://matrix.to/#/%21general%3Amock.local/%24_J2BBDdfMoHcekYn_bkaTUY32QfBwG4taTCFtLEfRD8"),
+            1700000002000));
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$formattedOnly"),
+            QStringLiteral("t10 referrer formatted only link"),
+            1700000003000));
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$bareId"),
+            QStringLiteral("the id $_J2BBDdfMoHcekYn_bkaTUY32QfBwG4taTCFtLEfRD8 without a link"),
+            1700000004000));
+
+        MessageSearchController model;
+        model.setClient(&client);
+        model.findBacklinks(room, target);
+        QTRY_COMPARE(model.backlinkState(), QStringLiteral("results"));
+        QCOMPARE(model.backlinks().size(), 2);
+        QSet<QString> events;
+        for (const QVariant &value : model.backlinks())
+            events.insert(value.toMap().value(QStringLiteral("eventId")).toString());
+        QVERIFY(events.contains(QStringLiteral("$raw")));
+        QVERIFY(events.contains(QStringLiteral("$encoded")));
+        QVERIFY(!events.contains(QStringLiteral("$formattedOnly")));
+        QVERIFY(!events.contains(QStringLiteral("$bareId")));
+    }
+
+    void backlinksFindPermalinksWhoseEventIdContainsASlash()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        const QString room = QStringLiteral("!general:mock.local");
+        const QString target = QStringLiteral("$ab/cd+ef:mock.local");
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$slashRaw"),
+            QStringLiteral("see https://matrix.to/#!general:mock.local/$ab/cd+ef:mock.local"),
+            1700000001000));
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$slashEncoded"),
+            QStringLiteral("see https://matrix.to/#/%21general%3Amock.local/%24ab%2Fcd%2Bef%3Amock.local"),
+            1700000002000));
+
+        MessageSearchController model;
+        model.setClient(&client);
+        model.findBacklinks(room, target);
+        QTRY_COMPARE(model.backlinkState(), QStringLiteral("results"));
+        QCOMPARE(model.backlinks().size(), 2);
+        QSet<QString> events;
+        for (const QVariant &value : model.backlinks())
+            events.insert(value.toMap().value(QStringLiteral("eventId")).toString());
+        QVERIFY(events.contains(QStringLiteral("$slashRaw")));
+        QVERIFY(events.contains(QStringLiteral("$slashEncoded")));
+    }
+
+    void backlinksSkipALongSlashHeavyPermalinkBeforeAValidOne()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        const QString room = QStringLiteral("!general:mock.local");
+        const QString target = QStringLiteral("$_J2BBDdfMoHcekYn_bkaTUY32QfBwG4taTCFtLEfRD8");
+        const QString junk = QStringLiteral("a/").repeated(400);
+        client.appendEventForTest(room, linkedMessage(
+            QStringLiteral("$afterJunk"),
+            QStringLiteral("see https://matrix.to/#!") + junk
+                + QStringLiteral("b then https://matrix.to/#!general:mock.local/$_J2BBDdfMoHcekYn_bkaTUY32QfBwG4taTCFtLEfRD8"),
+            1700000001000));
+
+        MessageSearchController model;
+        model.setClient(&client);
+        model.findBacklinks(room, target);
+        QTRY_COMPARE(model.backlinkState(), QStringLiteral("results"));
+        QCOMPARE(model.backlinks().size(), 1);
+        QCOMPARE(model.backlinks().first().toMap()
+                     .value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$afterJunk"));
     }
 
     void aBacklinkDisappearsWhenItsMessageOrTheTargetIsRedacted()

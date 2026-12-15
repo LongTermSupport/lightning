@@ -12,6 +12,7 @@ MenuItem {
     property string accelIconName: ""
     property bool radio: false
     property bool radioSelected: false
+    property bool checkSlot: false
 
     readonly property bool _active: root.highlighted
         || (root.hovered && (!root.menu?.dialogShortcuts || root.menu.currentIndex < 0))
@@ -34,12 +35,34 @@ MenuItem {
     topPadding: 0
     bottomPadding: 0
 
-    Accessible.description: radio ? (radioSelected ? qsTr("Selected")
-                                                   : qsTr("Not selected"))
-                                  : ""
+    Accessible.description: radio || checkSlot
+        ? ((radio ? radioSelected : checked) ? qsTr("Selected")
+                                             : qsTr("Not selected"))
+        : ""
+
+    // The Basic indicator is placed at leftPadding, outside this layout.
+    indicator: Item {
+        visible: false
+    }
 
     contentItem: RowLayout {
         spacing: AppTheme.menuIconGap
+        Loader {
+            active: root.checkable && !root.radio
+            visible: active
+            sourceComponent: Item {
+                implicitWidth: AppTheme.menuIconSize
+                implicitHeight: AppTheme.menuIconSize
+                Icon {
+                    objectName: "menuItemCheck"
+                    visible: root.checked
+                    name: "check"
+                    size: AppTheme.menuIconSize
+                    anchors.centerIn: parent
+                    color: root._ink
+                }
+            }
+        }
         Loader {
             active: root.radio
             visible: active
@@ -51,8 +74,9 @@ MenuItem {
         }
         ControlIcon {
             objectName: "menuItemIcon"
-            visible: !root.radio && root.iconName.length > 0
-            name: root.iconName
+            visible: !root.radio && (root.checkSlot || root.iconName.length > 0)
+            Layout.preferredWidth: AppTheme.menuIconSize
+            name: root.checkSlot ? (root.checked ? "check" : "") : root.iconName
             size: AppTheme.menuIconSize
             color: !root.enabled ? AppTheme.stormTextFaint
                    : root.danger ? AppTheme.stormDanger

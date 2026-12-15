@@ -178,6 +178,42 @@ private slots:
         QCOMPARE(settings->spacesRailVisible(), false);
     }
 
+    void leavingFocusModeAfterARestartShowsTheLists()
+    {
+        {
+            AppController first(AppController::MockBackend);
+            QVERIFY(login(first));
+            first.settings()->setRoomListVisible(true);
+            first.settings()->setSpacesRailVisible(true);
+            first.settings()->setFocusMode(true);
+            QVERIFY(!first.settings()->roomListVisible());
+        }
+        AppController second(AppController::MockBackend);
+        QVERIFY(login(second));
+        auto *settings = second.settings();
+        QVERIFY(settings->focusMode());
+        QVERIFY(!settings->roomListVisible());
+
+        settings->setFocusMode(false);
+        QCOMPARE(settings->roomListVisible(), true);
+        QCOMPARE(settings->spacesRailVisible(), true);
+    }
+
+    void anAccountSwitchNeverShowsTheListsTheUserHid()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller));
+        auto *settings = controller.settings();
+        QVERIFY(!settings->focusMode());
+        settings->setRoomListVisible(false);
+        settings->setSpacesRailVisible(false);
+
+        settings->setActiveAccountUserId(QStringLiteral("@other:mock.local"));
+        settings->setActiveAccountUserId(QString());
+        QCOMPARE(settings->roomListVisible(), false);
+        QCOMPARE(settings->spacesRailVisible(), false);
+    }
+
     void mainQmlForcesReducedMotionUnderFocusMode()
     {
         QFile main(QStringLiteral(LIGHTNING_SOURCE_DIR "/qml/Main.qml"));

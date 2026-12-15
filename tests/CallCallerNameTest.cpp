@@ -19,6 +19,13 @@ public:
     using MockMatrixClient::MockMatrixClient;
 
     bool supportsCallSignaling() const override { return true; }
+    quint64 callInvite(const QString &, const QString &, const QString &,
+                       const QString &, const QString &, quint64,
+                       const QString &invitee, const QString &) override
+    {
+        invites.append(invitee);
+        return 1;
+    }
     QString displayNameFor(const QString &roomId,
                            const QString &userId) const override
     {
@@ -88,6 +95,7 @@ public:
     }
     QHash<QString, QString> names;
     QStringList memberRequests;
+    QStringList invites;
 };
 
 CallSignal invite(const QString &callId)
@@ -254,6 +262,9 @@ private Q_SLOTS:
         QCOMPARE(calls.state(), CallController::State::Ringing);
         QCOMPARE(calls.activeSenderId(), kCaller);
         QCOMPARE(calls.callerDisplayName(), QStringLiteral("cmtest11"));
+        QCOMPARE(calls.property("remoteUserId").toString(), kCaller);
+        QCOMPARE(calls.property("remoteDisplayName").toString(),
+                 QStringLiteral("cmtest11"));
         QVERIFY(!nameChanged.isEmpty());
 
         client.names.insert(kRoom + QLatin1Char('|') + kCaller,
@@ -262,6 +273,8 @@ private Q_SLOTS:
         Q_EMIT client.membersChanged(kRoom);
         QCOMPARE(nameChanged.count(), 1);
         QCOMPARE(calls.callerDisplayName(), QStringLiteral("Nheko Tester"));
+        QCOMPARE(calls.property("remoteDisplayName").toString(),
+                 QStringLiteral("Nheko Tester"));
         Q_EMIT client.membersChanged(QStringLiteral("!other:x"));
         QCOMPARE(nameChanged.count(), 1);
 
@@ -270,6 +283,30 @@ private Q_SLOTS:
 
         QVERIFY(calls.rejectIncoming());
         QVERIFY(calls.callerDisplayName().isEmpty());
+    }
+
+    void anOutboundCallNamesItsRemotePartyWhileInviting()
+    {
+        NamedMembersClient client;
+        client.names.insert(kRoom + QStringLiteral("|@bob:mock.local"),
+                            QStringLiteral("Bob"));
+        CallController calls;
+        calls.setClient(&client);
+        calls.setOwnUserId(QStringLiteral("@me:x"));
+        calls.setBacklogSuppressed(false);
+
+        QVERIFY(calls.placeCallWithOffer(kRoom, QStringLiteral("v=0 offer"),
+                                         60000,
+                                         QStringLiteral("@bob:mock.local")));
+        QCOMPARE(calls.state(), CallController::State::Inviting);
+        QCOMPARE(client.invites,
+                 QStringList{QStringLiteral("@bob:mock.local")});
+        QVERIFY(calls.property("callerUserId").toString().isEmpty());
+        QVERIFY(calls.property("callerDisplayName").toString().isEmpty());
+        QCOMPARE(calls.property("remoteUserId").toString(),
+                 QStringLiteral("@bob:mock.local"));
+        QCOMPARE(calls.property("remoteDisplayName").toString(),
+                 QStringLiteral("Bob"));
     }
 
     void aRingFromAnUnloadedRoomAsksForTheRoster()

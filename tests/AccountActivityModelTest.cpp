@@ -79,7 +79,9 @@ private Q_SLOTS:
         QCOMPARE(names.size(), 8);
         const QVariantMap a = m_model->activityFor(QStringLiteral("@nobody:x"));
         QCOMPARE(a.keys(), (QStringList{ "hasUnread", "invites", "liveState", "mentionCount",
-                                         "mentionsLowerBound" }));
+                                          "mentionsLowerBound", "retainedHasUnread",
+                                          "retainedMentionCount",
+                                          "retainedMentionsLowerBound" }));
         QCOMPARE(a.value("liveState").toInt(), int(AccountActivityModel::NotLive));
         QCOMPARE(a.value("mentionCount").toInt(), 0);
         QCOMPARE(a.value("hasUnread").toBool(), false);
@@ -320,6 +322,56 @@ private Q_SLOTS:
         m_model->setActiveUserId(kC);
         QCOMPARE(m_model->otherAccountsWithActivity(), 2);
         QCOMPARE(m_model->totalsExcluding(kC).mentions, 4);
+    }
+
+    void aRetainedSummaryCountsUntilALiveOneArrives()
+    {
+        m_model->setActiveUserId(kA);
+        m_model->setLiveState(kA, AccountActivityModel::Active);
+        QSignalSpy summary(m_model.get(), &AccountActivityModel::summaryChanged);
+        m_model->setRetainedSummary(kB, sum(2, 3, 0, true));
+        QCOMPARE(summary.count(), 1);
+        QCOMPARE(summary.at(0).at(0).toString(), kB);
+        const QVariantMap b = m_model->activityFor(kB);
+        QCOMPARE(b.value("liveState").toInt(), int(AccountActivityModel::NotLive));
+        QCOMPARE(b.value("mentionCount").toInt(), 0);
+        QCOMPARE(b.value("retainedMentionCount").toInt(), 3);
+        QCOMPARE(b.value("retainedHasUnread").toBool(), true);
+        QCOMPARE(b.value("retainedMentionsLowerBound").toBool(), true);
+        QCOMPARE(m_model->otherAccountsWithActivity(), 1);
+        QCOMPARE(m_model->totalsExcluding(kA).mentions, 3);
+        QCOMPARE(m_model->totalsExcluding(kA).unreadRooms, 2);
+
+        m_model->setRetainedSummary(kB, sum(2, 3, 0, true));
+        QCOMPARE(summary.count(), 1);
+
+        m_model->setLiveState(kB, AccountActivityModel::Paused);
+        QCOMPARE(m_model->otherAccountsWithActivity(), 1);
+        m_model->setLiveState(kB, AccountActivityModel::Stopped);
+        QCOMPARE(m_model->otherAccountsWithActivity(), 0);
+        QCOMPARE(m_model->totalsExcluding(kA).mentions, 0);
+        m_model->setLiveState(kB, AccountActivityModel::NotLive);
+        QCOMPARE(m_model->otherAccountsWithActivity(), 1);
+
+        m_model->setLiveState(kB, AccountActivityModel::Running);
+        QCOMPARE(m_model->otherAccountsWithActivity(), 0);
+        QVERIFY(m_model->setSummary(kB, 0, sum(0, 0)));
+        QCOMPARE(m_model->activityFor(kB).value("retainedMentionCount").toInt(), 0);
+        m_model->setLiveState(kB, AccountActivityModel::Paused);
+        QCOMPARE(m_model->otherAccountsWithActivity(), 0);
+        QCOMPARE(m_model->activityFor(kB).value("retainedHasUnread").toBool(), false);
+
+        m_model->setRetainedSummary(kB, sum(1, 2));
+        QCOMPARE(m_model->activityFor(kB).value("retainedMentionCount").toInt(), 2);
+        m_model->setRetainedSummary(kB, sum(0, 0));
+        QCOMPARE(m_model->activityFor(kB).value("retainedMentionCount").toInt(), 0);
+        QCOMPARE(m_model->otherAccountsWithActivity(), 0);
+
+        m_model->setRetainedSummary(kB, sum(1, 2));
+        m_model->removeAccount(kB);
+        QCOMPARE(m_model->activityFor(kB).value("retainedMentionCount").toInt(), 0);
+        m_model->setRetainedSummary(kB, sum(1, 2));
+        QCOMPARE(m_model->activityFor(kB).value("retainedMentionCount").toInt(), 0);
     }
 
     void updatedAtFollowsTheClock()

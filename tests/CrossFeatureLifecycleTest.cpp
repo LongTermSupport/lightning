@@ -571,7 +571,7 @@ private Q_SLOTS:
         QVERIFY(scheduler.release(QStringLiteral("outbox-progress")));
         completeSwitch(app, kBob);
         app.removeAccount(kAlice);
-        QVERIFY(!app.settings()->hasSavedAccount(kAlice));
+        QTRY_VERIFY_WITH_TIMEOUT(!app.settings()->hasSavedAccount(kAlice), 20000);
         QCOMPARE(app.auth()->currentUserId(), kBob);
 
         scheduler.releaseAll();

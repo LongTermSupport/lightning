@@ -64,12 +64,11 @@ void PinnedMessagesController::setClient(MatrixClient *client)
         if (opId == 0 || opId != m_fetchOp || roomId != m_roomId)
             return;
         m_fetchOp = 0;
-        const bool owed = m_refreshOwed;
-        m_refreshOwed = false;
         if (!snapshot.value(QStringLiteral("ok")).toBool()) {
+            if (snapshot.contains(QStringLiteral("canPin")))
+                m_canPin = snapshot.value(QStringLiteral("canPin")).toBool();
             emitStateChanged();
-            if (owed)
-                fetch(false);
+            settleOwedRefresh();
             return;
         }
         m_entries = snapshot.value(QStringLiteral("entries")).toList();
@@ -79,8 +78,7 @@ void PinnedMessagesController::setClient(MatrixClient *client)
         m_truncated = snapshot.value(QStringLiteral("truncated")).toBool();
         m_canPin = snapshot.value(QStringLiteral("canPin")).toBool();
         emitStateChanged();
-        if (owed)
-            fetch(false);
+        settleOwedRefresh();
     });
 
     connect(m_client, &MatrixClient::pinChangeFinished, this,
@@ -97,13 +95,13 @@ void PinnedMessagesController::setClient(MatrixClient *client)
         emitStateChanged();
         Q_EMIT pinActionFinished(roomId, eventId, pin, ok, m_error);
         if (targetRoom == m_roomId && !m_roomId.isEmpty())
-            fetch(false);
+            fetch(true);
     });
 
     connect(m_client, &MatrixClient::pinnedEventsChanged, this,
             [this](const QString &roomId) {
         if (roomId == m_roomId && !m_roomId.isEmpty())
-            fetch(false);
+            fetch(true);
     });
 
     connect(m_client, &MatrixClient::roomMemberEventSeen, this,
@@ -129,6 +127,18 @@ void PinnedMessagesController::emitStateChanged()
     Q_EMIT stateChanged();
 }
 
+void PinnedMessagesController::settleOwedRefresh()
+{
+    const bool remote = m_remoteOwed;
+    const bool owed = m_refreshOwed;
+    m_remoteOwed = false;
+    m_refreshOwed = false;
+    if (remote)
+        fetch(true);
+    else if (owed)
+        fetch(false);
+}
+
 bool PinnedMessagesController::supported() const
 {
     return m_client && m_client->supportsPinnedMessages();
@@ -150,6 +160,7 @@ void PinnedMessagesController::clearSnapshot()
     m_memberRefetch.stop();
     m_fetchOp = 0;
     m_refreshOwed = false;
+    m_remoteOwed = false;
     m_writeOp = 0;
     m_writeRoomId.clear();
     m_writeEventId.clear();
@@ -176,6 +187,8 @@ void PinnedMessagesController::fetch(bool allowRemote)
         return;
     if (m_fetchOp != 0) {
         m_refreshOwed = true;
+        if (allowRemote)
+            m_remoteOwed = true;
         return;
     }
     const quint64 opId = m_client->requestPinnedMessages(m_roomId, allowRemote);

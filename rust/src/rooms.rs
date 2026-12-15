@@ -120,9 +120,9 @@ fn refusal_users(users: impl IntoIterator<Item = OwnedUserId>) -> Vec<String> {
 pub(crate) fn send_policy_refusal(err: &matrix_sdk::Error) -> Option<SendPolicyRefusal> {
     use matrix_sdk_base::crypto::{OlmError, SessionRecipientCollectionError};
 
-    let (category, users) = match err {
+    let typed = match err {
         matrix_sdk::Error::OlmError(error) => match &**error {
-            OlmError::SessionRecipientCollectionError(error) => match error {
+            OlmError::SessionRecipientCollectionError(error) => Some(match error {
                 SessionRecipientCollectionError::CrossSigningNotSetup => {
                     ("cross_signing_missing", Vec::new())
                 }
@@ -137,26 +137,69 @@ pub(crate) fn send_policy_refusal(err: &matrix_sdk::Error) -> Option<SendPolicyR
                     "verified_user_unsigned_device",
                     refusal_users(devices.keys().cloned()),
                 ),
-            },
-            _ => return None,
+            }),
+            _ => None,
         },
         matrix_sdk::Error::SendQueueWedgeError(wedge) => match &**wedge {
-            matrix_sdk::QueueWedgeError::IdentityViolations { users } => (
+            matrix_sdk::QueueWedgeError::IdentityViolations { users } => Some((
                 "verified_identity_changed",
                 refusal_users(users.iter().cloned()),
-            ),
-            matrix_sdk::QueueWedgeError::InsecureDevices { user_device_map } => (
+            )),
+            matrix_sdk::QueueWedgeError::InsecureDevices { user_device_map } => Some((
                 "verified_user_unsigned_device",
                 refusal_users(user_device_map.keys().cloned()),
-            ),
+            )),
             matrix_sdk::QueueWedgeError::CrossVerificationRequired => {
-                ("cross_verification_required", Vec::new())
+                Some(("cross_verification_required", Vec::new()))
             }
-            _ => return None,
+            _ => None,
         },
-        _ => return None,
+        _ => None,
     };
-    Some(SendPolicyRefusal { category, users })
+    if let Some((category, users)) = typed {
+        return Some(SendPolicyRefusal { category, users });
+    }
+    rebuilt_refusal_category(&err.to_string()).map(|category| SendPolicyRefusal {
+        category,
+        users: Vec::new(),
+    })
+}
+
+/// A wedge rebuilt from the send-queue store keeps only the error's text, so
+/// the typed refusals above arrive as their pinned Display strings; only the
+/// fixed category leaves here.
+fn rebuilt_refusal_category(text: &str) -> Option<&'static str> {
+    let mut text = text;
+    for _ in 0..3 {
+        let stripped = text
+            .strip_prefix("Other unrecoverable error: ")
+            .or_else(|| {
+                text.strip_prefix(
+                    "encryption failed due to an error collecting the recipient devices: ",
+                )
+            })
+            .unwrap_or(text);
+        if stripped == text {
+            break;
+        }
+        text = stripped;
+    }
+    Some(match text {
+        "Own verification is required" => "cross_verification_required",
+        "There are insecure devices in the room" => "verified_user_unsigned_device",
+        "Some users that were previously verified are not anymore" => {
+            "verified_identity_changed"
+        }
+        "Encryption failed because cross-signing is not set up on your account" => {
+            "cross_signing_missing"
+        }
+        "Encryption failed because your device is not verified" => "own_session_unverified",
+        "one or more verified users have unsigned devices" => "verified_user_unsigned_device",
+        "one or more users that were verified have changed their identity" => {
+            "verified_identity_changed"
+        }
+        _ => return None,
+    })
 }
 
 /// A room send's failure: "network" / "rate_limited" only when the request may
@@ -8174,6 +8217,48 @@ mod tests {
 
         let required = send_refusal_error(matrix_sdk::QueueWedgeError::CrossVerificationRequired);
         assert_eq!(classify_send_error(&required), "cross_verification_required");
+    }
+
+    #[test]
+    fn send_refusal_maps_a_flattened_wedge_back_to_its_policy_cause() {
+        let rebuilt = |msg: &str| {
+            send_refusal_error(matrix_sdk::QueueWedgeError::GenericApiError {
+                msg: msg.to_owned(),
+            })
+        };
+        let cases = [
+            ("Own verification is required", "cross_verification_required"),
+            (
+                "Other unrecoverable error: Own verification is required",
+                "cross_verification_required",
+            ),
+            (
+                "Other unrecoverable error: There are insecure devices in the room",
+                "verified_user_unsigned_device",
+            ),
+            (
+                "Other unrecoverable error: Some users that were previously verified are not anymore",
+                "verified_identity_changed",
+            ),
+            (
+                "encryption failed due to an error collecting the recipient devices: \
+                 Encryption failed because cross-signing is not set up on your account",
+                "cross_signing_missing",
+            ),
+            (
+                "Other unrecoverable error: encryption failed due to an error collecting the recipient devices: \
+                 Encryption failed because your device is not verified",
+                "own_session_unverified",
+            ),
+        ];
+        for (msg, category) in cases {
+            assert_eq!(classify_send_error(&rebuilt(msg)), category, "{msg}");
+        }
+
+        let refusal = send_policy_refusal(&rebuilt("Own verification is required"))
+            .expect("a flattened wedge keeps its policy cause");
+        assert!(refusal.users.is_empty());
+        assert!(!refusal.category.contains("Own verification"));
     }
 
     #[test]

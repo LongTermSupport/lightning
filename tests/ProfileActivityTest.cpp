@@ -144,6 +144,7 @@ private Q_SLOTS:
     void actorIsTheResolvedNameNeverABareMxid();
     void backendPhrasedRowsKeepTheirOwnSentence();
     void hiddenEventRowsNameTheirTypeAndThreadRepliesStayOut();
+    void malformedReactionRowsAreOmitted();
 
 private:
     FakeClient *m_client = nullptr;
@@ -519,6 +520,49 @@ void ProfileActivityTest::hiddenEventRowsNameTheirTypeAndThreadRepliesStayOut()
     QCOMPARE(descriptions,
              (QStringList{ isolated(QStringLiteral("m.call.hangup")),
                            isolated(QStringLiteral("m.key.verification.done")) }));
+}
+
+void ProfileActivityTest::malformedReactionRowsAreOmitted()
+{
+    const auto hidden = [](const QString &id, const QString &type) {
+        TimelineEvent e;
+        e.eventId = id;
+        e.itemId = QStringLiteral("uid-") + id;
+        e.roomId = kRoom;
+        e.sender = kActor;
+        e.type = TimelineEvent::StateChange;
+        e.stateKind = QStringLiteral("hidden_event");
+        e.stateSentence = QStringLiteral("unsupported_event");
+        e.stateTarget = type;
+        e.timestamp = QDateTime::fromMSecsSinceEpoch(1700000000000);
+        return e;
+    };
+    m_client->mirror = {
+        hidden(QStringLiteral("$r0"), QStringLiteral("m.reaction")),
+        hidden(QStringLiteral("$h0"), QStringLiteral("m.call.hangup")),
+        hidden(QStringLiteral("$r1"), QStringLiteral("m.reaction")),
+    };
+    m_model->setShowRoomActivity(false);
+    m_model->setRoomId(kRoom);
+
+    const QVariantList entries =
+        m_model->data(m_model->index(0),
+                      TimelineModel::StateGroupEntriesRole).toList();
+    QCOMPARE(entries.size(), 1);
+    const QString description =
+        entries.at(0).toMap().value(QStringLiteral("description")).toString();
+    QVERIFY(description.contains(QStringLiteral("m.call.hangup")));
+    QVERIFY(!description.contains(QStringLiteral("m.reaction")));
+
+    // A lone malformed reaction leaves an empty group, which draws nothing.
+    cleanup();
+    init();
+    m_client->mirror = { hidden(QStringLiteral("$r2"), QStringLiteral("m.reaction")) };
+    m_model->setRoomId(kRoom);
+    const QVariantList lone =
+        m_model->data(m_model->index(0),
+                      TimelineModel::StateGroupEntriesRole).toList();
+    QVERIFY(lone.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(ProfileActivityTest)

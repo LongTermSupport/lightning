@@ -83,6 +83,7 @@ constexpr int kAvatarWaitMs = 1200;
 // A skewed client clock makes live messages look old; that only delays them by kCatchUpHoldMs.
 constexpr qint64 kCatchUpAgeMs = 5000;
 constexpr int kCatchUpHoldMs = 1000;
+constexpr int kInhibitionSettleMs = 1000;
 constexpr int kFallbackAvatarEdge = 64;
 constexpr int kMaxLiveUndecryptable = 256;
 constexpr qint64 kUndecryptableMemoryMs = 10 * 60 * 1000;
@@ -331,6 +332,10 @@ NotificationManager::NotificationManager(QObject *parent)
     m_balloonHold.setSingleShot(true);
     connect(&m_balloonHold, &QTimer::timeout, this,
             &NotificationManager::onBalloonHoldExpired);
+    m_inhibitionSettleTimer.setSingleShot(true);
+    m_inhibitionSettleTimer.setInterval(kInhibitionSettleMs);
+    connect(&m_inhibitionSettleTimer, &QTimer::timeout, this,
+            &NotificationManager::settleInhibited);
 }
 
 void NotificationManager::onCallRingTick()
@@ -2333,12 +2338,14 @@ void NotificationManager::queryDesktopInhibition()
         kService, kPath, QStringLiteral("org.freedesktop.DBus.Properties"),
         QStringLiteral("Get"));
     get << kInterface << QStringLiteral("Inhibited");
+    // A signal arriving while this Get is in flight supersedes its reply.
+    const quint64 revision = ++m_inhibitionRevision;
     auto *watcher = new QDBusPendingCallWatcher(
         bus.asyncCall(get, kPropertyTimeoutMs), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
-            [this, watcher, daemon = m_daemonGeneration] {
+            [this, watcher, daemon = m_daemonGeneration, revision] {
         watcher->deleteLater();
-        if (daemon != m_daemonGeneration)
+        if (daemon != m_daemonGeneration || revision != m_inhibitionRevision)
             return;
         const QDBusPendingReply<QDBusVariant> reply = *watcher;
         if (reply.isError())
@@ -2346,9 +2353,7 @@ void NotificationManager::queryDesktopInhibition()
         const QVariant value = unwrapVariant(reply.value().variant());
         if (value.metaType() != QMetaType::fromType<bool>())
             return;
-        if (m_daemonInhibited != value.toBool())
-            qCInfo(lcNotify) << "desktop do-not-disturb =" << value.toBool();
-        m_daemonInhibited = value.toBool();
+        notePendingInhibited(value.toBool());
     });
     if (!qEnvironmentVariable("XDG_CURRENT_DESKTOP")
              .contains(QLatin1String("GNOME"), Qt::CaseInsensitive))
@@ -2378,6 +2383,31 @@ void NotificationManager::queryDesktopInhibition()
         });
     });
 #endif
+}
+
+void NotificationManager::notePendingInhibited(bool inhibited)
+{
+    if (inhibited == m_daemonInhibited) {
+        m_pendingInhibited.reset();
+        m_inhibitionSettleTimer.stop();
+        return;
+    }
+    if (m_pendingInhibited && *m_pendingInhibited == inhibited)
+        return;
+    m_pendingInhibited = inhibited;
+    m_inhibitionSettleTimer.start();
+}
+
+void NotificationManager::settleInhibited()
+{
+    if (!m_pendingInhibited)
+        return;
+    const bool inhibited = *m_pendingInhibited;
+    m_pendingInhibited.reset();
+    if (inhibited == m_daemonInhibited)
+        return;
+    m_daemonInhibited = inhibited;
+    qCInfo(lcNotify) << "desktop do-not-disturb =" << inhibited;
 }
 
 bool NotificationManager::replacementStillOwned(const Card &card) const
@@ -3168,10 +3198,8 @@ void NotificationManager::onDaemonPropertiesChanged(
         return;
     const auto inhibited = changed.constFind(QStringLiteral("Inhibited"));
     if (inhibited != changed.cend()) {
-        if (m_daemonInhibited != inhibited->toBool())
-            qCInfo(lcNotify) << "desktop do-not-disturb ="
-                             << inhibited->toBool();
-        m_daemonInhibited = inhibited->toBool();
+        ++m_inhibitionRevision;
+        notePendingInhibited(inhibited->toBool());
     } else if (invalidated.contains(QStringLiteral("Inhibited"))) {
         queryDesktopInhibition();
     }
@@ -3208,6 +3236,9 @@ void NotificationManager::onDaemonOwnerChanged(const QString &service,
     m_serverInfoKnown = false;
     m_residentCards = false;
     m_daemonInhibited = false;
+    m_pendingInhibited.reset();
+    m_inhibitionSettleTimer.stop();
+    ++m_inhibitionRevision;
     m_inhibitionQueried = false;
     if (newOwner.isEmpty())
         return;

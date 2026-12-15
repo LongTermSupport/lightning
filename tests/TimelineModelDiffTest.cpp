@@ -249,6 +249,7 @@ private Q_SLOTS:
     void aRedactedTargetDropsTheQuoteAndItsCachedExcerpt();
     void aQuoteOfASpoilerShowsNoThumbnail();
     void hiddenActivityKeepsSecurityChangesAndTheirDateVisible();
+    void pollRelationRowsAreNotVisibleStateEntries();
     void realCountExcludesVirtualRows();
     void aGalleryRowListsEveryItemForTheDelegateAndTheViewer();
     void sharedPlaybackResolvesAudioVideoAndPlayableFiles();
@@ -3258,6 +3259,38 @@ void TimelineModelDiffTest::hiddenActivityKeepsSecurityChangesAndTheirDateVisibl
         TimelineModel::DividerIntroducesVisibleContentRole).toBool());
     QVERIFY(m_model->activityKindVisible(grant.stateKind));
     QVERIFY(!m_model->activityKindVisible(join.stateKind));
+}
+
+void TimelineModelDiffTest::pollRelationRowsAreNotVisibleStateEntries()
+{
+    auto poll = makeEvent(QStringLiteral("$poll"), QStringLiteral("Lunch?"));
+    poll.type = TimelineEvent::Poll;
+    const auto relation = [](const QString &id, const QString &target) {
+        TimelineEvent e = makeEvent(id, QStringLiteral("Unsupported event (%1)").arg(target));
+        e.type = TimelineEvent::StateChange;
+        e.stateKind = QStringLiteral("hidden_event");
+        e.stateTarget = target;
+        e.pollRelation = true;
+        return e;
+    };
+    auto other = makeEvent(QStringLiteral("$hangup"),
+                           QStringLiteral("Unsupported event (m.call.hangup)"));
+    other.type = TimelineEvent::StateChange;
+    other.stateKind = QStringLiteral("hidden_event");
+    other.stateTarget = QStringLiteral("m.call.hangup");
+    auto after = makeEvent(QStringLiteral("$after"), QStringLiteral("after"));
+    m_client->mirror = { poll,
+                         relation(QStringLiteral("$vote"), QStringLiteral("m.poll.response")),
+                         relation(QStringLiteral("$end"),
+                                  QStringLiteral("org.matrix.msc3381.poll.end")),
+                         other, after };
+    Q_EMIT m_client->timelineReset(kRoom);
+
+    const QVariantList entries = m_model->data(m_model->index(1),
+        TimelineModel::StateGroupEntriesRole).toList();
+    QCOMPARE(entries.size(), 1);
+    QCOMPARE(entries.first().toMap().value(QStringLiteral("eventId")).toString(),
+             QStringLiteral("$hangup"));
 }
 
 void TimelineModelDiffTest::voiceReplyPreviewsKeepCopyTextAsTheFileName()

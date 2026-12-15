@@ -69,17 +69,32 @@ bool bodyLinksToEvent(const QString &body, const QString &roomId,
                       const QString &eventId)
 {
     static const QRegularExpression link(
-        QStringLiteral("(?:https?://)?matrix\\.to/#/([^\\s<>\"'?#]+)"));
+        QStringLiteral("(?:https?://)?matrix\\.to/#/?([^\\s<>\"'?#]+)"));
     auto it = link.globalMatch(body);
     while (it.hasNext()) {
         const QString fragment = it.next().captured(1);
         const QStringList parts = fragment.split(QLatin1Char('/'));
         if (parts.size() < 2)
             continue;
-        const QString linkedRoom = QUrl::fromPercentEncoding(parts.at(0).toUtf8());
-        const QString linkedEvent = QUrl::fromPercentEncoding(parts.at(1).toUtf8());
-        if (linkedRoom == roomId && linkedEvent == eventId)
-            return true;
+        for (int split = 1; split < parts.size(); ++split) {
+            const QString linkedRoom = QUrl::fromPercentEncoding(
+                parts.mid(0, split).join(QLatin1Char('/')).toUtf8());
+            // Joined prefixes only grow, so a longer room cannot match later.
+            if (linkedRoom.size() > roomId.size())
+                break;
+            if (linkedRoom != roomId)
+                continue;
+            QString linkedEvent = QUrl::fromPercentEncoding(
+                parts.mid(split).join(QLatin1Char('/')).toUtf8());
+            while (!linkedEvent.isEmpty()) {
+                if (linkedEvent == eventId)
+                    return true;
+                const QChar last = linkedEvent.at(linkedEvent.size() - 1);
+                if (!QStringLiteral(".,;:!?)]}").contains(last))
+                    break;
+                linkedEvent.chop(1);
+            }
+        }
     }
     return false;
 }
@@ -262,6 +277,14 @@ void MessageSearchController::setClient(MatrixClient *client)
             Q_EMIT dataChanged(index(0), index(m_rows.size() - 1),
                                { SenderDisplayNameRole });
     });
+    connect(m_client, &MatrixClient::roomsChanged, this,
+            [this] { pruneDepartedRows(); });
+    connect(m_client, &MatrixClient::initialSyncDoneChanged, this,
+            [this] { pruneDepartedRows(); });
+    connect(m_client, &MatrixClient::roomMembershipLost, this,
+            [this](const QString &, const QString &, const QString &) {
+                pruneDepartedRows();
+            });
     connect(m_client, &MatrixClient::localSearchFinished, this,
             &MessageSearchController::onLocalSearchFinished);
     connect(m_client, &MatrixClient::eventRedacted, this,
@@ -1188,7 +1211,7 @@ void MessageSearchController::onBacklinkSearchFinished(
         const QString roomId = row.value(QStringLiteral("roomId")).toString();
         const QString eventId = row.value(QStringLiteral("eventId")).toString();
         if (eventId == m_backlinkEventId
-            || !m_client || m_client->roomInfo(roomId).id.isEmpty()
+            || !joinedRoom(roomId)
             || !bodyLinksToEvent(
                 row.value(QStringLiteral("body")).toString(),
                 m_backlinkRoomId, m_backlinkEventId))
@@ -1197,7 +1220,9 @@ void MessageSearchController::onBacklinkSearchFinished(
         if (seen.contains(id))
             continue;
         seen.insert(id);
-        row.insert(QStringLiteral("roomName"), m_client->roomInfo(roomId).name);
+        const QString roomName = m_client->roomInfo(roomId).name;
+        row.insert(QStringLiteral("roomName"),
+                   roomName.isEmpty() ? roomId : roomName);
         out.append(row);
     }
     std::sort(out.begin(), out.end(), [](const QVariant &a, const QVariant &b) {
@@ -1269,11 +1294,13 @@ void MessageSearchController::onLocalSearchFinished(
                        bodyHasLink(row.value(QStringLiteral("body")).toString()));
         if (!matchesFilters(row,true))
             continue;
-        if (m_client) {
-            const QString roomId = row.value(QStringLiteral("roomId")).toString();
-            row.insert(QStringLiteral("roomName"),
-                       m_client->roomInfo(roomId).name);
-        }
+        const QString roomId = row.value(QStringLiteral("roomId")).toString();
+        if (!joinedRoom(roomId))
+            continue;
+        const QString roomName =
+            m_client ? m_client->roomInfo(roomId).name : QString();
+        row.insert(QStringLiteral("roomName"),
+                   roomName.isEmpty() ? roomId : roomName);
         rows.append(row);
     }
     pruneRedacted();
@@ -1714,6 +1741,42 @@ QStringList MessageSearchController::ignoredFilters() const
         && !m_mentionUsers.isEmpty())
         out.append(QStringLiteral("mentions"));
     return out;
+}
+
+// The index keeps a left room's rows: hits show only for joined rooms, and an unknown room is gone only once the room list has settled.
+bool MessageSearchController::joinedRoom(const QString &roomId) const
+{
+    if (!m_client || roomId.isEmpty())
+        return false;
+    const RoomInfo info = m_client->roomInfo(roomId);
+    if (info.id.isEmpty())
+        return !m_client->initialSyncDone();
+    return info.membership == RoomInfo::Joined;
+}
+
+void MessageSearchController::pruneDepartedRows()
+{
+    if (!m_client || m_rows.isEmpty())
+        return;
+    int removed = 0;
+    for (int row = m_rows.size() - 1; row >= 0; --row) {
+        if (joinedRoom(m_rows.at(row).value(QStringLiteral("roomId")).toString()))
+            continue;
+        beginRemoveRows(QModelIndex(), row, row);
+        m_rows.removeAt(row);
+        endRemoveRows();
+        ++removed;
+    }
+    if (removed == 0)
+        return;
+    const quint64 by = static_cast<quint64>(removed);
+    m_totalCount = m_totalCount >= by ? m_totalCount - by : 0;
+    m_totalCount = qMax<quint64>(m_totalCount, quint64(m_rows.size()));
+    if (m_pendingOp == 0)
+        setState(m_rows.isEmpty() ? QStringLiteral("no_results")
+                                  : QStringLiteral("results"));
+    else
+        Q_EMIT stateChanged();
 }
 
 bool MessageSearchController::matchesFilters(const QVariantMap &row,

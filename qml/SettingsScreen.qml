@@ -497,6 +497,12 @@ Item {
           section: "chat", breadcrumb: qsTr("Chat · Message box"),
           control: "vimShowModeBadge",
           anchor: "vimShowModeBadgeCheck" },
+        { title: qsTr("Show which account you're sending from"),
+          keywords: QT_TR_NOOP("account cue avatar sending from identity signed in "
+                         + "multiple accounts composer message box"),
+          section: "chat", breadcrumb: qsTr("Chat · Message box"),
+          control: "showAccountCue",
+          anchor: "showAccountCueCheck" },
         { title: qsTr("Send text with an attachment as its caption"),
           keywords: QT_TR_NOOP("caption attachment upload text description"),
           section: "chat", breadcrumb: qsTr("Chat · Message box"),
@@ -642,6 +648,26 @@ Item {
           breadcrumb: qsTr("Sound & video · Camera"),
           control: "callDevice_camera",
           anchor: "callDevice_camera" },
+        { title: qsTr("Camera resolution"),
+          keywords: QT_TR_NOOP("camera resolution quality webcam video call"),
+          section: "sound",
+          breadcrumb: qsTr("Sound & video · Quality"),
+          anchor: "cameraResolutionRow" },
+        { title: qsTr("Screen share resolution"),
+          keywords: QT_TR_NOOP("screen share resolution quality sharing call"),
+          section: "sound",
+          breadcrumb: qsTr("Sound & video · Quality"),
+          anchor: "shareResolutionRow" },
+        { title: qsTr("Screen share frame rate"),
+          keywords: QT_TR_NOOP("screen share frame rate fps quality sharing call"),
+          section: "sound",
+          breadcrumb: qsTr("Sound & video · Quality"),
+          anchor: "shareFrameRateRow" },
+        { title: qsTr("Screen share bitrate limit"),
+          keywords: QT_TR_NOOP("screen share bitrate limit kbps mbps quality sharing bandwidth call"),
+          section: "sound",
+          breadcrumb: qsTr("Sound & video · Quality"),
+          anchor: "shareBitrateRow" },
         { title: qsTr("Call sounds"),
           keywords: QT_TR_NOOP("call sounds join leave mute deafen unmute screen share hand chime beep effects"),
           section: "sound",
@@ -928,12 +954,23 @@ Item {
           keywords: QT_TR_NOOP("verify verification sas cross-signing"),
           section: "sessions", breadcrumb: qsTr("Sessions"),
           anchor: "verificationStatusCard" },
+        { title: qsTr("Get set up on this device"),
+          keywords: QT_TR_NOOP("get set up step 1 of 2 trust onboarding "
+                         + "verify setup this device"),
+          section: "privacy",
+          breadcrumb: qsTr("Privacy & security · Device trust"),
+          anchor: "trustOnboardingCard" },
 
         { title: qsTr("Microphone noise suppression"),
           keywords: QT_TR_NOOP("noise suppression cancellation microphone background "
                          + "webrtc rnnoise deepfilternet denoise"),
           section: "labs", breadcrumb: qsTr("Labs"),
           anchor: "noiseSuppressionCard" },
+        { title: qsTr("Room tabs"),
+          keywords: QT_TR_NOOP("tabs tab rooms open restore remember session thread "
+                         + "workspace"),
+          section: "labs", breadcrumb: qsTr("Labs"),
+          anchor: "roomTabsLabSwitch" },
         { title: qsTr("Run several accounts at once"),
           keywords: QT_TR_NOOP("accounts several multiple background always signed "
                          + "in live keep running switch"),
@@ -2839,6 +2876,14 @@ Item {
                                         Accessible.name: qsTr("Show the Vim mode badge")
                                         onToggled: app.settings.vimShowModeBadge =
                                             !app.settings.vimShowModeBadge
+                                    }
+                                    AppSwitch {
+                                        objectName: "settingsSearchInlineShowAccountCue_" + resultRow.index
+                                        visible: resultRow.modelData.control === "showAccountCue"
+                                        checked: app.settings.showAccountCue
+                                        Accessible.name: qsTr("Show which account you're sending from")
+                                        onToggled: app.settings.showAccountCue =
+                                            !app.settings.showAccountCue
                                     }
                                     AppSwitch {
                                         objectName: "settingsSearchInlineTextAsCaption_" + resultRow.index
@@ -5948,6 +5993,14 @@ Item {
                                     font.pixelSize: AppTheme.settingsHintSize
                                     text: qsTr("When the badge is hidden, the cursor is a bar "
                                                + "while typing and a coloured block in Normal mode.")
+                                }
+                                SettingsCheckBox {
+                                    palette.windowText: AppTheme.stormText
+                                    objectName: "showAccountCueCheck"
+                                    Layout.topMargin: AppTheme.spacing8
+                                    text: qsTr("Show which account you're sending from")
+                                    checked: app.settings.showAccountCue
+                                    onToggled: app.settings.showAccountCue = checked
                                 }
                                 SettingsCheckBox {
                                     palette.windowText: AppTheme.stormText
@@ -12831,6 +12884,45 @@ Item {
                                 width: parent.width
                             }
                         }
+                        SettingsCard {
+                            objectName: "roomTabsLabCard"
+                            RowLayout {
+                                width: parent.width
+                                spacing: AppTheme.spacing12
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: AppTheme.spacing4
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Room tabs")
+                                        color: AppTheme.stormText
+                                        font.weight: AppTheme.weightStrong
+                                        wrapMode: Text.WordWrap
+                                        lineHeight: AppTheme.lineHeightBody
+                                        lineHeightMode: Text.ProportionalHeight
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Keep open rooms as tabs above "
+                                                   + "the conversation. Each account "
+                                                   + "restores its own tabs and open "
+                                                   + "thread.")
+                                        color: AppTheme.stormTextMuted
+                                        font.pixelSize: AppTheme.settingsHintSize
+                                        wrapMode: Text.WordWrap
+                                        lineHeight: AppTheme.lineHeightBody
+                                        lineHeightMode: Text.ProportionalHeight
+                                    }
+                                }
+                                AppSwitch {
+                                    objectName: "roomTabsLabSwitch"
+                                    checked: app.settings.roomTabsEnabled
+                                    Accessible.name: qsTr("Room tabs")
+                                    onToggled: app.settings.roomTabsEnabled =
+                                        !(app.settings.roomTabsEnabled === true)
+                                }
+                            }
+                        }
                         LabsConcurrentAccountsCard {}
                         SettingsGroupLabel {
                             objectName: "labsProtectFreshStoresHeading"
@@ -12842,6 +12934,12 @@ Item {
                             readonly property var storeUnlock:
                                 (typeof app !== "undefined" && app && app.storeUnlock)
                                 ? app.storeUnlock : null
+                            readonly property var storeMigration:
+                                (typeof app !== "undefined" && app && app.storeMigration)
+                                ? app.storeMigration : null
+                            readonly property bool migrationAvailable:
+                                storeMigration !== null
+                                && storeMigration.available === true
                             readonly property bool secureBackend:
                                 typeof app !== "undefined" && app && app.settings
                                 && app.settings.secretsAreSecure === true
@@ -12959,11 +13057,29 @@ Item {
                                     visible: root.storeProtectionState === "unprotected"
                                              || root.storeProtectionState === "partial"
                                              || root.storeProtectionState === "protected_with_plaintext_copy"
+                                    enabled: labsProtectCard.migrationAvailable
                                     text: root.storeProtectionState === "protected_with_plaintext_copy"
                                           ? qsTr("Remove the old unprotected copy…")
                                           : qsTr("Protect existing storage…")
                                     Accessible.name: text
                                     onClicked: storeProtectionDialogItem.open()
+                                }
+                                Label {
+                                    objectName: "labsProtectExistingUnavailable"
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    textFormat: Text.PlainText
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    visible: (root.storeProtectionState === "unprotected"
+                                              || root.storeProtectionState === "partial"
+                                              || root.storeProtectionState === "protected_with_plaintext_copy")
+                                             && !labsProtectCard.migrationAvailable
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("Protecting storage is not available "
+                                               + "for this account yet.")
+                                    Accessible.name: text
                                 }
                                 StoreProtectionDialog {
                                     id: storeProtectionDialogItem

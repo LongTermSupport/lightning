@@ -411,6 +411,7 @@ public:
                                     int highlightCount = 0);
     void setAutoAcceptThreadReadsForTest(bool on) { m_autoAcceptThreadReads = on; }
     int markThreadReadCallsForTest() const { return m_markThreadReadCalls; }
+    int readReceiptCallsForTest() const { return m_readReceiptCalls; }
     QList<quint64> threadReadOpIdsForTest() const { return m_threadReadOpIds; }
     void retryDecryption(const QString &roomId) override
     {
@@ -519,6 +520,8 @@ public:
                  const QString &pollStartEventId) override;
     void replaceEventForTest(const QString &roomId, const QString &oldEventId,
                              const TimelineEvent &newEvent);
+    void setPaginationPagesForTest(const QString &roomId, int pages)
+    { m_paginationRemaining[roomId] = pages; }
     void setPaginationDelayForTest(int ms) { m_paginationDelayMs = ms; }
     void setPaginationChunkForTest(const QList<TimelineEvent> &chunk)
     { m_paginationChunkOverride = chunk; }
@@ -714,6 +717,7 @@ private:
     QString m_openThreadListRoom;
     QHash<QString, bool> m_threadSubscriptions;
     int m_markThreadReadCalls = 0;
+    int m_readReceiptCalls = 0;
     QList<quint64> m_threadReadOpIds;
     bool m_autoAcceptThreadReads = true;
     QStringList m_decryptionRetryRooms;

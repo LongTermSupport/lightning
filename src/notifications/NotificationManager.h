@@ -351,7 +351,11 @@ public:
     int heldUndecryptableCountForTest() const { return m_heldUtds.size(); }
     void setUndecryptableHoldMsForTest(int ms) { m_utdHoldMs = ms; }
     void setDesktopInhibitedForTest(bool inhibited)
-    { m_daemonInhibited = inhibited; }
+    {
+        m_inhibitionSettleTimer.stop();
+        m_pendingInhibited.reset();
+        m_daemonInhibited = inhibited;
+    }
     int notifyRepliesProcessedForTest() const { return m_notifyReplies; }
     void setAssumeWaylandForTest(bool wayland) { m_assumeWayland = wayland; }
 
@@ -479,6 +483,8 @@ private:
     void requestServerInformation();
     void releaseCapabilityWaits();
     void queryDesktopInhibition();
+    void notePendingInhibited(bool inhibited);
+    void settleInhibited();
     void emitOpenFor(const QVariantMap &payload);
     void applyActivationToken(quint32 id);
     bool deliverCallThroughTray();
@@ -580,6 +586,9 @@ private:
     std::function<bool(bool)> m_ownSoundOverride;
     std::function<bool()> m_soundAllowed;
     bool m_daemonInhibited = false;
+    std::optional<bool> m_pendingInhibited;
+    QTimer m_inhibitionSettleTimer;
+    quint64 m_inhibitionRevision = 0;
     bool m_bannersOff = false;
     bool m_inhibitionQueried = false;
     qint64 m_inhibitionQueriedAtMs = 0;

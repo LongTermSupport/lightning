@@ -1137,6 +1137,10 @@ private Q_SLOTS:
 
         sdk("unknown");
         snapshot(false, false);
+        QCOMPARE(app.sessionTrustState(), QStringLiteral("Not verified"));
+        snapshot(true, false);
+        QCOMPARE(app.sessionTrustState(), QStringLiteral("Not verified"));
+        snapshot(true, true);
         QCOMPARE(app.sessionTrustState(), QStringLiteral("Unknown"));
 
         sdk("verified");
@@ -1154,6 +1158,31 @@ private Q_SLOTS:
         Q_EMIT rust->loggedOut();
         snapshot(true, true);
         QCOMPARE(app.sessionTrustState(), QStringLiteral("Verified"));
+#endif
+    }
+
+    void aFreshAccountWithoutCrossSigningIsNotVerifiedNotUnknown()
+    {
+        QCOMPARE(AppController::sessionTrustStateFor(
+                     QStringLiteral("unknown"), false, false),
+                 QStringLiteral("Not verified"));
+        QCOMPARE(AppController::sessionTrustStateFor(
+                     QStringLiteral("unknown"), true, false),
+                 QStringLiteral("Not verified"));
+        QCOMPARE(AppController::sessionTrustStateFor(
+                     QStringLiteral("unknown"), true, true),
+                 QStringLiteral("Unknown"));
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("Session trust exists on the Rust backend only.");
+#else
+        AppController app(AppController::RustBackend);
+        auto *rust = rustClient(app);
+        QVERIFY(rust);
+        Q_EMIT rust->cryptoBootstrapEvent(QStringLiteral("verification_state"),
+                                          QStringLiteral("unknown"), 0, 0);
+        Q_EMIT rust->ownDeviceStatusUpdated(
+            QStringLiteral("DEV"), false, false, false, false, false, false);
+        QCOMPARE(app.sessionTrustState(), QStringLiteral("Not verified"));
 #endif
     }
 

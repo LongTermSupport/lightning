@@ -35,6 +35,7 @@ public:
 
     void setLifecycleGenerationProvider(std::function<quint64()> provider);
     void loadForAccount(const QString &userId);
+    void collapseActiveToFocused();
     void clearForAccountSwitch();
     void flushNow();
 

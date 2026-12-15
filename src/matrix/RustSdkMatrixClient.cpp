@@ -65,6 +65,7 @@
 #include <limits>
 
 Q_LOGGING_CATEGORY(lcRust, "matrix.rust")
+Q_LOGGING_CATEGORY(lcRustPagination, "matrix.rust.pagination", QtInfoMsg)
 Q_LOGGING_CATEGORY(lcRustSfu, "lightning.calls.group")
 Q_LOGGING_CATEGORY(lcTokenTrace, "lightning.auth.tokentrace")
 
@@ -842,6 +843,48 @@ QString RustSdkMatrixClient::storeProtectionState() const
     return takeRustString(mx_rust_store_protection_state(m_rustHandle));
 }
 
+namespace {
+
+// Keys for a store opened under a divergent slug were created under the
+// user id the typed sign-in derived; that owner is the alternate binding.
+matrix::store_key::AccountBinding delegatedStoreBinding(
+    SettingsManager *settings, const QString &slug, const QString &owner)
+{
+    namespace stk = matrix::store_key;
+    if (!settings || slug.trimmed().isEmpty() || owner.trimmed().isEmpty())
+        return {};
+    matrix::app_data::AccountIdentity saved;
+    if (!settings->resolveSavedIdentity(owner, &saved)
+        || saved.effectiveStoreSlug() != slug
+        || matrix::app_data::delegatedHomeserverStoreSlug(saved) != slug)
+        return {};
+    const QString alternate =
+        matrix::app_data::delegatedHomeserverUserId(saved);
+    if (alternate.isEmpty() || alternate == owner)
+        return {};
+    return stk::AccountBinding{ slug, alternate };
+}
+
+} // namespace
+
+void RustSdkMatrixClient::adoptOpeningStoreKeys()
+{
+    namespace stk = matrix::store_key;
+    if (!m_settings || !m_storePathOverride.isEmpty())
+        return;
+    const QString from = m_openingIdentity.userId.trimmed();
+    const QString to = m_userId.trimmed();
+    if (from.isEmpty() || to.isEmpty() || from == to)
+        return;
+    const QString slug = m_openingIdentity.effectiveStoreSlug();
+    const int adopted = stk::adoptKeys(m_settings->secretStore(),
+                                       stk::AccountBinding{ slug, from },
+                                       stk::AccountBinding{ slug, to });
+    if (adopted > 0)
+        qCInfo(lcRust) << "store keys adopted for the canonical account"
+                       << "count=" << adopted;
+}
+
 void RustSdkMatrixClient::applyStoreProtection(const QString &slug)
 {
     namespace stk = matrix::store_key;
@@ -885,11 +928,19 @@ void RustSdkMatrixClient::applyStoreProtection(const QString &slug)
         stk::StoreKeyKind::EventCache,
         stk::StoreKeyKind::Crypto,
     };
+    const stk::AccountBinding alternate =
+        create ? stk::AccountBinding{}
+               : delegatedStoreBinding(m_settings, slug, owner);
     QStringList delivered;
     for (const stk::StoreKeyKind kind : kinds) {
         stk::Resolution resolution = create
             ? stk::resolve(store, account, kind, true)
-            : stk::read(store, account, kind);
+            : alternate.isBound()
+                ? stk::readOrAdopt(store, account, alternate, kind)
+                : stk::read(store, account, kind);
+        if (resolution.adopted)
+            qCInfo(lcRust) << "store key adopted for the canonical account"
+                           << "kind=" << stk::secretName(kind);
         const auto *bytes = resolution.key.isEmpty()
             ? nullptr
             : reinterpret_cast<const unsigned char *>(resolution.key.constData());
@@ -961,9 +1012,14 @@ void RustSdkMatrixClient::applySearchStoreKey(const QString &slug,
     if (account.isBound()) {
         const bool provenOwner = (m_settings && m_settings->hasSavedAccount(owner))
             || (m_openingIdentity.isValid() && m_openingIdentity.userId == owner);
+        const stk::AccountBinding alternate =
+            delegatedStoreBinding(m_settings, slug, owner);
         search = plan == QLatin1String("fresh") && m_storeProtectionRequested && provenOwner
             ? stk::resolve(store, account, stk::StoreKeyKind::Search, true)
-            : stk::read(store, account, stk::StoreKeyKind::Search);
+            : alternate.isBound()
+                ? stk::readOrAdopt(store, account, alternate,
+                                   stk::StoreKeyKind::Search)
+                : stk::read(store, account, stk::StoreKeyKind::Search);
     }
     stk::SearchKeyDecision decision = stk::decideSearchKey(
         account, search, store && store->isAvailable(), protection);
@@ -2362,9 +2418,12 @@ void RustSdkMatrixClient::drainAuthEvents()
             releaseAuthHandle();
             Q_EMIT loginFailed(matrix::login_failure::isProxyReason(reason)
                                    ? matrix::login_failure::proxyText(reason)
-                                   : message.isEmpty()
-                                         ? tr("The sign-in could not be completed.")
-                                         : message);
+                                   : event.value(QStringLiteral("stage")).toString()
+                                             == QLatin1String("begin")
+                                         ? matrix::login_failure::browserText(reason, message)
+                                         : message.isEmpty()
+                                               ? tr("The sign-in could not be completed.")
+                                               : message);
             continue;
         }
 
@@ -2407,9 +2466,14 @@ void RustSdkMatrixClient::drainAuthEvents()
             releaseAuthHandle();
             Q_EMIT loginFailed(matrix::login_failure::isProxyReason(reason)
                                    ? matrix::login_failure::proxyText(reason)
-                                   : message.isEmpty()
-                                         ? tr("The sign-in could not be completed.")
-                                         : message);
+                                   : event.value(QStringLiteral("stage")).toString()
+                                             == QLatin1String("begin")
+                                         && (matrix::login_failure::isTransportReason(reason)
+                                             || reason == QLatin1String("client_build_failed"))
+                                         ? matrix::login_failure::browserText(reason, message)
+                                         : message.isEmpty()
+                                               ? tr("The sign-in could not be completed.")
+                                               : message);
             continue;
         }
     }
@@ -8226,6 +8290,7 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
                 return;
             }
             m_persistedAccessDigest = accessTokenDigest(accessToken);
+            adoptOpeningStoreKeys();
             m_settings->setSyncToken({});
             if (matrix::network_route::pendingConfigured(m_settings)
                 && !matrix::network_route::adoptPending(m_settings,
@@ -10480,7 +10545,7 @@ void RustSdkMatrixClient::handleTimelinePagination(const QJsonObject &event)
         state.loading = true;
         state.failed = false;
         state.failureTransient = false;
-        qCInfo(lcRust) << "timeline pagination started";
+        qCDebug(lcRustPagination) << "timeline pagination started";
     } else if (paginationState == QLatin1String("idle")) {
         state.loading = false;
         state.failed = false;
@@ -10514,7 +10579,7 @@ void RustSdkMatrixClient::handleTimelinePagination(const QJsonObject &event)
                 state.batchSize = 0;
             }
         }
-        qCInfo(lcRust) << "timeline pagination complete reached_start="
+        qCDebug(lcRustPagination) << "timeline pagination complete reached_start="
                        << state.reachedStart
                        << "walkedPages="
                        << event.value(QStringLiteral("walked_pages")).toInt(1)
@@ -10627,6 +10692,7 @@ quint64 RustSdkMatrixClient::acknowledgeSavedRecoveryKey(quint64 attempt)
     const QString result = takeRustString(
         mx_rust_acknowledge_saved_recovery_key(m_rustHandle, attempt, opId));
     if (!result.isEmpty()) {
+        qCWarning(lcRust) << "saved recovery key acknowledgement not started:" << result;
         m_operations.refuse(opId);
         return 0;
     }
@@ -18244,8 +18310,9 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
         QVariantMap snapshot;
         snapshot.insert(QStringLiteral("ok"),
                         event.value(QStringLiteral("ok")).toBool());
-        snapshot.insert(QStringLiteral("canPin"),
-                        event.value(QStringLiteral("can_pin")).toBool());
+        if (event.contains(QStringLiteral("can_pin")))
+            snapshot.insert(QStringLiteral("canPin"),
+                            event.value(QStringLiteral("can_pin")).toBool());
         snapshot.insert(QStringLiteral("total"),
                         event.value(QStringLiteral("total")).toInt());
         snapshot.insert(QStringLiteral("truncated"),

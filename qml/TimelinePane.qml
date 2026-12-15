@@ -1341,6 +1341,15 @@ Rectangle {
                 root.stopAutoscroll()
             }
         }
+        function onRoomTabsRestoreFailed() {
+            timeline.releaseRestoreHold()
+            timeline.cancelWheelMotion()
+            root.stopAutoscroll()
+            timeline.stickToBottom = true
+            timeline.viewAnchorId = ""
+            timeline.viewAnchorLastY = 0
+            scrollToEndTimer.restart()
+        }
     }
     Connections {
         target: app.about
@@ -1484,6 +1493,9 @@ Rectangle {
                     var budget = width
                                  - (roomHeaderAvatar.visible
                                     ? roomHeaderAvatar.size + spacing : 0)
+                                 - (startVoiceCallButton.offered
+                                    ? spacing + callFormatChevron.implicitWidth
+                                      - AppTheme.spacing4 : 0)
                                  - 2 * spacing
                                  - identityFloor
                     return Math.max(
@@ -1726,7 +1738,10 @@ Rectangle {
                     readonly property var foldedActions: {
                         var live = []
                         for (var i = 0; i < actionButtons.length; ++i)
-                            if (actionButtons[i].available)
+                            if (actionButtons[i].available
+                                || (actionButtons[i].objectName
+                                    === "startVoiceCallButton"
+                                    && actionButtons[i].offered))
                                 live.push(actionButtons[i].objectName)
                         var keep = Math.max(0, header.actionSlots - 1)
                         if (live.length <= keep)
@@ -1746,7 +1761,7 @@ Rectangle {
                         property bool folded:
                             roomHeaderActions.foldedActions
                                 .indexOf(objectName) >= 0
-                        visible: available && !folded
+                        visible: offered && !folded
                         // The revision is read first: a clause after a false
                         // canStartCall() would never be read, so never bound.
                         property bool available:
@@ -1757,13 +1772,39 @@ Rectangle {
                             && (app.calls.state === CallController.Idle
                                 || app.calls.state === CallController.Ended)
                         enabled: true
+                        property bool offered:
+                            pane.roomId !== ""
+                            && !app.groupCall.active
+                            && (app.calls.state === CallController.Idle
+                                || app.calls.state === CallController.Ended)
                         iconName: "call"
-                        property string actionLabel: qsTr("Start a voice call")
+                        property string actionLabel: available
+                            ? qsTr("Start a voice call") : qsTr("Call options")
                         Accessible.name: actionLabel
-                        ToolTip.text: qsTr("Start a voice call")
+                        ToolTip.text: actionLabel
                         ToolTip.visible: hovered
                         ToolTip.delay: 500
-                        onClicked: app.startCall(pane.roomId, false)
+                        onClicked: {
+                            if (app.canStartCall(pane.roomId)) {
+                                app.startCall(pane.roomId, false)
+                            } else if (startVoiceCallButton.folded) {
+                                Qt.callLater(function () {
+                                    callFormatMenu.popup(
+                                        roomHeaderOverflowButton,
+                                        roomHeaderOverflowButton.width
+                                        - callFormatMenu.width,
+                                        roomHeaderOverflowButton.height
+                                        + AppTheme.spacing4)
+                                })
+                            } else {
+                                callFormatMenu.popup(
+                                    startVoiceCallButton,
+                                    startVoiceCallButton.width
+                                    - callFormatMenu.width,
+                                    startVoiceCallButton.height
+                                    + AppTheme.spacing4)
+                            }
+                        }
                     }
                     AbstractButton {
                         id: callFormatChevron
@@ -1978,6 +2019,7 @@ Rectangle {
                         AppMenuItem {
                             objectName: "overflowCallOptions"
                             visible: startVoiceCallButton.folded
+                                     && startVoiceCallButton.available
                             iconName: "videocam"
                             text: qsTr("Call options")
                             onTriggered: Qt.callLater(function () {
@@ -3220,6 +3262,11 @@ Rectangle {
                     var newest = viewRowAtContentY(Math.max(0, contentY))
                     viewportNewestRow = newest < 0 ? 0 : newest
                     viewportOldestRow = viewRowAtPhysicalTop()
+                    if (app.roomTabs) {
+                        var anchorId = atBottomEdge() ? ""
+                            : eventIdAtViewRow(viewportOldestRow)
+                        app.roomTabs.noteAnchorCandidate(anchorId, pane.roomId)
+                    }
                 }
                 function scheduleVisibleRowRange() {
                     visibleRowRangeTimer.restart()
@@ -3416,7 +3463,9 @@ Rectangle {
                         var candidate = itemAtViewRow(probe)
                         if (!candidate)
                             break
-                        if (!candidate.isStateActivity) {
+                        // A divider relocates before the new oldest message when an older page lands.
+                        if (!candidate.isStateActivity
+                                && !candidate.isVirtualRow) {
                             row = probe
                             it = candidate
                             break
@@ -3625,6 +3674,7 @@ Rectangle {
                 property bool selectionDetached: false
 
                 property Item dragSelection: messageDragSelection
+                interactive: !messageDragSelection.holdArmed
                 function dragRowAt(scenePoint) {
                     if (count <= 0)
                         return null
@@ -4251,9 +4301,31 @@ Rectangle {
                     stickToBottom = atBottomEdge()
                     ++diagNavigationLandings
                     releaseRestoreHold()
-                    saveRoomPosition()
+                    if (!highlight && !isNaN(pixelOffset) && !stickToBottom
+                            && item && !item.isVirtualRow
+                            && !item.isStateActivity
+                            && stableIdAtViewRow(viewRow) !== "") {
+                        // A clamped landing's physical top is the relocating divider beyond the target.
+                        viewAnchorId = stableIdAtViewRow(viewRow)
+                        viewAnchorOffset = pixelOffset
+                        viewAnchorLastY = anchorPositionForItem(item)
+                        viewAnchorCount = count
+                        viewAnchorRow = viewRow
+                        viewAnchorKind = item.rowKind !== undefined
+                                         ? item.rowKind : ""
+                        viewAnchorContentHeight = contentHeight
+                        if (scrollTrace)
+                            viewAnchorOriginY = originY
+                        if (landedId !== "")
+                            pane.pagination.saveScrollAnchor(pane.roomId,
+                                                             landedId,
+                                                             pixelOffset, false)
+                    } else {
+                        saveRoomPosition()
+                        newestEndInsertedRows = 0
+                        captureViewAnchor()
+                    }
                     newestEndInsertedRows = 0
-                    captureViewAnchor()
                     diagNavigationShape("landed")
                     return true
                 }
@@ -5481,6 +5553,7 @@ Rectangle {
                     value: timeline.visible && timeline.presentationReady
                            && pane.visible && !root.paneUnavailable
                            && !root.paneLoading && pane.roomId !== ""
+                           && !app.roomTabsRestoringAnchor
                 }
                 Binding {
                     target: pane.readReceipts
@@ -5518,6 +5591,17 @@ Rectangle {
                            && timeline.Window.active === true
                 }
 
+                readonly property bool viewportUsable: visible && height > 0
+                onViewportUsableChanged: {
+                    if (viewportUsable)
+                        maybeFillViewport()
+                }
+                Binding {
+                    target: pane.pagination
+                    property: "viewportFillEnabled"
+                    value: timeline.viewportUsable
+                }
+
                 property bool viewportFillCheckScheduled: false
                 readonly property int maxViewportFillRetries: 8
                 // Hidden rows are delegates too: this bounds what a fill instantiates.
@@ -5534,87 +5618,100 @@ Rectangle {
                     repeat: false
                     onTriggered: timeline.maybeFillViewport()
                 }
+                // A child Timer dies with the pane; a queued Qt.callLater fires into a torn-down pane.
+                Timer {
+                    id: viewportFillCheckTimer
+                    interval: 0
+                    repeat: false
+                    onTriggered: timeline.runViewportFillCheck()
+                }
                 function maybeFillViewport() {
                     if (viewportFillCheckScheduled)
                         return
                     viewportFillCheckScheduled = true
-                    Qt.callLater(function() {
-                        if (!timeline) return
-                        viewportFillCheckScheduled = false
-                        if (pane.roomId === ""
-                            || contentHeight >= height) {
-                            viewportFillRetries = 0
-                            viewportFillEmptyPages = 0
-                            viewportFillLastHeight = -1
-                            viewportFillLastRows = -1
-                            viewportFillLastEmptyPages = -1
-                            viewportFillRetryTimer.stop()
-                            return
-                        }
-                        if (pane.pagination.busy) {
-                            viewportFillRetryTimer.restart()
-                            return
-                        }
-                        function declineReason() {
-                            if (pane.pagination.reachedStart) return "reachedStart"
-                            if (pane.pagination.fillStopped) return "fillStopped"
-                            if (pane.pagination.failed) return "failed"
-                            if ((pane.timeline ? pane.timeline.count : 0)
-                                    >= maxViewportFillRows)
-                                return "rowBudget"
-                            if (viewportFillRetries >= maxViewportFillRetries
-                                    && (pane.timeline ? pane.timeline.count : 0) > 0)
-                                return "noProgressBudget"
-                            if (viewportFillEmptyPages >= maxEmptyFillPages)
-                                return "emptyPageBudget"
-                            return ""
-                        }
-                        var loadedRows = pane.timeline ? pane.timeline.count : 0
-                        var emptyPages = pane.pagination
-                                ? pane.pagination.emptyFillPages : 0
-                        var grewHeight = viewportFillLastHeight >= 0
-                                && contentHeight > viewportFillLastHeight + 1
-                        var grewRows = viewportFillLastRows >= 0
-                                && loadedRows > viewportFillLastRows
-                        var walkedFilteredHistory =
-                                viewportFillLastEmptyPages >= 0
-                                && emptyPages > viewportFillLastEmptyPages
-                        if (grewHeight) {
-                            viewportFillRetries = 0
-                            viewportFillEmptyPages = 0
-                        } else if (grewRows || walkedFilteredHistory) {
-                            viewportFillRetries = 0
-                            ++viewportFillEmptyPages
-                        }
-                        viewportFillLastHeight = contentHeight
-                        viewportFillLastRows = loadedRows
-                        viewportFillLastEmptyPages = emptyPages
-                        var decline = declineReason()
-                        if (decline !== "") {
-                            if (scrollTrace) {
-                                console.log("fill-declined reason=" + decline
-                                    + " rows=" + loadedRows
-                                    + " contentH=" + Math.round(contentHeight)
-                                    + " height=" + Math.round(height)
-                                    + " noProgress=" + viewportFillRetries
-                                    + " emptyPages=" + viewportFillEmptyPages)
-                            }
-                            return
-                        }
-                        ++viewportFillRetries
-                        pane.pagination.requestViewportFill()
+                    viewportFillCheckTimer.restart()
+                }
+                function runViewportFillCheck() {
+                    viewportFillCheckScheduled = false
+                    if (!timeline.viewportUsable) {
+                        pane.pagination.finishViewportFill(false)
+                        return
+                    }
+                    if (pane.roomId === ""
+                        || contentHeight >= height) {
+                        viewportFillRetries = 0
+                        viewportFillEmptyPages = 0
+                        viewportFillLastHeight = -1
+                        viewportFillLastRows = -1
+                        viewportFillLastEmptyPages = -1
+                        viewportFillRetryTimer.stop()
+                        pane.pagination.finishViewportFill(false)
+                        return
+                    }
+                    if (pane.pagination.busy) {
+                        viewportFillRetryTimer.restart()
+                        return
+                    }
+                    function declineReason() {
+                        if (pane.pagination.reachedStart) return "reachedStart"
+                        if (pane.pagination.fillStopped) return "fillStopped"
+                        if (pane.pagination.failed) return "failed"
+                        if ((pane.timeline ? pane.timeline.count : 0)
+                                >= maxViewportFillRows)
+                            return "rowBudget"
+                        if (viewportFillRetries >= maxViewportFillRetries
+                                && (pane.timeline ? pane.timeline.count : 0) > 0)
+                            return "noProgressBudget"
+                        if (viewportFillEmptyPages >= maxEmptyFillPages)
+                            return "emptyPageBudget"
+                        return ""
+                    }
+                    var loadedRows = pane.timeline ? pane.timeline.count : 0
+                    var emptyPages = pane.pagination
+                            ? pane.pagination.emptyFillPages : 0
+                    var grewHeight = viewportFillLastHeight >= 0
+                            && contentHeight > viewportFillLastHeight + 1
+                    var grewRows = viewportFillLastRows >= 0
+                            && loadedRows > viewportFillLastRows
+                    var walkedFilteredHistory =
+                            viewportFillLastEmptyPages >= 0
+                            && emptyPages > viewportFillLastEmptyPages
+                    if (grewHeight) {
+                        viewportFillRetries = 0
+                        viewportFillEmptyPages = 0
+                    } else if (grewRows || walkedFilteredHistory) {
+                        viewportFillRetries = 0
+                        ++viewportFillEmptyPages
+                    }
+                    viewportFillLastHeight = contentHeight
+                    viewportFillLastRows = loadedRows
+                    viewportFillLastEmptyPages = emptyPages
+                    var decline = declineReason()
+                    if (decline !== "") {
+                        pane.pagination.finishViewportFill(true)
                         if (scrollTrace) {
-                            console.log("fill-requested rows=" + loadedRows
+                            console.log("fill-declined reason=" + decline
+                                + " rows=" + loadedRows
                                 + " contentH=" + Math.round(contentHeight)
                                 + " height=" + Math.round(height)
-                                + " grewRows=" + (grewRows ? 1 : 0)
-                                + " grewHeight=" + (grewHeight ? 1 : 0)
-                                + " filtered=" + (walkedFilteredHistory ? 1 : 0)
                                 + " noProgress=" + viewportFillRetries
                                 + " emptyPages=" + viewportFillEmptyPages)
                         }
-                        viewportFillRetryTimer.restart()
-                    })
+                        return
+                    }
+                    ++viewportFillRetries
+                    pane.pagination.requestViewportFill()
+                    if (scrollTrace) {
+                        console.log("fill-requested rows=" + loadedRows
+                            + " contentH=" + Math.round(contentHeight)
+                            + " height=" + Math.round(height)
+                            + " grewRows=" + (grewRows ? 1 : 0)
+                            + " grewHeight=" + (grewHeight ? 1 : 0)
+                            + " filtered=" + (walkedFilteredHistory ? 1 : 0)
+                            + " noProgress=" + viewportFillRetries
+                            + " emptyPages=" + viewportFillEmptyPages)
+                    }
+                    viewportFillRetryTimer.restart()
                 }
                 onContentHeightChanged: {
                     contentHeightSeen = contentHeight
@@ -5842,6 +5939,29 @@ Rectangle {
                         presentationGuard.restart()
                     recomputePresentationReady()
                 }
+                // Timers die with the pane; a queued callLater fires into a dead context.
+                property int resetRestoreEpoch: -1
+                property int resetRestoreReaderEpoch: -1
+                Timer {
+                    id: resetRestoreTimer
+                    interval: 0
+                    repeat: false
+                    onTriggered: {
+                        if (timeline.resetEpoch !== timeline.resetRestoreEpoch
+                                || timeline.navigationEpoch
+                                        !== timeline.resetRestoreReaderEpoch)
+                            return
+                        pane.pagination.restoreConversation(
+                            pane.roomId,
+                            app.settings.conversationReturnMode)
+                    }
+                }
+                Timer {
+                    id: resetFillTimer
+                    interval: 0
+                    repeat: false
+                    onTriggered: timeline.maybeFillViewport()
+                }
                 Connections {
                     target: pane.timeline
                     function onModelAboutToBeReset() {
@@ -5891,21 +6011,11 @@ Rectangle {
                             restoreHoldGuard.restart()
                         else
                             restoreHoldGuard.stop()
-                        var resetEpoch = ++timeline.resetEpoch
-                        var readerEpoch = timeline.navigationEpoch
-                        Qt.callLater(function() {
-                            if (!timeline || !app
-                                    || timeline.resetEpoch !== resetEpoch
-                                    || timeline.navigationEpoch !== readerEpoch)
-                                return
-                            pane.pagination.restoreConversation(
-                                pane.roomId,
-                                app.settings.conversationReturnMode)
-                        })
-                        Qt.callLater(function() {
-                            if (timeline)
-                                timeline.maybeFillViewport()
-                        })
+                        timeline.resetRestoreEpoch = ++timeline.resetEpoch
+                        timeline.resetRestoreReaderEpoch =
+                                timeline.navigationEpoch
+                        resetRestoreTimer.restart()
+                        resetFillTimer.restart()
                         presentationResetSettledTimer.restart()
                     }
                 }
@@ -6733,6 +6843,77 @@ Rectangle {
             Layout.fillWidth: true
             implicitHeight: visible ? selectionRow.implicitHeight
                                       + AppTheme.spacing8 * 2 : 0
+            // selectedCount carries the dependency for selectedEventIds()
+            readonly property bool expiryEligible: {
+                if (!app.messageExpiry || !app.settings
+                        || app.settings.labsMessageExpiry !== true)
+                    return false
+                app.messageExpiry.revision
+                if (app.forward.selectedCount === 0 || !pane.timeline)
+                    return false
+                const ids = app.forward.selectedEventIds()
+                if (ids.length === 0)
+                    return false
+                const threadModel = pane.thread ? pane.thread.model : null
+                const models = [pane.timeline, threadModel]
+                let roomId = ""
+                for (let i = 0; i < ids.length; ++i) {
+                    const id = ids[i]
+                    let model = null
+                    let idRoom = ""
+                    for (let m = 0; m < models.length; ++m) {
+                        const candidate = models[m]
+                        if (!candidate
+                                || (candidate.roomId || "").indexOf("\u001fctx\u001f") >= 0)
+                            continue
+                        const candidateRoom = candidate.realRoomIdForEvent(id)
+                        if (candidateRoom !== "") {
+                            model = candidate
+                            idRoom = candidateRoom
+                            break
+                        }
+                    }
+                    if (!model)
+                        return false
+                    if (roomId === "")
+                        roomId = idRoom
+                    else if (roomId !== idRoom)
+                        return false
+                    const threadRoot = threadModel && model === threadModel
+                          ? (pane.thread.rootEventId || "")
+                          : (model.messageDetails(id).threadRootId || "")
+                    if (!app.messageExpiry.canSchedule(idRoom, id, threadRoot))
+                        return false
+                }
+                return true
+            }
+            property var expiryDialogItem: null
+            function openExpiryDialog() {
+                const ids = app.forward.selectedEventIds()
+                if (ids.length === 0 || !pane.timeline)
+                    return
+                if (!expiryDialogItem)
+                    expiryDialogItem = expiryDialogComponent.createObject(selectionBar)
+                const account = app.accounts && app.accounts.activeUserId
+                                ? app.accounts.activeUserId
+                                : (app.messageExpiry
+                                   ? app.messageExpiry.accountUserId : "")
+                const threadModel = pane.thread ? pane.thread.model : null
+                let explicitRoot = ""
+                if (threadModel) {
+                    for (let i = 0; i < ids.length; ++i) {
+                        if (pane.timeline.realRoomIdForEvent(ids[i]) === ""
+                                && threadModel.realRoomIdForEvent(ids[i]) !== "") {
+                            explicitRoot = pane.thread.rootEventId || ""
+                            break
+                        }
+                    }
+                }
+                const roomId = pane.timeline.realRoomIdForEvent(ids[0])
+                               || (threadModel
+                                   ? threadModel.realRoomIdForEvent(ids[0]) : "")
+                expiryDialogItem.openFor(roomId, ids, explicitRoot, account)
+            }
             color: AppTheme.surface
             RowLayout {
                 id: selectionRow
@@ -6765,6 +6946,15 @@ Rectangle {
                     onClicked: app.forward.cancelSelecting()
                 }
                 AppButton {
+                    objectName: "bulkRedactionRemoveLater"
+                    visible: selectionBar.expiryEligible
+                    text: qsTr("Remove later…")
+                    kind: "secondary"
+                    size: "sm"
+                    Accessible.name: qsTr("Schedule removal of the selected messages")
+                    onClicked: selectionBar.openExpiryDialog()
+                }
+                AppButton {
                     objectName: "deleteSelectedButton"
                     text: qsTr("Delete…")
                     kind: "ghost"
@@ -6787,6 +6977,10 @@ Rectangle {
                     enabled: app.forward.selectedCount > 0
                     onClicked: forwardSelectionDialog.openDialog()
                 }
+            }
+            Component {
+                id: expiryDialogComponent
+                MessageExpiryDialog {}
             }
             function ownsSubmitFocus() {
                 for (let focused = root.Window.activeFocusItem; focused; focused = focused.parent) {

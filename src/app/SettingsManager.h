@@ -81,6 +81,8 @@ class SettingsManager : public QObject
                    READ labsConcurrentAccountsWarmSlot
                    WRITE setLabsConcurrentAccountsWarmSlot
                    NOTIFY labsConcurrentAccountsWarmSlotChanged)
+    Q_PROPERTY(bool roomTabsEnabled READ roomTabsEnabled
+                   WRITE setRoomTabsEnabled NOTIFY roomTabsEnabledChanged)
     Q_PROPERTY(bool labsProtectFreshStores READ labsProtectFreshStores
                    WRITE setLabsProtectFreshStores
                    NOTIFY labsProtectFreshStoresChanged)
@@ -387,6 +389,8 @@ class SettingsManager : public QObject
                    NOTIFY vimComposerChanged)
     Q_PROPERTY(bool vimShowModeBadge READ vimShowModeBadge
                    WRITE setVimShowModeBadge NOTIFY vimShowModeBadgeChanged)
+    Q_PROPERTY(bool showAccountCue READ showAccountCue
+                   WRITE setShowAccountCue NOTIFY showAccountCueChanged)
     Q_PROPERTY(QString composerMode READ composerMode WRITE setComposerMode
                    NOTIFY composerModeChanged)
     Q_PROPERTY(bool spellCheckEnabled READ spellCheckEnabled
@@ -563,6 +567,8 @@ public:
     void setLabsConcurrentAccounts(bool on);
     bool labsConcurrentAccountsWarmSlot() const;
     void setLabsConcurrentAccountsWarmSlot(bool on);
+    bool roomTabsEnabled() const;
+    void setRoomTabsEnabled(bool on);
     bool labsProtectFreshStores() const;
     void setLabsProtectFreshStores(bool on);
     // The request above never decides the reported state; only the last open does.
@@ -1021,6 +1027,8 @@ public:
     void setVimComposer(bool enabled);
     bool vimShowModeBadge() const;
     void setVimShowModeBadge(bool show);
+    bool showAccountCue() const;
+    void setShowAccountCue(bool show);
     QString composerMode() const;
     bool spellCheckEnabled() const;
     void setSpellCheckEnabled(bool enabled);
@@ -1101,6 +1109,8 @@ public:
     // Accepted but unresolved scheduled closes, device-only and never exported.
     QString pendingPollCloses(const QString &userId) const;
     void setPendingPollCloses(const QString &userId, const QString &json);
+    QString workspaceJson(const QString &userId) const;
+    void setWorkspaceJson(const QString &userId, const QString &json);
     QByteArray workspacesJson(const QString &userId) const;
     bool setWorkspacesJson(const QString &userId, const QByteArray &json);
     // The room last opened while one Space selection (scope) was active, kept
@@ -1305,6 +1315,7 @@ Q_SIGNALS:
     void activityReadHorizonDaysChanged();
     void labsConcurrentAccountsChanged();
     void labsConcurrentAccountsWarmSlotChanged();
+    void roomTabsEnabledChanged();
     void labsProtectFreshStoresChanged();
     void labsMessageExpiryChanged();
     void keepMediaOnDeviceChanged();
@@ -1382,6 +1393,7 @@ Q_SIGNALS:
     void imageViewerBlackBackgroundChanged();
     void reducedMotionChanged();
     void focusModeChanged();
+    void focusModeToggled(bool on);
     void lowVisionChanged();
     void lowVisionPriorChanged();
     void highContrastChanged();
@@ -1416,6 +1428,7 @@ Q_SIGNALS:
     void undoSendSecondsChanged();
     void vimComposerChanged();
     void vimShowModeBadgeChanged();
+    void showAccountCueChanged();
     void composerModeChanged();
     void spellCheckEnabledChanged();
     void spellCheckLanguageChanged();
@@ -1481,6 +1494,11 @@ private:
     QVariant appearanceValue(const char *globalKey,
                              const QVariant &fallback) const;
     void setAppearanceValue(const char *globalKey, const QVariant &value);
+    // Signed in, only the account's own key counts; the global key is never another account's fallback.
+    QVariant appearanceValueStrictAccount(const char *globalKey,
+                                          const QVariant &fallback) const;
+    void setAppearanceValueStrictAccount(const char *globalKey,
+                                         const QVariant &value);
     bool threadPlacementIsExplicit() const;
     QString paneWidthKey(const char *key) const;
     QVariant paneWidthValue(const char *key, int fallback) const;

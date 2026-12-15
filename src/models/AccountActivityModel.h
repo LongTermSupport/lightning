@@ -29,7 +29,9 @@
 //    reset, so a badge update cannot rebuild a delegate list.
 //  * A summary counts only while the row is Running: a paused, stopped or
 //    non-live account reads zero everywhere (the roles, activityFor() and the
-//    totals).
+//    totals). The one exception is a retained summary: the foreground counts
+//    an account showed before it stopped being foreground, visible while
+//    NotLive/Starting/Paused until a live summary replaces it.
 //
 // Only AppController constructs it, and only while Labs is active. GUI thread.
 class AccountActivityModel : public QAbstractListModel
@@ -102,6 +104,9 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     bool setSummary(const QString &uid, quint64 epoch, const Summary &s);
+    // Last-known foreground counts for an account that is not running; an
+    // empty summary clears them. A live setSummary() clears them too.
+    void setRetainedSummary(const QString &uid, const Summary &s);
     void setLiveState(const QString &uid, LiveState state);
     void resetAccount(const QString &uid, quint64 newEpoch);
     void removeAccount(const QString &uid);
@@ -133,6 +138,8 @@ private:
         QString userId;
         quint64 epoch = 0;
         Summary summary;
+        Summary retained;
+        bool hasRetained = false;
         LiveState liveState = NotLive;
         qint64 updatedAtMs = 0;
     };
@@ -140,6 +147,7 @@ private:
     int indexOf(const QString &uid) const;
     int insertRow(const QString &uid, quint64 epoch);
     static Summary visibleSummary(const Row &row);
+    static bool retainedVisible(const Row &row);
     static QVariantMap activityOf(const Row *row);
     void emitRowChanged(int row);
     void refreshTotals();

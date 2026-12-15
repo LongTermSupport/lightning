@@ -59,14 +59,20 @@ Item {
 
     readonly property bool compactInputRow: root.width > 0 && root.width < 460
 
-    // With more than one account signed in, the account that will send is
-    // shown beside the composer at all times: look-alike room names across
-    // accounts are otherwise resolved by memory alone.
-    readonly property bool showAccountCue:
-        app.accounts
-        && app.accounts.activeUserId
-        && app.accounts.activeUserId.length > 0
-        && app.accounts.knownUserIds.length > 1
+    readonly property bool showAccountCue: {
+        if (!app.settings.showAccountCue || !app.accounts || !app.accounts.activeUserId)
+            return false
+        // The pool count includes pending starts and excludes signed-in, paused accounts.
+        if (app.liveAccountsActive && app.liveAccountCount > 1 && app.loggedIn
+                && app.accountActivity && app.accountActivity.hasRunningBackgroundAccount)
+            return true
+        if (app.accounts.knownUserIds.length > 1) {
+            const signedInUserIds = app.accounts.signedInUserIds
+            return signedInUserIds.length > 1
+                    && signedInUserIds.indexOf(app.accounts.activeUserId) >= 0
+        }
+        return false
+    }
     readonly property var activeAccount: showAccountCue
         ? app.accounts.account(app.accounts.activeUserId) : null
     readonly property string accountCueLabel: {
@@ -2463,6 +2469,7 @@ Item {
                                 Layout.maximumWidth: 140
                             }
                             Label {
+                                objectName: "composerAttachmentError"
                                 text: {
                                     if (model.state === "failed")
                                         return model.error || qsTr("Failed")
@@ -2475,9 +2482,15 @@ Item {
                                 color: model.state === "failed" ? AppTheme.danger
                                                                 : AppTheme.textMuted
                                 font.pixelSize: AppTheme.textMeta
-                                elide: Label.ElideRight
+                                elide: (model.state === "failed"
+                                        || model.state === "unresolved")
+                                       ? Label.ElideNone : Label.ElideRight
+                                wrapMode: (model.state === "failed"
+                                           || model.state === "unresolved")
+                                          ? Text.WordWrap : Text.NoWrap
                                 Layout.maximumWidth: 140
                                 textFormat: Text.PlainText
+                                Accessible.name: text
                                 HoverHandler { id: chipErrorHover }
                                 ToolTip.visible: chipErrorHover.hovered
                                                  && (model.state === "failed"
@@ -2566,6 +2579,7 @@ Item {
                                            index, model.spoiler !== true)
                         }
                         IconButton {
+                            objectName: "composerAttachmentRetry"
                             visible: model.state === "failed"
                                      && model.retryable !== false
                             implicitWidth: 20; implicitHeight: 20
@@ -2573,6 +2587,9 @@ Item {
                             iconName: "refresh"
                             iconSize: 14
                             Accessible.name: qsTr("Retry sending %1").arg(model.fileName)
+                            ToolTip.text: Accessible.name
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 500
                             onClicked: {
                                 pane.composer.attachments.retryAt(index)
                                 pane.composer.send()
@@ -3060,7 +3077,8 @@ Item {
                         mxc: root.activeAccount
                              ? (root.activeAccount.avatarUrl || "") : ""
                         name: root.activeAccount
-                              ? (root.activeAccount.displayName || "") : ""
+                              ? (root.activeAccount.displayName
+                                 || (app.accounts.activeUserId || "")) : ""
                         size: 22
                         Accessible.role: Accessible.StaticText
                         Accessible.name: qsTr("Sending as %1")

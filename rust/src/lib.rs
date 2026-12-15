@@ -5578,6 +5578,7 @@ pub unsafe extern "C" fn mx_rust_recover_from_backup(
                 }
             };
             if marker.mutation_started().is_err() {
+                marker.finish_before_change();
                 enqueue_recover_start_failure(
                     &events, &client, lifecycle, verified_before,
                 )
@@ -5585,8 +5586,8 @@ pub unsafe extern "C" fn mx_rust_recover_from_backup(
                 return;
             }
             if !timelines.lifecycle_current(lifecycle) {
-                // Leave the claimed record for the next start to reconcile
-                // instead of deleting an interruption record on retirement.
+                // recover() has not run yet, so put back the record this claim replaced.
+                marker.finish_restoring_previous();
                 return;
             }
 
@@ -5666,7 +5667,7 @@ pub unsafe extern "C" fn mx_rust_recover_from_backup(
                         let _ = marker.result_known(post.facts.ssss_key_id.clone());
                     }
                     let notice = if before_import {
-                        marker.finish();
+                        marker.finish_restoring_previous();
                         recovery::RecoveryReconciliation::NoChange
                     } else {
                         drop(marker);
@@ -12179,7 +12180,13 @@ unsafe fn media_history_page(
                     };
                     let found = mediahistory::classify_with_edits(
                         &value, event.encryption_info().is_some(), &mut pending_edits);
-                    if found.undecryptable {
+                    // The SDK marks a failed decryption by kind even when the
+                    // raw event no longer reads as m.room.encrypted.
+                    let redacted = value
+                        .get("unsigned")
+                        .and_then(|unsigned| unsigned.get("redacted_because"))
+                        .is_some();
+                    if found.undecryptable || (event.kind.is_utd() && !redacted) {
                         undecryptable += 1;
                     }
                     if !found.entries.is_empty() {
@@ -27290,6 +27297,77 @@ mod event_lookup_outcome_tests {
             assert!(drain(handle, true).iter().all(|v| v["type"] != "op_outcome"));
             assert!(drain(handle, false).iter().all(|v| v["type"] != "op_outcome"));
             wait_settled(bridge, 8301, lifecycle);
+            drop(server);
+            finish(handle, dir);
+        }
+    }
+
+    #[test]
+    fn media_history_counts_undecryptable_events_from_messages() {
+        let (handle, dir) = bridge("ffi-media-utd");
+        let bridge = state(handle);
+        let lifecycle = bridge.timelines.lifecycle();
+        let server = attach_mock_joined(bridge, room_id!("!media-utd:localhost"));
+        let fake = |id: &str, session: &str, ts: u64| {
+            matrix_sdk::ruma::serde::Raw::<matrix_sdk::ruma::events::AnyTimelineEvent>::from_json_string(
+                serde_json::json!({
+                    "type": "m.room.encrypted",
+                    "event_id": id,
+                    "room_id": "!media-utd:localhost",
+                    "sender": "@bob:localhost",
+                    "origin_server_ts": ts,
+                    "content": {
+                        "algorithm": "m.megolm.v1.aes-sha2",
+                        "ciphertext": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                        "sender_key": "t24fake",
+                        "session_id": session,
+                    },
+                })
+                .to_string(),
+            )
+            .unwrap()
+        };
+        let plain =
+            matrix_sdk::ruma::serde::Raw::<matrix_sdk::ruma::events::AnyTimelineEvent>::from_json_string(
+                serde_json::json!({
+                    "type": "m.room.message",
+                    "event_id": "$plain",
+                    "room_id": "!media-utd:localhost",
+                    "sender": "@bob:localhost",
+                    "origin_server_ts": 4u64,
+                    "content": { "msgtype": "m.text", "body": "readable" },
+                })
+                .to_string(),
+            )
+            .unwrap();
+        bridge.runtime.block_on(async {
+            server
+                .mock_room_messages()
+                .ok(
+                    RoomMessagesResponseTemplate::default().events(vec![
+                        plain,
+                        fake("$utd1", "t24sess0", 3),
+                        fake("$utd2", "t24sess1", 2),
+                        fake("$utd3", "t24sess2", 1),
+                    ]),
+                )
+                .mount()
+                .await;
+        });
+        let room = CString::new("!media-utd:localhost").unwrap();
+        unsafe {
+            let err = take(super::mx_rust_media_history_page(
+                handle, room.as_ptr(), 10, 1, 8351));
+            assert!(err.is_empty(), "media page refused: {err}");
+            let (command, found) = wait_any(handle, "media page", |value| {
+                value["type"] == "media_history_page" && value["op_id"] == 8351
+            });
+            assert!(command, "the typed page did not use the reserved terminal lane");
+            assert_eq!(found["lifecycle"].as_u64(), Some(lifecycle));
+            assert_eq!(found["scanned"].as_u64(), Some(4), "{found}");
+            assert_eq!(found["undecryptable_total"].as_u64(), Some(3), "{found}");
+            assert_eq!(found["complete"], true, "{found}");
+            wait_settled(bridge, 8351, lifecycle);
             drop(server);
             finish(handle, dir);
         }

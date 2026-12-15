@@ -16,6 +16,12 @@ Rectangle {
         return roomId.length > 0 ? app.rtc.participantCount(roomId) : 0;
     }
     readonly property bool hasCall: participantCount > 0
+    readonly property bool endedSession: {
+        var _ = root.refreshTick;
+        return roomId.length > 0 && app.rtc
+                && typeof app.rtc.hasEndedSession === "function"
+                && app.rtc.hasEndedSession(roomId);
+    }
     readonly property bool ownUserPresent: {
         var _ = root.refreshTick;
         return roomId.length > 0 && app.rtc.ownUserInSession(roomId);
@@ -134,7 +140,7 @@ Rectangle {
     }
 
     objectName: "roomCallBanner"
-    visible: hasCall && !locallyInCall
+    visible: (hasCall || endedSession) && !locallyInCall
     implicitHeight: visible ? content.implicitHeight + AppTheme.spacing12 * 2 : 0
     height: implicitHeight
     color: AppTheme.callBanner

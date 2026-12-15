@@ -3036,6 +3036,35 @@ private slots:
         QVERIFY(anchors.contains(QStringLiteral("skipSingleReplyPickerCheck")));
     }
 
+    void settingsSearchFindsTheTrustOnboardingCard()
+    {
+        m_controller->showSettingsSection(QStringLiteral("privacy"));
+        QTRY_VERIFY(item("settingsSearchField"));
+        auto *screen = item("settingsScreenRoot");
+        QVERIFY(screen);
+        auto *search = item("settingsSearchField");
+        const auto anchorsFor = [&](const QString &query) {
+            search->setProperty("text", query);
+            QCoreApplication::processEvents();
+            QStringList anchors;
+            const QVariantList hits =
+                screen->property("matchedSearchResults").toList();
+            for (const QVariant &hit : hits)
+                anchors.append(hit.toMap().value(QStringLiteral("anchor"))
+                                   .toString());
+            return anchors;
+        };
+        QVERIFY2(anchorsFor(QStringLiteral("Step 1 of 2"))
+                     .contains(QStringLiteral("trustOnboardingCard")),
+                 "searching \"Step 1 of 2\" does not return the onboarding card");
+        QVERIFY2(anchorsFor(QStringLiteral("Get set up on this device"))
+                     .contains(QStringLiteral("trustOnboardingCard")),
+                 "searching \"Get set up on this device\" does not return "
+                 "the onboarding card");
+        search->setProperty("text", QString());
+        QCoreApplication::processEvents();
+    }
+
     void settingsSearchFindsShortcutActionsAndTheirKeys()
     {
         m_controller->showSettingsSection(QStringLiteral("appearance"));
@@ -5915,6 +5944,66 @@ private slots:
         QVERIFY2(found, "searching Settings for \"about you\" finds nothing");
     }
 
+    void shareQualityRowsAreFindableInSettingsSearch()
+    {
+        openSection(QStringLiteral("appearance"));
+        auto *screen = item("settingsScreenRoot");
+        auto *search = item("settingsSearchField");
+        QVERIFY(screen && search);
+        screen->setProperty("keptSections",
+                            QStringList{QStringLiteral("appearance")});
+        QCoreApplication::processEvents();
+        QTRY_VERIFY2(!findItem(m_window->contentItem(),
+                               QStringLiteral("shareBitrateRow")),
+                     "the Sound & video page was already built");
+        const auto anchorsFor = [&](const QString &query) {
+            search->setProperty("text", query);
+            QCoreApplication::processEvents();
+            QStringList anchors;
+            for (const QVariant &hit :
+                 screen->property("matchedSearchResults").toList())
+                anchors.append(
+                    hit.toMap().value(QStringLiteral("anchor")).toString());
+            return anchors;
+        };
+        const QStringList shareHits = anchorsFor(QStringLiteral("share"));
+        QVERIFY2(shareHits.contains(QStringLiteral("shareResolutionRow")),
+                 "\"share\" does not find the share resolution row");
+        QVERIFY2(shareHits.contains(QStringLiteral("shareFrameRateRow")),
+                 "\"share\" does not find the share frame rate row");
+        QVERIFY2(shareHits.contains(QStringLiteral("shareBitrateRow")),
+                 "\"share\" does not find the share bitrate row");
+        QVERIFY2(anchorsFor(QStringLiteral("bitrate"))
+                     .contains(QStringLiteral("shareBitrateRow")),
+                 "\"bitrate\" does not find the share bitrate row");
+        QVERIFY2(anchorsFor(QStringLiteral("frame rate"))
+                     .contains(QStringLiteral("shareFrameRateRow")),
+                 "\"frame rate\" does not find the share frame rate row");
+        QVERIFY2(anchorsFor(QStringLiteral("camera resolution"))
+                     .contains(QStringLiteral("cameraResolutionRow")),
+                 "\"camera resolution\" does not find the camera row");
+
+        const QStringList bitrateHits = anchorsFor(QStringLiteral("bitrate"));
+        const int hitIndex = bitrateHits.indexOf(
+            QStringLiteral("shareBitrateRow"));
+        QVERIFY(hitIndex >= 0);
+        auto *resultRow = item(qPrintable(QStringLiteral(
+            "settingsSearchResult_%1").arg(hitIndex)));
+        QVERIFY(resultRow);
+        clickItem(resultRow);
+        QTRY_COMPARE(screen->property("section").toString(),
+                     QStringLiteral("sound"));
+        QTRY_COMPARE(screen->property("searchRevealAnchor").toString(),
+                     QStringLiteral("shareBitrateRow"));
+        QTRY_VERIFY([&] {
+            auto *row = findItem(m_window->contentItem(),
+                                 QStringLiteral("shareBitrateRow"));
+            return row && row->isVisible();
+        }());
+        search->setProperty("text", QString());
+        QCoreApplication::processEvents();
+    }
+
     void routineFindsTheRoomActivitySetting()
     {
         auto *screen = item("settingsScreenRoot");
@@ -6450,6 +6539,7 @@ private slots:
             {"collapseEmbedsCheck", "chat"}, {"timelineWheelSpeedCombo", "chat"},
             {"conversationReturnCombo", "chat"}, {"showSelectionOnReturnCheck", "chat"},
             {"enterInsertsNewlineCheck", "chat"}, {"spellCheckEnabledCheck", "chat"},
+            {"showAccountCueCheck", "chat"},
             {"sendTextAsCaptionCheck", "chat"}, {"emojiShortcodeAutoConvertCheck", "chat"},
             {"composerButtonsHeading", "chat"}, {"stickerPacksSettings", "chat"},
         };
@@ -6860,6 +6950,13 @@ private slots:
                                   3000);
         QTRY_VERIFY(toggle->property("enabled").toBool());
         QTRY_VERIFY(!unavailable->isVisible());
+
+        auto *existingButton = item("labsProtectExistingButton");
+        auto *existingUnavailable = item("labsProtectExistingUnavailable");
+        QVERIFY(existingButton && existingUnavailable);
+        QTRY_VERIFY(existingButton->isVisible());
+        QVERIFY(!existingButton->property("enabled").toBool());
+        QTRY_VERIFY(existingUnavailable->isVisible());
 
         QVERIFY(QDir().mkpath(identity.accountRoot));
         {

@@ -271,6 +271,8 @@ private:
     bool markRemovedResult(const QVariantMap &row);
     void requestPage(bool append);
     bool matchesFilters(const QVariantMap &row, bool local) const;
+    bool joinedRoom(const QString &roomId) const;
+    void pruneDepartedRows();
     void rebuildFilterSets();
     void resetIndexStatus();
     void resetIndexAll();

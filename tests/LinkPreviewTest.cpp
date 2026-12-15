@@ -185,6 +185,60 @@ private Q_SLOTS:
         QCOMPARE(firstPreviewableUrl(QStringLiteral("https://%zz/")), QString());
     }
 
+    void mxcLinksAndMediaDownloadUrlsCanonicalise()
+    {
+        using namespace matrix::link_preview;
+        QCOMPARE(firstMxcMediaUrl(QStringLiteral(
+                     "t10 link mxc image mxc://gui.pilot/abc123XYZ")),
+                 QStringLiteral("mxc://gui.pilot/abc123XYZ"));
+        QCOMPARE(firstMxcMediaUrl(QStringLiteral("see mxc://gui.pilot/abc.")),
+                 QStringLiteral("mxc://gui.pilot/abc"));
+        QCOMPARE(firstMxcMediaUrl(QStringLiteral(
+                     "t10 link mxc http http://127.0.0.1:18008/_matrix/media/v3/download/gui.pilot/abc")),
+                 QStringLiteral("mxc://gui.pilot/abc"));
+        QCOMPARE(mxcFromMediaDownloadUrl(QStringLiteral(
+                     "https://example.org:8448/_matrix/media/v3/thumbnail/example.org:8448/xyz_9?width=64")),
+                 QStringLiteral("mxc://example.org:8448/xyz_9"));
+        QCOMPARE(mxcFromMediaDownloadUrl(QStringLiteral(
+                     "https://hs.example/_matrix/client/v1/media/download/s.example/m1/cat.png")),
+                 QStringLiteral("mxc://s.example/m1"));
+        for (const char *bad : { "mxc://e.org/a/b", "mxc://e.org/a?x=1",
+                                 "mxc://e.org/a#f", "mxc://e.org/..",
+                                 "mxc://user@e.org/a", "mxc://e.org/",
+                                 "https://u:p@e.org/_matrix/media/v3/download/e.org/a",
+                                 "https://e.org/not-media/download/e.org/a",
+                                 "javascript:mxc://e.org/a" }) {
+            QCOMPARE(mxcFromMediaDownloadUrl(QString::fromLatin1(bad)), QString());
+        }
+        QCOMPARE(firstMxcMediaUrl(QStringLiteral("`mxc://e.org/in-code`")), QString());
+        QCOMPARE(firstMxcMediaUrl(QStringLiteral("blob:mxc://e.org/a")), QString());
+        QCOMPARE(firstPreviewCandidateUrl(QStringLiteral(
+                     "mxc://gui.pilot/first then https://example.org/second")),
+                 QStringLiteral("mxc://gui.pilot/first"));
+        QCOMPARE(firstPreviewCandidateUrl(QStringLiteral(
+                     "https://example.org/first then mxc://gui.pilot/second")),
+                 QStringLiteral("https://example.org/first"));
+        QCOMPARE(firstPreviewCandidateUrl(QStringLiteral(
+                     "https://hs.example/_matrix/media/v3/download/s.example/m1")),
+                 QStringLiteral("mxc://s.example/m1"));
+    }
+
+    void mxcMessageTextIsLinkifiedOnlyWhenValid()
+    {
+        using namespace matrix::link_preview;
+        const QString html = linkifiedMessageHtml(QStringLiteral(
+            "pic mxc://gui.pilot/abc123 done"));
+        QVERIFY2(html.contains(QStringLiteral(
+                     "<a href=\"mxc://gui.pilot/abc123\">mxc://gui.pilot/abc123</a>")),
+                 qPrintable(html));
+        QVERIFY(!linkifiedMessageHtml(QStringLiteral("mxc://e.org/a/b"))
+                     .contains(QStringLiteral("href=")));
+        QVERIFY(!linkifiedMessageHtml(QStringLiteral("mxc://user@e.org/a"))
+                     .contains(QStringLiteral("href=")));
+        QVERIFY(!linkifiedTopicHtml(QStringLiteral("mxc://e.org/a"))
+                     .contains(QStringLiteral("href=")));
+    }
+
     void sanitizedHostOmitsEverythingSensitive()
     {
         using matrix::link_preview::sanitizedHost;
@@ -424,6 +478,39 @@ false);
         QCOMPARE(client.requestedUrls.size(), 0);
     }
 
+    void freshEventRowFetchesOnlyAfterShowWhenAutoLoadIsOff()
+    {
+        FakeClient client;
+        LinkPreviewController controller;
+        controller.setClient(&client);
+        controller.setAutoLoadUnencrypted(false);
+        controller.setAllowEncrypted(false);
+
+        const QString room = QStringLiteral("!room:example.org");
+        const QString event = QStringLiteral("$stable");
+        const QString body = QStringLiteral("see https://example.org/small.png");
+
+        QVariantMap state = controller.previewForEvent(room, event, body, false);
+        QCOMPARE(state.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("requires_action"));
+        QCOMPARE(client.requestedUrls.size(), 0);
+
+        state = controller.previewForEvent(room, event, body, false);
+        QCOMPARE(state.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("requires_action"));
+        QCOMPARE(client.requestedUrls.size(), 0);
+
+        controller.requestPreviewForEvent(room, event);
+        QCOMPARE(client.requestedUrls.size(), 1);
+        QCOMPARE(client.requestedUrls.first(),
+                 QStringLiteral("https://example.org/small.png"));
+
+        state = controller.previewForEvent(room, event, body, false);
+        QCOMPARE(state.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("loading"));
+        QCOMPARE(client.requestedUrls.size(), 1);
+    }
+
     void encryptedRoomNeverAutoLoads()
     {
         FakeClient client;
@@ -520,6 +607,39 @@ true);
             QStringLiteral("$1"), QStringLiteral("https://example.org/direct.svg"), false);
         QCOMPARE(state.value(QStringLiteral("state")).toString(), QStringLiteral("none"));
         controller.retry(QStringLiteral("$1"));
+        QCOMPARE(client.requestedUrls.size(), 1);
+    }
+
+    void httpTerminalFailureShowsUnavailableAndCannotRetry()
+    {
+        FakeClient client;
+        LinkPreviewController controller;
+        controller.setClient(&client);
+
+        const QString room = QStringLiteral("!room:example.org");
+        const QString eventId = QStringLiteral("$e1");
+        const QString body = QStringLiteral("see https://example.org/missing");
+        QCOMPARE(controller.previewForEvent(room, eventId, body, false)
+                     .value(QStringLiteral("state")).toString(),
+                 QStringLiteral("requires_action"));
+        QVERIFY(client.requestedUrls.isEmpty());
+
+        controller.requestPreviewForEvent(room, eventId);
+        QCOMPARE(client.requestedUrls.size(), 1);
+        client.failWithDiagnostics(client.lastOp,
+                                   QStringLiteral("http_terminal"), 404, 0);
+
+        const QVariantMap failed =
+            controller.previewForEvent(room, eventId, body, false);
+        QCOMPARE(failed.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("failed"));
+        QCOMPARE(failed.value(QStringLiteral("category")).toString(),
+                 QStringLiteral("http_terminal"));
+        QCOMPARE(failed.value(QStringLiteral("retryable")).toBool(), false);
+        QVERIFY(!failed.contains(QStringLiteral("httpStatus")));
+        QVERIFY(!failed.contains(QStringLiteral("redirects")));
+
+        controller.retryForEvent(room, eventId);
         QCOMPARE(client.requestedUrls.size(), 1);
     }
 
@@ -848,6 +968,114 @@ true);
 
         controller.retry(QStringLiteral("$1"));
         QCOMPARE(client.requestedUrls.size(), 2);
+    }
+
+    void mxcImageLinkBecomesDirectMediaWithoutWebPreviewFetch()
+    {
+        FakeClient client;
+        LinkPreviewController controller;
+        controller.setAutoLoadUnencrypted(true);
+        controller.setClient(&client);
+        const QString mxc = QStringLiteral("mxc://gui.pilot/abc123XYZ");
+
+        const QVariantMap state = controller.previewForEvent(
+            QStringLiteral("!room:example.org"), QStringLiteral("$mxc"),
+            QStringLiteral("t10 link mxc image %1").arg(mxc), false);
+        QCOMPARE(state.value(QStringLiteral("state")).toString(), QStringLiteral("loaded"));
+        QVERIFY(state.value(QStringLiteral("isDirectMedia")).toBool());
+        QCOMPARE(state.value(QStringLiteral("mediaKind")).toString(), QStringLiteral("image"));
+        QCOMPARE(state.value(QStringLiteral("url")).toString(), mxc);
+        QCOMPARE(state.value(QStringLiteral("imageSource")).toString(), mxc);
+        QCOMPARE(state.value(QStringLiteral("host")).toString(), QStringLiteral("gui.pilot"));
+        QCOMPARE(client.requestedUrls.size(), 0);
+        const QString key = LinkPreviewController::mediaKeyForUrl(mxc);
+        QCOMPARE(state.value(QStringLiteral("mediaKey")).toString(), key);
+        QVERIFY(controller.linkMediaAvailable(key));
+        QCOMPARE(controller.resolveLinkMedia(key).value(QStringLiteral("mxc")).toString(), mxc);
+        QCOMPARE(controller.viewerEntry(key).value(QStringLiteral("url")).toString(), mxc);
+
+        // Inline off hides the card, never the viewer, for an mxc link: it
+        // has no browser target. An https link keeps the browser fallback.
+        controller.setInlineMedia(false);
+        QVERIFY(controller.linkMediaAvailable(key));
+        QCOMPARE(controller.resolveLinkMedia(key).value(QStringLiteral("mxc")).toString(), mxc);
+    }
+
+    void httpsLinkMediaStaysUnavailableWithInlineMediaOff()
+    {
+        FakeClient client;
+        LinkPreviewController controller;
+        controller.setAutoLoadUnencrypted(true);
+        controller.setClient(&client);
+        const QString url = QStringLiteral("https://img.example.org/cat.png");
+        controller.previewForEvent(QStringLiteral("!room:example.org"),
+                                   QStringLiteral("$img"), url, false);
+        client.succeed(client.lastOp,
+                       { { QStringLiteral("previewKind"), QStringLiteral("direct_media") },
+                         { QStringLiteral("imageSource"), QStringLiteral("data:image/png;base64,AA") },
+                         { QStringLiteral("imageMime"), QStringLiteral("image/png") } });
+        const QString key = LinkPreviewController::mediaKeyForUrl(url);
+        QVERIFY(controller.linkMediaAvailable(key));
+        controller.setInlineMedia(false);
+        QVERIFY(!controller.linkMediaAvailable(key));
+        QVERIFY(controller.resolveLinkMedia(key).isEmpty());
+    }
+
+    void mxcLinkNeedsConsentLikeOtherPreviews()
+    {
+        FakeClient client;
+        LinkPreviewController controller;
+        controller.setClient(&client);
+        const QString body = QStringLiteral("mxc://gui.pilot/abc123XYZ");
+
+        const QVariantMap waiting = controller.previewForEvent(
+            QStringLiteral("!room:example.org"), QStringLiteral("$mxc"), body, false);
+        QCOMPARE(waiting.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("requires_action"));
+        QCOMPARE(waiting.value(QStringLiteral("url")).toString(), body);
+        QCOMPARE(client.requestedUrls.size(), 0);
+
+        controller.requestPreviewForEvent(QStringLiteral("!room:example.org"),
+                                          QStringLiteral("$mxc"));
+        const QVariantMap loaded = controller.previewForEvent(
+            QStringLiteral("!room:example.org"), QStringLiteral("$mxc"), body, false);
+        QCOMPARE(loaded.value(QStringLiteral("state")).toString(), QStringLiteral("loaded"));
+        QVERIFY(loaded.value(QStringLiteral("isDirectMedia")).toBool());
+        QCOMPARE(client.requestedUrls.size(), 0);
+
+        const QVariantMap encrypted = controller.previewForEvent(
+            QStringLiteral("!room:example.org"), QStringLiteral("$secret"),
+            QStringLiteral("mxc://gui.pilot/other"), true);
+        QCOMPARE(encrypted.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("requires_action"));
+    }
+
+    void mediaDownloadAndBareMxcClicksActivateTheViewer()
+    {
+        FakeClient client;
+        LinkPreviewController controller;
+        controller.setClient(&client);
+        const QString download = QStringLiteral(
+            "http://127.0.0.1:18008/_matrix/media/v3/download/gui.pilot/abc123XYZ");
+        const QString key = controller.activateMxcLink(download);
+        QCOMPARE(key, LinkPreviewController::mediaKeyForUrl(
+                          QStringLiteral("mxc://gui.pilot/abc123XYZ")));
+        QCOMPARE(controller.viewerEntry(key).value(QStringLiteral("url")).toString(),
+                 QStringLiteral("mxc://gui.pilot/abc123XYZ"));
+        QCOMPARE(controller.resolveLinkMedia(key).value(QStringLiteral("mxc")).toString(),
+                 QStringLiteral("mxc://gui.pilot/abc123XYZ"));
+        QCOMPARE(controller.activateMxcLink(QStringLiteral("https://example.org/x.png")),
+                 QString());
+        QCOMPARE(controller.activateMxcLink(QStringLiteral("javascript:alert(1)")),
+                 QString());
+        QCOMPARE(client.requestedUrls.size(), 0);
+
+        const QVariantMap state = controller.previewForEvent(
+            QStringLiteral("!room:example.org"), QStringLiteral("$dl"),
+            QStringLiteral("t10 link mxc http %1").arg(download), false);
+        QCOMPARE(state.value(QStringLiteral("url")).toString(),
+                 QStringLiteral("mxc://gui.pilot/abc123XYZ"));
+        QCOMPARE(state.value(QStringLiteral("state")).toString(), QStringLiteral("loaded"));
     }
 
     void previewSettingsDefaultsAndNotifications()

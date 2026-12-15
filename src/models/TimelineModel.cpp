@@ -1069,9 +1069,10 @@ bool isRtcMembershipKind(const QString &kind)
 // so a hidden event that names a thread never shows in the main timeline.
 bool isOmittedStateRow(const TimelineEvent &e)
 {
-    return isRtcMembershipKind(e.stateKind)
+    return e.pollRelation || isRtcMembershipKind(e.stateKind)
         || (e.stateKind == QLatin1String("hidden_event")
-            && !e.threadRootId.isEmpty());
+            && (!e.threadRootId.isEmpty()
+                || e.stateTarget == QLatin1String("m.reaction")));
 }
 }
 

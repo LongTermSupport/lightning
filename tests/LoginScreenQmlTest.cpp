@@ -180,6 +180,28 @@ Q_SIGNALS:
     void changed();
 };
 
+class FakeAccounts : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QString activeUserId MEMBER activeUserId NOTIFY activeUserIdChanged)
+    Q_PROPERTY(bool hasActiveAccount READ hasActiveAccount CONSTANT)
+    Q_PROPERTY(QVariantList accounts MEMBER accountList)
+public:
+    void setActiveUserId(const QString &userId)
+    {
+        if (activeUserId == userId)
+            return;
+        activeUserId = userId;
+        Q_EMIT activeUserIdChanged();
+    }
+    bool hasActiveAccount() const { return false; }
+
+    QString activeUserId;
+    QVariantList accountList;
+Q_SIGNALS:
+    void activeUserIdChanged();
+};
+
 class FakeApp : public QObject
 {
     Q_OBJECT
@@ -189,6 +211,8 @@ class FakeApp : public QObject
     Q_PROPERTY(QObject *accounts READ accountsObject CONSTANT)
     Q_PROPERTY(QString backendName READ backendName CONSTANT)
     Q_PROPERTY(bool loggedIn READ loggedIn CONSTANT)
+    Q_PROPERTY(bool liveAccountsActive READ liveAccountsActive NOTIFY
+                   liveAccountsActiveChanged)
     Q_PROPERTY(QString localSessionFailureReasonCode MEMBER failureReason
                    NOTIFY localSessionFailureChanged)
     Q_PROPERTY(QString localSessionFailureUserId MEMBER failureUserId
@@ -204,9 +228,17 @@ public:
     QObject *authObject() const { return m_auth; }
     QObject *networkRouteObject() { return &networkRoute; }
     QObject *settingsObject() { return &settings; }
-    QObject *accountsObject() const { return nullptr; }
+    QObject *accountsObject() { return &accountsStub; }
     QString backendName() const { return QStringLiteral("rust"); }
     bool loggedIn() const { return false; }
+    bool liveAccountsActive() const { return m_liveAccountsActive; }
+    void setLiveAccountsActive(bool on)
+    {
+        if (m_liveAccountsActive == on)
+            return;
+        m_liveAccountsActive = on;
+        Q_EMIT liveAccountsActiveChanged();
+    }
     QString empty() const { return {}; }
 
     Q_INVOKABLE bool localResetHelpsFor(const QString &) const { return false; }
@@ -233,6 +265,7 @@ public:
 
     FakeSettings settings;
     FakeNetworkRouteController networkRoute;
+    FakeAccounts accountsStub;
     QString failureReason;
     QString failureUserId;
     QString failureHomeserver;
@@ -240,11 +273,13 @@ public:
     QStringList removed;
     QStringList leftovers;
     bool explainedByCard = true;
+    bool m_liveAccountsActive = false;
     int retries = 0;
     int mainShown = 0;
 
 Q_SIGNALS:
     void localSessionFailureChanged();
+    void liveAccountsActiveChanged();
     void localRustStoreResetResult(bool ok, const QString &message);
 
 private:
@@ -547,6 +582,110 @@ private slots:
         QQuickItem *user = find(QStringLiteral("userField"));
         QVERIFY(user);
         QTRY_VERIFY(user->hasActiveFocus());
+    }
+
+    void aPasswordOnlyServerShowsNoBrowserSignIn()
+    {
+        m_client->answer(kServer, true, false, false, true,
+                         QStringLiteral("https://example.org/"));
+        QTRY_VERIFY(shown(QStringLiteral("passwordForm")));
+        QCOMPARE(text(QStringLiteral("serverStatusLabel")), QStringLiteral("Found"));
+        QVERIFY(!shown(QStringLiteral("browserLoginButton")));
+        QVERIFY(!shown(QStringLiteral("ssoLoginButton")));
+        QVERIFY(!shown(QStringLiteral("ssoProviderGrid")));
+        QVERIFY(!shown(QStringLiteral("browserLoginRetryButton")));
+        QVERIFY(!shown(QStringLiteral("browserLoginRetryButtonNoForm")));
+    }
+
+    void aFailedBrowserSignInBeforeThePageOffersRetry()
+    {
+        m_client->answer(kServer, true, true, false, true,
+                         QStringLiteral("https://example.org/"));
+        QTRY_VERIFY(shown(QStringLiteral("browserLoginButton")));
+        click(QStringLiteral("browserLoginButton"));
+        QCOMPARE(m_client->oauthStarts, QStringList{ kServer });
+        QVERIFY(m_auth->browserLoginInProgress());
+
+        Q_EMIT m_client->loginFailed(QStringLiteral(
+            "Lightning couldn't reach the server to start sign-in in your "
+            "browser. Check your connection and the server address, then try again."));
+        QTRY_VERIFY(!m_auth->browserLoginInProgress());
+        QVERIFY(m_auth->browserLoginRetryable());
+        QTRY_VERIFY(shown(QStringLiteral("browserLoginRetryButtonNoForm")));
+        QVERIFY(!shown(QStringLiteral("passwordForm")));
+        QVERIFY(!shown(QStringLiteral("browserLoginRetryButton")));
+        QVERIFY(text(QStringLiteral("loginErrorLabelNoForm"))
+                    .contains(QStringLiteral("couldn't reach")));
+
+        click(QStringLiteral("browserLoginRetryButtonNoForm"));
+        QCOMPARE(m_client->oauthStarts.size(), 2);
+        QVERIFY(m_auth->browserLoginInProgress());
+        QVERIFY(!m_auth->browserLoginRetryable());
+    }
+
+    void aForcedRediscoveryWithdrawsTheBrowserRetry()
+    {
+        m_client->answer(kServer, true, true, false, true,
+                         QStringLiteral("https://example.org/"));
+        QTRY_VERIFY(shown(QStringLiteral("browserLoginButton")));
+        click(QStringLiteral("browserLoginButton"));
+        QCOMPARE(m_client->oauthStarts, QStringList{ kServer });
+
+        Q_EMIT m_client->loginFailed(QStringLiteral(
+            "Lightning couldn't reach the server to start sign-in in your "
+            "browser. Check your connection and the server address, then try again."));
+        QTRY_VERIFY(!m_auth->browserLoginInProgress());
+        QVERIFY(m_auth->browserLoginRetryable());
+        QTRY_VERIFY(shown(QStringLiteral("browserLoginRetryButtonNoForm")));
+
+        m_auth->discoverAuthMethods(kServer, true);
+        QCoreApplication::processEvents();
+        QCOMPARE(m_auth->discoveryState(), QStringLiteral("probing"));
+        QVERIFY(!m_auth->browserLoginRetryable());
+        QVERIFY(!shown(QStringLiteral("browserLoginRetryButtonNoForm")));
+    }
+
+    void aFailedSsoSignInBeforeThePageOffersRetry()
+    {
+        m_client->answer(kServer, false, false, true, true,
+                         QStringLiteral("https://example.org/"));
+        QTRY_VERIFY(shown(QStringLiteral("ssoLoginButton")));
+        QVERIFY(!shown(QStringLiteral("passwordForm")));
+        QVERIFY(!shown(QStringLiteral("browserLoginButton")));
+        click(QStringLiteral("ssoLoginButton"));
+        QCOMPARE(m_client->ssoStarts, QStringList{ kServer + QStringLiteral("|") });
+        QVERIFY(m_auth->browserLoginInProgress());
+
+        Q_EMIT m_client->loginFailed(QStringLiteral(
+            "Lightning couldn't reach the server to start sign-in in your "
+            "browser. Check your connection and the server address, then try again."));
+        QTRY_VERIFY(!m_auth->browserLoginInProgress());
+        QVERIFY(m_auth->browserLoginRetryable());
+        QTRY_VERIFY(shown(QStringLiteral("browserLoginRetryButtonNoForm")));
+        QVERIFY(text(QStringLiteral("loginErrorLabelNoForm"))
+                    .contains(QStringLiteral("couldn't reach")));
+
+        click(QStringLiteral("browserLoginRetryButtonNoForm"));
+        QCOMPARE(m_client->ssoStarts.size(), 2);
+        QVERIFY(m_auth->browserLoginInProgress());
+    }
+
+    void aBrowserThatWillNotOpenOffersRetryFromThePasswordForm()
+    {
+        m_client->answer(kServer, true, true, false, true,
+                         QStringLiteral("https://example.org/"));
+        QTRY_VERIFY(shown(QStringLiteral("browserLoginButton")));
+        click(QStringLiteral("browserLoginButton"));
+        m_client->launchFails();
+        QTRY_VERIFY(!m_auth->browserLoginInProgress());
+        QTRY_VERIFY(shown(QStringLiteral("passwordForm")));
+        QTRY_VERIFY(shown(QStringLiteral("browserLoginRetryButton")));
+        QVERIFY(!shown(QStringLiteral("browserLoginRetryButtonNoForm")));
+        QVERIFY(text(QStringLiteral("loginErrorLabel")).contains(QStringLiteral("browser")));
+
+        click(QStringLiteral("browserLoginRetryButton"));
+        QCOMPARE(m_client->oauthStarts.size(), 2);
+        QVERIFY(m_auth->browserLoginInProgress());
     }
 
     void editingTheServerWipesATypedPassword()
@@ -890,6 +1029,57 @@ private slots:
         QVERIFY(confirm);
         QVERIFY(QMetaObject::invokeMethod(confirm, "clicked"));
         QCOMPARE(m_app->removed, QStringList{ dave });
+    }
+
+    void removeDialogWording_data()
+    {
+        QTest::addColumn<bool>("live");
+        QTest::addColumn<QString>("active");
+        QTest::addColumn<bool>("serverText");
+        const QString dave = QStringLiteral("@dave:example.org");
+        QTest::newRow("pool-background") << true << QStringLiteral("@erin:example.org") << true;
+        QTest::newRow("labs-off") << false << QStringLiteral("@erin:example.org") << false;
+        QTest::newRow("pool-active") << true << dave << false;
+        QTest::newRow("pool-no-active") << true << QString() << true;
+    }
+
+    void removeDialogWording()
+    {
+        QFETCH(bool, live);
+        QFETCH(QString, active);
+        QFETCH(bool, serverText);
+        const QString dave = QStringLiteral("@dave:example.org");
+        m_app->setLiveAccountsActive(live);
+        m_app->accountsStub.setActiveUserId(active);
+        m_app->fail(QStringLiteral("existing_store_requires_restore"), dave, kServer);
+        QCoreApplication::processEvents();
+        QVERIFY(shown(QStringLiteral("loginRepairCard")));
+
+        click(QStringLiteral("loginRepairRemoveAccount"));
+        QObject *dialog = m_window->contentItem()->findChild<QObject *>(
+            QStringLiteral("loginRepairConfirmDialog"));
+        if (!dialog)
+            dialog = m_root->findChild<QObject *>(QStringLiteral("loginRepairConfirmDialog"));
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QObject *bodyItem = dialog->findChild<QObject *>(
+            QStringLiteral("loginRepairConfirmBody"));
+        QVERIFY(bodyItem);
+        const QString body = bodyItem->property("text").toString();
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+        QCoreApplication::processEvents();
+        m_app->setLiveAccountsActive(false);
+        m_app->accountsStub.setActiveUserId(QString());
+        if (serverText) {
+            QVERIFY2(body.contains(QStringLiteral("signed out on the server")),
+                     qPrintable(body));
+            QVERIFY2(!body.contains(QStringLiteral("computer only")), qPrintable(body));
+        } else {
+            QVERIFY2(body.contains(QStringLiteral("computer only")), qPrintable(body));
+            QVERIFY2(!body.contains(QStringLiteral("signed out on the server")),
+                     qPrintable(body));
+        }
+        QVERIFY(body.contains(dave));
     }
 
     void aPartlyFailedRemovalSaysWhatIsLeftAndRetries()

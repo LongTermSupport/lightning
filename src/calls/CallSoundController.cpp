@@ -302,6 +302,16 @@ void CallSoundController::startIncomingRing(const QString &callId)
     setRingCallId(callId);
 }
 
+void CallSoundController::noteAnnouncedRing(const QString &callId)
+{
+    if (callId.isEmpty() || isRingSilenced(callId))
+        return;
+    if (m_calls
+        && (!m_calls->ringing() || m_calls->activeCallId() != callId))
+        return;
+    setRingCallId(callId);
+}
+
 void CallSoundController::stopIncomingRing()
 {
     m_ringCap.stop();

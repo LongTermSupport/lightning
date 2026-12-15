@@ -268,6 +268,60 @@ private slots:
 #endif
     }
 
+    void aCategorizedFailureShowsTheTerminalTextNotTheGenericOne()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("Verification exists on the Rust backend only.");
+#else
+        const struct {
+            const char *category;
+            const char *needle;
+        } cases[] = {
+            {"user_identity_missing", "cross-signing identity"},
+            {"own_identity_missing", "cross-signing identity"},
+            {"network", "connection"},
+        };
+        int serial = 0;
+        for (const auto &c : cases) {
+            const QString flowId =
+                QStringLiteral("flow-failed-%1").arg(++serial);
+            Q_EMIT rust()->verificationRequestStarted(
+                flowId, QStringLiteral("@self:example.org"), true);
+            Q_EMIT rust()->verificationFailed(
+                flowId, QString::fromLatin1(c.category), 0, 1);
+            settle();
+            QCOMPARE(m_controller->verificationState(),
+                     QStringLiteral("failed"));
+            QCOMPARE(m_controller->verificationFailureCategory(),
+                     QString::fromLatin1(c.category));
+            const QString terminal = m_controller->verificationTerminalText();
+            QVERIFY2(terminal.contains(QLatin1String(c.needle)),
+                     qPrintable(terminal));
+            auto *status = item("verificationStatusLabel");
+            QVERIFY(status);
+            QCOMPARE(status->property("text").toString(), terminal);
+        }
+        const QString cancelFlow =
+            QStringLiteral("flow-cancelled-%1").arg(++serial);
+        Q_EMIT rust()->verificationRequestStarted(
+            cancelFlow, QStringLiteral("@self:example.org"), true);
+        Q_EMIT rust()->verificationCancelled(
+            cancelFlow, QStringLiteral("cancelled_remote"), 0, 1);
+        settle();
+        QCOMPARE(m_controller->verificationState(),
+                 QStringLiteral("cancelled"));
+        auto *cancelStatus = item("verificationStatusLabel");
+        QVERIFY(cancelStatus);
+        QCOMPARE(cancelStatus->property("text").toString(),
+                 m_controller->verificationTerminalText());
+        QVERIFY2(cancelStatus->property("text").toString().contains(
+                     QStringLiteral("cancelled"), Qt::CaseInsensitive),
+                 qPrintable(cancelStatus->property("text").toString()));
+        m_controller->cancelVerification();
+        settle();
+#endif
+    }
+
     void zzzNoQmlWarningsWereProduced()
     {
         QVERIFY2(m_warnings.isEmpty(),

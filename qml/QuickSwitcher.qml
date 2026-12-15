@@ -29,6 +29,7 @@ Popup {
     property bool commandMode: false
     property string commandScope: "actions"
     property bool _pendingCommandMode: false
+    property bool _pendingNewTab: false
     // Set by a pane placeholder: the chosen result replaces that pane's
     // target instead of opening a new pane.
     property string replacePaneId: ""
@@ -56,6 +57,10 @@ Popup {
         switcher._pendingCommandMode = true
         open()
     }
+    function openNewTabMode() {
+        switcher._pendingNewTab = true
+        open()
+    }
 
     onOpened: {
         app.quickSwitcher.query = ""
@@ -76,6 +81,7 @@ Popup {
         app.quickSwitcher.reset()
         commandMode = false
         commandScope = "actions"
+        switcher._pendingNewTab = false
         replacePaneId = ""
         if (switcher._labsRowsHeld)
             switcher.refreshLabsAccountRows()
@@ -91,7 +97,7 @@ Popup {
         })
     }
 
-    function activate(row) {
+    function activate(row, newTab) {
         if (switcher.replacePaneId !== ""
                 && (app.accountSwitching || !app.loggedIn
                     || (app.auth && app.auth.logoutPending))) {
@@ -115,6 +121,9 @@ Popup {
         }
         if (r.isSpace) {
             if (app.spaces) app.spaces.activeSpaceId = r.roomId
+        } else if (newTab === true && app.settings.roomTabsEnabled) {
+            if (app.openRoomInNewTab(r.roomId))
+                app.requestComposerFocus(r.roomId)
         } else {
             // Rooms, DMs and invites open the room; an invite opens its
             // accept/decline view, never auto-accepted.
@@ -377,6 +386,7 @@ Popup {
                 iconName: "open_in_full",
                 keywords: "pane open new split",
                 enabled: app.workspaces.canOpenPane
+                         && !app.settings.roomTabsEnabled
                          && app.currentRoomId !== "",
                 run: function() {
                     app.workspaces.openInNewPane(app.currentRoomId, "")
@@ -792,6 +802,14 @@ Popup {
         return action === "dialog.submit" ? "" : action
     }
     function handleDialogKey(event) {
+        if (app.settings.roomTabsEnabled
+                && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                && (event.modifiers & Qt.ControlModifier)
+                && !switcher.commandMode) {
+            switcher.acceptCurrentInNewTab()
+            event.accepted = true
+            return true
+        }
         const action = switcher.dialogAction(event)
         if (action === "dialog.close") {
             if (!event.isAutoRepeat)
@@ -837,8 +855,15 @@ Popup {
             if (searchMessagesButton.visible) searchMessagesButton.clicked()
             else if (exploreRoomsButton.visible) exploreRoomsButton.clicked()
         } else {
-            switcher.activate(resultList.currentIndex)
+            switcher.activate(resultList.currentIndex,
+                              switcher._pendingNewTab)
+            switcher._pendingNewTab = false
         }
+    }
+    function acceptCurrentInNewTab() {
+        if (switcher.commandMode || app.quickSwitcher.count === 0)
+            return
+        switcher.activate(resultList.currentIndex, true)
     }
     function jumpToSection(forward) {
         var starts = switcher.sectionStarts()
@@ -992,7 +1017,9 @@ Popup {
                     }
                     if (switcher.handleDialogKey(event))
                         return
-                    if (!switcher.commandMode && switcher.replacePaneId === ""
+                    if (!app.settings.roomTabsEnabled
+                            && !switcher.commandMode
+                            && switcher.replacePaneId === ""
                             && app.workspaces && app.workspaces.canOpenPane
                             && (event.modifiers & Qt.ControlModifier)
                             && (event.key === Qt.Key_Return
@@ -1470,6 +1497,9 @@ Popup {
                             mentionCount: activity.mentionCount
                             mentionsLowerBound: activity.mentionsLowerBound
                             hasUnread: activity.hasUnread
+                            retainedMentionCount: activity.retainedMentionCount
+                            retainedHasUnread: activity.retainedHasUnread
+                            retainedMentionsLowerBound: activity.retainedMentionsLowerBound
                         }
                         MenuKeycap {
                             objectName: "commandRowKeys"
@@ -1552,6 +1582,7 @@ Popup {
                 Row {
                     objectName: "quickSwitcherNewPaneHint"
                     visible: app.workspaces && app.workspaces.canOpenPane
+                             && !app.settings.roomTabsEnabled
                     spacing: AppTheme.spacing4
                     MenuKeycap {
                         keys: "Ctrl+Enter"

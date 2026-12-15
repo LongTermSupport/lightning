@@ -105,6 +105,23 @@ private Q_SLOTS:
                      "app.sessionVerificationNeeded")),
                  "the resting status must read the undismissible fact");
     }
+
+    void restingStatusUnderCrossSigningUnavailableSaysNoIdentity()
+    {
+        const QString settings =
+            read(QStringLiteral(QML_DIR "/SettingsScreen.qml"));
+        QVERIFY2(!settings.isEmpty(), "could not read SettingsScreen.qml");
+        const QString norm = normalized(settings);
+        const int cond = norm.indexOf(normalized(QStringLiteral(
+            "app.sessionTrustState === \"Cross-signing unavailable\"")));
+        const int text = norm.indexOf(normalized(QStringLiteral(
+            "\"This account has no cross-signing identity \"")));
+        const int checking = norm.indexOf(normalized(QStringLiteral(
+            "\"Checking this session's verification \"")));
+        QVERIFY2(cond >= 0 && text > cond && checking > text,
+                 "the resting status must map Cross-signing unavailable to "
+                 "the no-identity text before the Checking fallthrough");
+    }
 };
 
 QTEST_MAIN(VerificationCardContractTest)

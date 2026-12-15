@@ -187,6 +187,7 @@ private Q_SLOTS:
     void messageLayoutAndTextScalePersistAndClamp();
     void layoutPresetIsAReversibleProfile();
     void layoutPresetIsPerAccount();
+    void verificationWarningDismissalIsPerAccount();
     void lowBandwidthMediaProfileBundlesTheAutoLoadingChoicesAndRestoresThem();
     void anExplicitChoiceUnderTheLowBandwidthProfileSurvivesTurningItOff();
     void theLowBandwidthProfileSwitchStaysOutOfExportsAndSync();
@@ -215,6 +216,7 @@ private Q_SLOTS:
     void anOlderBuildsDoNotSendModeReadsAsPrivate();
     void theReadReceiptComboOffersTwoModes();
     void typingNotificationsDefaultOnAndPersist();
+    void showAccountCueDefaultsOnAndPersists();
     void theEncryptedPreviewLevelDefaultsToFollowingTheGeneralOne();
     void anUnrecognisedPreviewModeErrsTowardLessDisclosure();
     void anUnknownEncryptionStateTakesTheStricterLevel();
@@ -1715,6 +1717,29 @@ void SettingsSessionTest::layoutPresetIsPerAccount()
     QCOMPARE(settings.messageSpacing(), SettingsManager::kSpacingRoomy);
 }
 
+void SettingsSessionTest::verificationWarningDismissalIsPerAccount()
+{
+    FakeSecretStore secrets;
+    SettingsManager settings;
+    settings.setSecretStore(&secrets);
+    const QString alice = QStringLiteral("@alice:matrix.example");
+    const QString bob = QStringLiteral("@bob:matrix.example");
+    settings.saveSession(QStringLiteral("https://matrix.example"), alice,
+                         QStringLiteral("ALICEDEVICE"),
+                         QStringLiteral("alice-token-fixture"));
+    settings.saveSession(QStringLiteral("https://matrix.example"), bob,
+                         QStringLiteral("BOBDEVICE"),
+                         QStringLiteral("bob-token-fixture"));
+    settings.setActiveAccountUserId(alice);
+    QVERIFY(!settings.verificationWarningDismissed());
+    settings.setVerificationWarningDismissed(true);
+    QVERIFY(settings.verificationWarningDismissed());
+    settings.setActiveAccountUserId(bob);
+    QVERIFY(!settings.verificationWarningDismissed());
+    settings.setActiveAccountUserId(alice);
+    QVERIFY(settings.verificationWarningDismissed());
+}
+
 void SettingsSessionTest::lowBandwidthMediaProfileBundlesTheAutoLoadingChoicesAndRestoresThem()
 {
     {
@@ -2540,6 +2565,22 @@ void SettingsSessionTest::typingNotificationsDefaultOnAndPersist()
     }
     SettingsManager reopened;
     QVERIFY(!reopened.sendTypingNotifications());
+}
+
+void SettingsSessionTest::showAccountCueDefaultsOnAndPersists()
+{
+    {
+        SettingsManager settings;
+        QVERIFY(settings.showAccountCue());
+        QSignalSpy spy(&settings, &SettingsManager::showAccountCueChanged);
+        settings.setShowAccountCue(false);
+        QVERIFY(!settings.showAccountCue());
+        QCOMPARE(spy.count(), 1);
+        settings.setShowAccountCue(false);
+        QCOMPARE(spy.count(), 1);
+    }
+    SettingsManager reopened;
+    QVERIFY(!reopened.showAccountCue());
 }
 
 void SettingsSessionTest::anUnrecognisedPreviewModeErrsTowardLessDisclosure()

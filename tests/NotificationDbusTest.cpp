@@ -12,6 +12,7 @@
 #include <QFileInfo>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QPair>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -93,7 +94,12 @@ public:
                     QDBusError::UnknownMethod, QStringLiteral("no")));
             }
         } else if (member == QLatin1String("Get")) {
-            if (m_inhibited.has_value()
+            if (m_holdGet
+                && message.arguments().value(1).toString()
+                    == QLatin1String("Inhibited"))
+                m_heldGets.append(
+                    qMakePair(message, m_inhibited.value_or(false)));
+            else if (m_inhibited.has_value()
                 && message.arguments().value(1).toString()
                     == QLatin1String("Inhibited"))
                 m_bus.send(message.createReply(
@@ -124,6 +130,8 @@ public:
         m_mode = mode;
         m_capabilities = capabilities;
         m_holdNotify = false;
+        m_holdGet = false;
+        m_heldGets.clear();
         m_inhibited.reset();
         m_capabilityErrors = 0;
         m_held.clear();
@@ -172,6 +180,20 @@ public:
     {
         QMutexLocker lock(&m_mutex);
         m_holdNotify = hold;
+    }
+    void setHoldGet(bool hold)
+    {
+        QMutexLocker lock(&m_mutex);
+        m_holdGet = hold;
+    }
+    void releaseHeldGet()
+    {
+        QMutexLocker lock(&m_mutex);
+        while (!m_heldGets.isEmpty()) {
+            const auto held = m_heldGets.takeFirst();
+            m_bus.send(held.first.createReply(
+                QVariant::fromValue(QDBusVariant(held.second))));
+        }
     }
     void releaseHeld(quint32 id)
     {
@@ -257,6 +279,8 @@ private:
     Mode m_mode = Mode::Silent;
     QStringList m_capabilities;
     bool m_holdNotify = false;
+    bool m_holdGet = false;
+    QList<QPair<QDBusMessage, bool>> m_heldGets;
     int m_capabilityErrors = 0;
     QDBusError::ErrorType m_capabilityError = QDBusError::ServiceUnknown;
     std::optional<bool> m_inhibited;
@@ -266,6 +290,30 @@ private:
     QHash<quint32, QVariantMap> m_hintsById;
     QList<QDBusMessage> m_held;
     QList<QDBusMessage> m_calls;
+};
+
+class DndLogCapture
+{
+public:
+    DndLogCapture()
+    {
+        s_lines.clear();
+        s_previous = qInstallMessageHandler(
+            [](QtMsgType type, const QMessageLogContext &context,
+               const QString &message) {
+                if (message.contains(
+                        QLatin1String("desktop do-not-disturb")))
+                    s_lines.append(message);
+                else if (s_previous)
+                    s_previous(type, context, message);
+            });
+    }
+    ~DndLogCapture() { qInstallMessageHandler(s_previous); }
+    static QStringList lines() { return s_lines; }
+
+private:
+    inline static QtMessageHandler s_previous = nullptr;
+    inline static QStringList s_lines;
 };
 
 TimelineEvent incomingText(const QString &senderName = QStringLiteral("Bob"))
@@ -323,6 +371,8 @@ private Q_SLOTS:
     void aKeyedNoticeIsReplacedAndWithdrawn();
     void theCallCardIsQuietWhenSilentAndStaysDismissed();
     void theDesktopsDoNotDisturbSilencesTheChime();
+    void aStaleInhibitionReplyCannotCancelANewerSignal();
+    void aFlappingDoNotDisturbSettlesOnceAndIgnoresAStaleReply();
     void aCardStillOpensItsRoomFromTheHistoryAfterItsPopupTimedOut();
     void aCardAnsweredFromTheHistoryIsWithdrawnAndNoOtherIs();
     void onlyPlasmaBefore64GetsResidentCards();
@@ -1075,8 +1125,15 @@ void NotificationDbusTest::theDesktopsDoNotDisturbSilencesTheChime()
     ctx.soundMode = NotificationManager::SoundAll;
     manager.processEvent(incomingText(), ctx);
     QTRY_COMPARE(m_fake->count(QStringLiteral("Notify")), 1);
-    QVERIFY(manager.desktopInhibited());
-    QVERIFY2(own == 0, "the chime played under Do Not Disturb");
+    QTRY_VERIFY(manager.desktopInhibited());
+    const int playedBeforeSettledCard = own;
+    TimelineEvent mention = incomingText();
+    mention.roomId = QStringLiteral("!mention:example.org");
+    mention.eventId = QStringLiteral("$mention:example.org");
+    mention.mentionsMe = true;
+    manager.processEvent(mention, ctx);
+    QTRY_COMPARE(m_fake->count(QStringLiteral("Notify")), 2);
+    QCOMPARE(own, playedBeforeSettledCard);
     QCOMPARE(lastNotifyHints(m_fake).value(QStringLiteral("suppress-sound"))
                  .toBool(),
              true);
@@ -1084,9 +1141,78 @@ void NotificationDbusTest::theDesktopsDoNotDisturbSilencesTheChime()
     QTRY_VERIFY(!manager.desktopInhibited());
     TimelineEvent next = incomingText();
     next.roomId = QStringLiteral("!next:example.org");
+    next.eventId = QStringLiteral("$next:example.org");
+    next.mentionsMe = true;
     manager.processEvent(next, ctx);
-    QTRY_COMPARE(m_fake->count(QStringLiteral("Notify")), 2);
+    QTRY_COMPARE(m_fake->count(QStringLiteral("Notify")), 3);
+    QCOMPARE(own, playedBeforeSettledCard + 1);
+}
+
+void NotificationDbusTest::aStaleInhibitionReplyCannotCancelANewerSignal()
+{
+    DndLogCapture dndLogs;
+    m_fake->reset(FakeDaemon::Mode::Answer);
+    m_fake->setInhibited(false);
+    m_fake->setHoldGet(true);
+    NotificationManager manager;
+    manager.setOwnSoundPlayer([](bool) { return true; });
+    manager.processEvent(incomingText(), context());
+    QTRY_VERIFY(m_fake->count(QStringLiteral("Get")) >= 1);
+    m_fake->emitInhibitedChanged(true);
+    m_fake->releaseHeldGet();
+    QTest::qWait(200);
+    QVERIFY(!manager.desktopInhibited());
+    QVERIFY(DndLogCapture::lines().isEmpty());
+    QTRY_VERIFY(manager.desktopInhibited());
+    QCOMPARE(DndLogCapture::lines(),
+             QStringList{QStringLiteral("desktop do-not-disturb = true")});
+}
+
+void NotificationDbusTest::aFlappingDoNotDisturbSettlesOnceAndIgnoresAStaleReply()
+{
+    DndLogCapture dndLogs;
+    m_fake->reset(FakeDaemon::Mode::Answer);
+    m_fake->setInhibited(false);
+    m_fake->setHoldGet(true);
+    NotificationManager manager;
+    int own = 0;
+    manager.setOwnSoundPlayer([&own](bool) { ++own; return true; });
+    NotificationManager::Context ctx = context();
+    ctx.soundMode = NotificationManager::SoundAll;
+    manager.processEvent(incomingText(), ctx);
+    QTRY_COMPARE(m_fake->count(QStringLiteral("Notify")), 1);
+    QTRY_VERIFY(m_fake->count(QStringLiteral("Get")) >= 1);
     QCOMPARE(own, 1);
+    m_fake->emitInhibitedChanged(true);
+    m_fake->releaseHeldGet();
+    m_fake->emitInhibitedChanged(false);
+    m_fake->emitInhibitedChanged(true);
+    m_fake->emitInhibitedChanged(false);
+    m_fake->emitInhibitedChanged(true);
+    QTest::qWait(200);
+    QVERIFY(!manager.desktopInhibited());
+    QCOMPARE(DndLogCapture::lines().size(), 0);
+    TimelineEvent pending = incomingText();
+    pending.roomId = QStringLiteral("!pending:example.org");
+    pending.eventId = QStringLiteral("$pending:example.org");
+    pending.mentionsMe = true;
+    manager.processEvent(pending, ctx);
+    QTRY_COMPARE(m_fake->count(QStringLiteral("Notify")), 2);
+    QCOMPARE(own, 2);
+    QTRY_VERIFY(manager.desktopInhibited());
+    QCOMPARE(DndLogCapture::lines().size(), 1);
+    QVERIFY(DndLogCapture::lines().first().contains(
+        QLatin1String("desktop do-not-disturb = true")));
+    QTest::qWait(1100);
+    TimelineEvent settled = incomingText();
+    settled.roomId = QStringLiteral("!settled:example.org");
+    settled.eventId = QStringLiteral("$settled:example.org");
+    manager.processEvent(settled, ctx);
+    QTRY_COMPARE(m_fake->count(QStringLiteral("Notify")), 3);
+    QCOMPARE(own, 2);
+    QCOMPARE(lastNotifyHints(m_fake).value(QStringLiteral("suppress-sound"))
+                 .toBool(),
+             true);
 }
 
 void NotificationDbusTest::aRestartedDaemonForgetsItsIds()

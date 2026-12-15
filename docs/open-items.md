@@ -1582,10 +1582,11 @@ session, the SDK's `is_verified()` for every other device.
 
 **Own session:** the label follows the subscribed `verification_state()`
 (`AppController::sessionTrustStateFor`): each change re-reads the snapshot,
-`Unknown` reads "Unknown" rather than "Cross-signing unavailable", and
-"Verified" needs both the SDK state and the snapshot's `deviceCrossSigned`.
-Before the first `verification_state` arrives, `deviceCrossSigned` alone
-decides. NOT TESTED live.
+an SDK `Unknown` with a snapshot that is not cross-signed reads
+"Not verified" (a fresh account with no cross-signing identity never leaves
+the SDK's "unknown"), and "Verified" needs both the SDK state and the
+snapshot's `deviceCrossSigned`. Before the first `verification_state`
+arrives, `deviceCrossSigned` alone decides. NOT TESTED live.
 
 ## 2026-09-20 — OPEN DECISION: what an unrecognised notification-preview mode should resolve to
 

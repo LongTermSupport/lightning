@@ -184,12 +184,18 @@ pub(crate) fn http_failure_reason(err: &matrix_sdk::HttpError) -> String {
             .error_kind()
             .map(|kind| wire_token(kind.errcode().as_str()))
             .unwrap_or_else(|| "no_errcode".to_owned());
+        // A bare 429 (a proxy's or gateway's own answer) carries the status
+        // but no Matrix errcode to name it by.
+        if api.status_code.as_u16() == 429 && code == "no_errcode" {
+            return "http_429_rate_limited".to_owned();
+        }
         return format!("http_{}_{}", api.status_code.as_u16(), code);
     }
     match err {
         matrix_sdk::HttpError::Reqwest(inner) => {
             transport_reason(inner.is_timeout(), inner.is_connect())
         }
+        matrix_sdk::HttpError::Cached(inner) => http_failure_reason(inner),
         _ => "http_other".to_owned(),
     }
 }
@@ -364,7 +370,8 @@ pub unsafe extern "C" fn mx_rust_oauth_discover(
                         Ok(metadata) => (Some(metadata), None),
                         Err(err) => (None, Some(err.to_string())),
                     };
-                let oauth_supported = metadata.is_some();
+                let oauth_supported = metadata.is_some()
+                    && metadata.as_ref().is_some_and(|m| m.registration_endpoint.is_some());
                 let oauth_can_create = metadata.as_ref().is_some_and(|m| {
                     m.prompt_values_supported
                         .iter()
@@ -403,6 +410,47 @@ pub unsafe extern "C" fn mx_rust_oauth_discover(
                         (serde_json::Value::String(detail), kind)
                     }
                     _ => (serde_json::Value::Null, None),
+                };
+
+                // The metadata document comes from the homeserver but names
+                // endpoints elsewhere; offering browser sign-in for endpoints
+                // this device cannot reach only fails at registration time.
+                let oauth_supported = oauth_supported && match metadata
+                    .as_ref()
+                    .and_then(|m| m.registration_endpoint.as_ref())
+                {
+                    Some(endpoint) => {
+                        let probe_client = match crate::route::client_for_builder(&route_of) {
+                            Ok(Some(builder)) => builder
+                                .redirect(reqwest::redirect::Policy::none())
+                                .build()
+                                .ok(),
+                            Ok(None) => reqwest::Client::builder()
+                                .user_agent(crate::USER_AGENT)
+                                .redirect(reqwest::redirect::Policy::none())
+                                .build()
+                                .ok(),
+                            Err(_) => None,
+                        };
+                        match probe_client {
+                            Some(probe_client) => {
+                                let probe = probe_client
+                                    .get(endpoint.clone())
+                                    .timeout(std::time::Duration::from_secs(5))
+                                    .send();
+                                matches!(
+                                    tokio::time::timeout(
+                                        std::time::Duration::from_secs(6),
+                                        probe
+                                    )
+                                    .await,
+                                    Ok(Ok(_))
+                                )
+                            }
+                            None => false,
+                        }
+                    }
+                    None => false,
                 };
 
                 enqueue(
@@ -1304,6 +1352,26 @@ mod tests {
                 None,
             )),
         ))
+    }
+
+    #[test]
+    fn a_cached_connect_failure_on_a_routed_request_keeps_its_reason() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let inner = runtime
+            .block_on(async {
+                reqwest::Client::new()
+                    .get("http://127.0.0.1:1/")
+                    .send()
+                    .await
+            })
+            .expect_err("nothing listens on port 1");
+        let err = matrix_sdk::HttpError::Cached(std::sync::Arc::new(
+            matrix_sdk::HttpError::Reqwest(inner),
+        ));
+        assert_eq!(http_failure_reason(&err), "connect");
     }
 
     #[test]

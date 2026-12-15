@@ -940,6 +940,17 @@ Item {
                         onClicked: app.auth.cancelLogin()
                     }
                     AppButton {
+                        objectName: "browserLoginRetryButton"
+                        kind: "secondary"
+                        visible: app.auth.browserLoginRetryable
+                                 && !app.auth.browserLoginInProgress
+                        text: qsTr("Retry")
+                        Accessible.name: qsTr("Retry browser sign-in")
+                        enabled: !app.auth.isLoggingIn && !discoverDebounce.running
+                        Layout.fillWidth: true
+                        onClicked: app.auth.retryBrowserLogin()
+                    }
+                    AppButton {
                         objectName: "browserInsteadButton"
                         kind: "ghost"
                         size: "sm"
@@ -1091,6 +1102,18 @@ Item {
                     lineHeightMode: Text.ProportionalHeight
                     Accessible.role: Accessible.AlertMessage
                     Accessible.name: text
+                }
+                AppButton {
+                    objectName: "browserLoginRetryButtonNoForm"
+                    kind: "secondary"
+                    visible: app.auth.browserLoginRetryable
+                             && !passwordForm.visible
+                             && !app.auth.browserLoginInProgress
+                    text: qsTr("Retry")
+                    Accessible.name: qsTr("Retry browser sign-in")
+                    enabled: !app.auth.isLoggingIn && !discoverDebounce.running
+                    Layout.fillWidth: true
+                    onClicked: app.auth.retryBrowserLogin()
                 }
 
                 ColumnLayout {
@@ -1664,11 +1687,21 @@ Item {
                             lineHeight: AppTheme.lineHeightBody
                             lineHeightMode: Text.ProportionalHeight
                             text: confirmState.kind === "remove"
-                                ? qsTr("Remove %1 from this device? Its local Lightning "
-                                       + "data, encryption store, and sign-in are deleted "
-                                       + "from this computer only. Messages stay on the "
-                                       + "server, and other accounts are not affected.")
-                                  .arg(confirmState.userId)
+                                ? ((app.liveAccountsActive
+                                    && app.accounts
+                                    && confirmState.userId
+                                       !== app.accounts.activeUserId)
+                                   ? qsTr("Remove %1 from this device? Its local Lightning "
+                                          + "data, encryption store, and sign-in are deleted "
+                                          + "from this computer, and this device is signed "
+                                          + "out on the server. Messages stay on the "
+                                          + "server, and other accounts are not affected.")
+                                     .arg(confirmState.userId)
+                                   : qsTr("Remove %1 from this device? Its local Lightning "
+                                          + "data, encryption store, and sign-in are deleted "
+                                          + "from this computer only. Messages stay on the "
+                                          + "server, and other accounts are not affected.")
+                                     .arg(confirmState.userId))
                                 : (confirmState.info ? confirmState.info.confirmBody : "")
                             color: AppTheme.textPrimary
                         }

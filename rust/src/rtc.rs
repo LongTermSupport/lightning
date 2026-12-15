@@ -2564,11 +2564,133 @@ pub(crate) fn merge_membership_events(
     (bound_membership_events(out, now_ms, MAX_RAW_MEMBER_EVENTS), capped)
 }
 
+fn slot_read_type(event_type: &str) -> bool {
+    matches!(
+        event_type,
+        EV_SLOT | EV_SLOT_STABLE | EV_MEMBER_STICKY | EV_MEMBER_STABLE
+    )
+}
+
+pub(crate) fn merge_state_events(
+    store: Vec<serde_json::Value>,
+    server: Vec<serde_json::Value>,
+) -> Vec<serde_json::Value> {
+    fn ts(value: &serde_json::Value) -> u64 {
+        value
+            .get("origin_server_ts")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0)
+    }
+    fn key(
+        value: &serde_json::Value,
+    ) -> Option<(String, String)> {
+        let event_type = value.get("type")?.as_str()?;
+        let state_key = value.get("state_key")?.as_str()?;
+        Some((event_type.to_owned(), state_key.to_owned()))
+    }
+    let mut best: BTreeMap<(String, String), serde_json::Value> = BTreeMap::new();
+    let mut unkeyed: Vec<serde_json::Value> = Vec::new();
+    for value in store.into_iter().chain(server.into_iter()) {
+        let Some(key) = key(&value) else {
+            unkeyed.push(value);
+            continue;
+        };
+        match best.get(&key) {
+            Some(existing) if ts(existing) > ts(&value) => {}
+            _ => {
+                best.insert(key, value);
+            }
+        }
+    }
+    let mut out: Vec<serde_json::Value> = best.into_values().collect();
+    out.append(&mut unkeyed);
+    out
+}
+
+fn partition_slot_read_events(
+    events: &[serde_json::Value],
+) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let mut slots = Vec::new();
+    let mut members = Vec::new();
+    for value in events {
+        match value.get("type").and_then(|value| value.as_str()) {
+            Some(EV_SLOT) | Some(EV_SLOT_STABLE) => slots.push(value.clone()),
+            Some(EV_MEMBER_STICKY) | Some(EV_MEMBER_STABLE) => {
+                members.push(value.clone())
+            }
+            _ => {}
+        }
+    }
+    (slots, members)
+}
+
+fn fetched_slot_state_cache()
+-> &'static Mutex<std::collections::HashMap<String, Vec<serde_json::Value>>> {
+    static CACHE: std::sync::OnceLock<
+        Mutex<std::collections::HashMap<String, Vec<serde_json::Value>>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn store_fetched_slot_state(
+    user_id: &str,
+    room_id: &str,
+    events: &[serde_json::Value],
+) {
+    if let Ok(mut cache) = fetched_slot_state_cache().lock() {
+        let key = account_room_mark_key(user_id, room_id);
+        if events.is_empty() {
+            cache.remove(&key);
+            return;
+        }
+        if cache.len() >= MAX_ROOM_MARKS && !cache.contains_key(&key) {
+            cache.clear();
+        }
+        cache.insert(key, events.to_vec());
+    }
+}
+
+fn cached_slot_state(user_id: &str, room_id: &str) -> Vec<serde_json::Value> {
+    fetched_slot_state_cache()
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(&account_room_mark_key(user_id, room_id)).cloned())
+        .unwrap_or_default()
+}
+
+// Slots are not sliding-sync required state, so the store can miss a closing event.
+async fn fetch_slot_state_events(room: &Room) -> Vec<serde_json::Value> {
+    let client = room.client();
+    let config = RequestConfig::new()
+        .disable_retry()
+        .timeout(MEMBERSHIP_FETCH_TIMEOUT);
+    let request = get_state_events::v3::Request::new(room.room_id().to_owned());
+    let Ok(response) = client.send(request).with_request_config(config).await
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for raw in response.room_state.iter() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(raw.json().get())
+        else {
+            continue;
+        };
+        let Some(event_type) = value.get("type").and_then(|value| value.as_str())
+        else {
+            continue;
+        };
+        if slot_read_type(event_type) && out.len() < MAX_RAW_MEMBER_EVENTS {
+            out.push(value);
+        }
+    }
+    out
+}
+
 async fn read_membership_events(
     room: &Room,
     now_ms: u64,
     prefer_server: bool,
-) -> (Vec<serde_json::Value>, &'static str, bool) {
+) -> (Vec<serde_json::Value>, &'static str, bool, Option<Vec<serde_json::Value>>) {
     let from_store = bound_membership_events(
         room.get_state_events(StateEventType::from(EV_MEMBER_LEGACY))
             .await
@@ -2590,13 +2712,15 @@ async fn read_membership_events(
             room_has_published_membership(room_id),
             rtc_ring_is_recent(user_id, room_id),
         ) {
-            StoreVerdict::Answer => return (from_store, "store", store_capped),
+            StoreVerdict::Answer => {
+                return (from_store, "store", store_capped, None)
+            }
             StoreVerdict::AnswerNoSession => {
-                return (from_store, "store-no-session", store_capped)
+                return (from_store, "store-no-session", store_capped, None)
             }
             StoreVerdict::AskServer(reason) => {
                 if !claim_server_escalation(user_id, room_id) {
-                    return (from_store, reason.cooling_word(), store_capped);
+                    return (from_store, reason.cooling_word(), store_capped, None);
                 }
             }
         }
@@ -2609,24 +2733,32 @@ async fn read_membership_events(
     let request = get_state_events::v3::Request::new(room.room_id().to_owned());
     let Ok(response) = client.send(request).with_request_config(config).await
     else {
-        return (from_store, "store-fallback", store_capped);
+        return (from_store, "store-fallback", store_capped, None);
     };
     let mut from_server = Vec::new();
+    let mut server_state = Vec::new();
     for raw in response.room_state.iter() {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(raw.json().get())
         else {
             continue;
         };
-        if value.get("type").and_then(|t| t.as_str()) != Some(EV_MEMBER_LEGACY) {
+        let Some(event_type) = value.get("type").and_then(|t| t.as_str()) else {
+            continue;
+        };
+        if slot_read_type(event_type)
+            && server_state.len() < MAX_RAW_MEMBER_EVENTS
+        {
+            server_state.push(value.clone());
+        }
+        if event_type != EV_MEMBER_LEGACY
+            || from_server.len() >= MAX_RAW_MEMBER_EVENTS
+        {
             continue;
         }
         from_server.push(value);
-        if from_server.len() >= MAX_RAW_MEMBER_EVENTS {
-            break;
-        }
     }
     if from_server.is_empty() {
-        return (from_store, "server-none", store_capped);
+        return (from_store, "server-none", store_capped, Some(server_state));
     }
     let (merged, capped) = merge_membership_events(from_store, from_server, now_ms);
     if !prefer_server && store_view_is_usable(&merged, now_ms) {
@@ -2635,7 +2767,7 @@ async fn read_membership_events(
             room.room_id().as_str(),
         );
     }
-    (merged, "server", capped)
+    (merged, "server", capped, Some(server_state))
 }
 
 fn session_incomplete(
@@ -2652,8 +2784,9 @@ async fn read_session(
 ) -> RtcSession {
     let mut members = Vec::new();
 
-    let (raw_members, source, raw_capped) =
+    let (raw_members, source, raw_capped, server_state) =
         read_membership_events(room, now_ms, prefer_server).await;
+    let has_live_members = store_view_is_usable(&raw_members, now_ms);
     let raw_count = raw_members.len();
 
     for value in raw_members.iter() {
@@ -2697,7 +2830,7 @@ async fn read_session(
         }
     }
 
-    let slots = read_slot(room).await;
+    let slots = read_slot(room, server_state.as_deref(), has_live_members).await;
     let active_slot = slots.active(STABLE_LANE_SUPPORTED);
 
     let (mut members, sticky_incomplete) = project_mixed_members(
@@ -2766,7 +2899,11 @@ fn collect_member_events(
     (events, state)
 }
 
-async fn read_slot(room: &Room) -> SlotRead {
+async fn read_slot(
+    room: &Room,
+    server_state: Option<&[serde_json::Value]>,
+    has_live_members: bool,
+) -> SlotRead {
     let room_encryption = match room.encryption_state() {
         matrix_sdk::EncryptionState::Encrypted => RoomEncryptionState::Encrypted,
         matrix_sdk::EncryptionState::NotEncrypted => RoomEncryptionState::Plain,
@@ -2796,8 +2933,55 @@ async fn read_slot(room: &Room) -> SlotRead {
             .map_err(|_| ());
         member_reads.push(read);
     }
-    let (member_events, stable_membership) =
+    let (mut member_events, stable_membership) =
         collect_member_events(member_reads);
+
+    let has_relevant_slot = slot_events.iter().any(|value| {
+        matches!(
+            value.get("type").and_then(|value| value.as_str()),
+            Some(EV_SLOT) | Some(EV_SLOT_STABLE)
+        ) && matches!(
+            value.get("state_key").and_then(|value| value.as_str()),
+            Some(SLOT_KEY_LEGACY) | Some(SLOT_ID_STABLE_ROOM)
+        )
+    });
+    let own_user = room.own_user_id().as_str().to_owned();
+    let fetched = match server_state {
+        Some(events) => {
+            store_fetched_slot_state(&own_user, room.room_id().as_str(), events);
+            events.to_vec()
+        }
+        None if !has_relevant_slot
+            && has_live_members
+            && claim_server_escalation(
+                room.own_user_id().as_str(),
+                room.room_id().as_str(),
+            ) =>
+        {
+            let fetched = fetch_slot_state_events(room).await;
+            if fetched.is_empty() {
+                cached_slot_state(&own_user, room.room_id().as_str())
+            } else {
+                note_server_escalation_found_live(
+                    &own_user,
+                    room.room_id().as_str(),
+                );
+                store_fetched_slot_state(
+                    &own_user,
+                    room.room_id().as_str(),
+                    &fetched,
+                );
+                fetched
+            }
+        }
+        None => cached_slot_state(&own_user, room.room_id().as_str()),
+    };
+    if !fetched.is_empty() {
+        let (fetched_slots, fetched_members) =
+            partition_slot_read_events(&fetched);
+        slot_events = merge_state_events(slot_events, fetched_slots);
+        member_events = merge_state_events(member_events, fetched_members);
+    }
 
     let mut joined_senders = BTreeSet::new();
     for event in slot_events.iter().chain(member_events.iter()) {
@@ -12841,6 +13025,151 @@ mod tests {
         assert!(read.stable_requested);
         assert_eq!(read.active(false), read.legacy);
         assert_eq!(read.active(true), read.stable);
+    }
+
+    #[test]
+    fn newest_slot_state_event_wins_over_the_stored_one() {
+        let closed = json!({
+            "status": "closed",
+            "application": { "type": "m.call" }
+        });
+        let mut stored_open =
+            legacy_slot_event(SLOT_KEY_LEGACY, open_slot(None));
+        stored_open["origin_server_ts"] = json!(100);
+        let mut server_closed =
+            legacy_slot_event(SLOT_KEY_LEGACY, closed.clone());
+        server_closed["origin_server_ts"] = json!(200);
+        let merged =
+            merge_state_events(vec![stored_open], vec![server_closed]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(
+            slot_state_from_events(
+                &merged,
+                SlotLane::Legacy,
+                RoomEncryptionState::Plain,
+                |_| true,
+            ),
+            SlotState { present: true, closed: true }
+        );
+
+        let mut stored_closed = legacy_slot_event(SLOT_KEY_LEGACY, closed);
+        stored_closed["origin_server_ts"] = json!(100);
+        let mut server_open =
+            legacy_slot_event(SLOT_KEY_LEGACY, open_slot(None));
+        server_open["origin_server_ts"] = json!(200);
+        let merged =
+            merge_state_events(vec![stored_closed], vec![server_open]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(
+            slot_state_from_events(
+                &merged,
+                SlotLane::Legacy,
+                RoomEncryptionState::Plain,
+                |_| true,
+            ),
+            SlotState { present: true, closed: false }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_closed_slot_only_on_the_server_closes_a_stored_session() {
+        use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
+        use matrix_sdk::ruma::serde::Raw;
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use matrix_sdk_base::RequestedRequiredStates;
+        use wiremock::{
+            matchers::{method, path_regex},
+            Mock, ResponseTemplate,
+        };
+
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let room_id = matrix_sdk::ruma::room_id!("!closed-slot-server:localhost");
+        let now = now_ms();
+        let own = client
+            .user_id()
+            .map(|user| user.as_str().to_owned())
+            .unwrap_or_else(|| "@example:localhost".to_owned());
+        let mut stored_member = membership_event(
+            "@bob:localhost",
+            "BOBDEV",
+            now.saturating_sub(1_000),
+            300_000,
+        );
+        stored_member["event_id"] = json!("$callmember:localhost");
+        let create = json!({
+            "type": "m.room.create",
+            "state_key": "",
+            "sender": own.clone(),
+            "event_id": "$create:localhost",
+            "origin_server_ts": 1_700_000_000_000u64,
+            "content": { "creator": own.clone(), "room_version": "10" },
+        });
+        let member_event = |user: &str, event_id: &str| {
+            json!({
+                "type": "m.room.member",
+                "state_key": user,
+                "sender": user,
+                "event_id": event_id,
+                "origin_server_ts": 1_700_000_000_000u64,
+                "content": { "membership": "join" },
+            })
+        };
+        let raw_state = |value: &serde_json::Value| {
+            Raw::<matrix_sdk::ruma::events::AnySyncStateEvent>::from_json_string(
+                value.to_string(),
+            )
+            .expect("stored state")
+        };
+        let mut response = v5::Response::new("pos-1".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.required_state = vec![
+            raw_state(&create),
+            raw_state(&member_event(&own, "$ownmember:localhost")),
+            raw_state(&member_event("@bob:localhost", "$bobmember:localhost")),
+            raw_state(&stored_member),
+        ];
+        response.rooms.insert(room_id.to_owned(), entry);
+        client
+            .process_sliding_sync_test_helper(
+                &response,
+                &RequestedRequiredStates::default(),
+            )
+            .await
+            .expect("sync processed");
+        let closed_slot = json!({
+            "type": EV_SLOT,
+            "state_key": SLOT_KEY_LEGACY,
+            "sender": "@alice:localhost",
+            "event_id": "$closedslot:localhost",
+            "origin_server_ts": now,
+            "content": {
+                "status": "closed",
+                "application": { "type": "m.call" },
+            },
+        });
+        Mock::given(method("GET"))
+            .and(path_regex(r"^/_matrix/client/v3/rooms/[^/]+/state$"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    json!([closed_slot, stored_member]),
+                ),
+            )
+            .mount(server.server())
+            .await;
+        let room = client.get_room(room_id).expect("stored room");
+        let session = read_session(&room, now, false).await;
+        assert!(session.slot_present, "server slot was not read: {session:?}");
+        assert!(
+            session.slot_closed,
+            "a server-only closed slot must close the stored session: {session:?}"
+        );
+        assert_eq!(session.members.len(), 1, "stored member lost: {session:?}");
+        let reread = read_session(&room, now, false).await;
+        assert!(
+            reread.slot_closed,
+            "an immediate reread inside the escalation cooldown lost the closed slot: {reread:?}"
+        );
     }
 
     #[test]

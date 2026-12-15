@@ -599,6 +599,42 @@ private:
         return events;
     }
 
+    static TimelineEvent deepDayDivider(const QString &roomId,
+                                        const QDateTime &timestamp)
+    {
+        TimelineEvent divider;
+        divider.itemId = QStringLiteral("uid-deep-divider");
+        divider.roomId = roomId;
+        divider.type = TimelineEvent::DateDivider;
+        divider.timestamp = timestamp;
+        return divider;
+    }
+
+    // The SDK page shape that relocates a day divider: the same divider,
+    // now before twenty older messages of the same day.
+    static QList<TimelineEvent> olderSameDayPage(
+        const QString &roomId, const TimelineEvent &divider,
+        const QDateTime &newestKnown)
+    {
+        QList<TimelineEvent> page;
+        page.append(divider);
+        const QDateTime base = newestKnown.addSecs(-30 * 21);
+        for (int i = 0; i < 20; ++i) {
+            TimelineEvent e;
+            e.eventId = QStringLiteral("$deepold%1").arg(i);
+            e.itemId = QStringLiteral("uid-deepold%1").arg(i);
+            e.roomId = roomId;
+            e.sender = QStringLiteral("@alice:mock.local");
+            e.senderDisplayName = QStringLiteral("Alice");
+            e.body = QStringLiteral("older %1").arg(i);
+            e.timestamp = base.addSecs(i * 30);
+            e.type = TimelineEvent::TextMessage;
+            e.status = TimelineEvent::Sent;
+            page.append(e);
+        }
+        return page;
+    }
+
     static QList<TimelineEvent> hoverTimestampFixture(const QString &roomId,
                                                       const QString &kind,
                                                       int leading,
@@ -1064,6 +1100,78 @@ private Q_SLOTS:
                  "the room became callable after it was opened and the call "
                  "gate's revision moved, but the button kept the answer it "
                  "had at room-open");
+    }
+
+    void groupRoomWithoutTransportStillOffersTheCallMenuWithReasons()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller, 0).isEmpty());
+        const QString group = QStringLiteral("!general:mock.local");
+        const auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        bool seenGroup = false;
+        for (const RoomInfo &room : mock->rooms()) {
+            if (room.id != group)
+                continue;
+            seenGroup = true;
+            QVERIFY2(calls::oneToOneDmPeer(room, true).isEmpty(),
+                     "the fixture room must not be a 1:1 DM");
+        }
+        QVERIFY(seenGroup);
+        QVERIFY(!controller.canStartCall(group));
+        const QVariantMap formats = controller.callFormats(group);
+        QVERIFY(!formats.value(QStringLiteral("matrixrtc")).toBool());
+        QVERIFY(!formats.value(QStringLiteral("legacy")).toBool());
+        QCOMPARE(formats.value(QStringLiteral("lane")).toString(), QString());
+
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *root = paneWithEvents(controller, engine, window, group,
+                                          {}, 0, 700, nullptr);
+        QVERIFY(root);
+        root->setSize(QSizeF(1200, 700));
+        QTest::qWait(60);
+        QCoreApplication::processEvents();
+
+        auto *button = root->findChild<QObject *>(
+            QStringLiteral("startVoiceCallButton"));
+        QVERIFY(button);
+        QVERIFY2(button->property("offered").toBool(),
+                 "a group room with no call lane offers no call entry");
+        QVERIFY2(button->property("visible").toBool(),
+                 "the call button is hidden in a room that cannot call");
+        auto *chevron = root->findChild<QObject *>(
+            QStringLiteral("callFormatChevron"));
+        QVERIFY(chevron);
+        QVERIFY(chevron->property("visible").toBool());
+        QVERIFY(!controller.startCall(group, false));
+
+        auto *menu = root->findChild<QObject *>(
+            QStringLiteral("callFormatMenu"));
+        QVERIFY(menu);
+        QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("opened").toBool(), 3000);
+
+        const auto disabledItem = [&menu](const char *name) {
+            auto *item = menu->findChild<QObject *>(QString::fromLatin1(name));
+            return item != nullptr && !item->property("enabled").toBool();
+        };
+        QVERIFY2(disabledItem("callFormatMenuVoice"),
+                 "Voice call must be greyed when no lane can carry it");
+        QVERIFY2(disabledItem("callFormatMenuVideo"),
+                 "Video call must be greyed when no lane can carry it");
+        QVERIFY2(disabledItem("callFormatMenuMatrixRtc"),
+                 "MatrixRTC must be greyed without a transport");
+        QVERIFY2(disabledItem("callFormatMenuLegacy"),
+                 "Direct must be greyed outside a 1:1 chat");
+        auto *reason = menu->findChild<QObject *>(
+            QStringLiteral("callFormatMenuReason"));
+        QVERIFY(reason);
+        QVERIFY2(reason->property("note").toString().contains(
+                     QStringLiteral("Direct: only in a chat with one other "
+                                    "person.")),
+                 qPrintable(reason->property("note").toString()));
+        QMetaObject::invokeMethod(menu, "close");
     }
 
     void homeSurfaceShownWithNoRoomAndComposerHidden()
@@ -2905,7 +3013,14 @@ false, rows, threshold));
                               QStringLiteral("TimelinePane"));
         if (createdSpy.isEmpty())
             QVERIFY(createdSpy.wait(kSignalTimeoutMs));
-        QVERIFY(createdSpy.at(0).at(0).value<QObject *>() != nullptr);
+        auto *root = qobject_cast<QQuickItem *>(
+            createdSpy.at(0).at(0).value<QObject *>());
+        QVERIFY(root);
+        QQuickWindow window;
+        window.resize(700, 1400);
+        root->setParentItem(window.contentItem());
+        root->setSize(window.size());
+        window.show();
 
         QTRY_VERIFY_WITH_TIMEOUT(!completedSpy.isEmpty(), 5000);
         QVERIFY(!controller.pagination()->failed());
@@ -3432,6 +3547,52 @@ false, rows, threshold));
                                  kSignalTimeoutMs);
         QCOMPARE(root->property("menuEventId").toString(), QString{});
         QCOMPARE(realWarnings(warnings), QStringList{});
+    }
+
+    void rowContextMenuClosesWhenTheTimelineScrolls()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller,0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        auto events = textFixture(roomId, 40, QStringLiteral("scrollmenu"),
+                                  QStringLiteral("scroll closes menu"),
+                                  40000, true);
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QVERIFY(paneWithEvents(controller, engine, window, roomId, events, 0,
+                               400, &timeline) != nullptr);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            timeline->property("contentHeight").toReal()
+                > timeline->property("height").toReal() + 240,
+            "fixture does not scroll", kSignalTimeoutMs);
+        QString actionKey;
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = onScreenMessageRow(timeline, &actionKey)) != nullptr);
+        QPointF settled;
+        QVERIFY(testsupport::settledScenePoint(&window, row, &settled));
+        QVERIFY(QMetaObject::invokeMethod(row, "openContextMenu",
+                                          Q_ARG(QVariant, row->width() / 2),
+                                          Q_ARG(QVariant, row->height() / 2),
+                                          Q_ARG(QVariant, false)));
+        auto *menu = row->findChild<QObject *>(
+            QStringLiteral("messageContextMenu"));
+        QVERIFY(menu != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("opened").toBool(),
+                                 kSignalTimeoutMs);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("openRowMenu").value<QObject *>() == menu,
+            kSignalTimeoutMs);
+
+        const double before = timeline->property("contentY").toDouble();
+        timeline->setProperty("contentY", before - 120);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("contentY").toDouble() < before - 60,
+            kSignalTimeoutMs);
+        QTRY_VERIFY_WITH_TIMEOUT(!menu->property("opened").toBool(),
+                                 kSignalTimeoutMs);
+        QVERIFY(!timeline->property("openRowMenu").value<QObject *>());
+        QCOMPARE(row->property("menuEventId").toString(), QString());
     }
 
     void pooledDelegateReuseScrubsTransientState()
@@ -7214,6 +7375,148 @@ QVERIFY(timeline->setProperty("stickToBottom", false));
         QCOMPARE(realWarnings(warnings), QStringList{});
     }
 
+    void aCaptureAtTheOldestLoadedEdgeDoesNotAnchorOnTheDivider()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller,0).isEmpty());
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        const QString roomId = QStringLiteral("!general:mock.local");
+        const auto texts = textFixture(roomId, 90, QStringLiteral("deep"),
+                                       QStringLiteral("deep body"), 40000,
+                                       true);
+        const TimelineEvent divider = deepDayDivider(
+            roomId, texts.first().timestamp.addSecs(-30));
+        QList<TimelineEvent> events;
+        events.append(divider);
+        events.append(texts);
+
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QVERIFY(paneWithEvents(controller, engine, window, roomId, events, 0,
+                               600, &timeline) != nullptr);
+        QVERIFY2(waitForRowsToStopArriving(controller),
+                 "the proxy never finished revealing");
+        QVERIFY(timeline->setProperty("stickToBottom", false));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("layoutRowsAtLastPass").toInt()
+                == timeline->property("count").toInt(),
+            5000);
+        QVERIFY(positionAtTopEdge(timeline));
+        QCoreApplication::processEvents();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            QMetaObject::invokeMethod(timeline, "captureViewAnchor")
+                && timeline->property("viewAnchorId").toString()
+                       == texts.first().itemId,
+            5000);
+        QCOMPARE(timeline->property("viewAnchorId").toString(),
+                 texts.first().itemId);
+        QCOMPARE(timeline->property("viewAnchorKind").toString(),
+                 QStringLiteral("event"));
+
+        const double parkedY = timeline->property("contentY").toDouble();
+        const int rowsBefore = controller.timeline()->rowCount();
+        Q_EMIT mock->eventsPrepended(
+            roomId, olderSameDayPage(roomId, divider,
+                                     texts.first().timestamp));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            controller.timeline()->rowCount() > rowsBefore,
+            kSignalTimeoutMs);
+        QVERIFY2(waitForRowsToStopArriving(controller),
+                 "the prepended page never finished revealing");
+        QTest::qWait(300);
+        QVERIFY2(qAbs(timeline->property("contentY").toDouble() - parkedY)
+                     < 1.0,
+                 qPrintable(QStringLiteral(
+                                "the older page carried the reader: "
+                                "contentY %1 -> %2")
+                                .arg(parkedY)
+                                .arg(timeline->property("contentY")
+                                         .toDouble())));
+    }
+
+    void aClampedSavedRestoreAnchorsOnItsTargetMessage()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller,0).isEmpty());
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        const QString roomId = QStringLiteral("!general:mock.local");
+        const auto texts = textFixture(roomId, 90, QStringLiteral("deep"),
+                                       QStringLiteral("deep body"), 40000,
+                                       true);
+        const TimelineEvent divider = deepDayDivider(
+            roomId, texts.first().timestamp.addSecs(-30));
+        QList<TimelineEvent> events;
+        events.append(divider);
+        events.append(texts);
+
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QVERIFY(paneWithEvents(controller, engine, window, roomId, events, 0,
+                               600, &timeline) != nullptr);
+        QVERIFY2(waitForRowsToStopArriving(controller),
+                 "the proxy never finished revealing");
+        QVERIFY(timeline->setProperty("stickToBottom", false));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("layoutRowsAtLastPass").toInt()
+                == timeline->property("count").toInt(),
+            5000);
+
+        constexpr int kTargetSourceRow = 2;
+        QQuickItem *targetItem = itemForSourceRow(timeline,
+                                                  kTargetSourceRow);
+        QVERIFY(targetItem != nullptr);
+        const double anchorPos = targetItem->y() + targetItem->height();
+        double minY = 0.0;
+        double maxY = 0.0;
+        QVERIFY(wheelBounds(timeline, &minY, &maxY));
+        QVERIFY2(anchorPos > maxY,
+                 "fixture assumption: the saved offset must clamp at the "
+                 "oldest loaded edge");
+
+        const int landingsBefore =
+            timeline->property("diagNavigationLandings").toInt();
+        QQmlExpression arm(
+            qmlContext(timeline), timeline,
+            QStringLiteral("beginNavigationLanding(%1, 0, false)")
+                .arg(kTargetSourceRow));
+        arm.evaluate();
+        QVERIFY2(!arm.hasError(), arm.error().toString().toUtf8().constData());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("diagNavigationLandings").toInt()
+                > landingsBefore,
+            5000);
+        QCOMPARE(timeline->property("viewAnchorId").toString(),
+                 texts.at(1).itemId);
+        QCOMPARE(timeline->property("viewAnchorKind").toString(),
+                 QStringLiteral("event"));
+        QVERIFY2(qAbs(timeline->property("viewAnchorOffset").toDouble())
+                     < 1.0,
+                 "the anchor must carry the saved offset, not the clamped "
+                 "physical top's");
+
+        const int rowsBefore = controller.timeline()->rowCount();
+        Q_EMIT mock->eventsPrepended(
+            roomId, olderSameDayPage(roomId, divider,
+                                     texts.first().timestamp));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            controller.timeline()->rowCount() > rowsBefore,
+            kSignalTimeoutMs);
+        QVERIFY2(waitForRowsToStopArriving(controller),
+                 "the prepended page never finished revealing");
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            qAbs(timeline->property("contentY").toDouble() - anchorPos)
+                < 1.0,
+            qPrintable(QStringLiteral(
+                           "contentY %1, saved position %2")
+                           .arg(timeline->property("contentY").toDouble())
+                           .arg(anchorPos)),
+            5000);
+    }
+
     void paginationPrependPreservesWheelGlide()
     {
         AppController controller(AppController::MockBackend);
@@ -7818,6 +8121,67 @@ QVERIFY(timeline->setProperty("stickToBottom", false));
             offsetBefore = offsetAfter;
         }
         QCOMPARE(realWarnings(warnings), QStringList{});
+    }
+
+    void viewportFillPausesUntilUsable_data()
+    {
+        QTest::addColumn<bool>("hidden");
+        QTest::addColumn<bool>("deferred");
+        QTest::newRow("hidden") << true << false;
+        QTest::newRow("zero-height") << false << false;
+        QTest::newRow("hidden-before-ready") << true << true;
+        QTest::newRow("zero-height-before-ready") << false << true;
+    }
+
+    void viewportFillPausesUntilUsable()
+    {
+        QFETCH(bool, hidden);
+        QFETCH(bool, deferred);
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller, 0).isEmpty());
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        mock->setPaginationDelayForTest(20);
+        const QString roomId = QStringLiteral("!general:mock.local");
+        const auto seed = textFixture(roomId, 2, QStringLiteral("paused"),
+                                      QStringLiteral("body"));
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        auto *root = paneWithEvents(controller, engine, window, roomId,
+                                    seed, 0, 900, &timeline);
+        QVERIFY(root);
+        QVERIFY(timeline);
+        QTRY_VERIFY(timeline->isVisible());
+        QTRY_VERIFY(timeline->property("contentHeight").toReal() < timeline->height());
+        QTRY_VERIFY(!controller.pagination()->busy());
+        QSignalSpy completed(controller.pagination(),
+                             &PaginationController::paginationCompleted);
+        QVERIFY(QMetaObject::invokeMethod(timeline, "maybeFillViewport"));
+        if (hidden) {
+            root->setVisible(false);
+            QVERIFY(!timeline->isVisible());
+            QVERIFY(timeline->height() > 0);
+        } else {
+            root->setHeight(1);
+            QTRY_VERIFY(timeline->height() <= 0);
+        }
+        if (deferred)
+            mock->resetTimelineForTest(roomId, seed, 12);
+        else
+            mock->setPaginationPagesForTest(roomId, 12);
+        QVERIFY(!controller.pagination()->reachedStart());
+        QTest::qWait(550);
+        QCOMPARE(completed.count(), 0);
+        QVERIFY(!controller.pagination()->busy());
+        QCOMPARE(controller.timeline()->rowCount(), seed.size());
+
+        if (hidden)
+            root->setVisible(true);
+        else
+            root->setHeight(900);
+        QTRY_VERIFY_WITH_TIMEOUT(completed.count() > 0, kSignalTimeoutMs);
+        QTRY_VERIFY(controller.timeline()->rowCount() > seed.size());
     }
 
     void scrollBarHandleHeldAtTheTopKeepsLoadingHistory()
@@ -13439,6 +13803,44 @@ false);
         }
     }
 
+    void resetThenTeardownLogsNoDelayedCallbackWarning()
+    {
+        AppController controller(AppController::MockBackend);
+        const QString roomId = loginAndRoomIdAt(controller, 0);
+        QVERIFY(!roomId.isEmpty());
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QQuickItem *root = paneWithEvents(controller, engine, window, roomId,
+                                          textFixture(roomId, 5, "a", "hello"),
+                                          0, 400, &timeline);
+        QVERIFY(root != nullptr);
+        QVERIFY(timeline != nullptr);
+
+        LogCapture capture;
+        mock->resetTimelineForTest(roomId,
+                                   textFixture(roomId, 5, "b", "again"), 0);
+
+        delete root;
+        QCoreApplication::sendPostedEvents();
+        QCoreApplication::processEvents();
+        QTest::qWait(50);
+        QCoreApplication::processEvents();
+
+        for (const QString &line : capture.messages()) {
+            QVERIFY2(!line.contains(QStringLiteral("is not a function"))
+                         && !line.contains(QStringLiteral("ReferenceError"))
+                         && !line.contains(
+                                QStringLiteral("invalid context"))
+                         && !line.contains(QStringLiteral(
+                                 "delayed function evaluation")),
+                     qPrintable(line));
+        }
+    }
+
     void canonicalParentIsOfferedWithoutOpeningTheInfoPanel()
     {
         struct ParentClient : MockMatrixClient {
@@ -15592,6 +15994,67 @@ private Q_SLOTS:
         controller.setCurrentRoomId(room);
         delete root;
         QTest::qWait(200);
+    }
+
+    // An account switch tears the pane down (screen Loader unload) in the
+    // same turn a model reset queued its restore and viewport-fill work. The
+    // queued work must die with the pane, not fire into its torn-down
+    // context ("ReferenceError: app is not defined" /
+    // "Property 'maybeFillViewport' ... is not a function").
+    void destroyingPaneWithPendingViewportFillLeavesNoQmlError()
+    {
+        QTest::failOnWarning(QRegularExpression(
+            QStringLiteral("is not a function|invalid context|"
+                           "delayed function evaluation|ReferenceError")));
+        AppController controller(AppController::MockBackend);
+        const QString room = loginAndRoomIdAt(controller,0);
+        QVERIFY(!room.isEmpty());
+        QQmlEngine engine;
+        QQuickWindow window;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.setData(QByteArray(R"QML(
+            import QtQuick
+            import MatrixClient
+            Item {
+                width: 900
+                height: 700
+                Loader {
+                    id: paneLoader
+                    objectName: "paneLoader"
+                    anchors.fill: parent
+                    active: true
+                    sourceComponent: paneComponent
+                }
+                Component {
+                    id: paneComponent
+                    TimelinePane { anchors.fill: parent }
+                }
+            }
+        )QML"), QUrl(QStringLiteral("paneLoader.qml")));
+        auto *root = qobject_cast<QQuickItem *>(component.create());
+        QVERIFY2(root != nullptr, qPrintable(component.errorString()));
+        window.resize(900, 700);
+        root->setParentItem(window.contentItem());
+        root->setSize(QSizeF(window.width(), window.height()));
+        window.show();
+        controller.setCurrentRoomId(room);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.timeline()->rowCount() > 0, 3000);
+        QTest::qWait(300);
+
+        auto *loader = root->findChild<QObject *>(
+            QStringLiteral("paneLoader"));
+        QVERIFY(loader != nullptr);
+        auto *timeline = root->findChild<QQuickItem *>(
+            QStringLiteral("timelineListView"));
+        QVERIFY(timeline != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(timeline, "maybeFillViewport"));
+        controller.setCurrentRoomId(QString());
+        controller.setCurrentRoomId(room);
+        QVERIFY(loader->setProperty("active", false));
+        QVERIFY(loader->property("item").value<QObject *>() == nullptr);
+        QTest::qWait(300);
+        delete root;
     }
 
     void theCallStageFitsTheNarrowPane_data()

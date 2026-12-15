@@ -11,6 +11,7 @@ ItemDelegate {
     property string identityColorKey: ""
     property bool showsAvatar: false
     property bool collapsed: false
+    property string spaceColour: ""
     property int hiddenUnread: 0
     property int hiddenHighlight: 0
 
@@ -35,13 +36,15 @@ ItemDelegate {
     Accessible.description: root.collapsed ? qsTr("Activate to expand") : qsTr("Activate to collapse")
 
     background: Rectangle {
+        objectName: "channelCategoryPlate"
         anchors.fill: parent
         anchors.leftMargin: 8
         anchors.rightMargin: 8
         anchors.topMargin: 1
         anchors.bottomMargin: 1
         radius: AppTheme.radiusSm
-        color: root.hovered || root.activeFocus ? AppTheme.channelHover : "transparent"
+        color: root.spaceColour.length > 0 ? AppTheme.spaceColourFor(root.spaceColour)
+             : root.hovered || root.activeFocus ? AppTheme.channelHover : "transparent"
         border.width: root.activeFocus ? 2 : (root.collapsed ? 0 : 1)
         border.color: root.activeFocus ? AppTheme.focusRing : AppTheme.channelFolderBorder
     }
@@ -58,7 +61,8 @@ ItemDelegate {
             anchors.leftMargin: 12
             name: "expand_more"
             size: 14
-            color: AppTheme.channelChevron
+            color: root.spaceColour.length > 0 ? AppTheme.textPrimary
+                                                : AppTheme.channelChevron
             rotation: root.collapsed ? -90 : 0
             Behavior on rotation {
                 NumberAnimation {
@@ -101,7 +105,8 @@ ItemDelegate {
                 maximumLineCount: 1
                 font.pixelSize: AppTheme.textMeta
                 font.weight: AppTheme.weightBold
-                color: AppTheme.channelCategoryText
+                color: root.spaceColour.length > 0 ? AppTheme.textPrimary
+                                                    : AppTheme.channelCategoryText
             }
         }
 

@@ -16,7 +16,7 @@
 #include "matrix/MatrixClient.h"
 
 namespace {
-Q_LOGGING_CATEGORY(lcRtc, "lightning.calls.rtc")
+Q_LOGGING_CATEGORY(lcRtc, "lightning.calls.rtc", QtInfoMsg)
 constexpr int kMaxPresentedParticipants = 64;
 constexpr int kMaxRefusedRooms = 32;
 /// The expiry re-read waits this long past the deadline, so the Rust read
@@ -568,11 +568,20 @@ void RtcController::onSessionReceived(quint64 opId,
     const RtcSessionData previous = m_sessions.value(session.roomId);
     m_sessions.insert(session.roomId, session);
     m_sessionReadAtMs.insert(session.roomId, read.dispatchedAtMs);
-    qCInfo(lcRtc) << "session read room participants=" << session.participants.size()
-                  << "source=" << session.source
-                  << "rawEvents=" << session.rawMembershipEvents
-                  << "slotPresent=" << session.slotPresent
-                  << "slotClosed=" << session.slotClosed;
+    const auto logRead = [&session](QDebug log) {
+        log << "session read room participants=" << session.participants.size()
+            << "source=" << session.source
+            << "rawEvents=" << session.rawMembershipEvents
+            << "slotPresent=" << session.slotPresent
+            << "slotClosed=" << session.slotClosed;
+    };
+    if (session.participants.isEmpty()
+        && session.source == QLatin1String("store-no-session")) {
+        if (lcRtc().isDebugEnabled())
+            logRead(QMessageLogger(__FILE__, __LINE__, Q_FUNC_INFO).debug(lcRtc()));
+    } else if (lcRtc().isInfoEnabled()) {
+        logRead(QMessageLogger(__FILE__, __LINE__, Q_FUNC_INFO).info(lcRtc()));
+    }
 
     const bool changed = previous.participants.size()
             != session.participants.size()
@@ -762,6 +771,13 @@ bool RtcController::hasStableParticipants(const QString &roomId) const
                                && !p.ownDevice
                                && p.protocol == QLatin1String("stable4143");
                        });
+}
+
+bool RtcController::hasEndedSession(const QString &roomId) const
+{
+    const auto it = m_sessions.constFind(roomId);
+    return it != m_sessions.cend() && it->slotClosed
+        && !it->participants.isEmpty();
 }
 
 bool RtcController::ownUserInSession(const QString &roomId) const

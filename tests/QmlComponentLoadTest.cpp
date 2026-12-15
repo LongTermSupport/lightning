@@ -28,7 +28,9 @@
 #include <QtTest/QtTest>
 
 #include "app/AppController.h"
+#include "app/ModerationQueueController.h"
 #include "app/SettingsManager.h"
+#include "matrix/MatrixClient.h"
 #include "auth/AccountManager.h"
 #include "auth/AuthManager.h"
 #include "models/RoomListModel.h"
@@ -38,6 +40,59 @@
 #include <memory>
 
 namespace {
+
+class ModerationQueueFakeClient final : public MatrixClient
+{
+    Q_OBJECT
+public:
+    using MatrixClient::MatrixClient;
+
+    void login(const QString &, const QString &, const QString &) override {}
+    void logout() override { Q_EMIT loggedOut(); }
+    bool restoreSession() override { return false; }
+    bool isLoggedIn() const override { return true; }
+    QString currentUserId() const override { return QStringLiteral("@me:example.org"); }
+    QString homeserverUrl() const override { return {}; }
+    void startSync() override {}
+    void stopSync() override {}
+    ConnectionState connectionState() const override { return Syncing; }
+    QList<RoomInfo> rooms() const override { return {}; }
+    QList<TimelineEvent> timeline(const QString &) const override { return {}; }
+    QString displayNameFor(const QString &, const QString &id) const override { return id; }
+    QString avatarMxcFor(const QString &, const QString &) const override { return {}; }
+    QStringList typingUsersFor(const QString &) const override { return {}; }
+    QUrl mediaDownloadUrl(const QString &) const override { return {}; }
+    QUrl mediaThumbnailUrl(const QString &, int, int, bool) const override { return {}; }
+    void sendTextMessage(const QString &, const QString &) override {}
+    void sendReply(const QString &, const QString &, const QString &) override {}
+    void editMessage(const QString &, const QString &, const QString &) override {}
+    void redactEvent(const QString &, const QString &, const QString &) override {}
+    void toggleReaction(const QString &, const QString &, const QString &) override {}
+    void sendTyping(const QString &, bool, int) override {}
+    void sendReadReceipt(const QString &, const QString &) override {}
+    void sendImage(const QString &, const QString &) override {}
+    void sendFile(const QString &, const QString &) override {}
+    void loadOlderMessages(const QString &) override {}
+    bool canPaginate(const QString &) const override { return false; }
+    bool paginating(const QString &) const override { return false; }
+
+    quint64 spaceCommunityAction(const QString &room, const QString &action,
+                                 const QVariantMap &payload) override
+    {
+        lastRoom = room;
+        lastAction = action;
+        lastPayload = payload;
+        return ++counter;
+    }
+    void finish(bool ok, const QVariantMap &result)
+    {
+        Q_EMIT spaceCommunityFinished(counter, lastRoom, lastAction, ok, result);
+    }
+    QString lastRoom;
+    QString lastAction;
+    QVariantMap lastPayload;
+    quint64 counter = 0;
+};
 
 constexpr const char *kComponents[] = {
     "StickerPackEditor",
@@ -397,6 +452,103 @@ private Q_SLOTS:
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                           cancel->mapToScene(cancel->boundingRect().center()).toPoint());
         QCOMPARE(manager->property("cancelCalls").toInt(), 1);
+    }
+
+    void moderationQueueDialogShowsAStaleBanRefusal()
+    {
+        ModerationQueueFakeClient client;
+        AppController controller(AppController::MockBackend);
+        QSignalSpy loginSpy(controller.auth(), &AuthManager::loginSucceeded);
+        controller.auth()->login(QStringLiteral("https://mock.local"),
+                                 QStringLiteral("alice"),
+                                 QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+        auto *queue = controller.moderationQueue();
+        QVERIFY(queue);
+        queue->setClient(&client);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this,
+                [&warnings](const QList<QQmlError> &errors) {
+                    for (const auto &error : errors)
+                        warnings << error.toString();
+                });
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"QML(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+
+ApplicationWindow {
+    width: 800
+    height: 600
+    visible: true
+    property alias queueDialog: dlg
+    ModerationQueueDialog { id: dlg }
+}
+)QML"), QUrl(QStringLiteral("qrc:/moderationqueuetest.qml")));
+        QVERIFY2(component.errors().isEmpty(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> owner(component.create());
+        QVERIFY2(owner, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(owner.get());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto *dialog = owner->property("queueDialog").value<QObject *>();
+        QVERIFY(dialog);
+
+        QVERIFY(QMetaObject::invokeMethod(dialog, "openFor",
+                                          Q_ARG(QVariant, QStringLiteral("!room:example.org")),
+                                          Q_ARG(QVariant, QStringLiteral("ModRoom"))));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(client.lastAction, QStringLiteral("mod_cases"));
+        const QVariantMap spam{
+            {QStringLiteral("user"), QStringLiteral("@spam:evil.org")},
+            {QStringLiteral("status"), QStringLiteral("open")},
+            {QStringLiteral("evidence"), QVariantList{QVariantMap{
+                {QStringLiteral("list"), QStringLiteral("!list:example.org")},
+                {QStringLiteral("kind"), QStringLiteral("user")},
+                {QStringLiteral("entity"), QStringLiteral("@spam:evil.org")},
+                {QStringLiteral("reason"), QStringLiteral("spam")}}}}};
+        client.finish(true, {{QStringLiteral("cases"), QVariantList{spam}},
+                             {QStringLiteral("can_ban"), true},
+                             {QStringLiteral("lists"), 1}});
+        QTRY_COMPARE(queue->cases().size(), 1);
+
+        QVERIFY(queue->requestBan(QStringLiteral("@spam:evil.org")));
+        QVERIFY(queue->confirmBan(QStringLiteral("@spam:evil.org"), QStringLiteral("spam")));
+        // The covering rule was removed while the queue was open: Rust refuses.
+        client.finish(false, {{QStringLiteral("category"), QStringLiteral("stale")}});
+        QCOMPARE(client.lastAction, QStringLiteral("mod_cases"));
+        client.finish(true, {{QStringLiteral("cases"), QVariantList{}},
+                             {QStringLiteral("can_ban"), true},
+                             {QStringLiteral("lists"), 1}});
+        QTRY_VERIFY(queue->cases().isEmpty());
+
+        auto findByName = [](auto &&self, QQuickItem *node, const QString &name) -> QQuickItem * {
+            if (node->objectName() == name)
+                return node;
+            for (auto *child : node->childItems())
+                if (auto *found = self(self, child, name))
+                    return found;
+            return nullptr;
+        };
+        QQuickItem *label = findByName(findByName, window->contentItem(),
+                                       QStringLiteral("moderationQueueMessage"));
+        if (!label)
+            label = dialog->findChild<QQuickItem *>(QStringLiteral("moderationQueueMessage"));
+        if (!label)
+            for (QQuickItem *item : owner->findChildren<QQuickItem *>())
+                if (item->objectName() == QStringLiteral("moderationQueueMessage")) {
+                    label = item;
+                    break;
+                }
+        QVERIFY2(label, "the queue dialog lost its status/message label");
+        QTRY_VERIFY(label->isVisible());
+        QTRY_VERIFY(label->property("text").toString()
+                        .contains(QStringLiteral("no followed list")));
+        for (const QString &warning : warnings)
+            QVERIFY2(!warning.contains(QStringLiteral("Binding loop")), qPrintable(warning));
     }
 
     void streamInfoPollsOnlyWhileTheSurfaceIsVisible()
@@ -985,15 +1137,26 @@ ApplicationWindow {
 
 #ifdef HAVE_LIGHTNING_WEBRTC
         controller.audioTester()->setRuntimeAvailable(true);
-        QVERIFY(button->property("enabled").toBool());
+        const bool hasMicrophone = controller.callDevices()->hasMicrophone();
+        QCOMPARE(button->property("enabled").toBool(), hasMicrophone);
         QVERIFY(tone->property("enabled").toBool());
-        QVERIFY2(notice->property("text").toString().isEmpty(),
-                 qPrintable(notice->property("text").toString()));
+        QCOMPARE(notice->property("text").toString().isEmpty(), hasMicrophone);
+        if (!hasMicrophone) {
+            QVERIFY2(notice->property("text").toString().contains(
+                         QStringLiteral("No microphone was found")),
+                     qPrintable(notice->property("text").toString()));
+            QVERIFY2(!notice->property("text").toString().contains(
+                         QStringLiteral("during a call")),
+                     qPrintable(notice->property("text").toString()));
+        }
 
         controller.audioTester()->setCallActive(true);
         QVERIFY(!button->property("enabled").toBool());
         QVERIFY(!tone->property("enabled").toBool());
         QVERIFY(!notice->property("text").toString().isEmpty());
+        QCOMPARE(notice->property("text").toString().contains(
+                     QStringLiteral("during a call")),
+                 hasMicrophone);
         controller.audioTester()->setCallActive(false);
         controller.audioTester()->setRuntimeAvailable(false);
 #endif

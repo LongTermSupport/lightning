@@ -35,7 +35,9 @@ ColumnLayout {
             app.audioTester.stop();
     }
     onActivatedChanged: {
-        if (!activated)
+        if (activated)
+            app.callDevices.refreshDevices();
+        else
             releaseDeviceTests();
     }
     Component.onDestruction: releaseDeviceTests()
@@ -324,6 +326,7 @@ ColumnLayout {
         readonly property bool running: app.audioTester.microphoneTestRunning
         readonly property bool usable: app.audioTester.available
                                        && !app.audioTester.blockedByCall
+                                       && app.callDevices.hasMicrophone
         readonly property bool playBack: app.settings.microphoneTestPlayback
 
         readonly property string notice: {
@@ -333,6 +336,9 @@ ColumnLayout {
             if (!app.audioTester.available)
                 return qsTr("Audio devices can't be tested: the call media "
                             + "engine didn't start on this computer.");
+            if (!app.callDevices.hasMicrophone)
+                return qsTr("No microphone was found. You can still join a call "
+                            + "and listen.");
             if (app.audioTester.blockedByCall)
                 return qsTr("Not available during a call. In a call, the "
                             + "menu next to the microphone button shows your "
@@ -445,6 +451,19 @@ ColumnLayout {
         }
     }
 
+    Loader {
+        objectName: "callDeviceSpeakerMissing"
+        active: root.activated && app.callDevices.preferredSpeakerMissing
+        visible: active
+        Layout.fillWidth: true
+        sourceComponent: Label {
+            wrapMode: Text.WordWrap
+            color: AppTheme.warning
+            text: qsTr("Your chosen output device isn't connected. Calls use the "
+                       + "system default until it's back.")
+        }
+    }
+
     RowLayout {
         Layout.fillWidth: true
         spacing: AppTheme.spacing8
@@ -456,7 +475,9 @@ ColumnLayout {
             iconName: "volume_up"
             text: app.audioTester.toneRunning ? qsTr("Playing…")
                                               : qsTr("Play test sound")
-            enabled: micTest.usable && !app.audioTester.toneRunning
+            enabled: app.audioTester.available
+                     && !app.audioTester.blockedByCall
+                     && !app.audioTester.toneRunning
             onClicked: app.audioTester.playTestSound()
         }
         Item {
