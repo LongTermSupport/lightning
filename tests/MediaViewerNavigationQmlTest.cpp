@@ -402,6 +402,54 @@ private Q_SLOTS:
         QTRY_VERIFY(!call("isOpen").toBool());
     }
 
+    void aRedactedImageInAWindowedViewerLeavesTheTotalAndOrdinals()
+    {
+        const QString room = QStringLiteral("!general:mock.local");
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const int before = m_controller->timeline()->imageEntries().size();
+        mock->appendEventForTest(room, windowImage(QStringLiteral("$gt12a")));
+        mock->appendEventForTest(room, windowImage(QStringLiteral("$gt12b")));
+        mock->appendEventForTest(room, windowImage(QStringLiteral("$gt12c")));
+        QTRY_VERIFY(m_controller->timeline()->imageEntries().size() >= before + 3);
+
+        QVERIFY(QMetaObject::invokeMethod(
+            m_root, "openFor", Q_ARG(QVariant, QStringLiteral("$gt12b")),
+            Q_ARG(QVariant, QString())));
+        QVERIFY(call("isOpen").toBool());
+        QVERIFY(call("windowed").toBool());
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$gt12b"));
+        const int totalBefore = call("totalEntries").toInt();
+        const int ordinalBefore = call("currentOrdinal").toInt();
+        const int entriesBefore = call("entryCount").toInt();
+        QCOMPARE(ordinalBefore,
+                 m_controller->timeline()->imageIndexFor(
+                     QStringLiteral("$gt12b"), QString()));
+
+        QVERIFY(QMetaObject::invokeMethod(
+            mock, "eventRedacted", Qt::DirectConnection,
+            Q_ARG(QString, room), Q_ARG(QString, QStringLiteral("$gt12b"))));
+        QTRY_COMPARE(call("currentKey").toString(), QStringLiteral("$gt12c"));
+        QVERIFY(call("isOpen").toBool());
+        QCOMPARE(call("totalEntries").toInt(), totalBefore - 1);
+        QCOMPARE(call("currentOrdinal").toInt(), ordinalBefore);
+        QCOMPARE(call("entryCount").toInt(), entriesBefore - 1);
+
+        QVERIFY(QMetaObject::invokeMethod(
+            mock, "eventRedacted", Qt::DirectConnection,
+            Q_ARG(QString, room), Q_ARG(QString, QStringLiteral("$gt12c"))));
+        QTRY_COMPARE(call("currentKey").toString(), QStringLiteral("$gt12a"));
+        QVERIFY(call("isOpen").toBool());
+        QCOMPARE(call("totalEntries").toInt(), totalBefore - 2);
+        QCOMPARE(call("currentOrdinal").toInt(), ordinalBefore - 1);
+        QCOMPARE(call("entryCount").toInt(), entriesBefore - 2);
+
+        QTest::keyClick(m_window, Qt::Key_Right);
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$gt12a"));
+        QTest::keyClick(m_window, Qt::Key_Left);
+        QCOMPARE(call("currentOrdinal").toInt(), ordinalBefore - 2);
+    }
+
     void aMediaTabEntryRenamesItsSenderWhenTheMembersArrive()
     {
         const QString room = QStringLiteral("!general:mock.local");

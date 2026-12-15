@@ -3139,6 +3139,126 @@ ApplicationWindow {
                  "the call-ended handler does not actually drop the flag");
     }
 
+    void expandedLegacyCallShowsBothParticipants()
+    {
+        QQmlEngine engine;
+        QQmlComponent holderComponent(&engine);
+        holderComponent.setData(QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+
+Item {
+    QtObject {
+        id: fakeStageState
+        property bool pictureInPicture: true
+        property string spotlightShareId: ""
+        property string pinnedIdentity: ""
+        function setPictureInPicture(value) { pictureInPicture = value }
+    }
+    QtObject {
+        id: fakeGroupCall
+        property bool active: false
+        property var stageState: fakeStageState
+        property var participantModel: null
+        property var shareModel: null
+        property int participantsRevision: 0
+        property bool microphoneMuted: false
+        property bool deafened: false
+        property bool cameraOn: false
+        function toggleMicrophoneMuted() {}
+        function toggleDeafened() {}
+        function leave() {}
+    }
+    QtObject {
+        id: fakeCalls
+        property int state: CallController.Active
+        property bool microphoneMuted: false
+        property bool deafened: true
+        property bool remoteMicrophoneMuted: true
+        property bool remoteVideoVisible: false
+        property bool cameraOn: false
+        property string callerUserId: ""
+        property string callerDisplayName: ""
+        property string remoteUserId: "@bob:mock.local"
+        property string remoteDisplayName: "Bob"
+        property string activeRoomId: "!r:mock.local"
+        function toggleMicrophoneMuted() {}
+        function toggleDeafened() {}
+        function hangup() {}
+    }
+    QtObject {
+        id: fakeAppLock
+        property bool locked: false
+    }
+    QtObject {
+        id: fakeAccounts
+        property string activeUserId: "@alice:mock.local"
+    }
+    QtObject {
+        id: fakeSettings
+        property bool holdWritesWhileDragging: false
+        property bool developerTools: false
+    }
+    QtObject {
+        id: app
+        objectName: "fakeApp"
+        property QtObject calls: fakeCalls
+        property QtObject groupCall: fakeGroupCall
+        property QtObject appLock: fakeAppLock
+        property QtObject accounts: fakeAccounts
+        property QtObject settings: fakeSettings
+    }
+}
+)"), QUrl());
+        QVERIFY2(holderComponent.isReady(),
+                 qPrintable(holderComponent.errorString()));
+        std::unique_ptr<QObject> holder(holderComponent.create());
+        QVERIFY(holder != nullptr);
+        auto *fakeApp = holder->findChild<QObject *>(
+            QStringLiteral("fakeApp"));
+        QVERIFY2(fakeApp != nullptr, "the fake app did not materialise");
+        engine.rootContext()->setContextProperty(QStringLiteral("app"),
+                                                 fakeApp);
+
+        QQmlComponent component(&engine, this);
+        component.loadFromModule(QStringLiteral("MatrixClient"),
+                                 QStringLiteral("CallPipWindow"));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> pipHolder(component.create());
+        auto *pip = qobject_cast<QWindow *>(pipHolder.get());
+        QVERIFY2(pip != nullptr, "CallPipWindow must instantiate");
+        pip->show();
+
+        QTRY_VERIFY(pip->property("legacyLive").toBool());
+        QCOMPARE(pip->property("participantCount").toInt(), 2);
+        QCOMPARE(pip->property("total").toInt(), 2);
+
+        auto *empty = pipHolder->findChild<QQuickItem *>(
+            QStringLiteral("pipEmptyState"));
+        QVERIFY2(empty != nullptr, "the pip empty state is gone");
+        QVERIFY2(!empty->property("visible").toBool(),
+                 "a connected legacy call still renders the "
+                 "'0 participants' empty state");
+
+        QQuickItem *selfTile = nullptr;
+        QQuickItem *remoteTile = nullptr;
+        QTRY_VERIFY((selfTile = pipHolder->findChild<QQuickItem *>(
+                         QStringLiteral("pipLegacySelfTile"))) != nullptr
+                    && (remoteTile = pipHolder->findChild<QQuickItem *>(
+                            QStringLiteral("pipLegacyRemoteTile")))
+                           != nullptr);
+        QTRY_VERIFY(!selfTile->property("micMuted").toBool());
+        QTRY_VERIFY(remoteTile->property("micMuted").toBool());
+        QVERIFY(selfTile->property("local").toBool());
+        QCOMPARE(remoteTile->property("userId").toString(),
+                 QStringLiteral("@bob:mock.local"));
+        QCOMPARE(remoteTile->property("displayName").toString(),
+                 QStringLiteral("Bob"));
+        QCOMPARE(remoteTile->property("_label").toString(),
+                 QStringLiteral("Bob"));
+    }
+
     void theCallControlsMayShrinkRatherThanOverflow()
     {
         const QString stage = read(QStringLiteral(QML_DIR "/CallStage.qml"));
@@ -8444,6 +8564,99 @@ ApplicationWindow {
                  ->property("cameraPreviewRunning").toBool(),
             8000);
 #endif
+    }
+
+    void thePreflightPanelScrollsToTheCameraSectionAtSmallWindows()
+    {
+        AppController controller(AppController::MockBackend);
+        QSignalSpy loginSpy(controller.auth(), &AuthManager::loginSucceeded);
+        controller.auth()->login(QStringLiteral("https://mock.local"),
+                                 QStringLiteral("alice"),
+                                 QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+
+ApplicationWindow {
+    width: 640
+    height: 900
+    visible: true
+    property alias panel: p
+    CallPreflightPanel { id: p; roomId: "!call:mock.local" }
+}
+)"), QUrl(QStringLiteral("qrc:/preflightscrolltest.qml")));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> owner(component.create());
+        QVERIFY2(owner != nullptr, qPrintable(component.errorString()));
+        auto *panel = owner->property("panel").value<QObject *>();
+        QVERIFY(panel != nullptr);
+        auto *window = qobject_cast<QQuickWindow *>(owner.get());
+        QVERIFY(window);
+
+        QVERIFY(QMetaObject::invokeMethod(panel, "open"));
+        settle();
+        QVERIFY(panel->property("opened").toBool());
+
+        auto *scroller = panel->findChild<QQuickItem *>(
+            QStringLiteral("callPreflightScroller"));
+        QVERIFY(scroller);
+        auto *flick = scroller->property("contentItem").value<QQuickItem *>();
+        QVERIFY(flick);
+        auto *cameraSection = panel->findChild<QQuickItem *>(
+            QStringLiteral("cameraPreviewSection"));
+        QVERIFY(cameraSection);
+
+        // At a tall window the viewport is the capped 520, still shorter
+        // than the body: the flickable must report the full body height.
+        QTRY_VERIFY_WITH_TIMEOUT(
+            scroller->property("contentHeight").toReal()
+                > scroller->property("height").toReal(),
+            3000);
+
+        window->resize(640, 360);
+        QTRY_VERIFY_WITH_TIMEOUT(panel->property("height").toReal() <= 360,
+                                 3000);
+        settle();
+        QVERIFY2(scroller->property("contentHeight").toReal()
+                     > scroller->property("height").toReal(),
+                 "the body must stay taller than the small viewport");
+        QCOMPARE(flick->property("contentY").toReal(), 0.0);
+
+        auto *slider = panel->findChild<QQuickItem *>(
+            QStringLiteral("microphoneGainSlider"));
+        QVERIFY(slider);
+        slider->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY_WITH_TIMEOUT(flick->property("contentY").toReal() > 0.0,
+                                 3000);
+        const QPointF sliderTop = slider->mapToItem(flick, QPointF(0, 0));
+        QVERIFY2(sliderTop.y() >= -1.0
+                     && sliderTop.y() + slider->height()
+                         <= flick->height() + 1.0,
+                 qPrintable(QStringLiteral("slider at %1 in a %2 viewport")
+                                .arg(sliderTop.y()).arg(flick->height())));
+
+        const qreal maxY = flick->property("contentHeight").toReal()
+                           - flick->property("height").toReal();
+        QVERIFY(maxY > 0.0);
+        QVERIFY(flick->setProperty("contentY", maxY));
+        settle();
+        const QPointF sectionTop =
+            cameraSection->mapToItem(flick, QPointF(0, 0));
+        QVERIFY2(sectionTop.y() < flick->height()
+                     && sectionTop.y() + cameraSection->height()
+                         <= flick->height() + 2.0,
+                 qPrintable(QStringLiteral("camera section at %1+%2 in a %3 "
+                                           "viewport")
+                                .arg(sectionTop.y())
+                                .arg(cameraSection->height())
+                                .arg(flick->height())));
     }
 
     void noiseSuppressionIsOneChoiceThatReachesTheEngine()

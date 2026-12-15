@@ -21,6 +21,12 @@ AccountActivityModel::Summary AccountActivityModel::visibleSummary(const Row &ro
     return row.summary;
 }
 
+bool AccountActivityModel::retainedVisible(const Row &row)
+{
+    return row.hasRetained && (row.liveState == NotLive || row.liveState == Starting
+                               || row.liveState == Paused);
+}
+
 QVariant AccountActivityModel::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid() || index.row() < 0 || index.row() >= m_rows.size())
@@ -97,10 +103,14 @@ void AccountActivityModel::setClockForTest(std::function<qint64()> clock)
 QVariantMap AccountActivityModel::activityOf(const Row *row)
 {
     const Summary s = row ? visibleSummary(*row) : Summary{};
+    const Summary r = row && row->hasRetained ? row->retained : Summary{};
     QVariantMap m;
     m.insert(QStringLiteral("mentionCount"), s.mentions);
     m.insert(QStringLiteral("hasUnread"), s.unreadRooms > 0 || s.invites > 0);
     m.insert(QStringLiteral("mentionsLowerBound"), s.mentionsLowerBound);
+    m.insert(QStringLiteral("retainedMentionCount"), r.mentions);
+    m.insert(QStringLiteral("retainedHasUnread"), r.unreadRooms > 0 || r.invites > 0);
+    m.insert(QStringLiteral("retainedMentionsLowerBound"), r.mentionsLowerBound);
     m.insert(QStringLiteral("invites"), s.invites);
     m.insert(QStringLiteral("liveState"), int(row ? row->liveState : NotLive));
     return m;
@@ -137,9 +147,19 @@ bool AccountActivityModel::setSummary(const QString &uid, quint64 epoch,
     clean.mentions = std::max(0, clean.mentions);
     clean.invites = std::max(0, clean.invites);
     row.epoch = epoch;
-    if (row.summary == clean)
-        return true;
     const QVariantMap before = activityOf(&row);
+    const bool hadRetained = row.hasRetained;
+    row.hasRetained = false;
+    row.retained = Summary{};
+    if (row.summary == clean) {
+        if (hadRetained) {
+            emitRowChanged(i);
+            if (activityOf(&m_rows.at(i)) != before)
+                Q_EMIT summaryChanged(uid);
+            refreshTotals();
+        }
+        return true;
+    }
     row.summary = clean;
     row.updatedAtMs = now();
     emitRowChanged(i);
@@ -147,6 +167,34 @@ bool AccountActivityModel::setSummary(const QString &uid, quint64 epoch,
         Q_EMIT summaryChanged(uid);
     refreshTotals();
     return true;
+}
+
+void AccountActivityModel::setRetainedSummary(const QString &uid, const Summary &s)
+{
+    if (uid.isEmpty() || m_removed.contains(uid))
+        return;
+    Summary clean = s;
+    clean.unreadRooms = std::max(0, clean.unreadRooms);
+    clean.mentions = std::max(0, clean.mentions);
+    clean.invites = std::max(0, clean.invites);
+    const bool has = clean.unreadRooms > 0 || clean.mentions > 0 || clean.invites > 0;
+    int i = indexOf(uid);
+    if (i < 0) {
+        if (!has)
+            return;
+        i = insertRow(uid, 0);
+    }
+    Row &row = m_rows[i];
+    if (row.hasRetained == has && (!has || row.retained == clean))
+        return;
+    const QVariantMap before = activityOf(&row);
+    row.retained = has ? clean : Summary{};
+    row.hasRetained = has;
+    row.updatedAtMs = now();
+    emitRowChanged(i);
+    if (activityOf(&m_rows.at(i)) != before)
+        Q_EMIT summaryChanged(uid);
+    refreshTotals();
 }
 
 void AccountActivityModel::setLiveState(const QString &uid, LiveState state)
@@ -252,7 +300,8 @@ AccountActivityModel::totalsExcluding(const QString &uid) const
     for (const Row &row : m_rows) {
         if (row.userId == uid)
             continue;
-        const Summary s = visibleSummary(row);
+        const Summary s = row.liveState == Running ? row.summary
+                            : (retainedVisible(row) ? row.retained : Summary{});
         t.unreadRooms += s.unreadRooms;
         t.mentions += s.mentions;
         if (s.unreadRooms > 0 || s.invites > 0 || s.mentions > 0)

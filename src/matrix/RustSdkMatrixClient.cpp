@@ -2418,9 +2418,12 @@ void RustSdkMatrixClient::drainAuthEvents()
             releaseAuthHandle();
             Q_EMIT loginFailed(matrix::login_failure::isProxyReason(reason)
                                    ? matrix::login_failure::proxyText(reason)
-                                   : message.isEmpty()
-                                         ? tr("The sign-in could not be completed.")
-                                         : message);
+                                   : event.value(QStringLiteral("stage")).toString()
+                                             == QLatin1String("begin")
+                                         ? matrix::login_failure::browserText(reason, message)
+                                         : message.isEmpty()
+                                               ? tr("The sign-in could not be completed.")
+                                               : message);
             continue;
         }
 
@@ -2463,9 +2466,14 @@ void RustSdkMatrixClient::drainAuthEvents()
             releaseAuthHandle();
             Q_EMIT loginFailed(matrix::login_failure::isProxyReason(reason)
                                    ? matrix::login_failure::proxyText(reason)
-                                   : message.isEmpty()
-                                         ? tr("The sign-in could not be completed.")
-                                         : message);
+                                   : event.value(QStringLiteral("stage")).toString()
+                                             == QLatin1String("begin")
+                                         && (matrix::login_failure::isTransportReason(reason)
+                                             || reason == QLatin1String("client_build_failed"))
+                                         ? matrix::login_failure::browserText(reason, message)
+                                         : message.isEmpty()
+                                               ? tr("The sign-in could not be completed.")
+                                               : message);
             continue;
         }
     }

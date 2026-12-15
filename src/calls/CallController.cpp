@@ -859,6 +859,21 @@ QString CallController::callerDisplayName() const
     return callerNameIn(m_client, m_session.roomId, sender);
 }
 
+QString CallController::remoteUserId() const
+{
+    if (sessionLive() && !m_session.remoteUserId.isEmpty())
+        return m_session.remoteUserId;
+    return activeSenderId();
+}
+
+QString CallController::remoteDisplayName() const
+{
+    const QString remote = remoteUserId();
+    if (remote.isEmpty())
+        return {};
+    return callerNameIn(m_client, m_session.roomId, remote);
+}
+
 QString CallController::callerNameIn(const MatrixClient *client,
                                      const QString &roomId,
                                      const QString &userId)

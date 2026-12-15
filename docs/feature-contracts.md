@@ -174,7 +174,10 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   Settings > Labs is ON by default and is the way to turn it off: it runs
   unless `labsConcurrentAccounts` is stored false (and the Rust bridge is
   built in); switched off, nothing of it is constructed and the Rust switch
-  is never set. No account keeps running until the user pins it.
+  is never set. No account keeps running until the user pins it. An account
+  that is not running still shows, in the account switcher and on the rail
+  tile, the unread and mention counts it had when it was last in front, until
+  it next runs in the background or is opened and read.
   `LIGHTNING_LABS_LIVE_ACCOUNTS=0` forces it off (test override). The card
   is where the "always signed in" accounts are chosen. Binding: one store, one handle (the store registry's claims are
   enforced and Rust reserves the store before touching a file, keyed by its
@@ -2406,8 +2409,9 @@ advice) by `rust/src/profilefields.rs` and `ProfileFieldsManager`
   room-activity group, italic, never their content. They stay visible when
   room activity is hidden.
 - Still hidden: MatrixRTC membership (a call room carries thousands);
-  redacted reactions. State events already show as room activity under their
-  own toggles.
+  redacted reactions; reactions whose content fails to parse (the SDK adds
+  those items past the filter, so the model omits them). State events already
+  show as room activity under their own toggles.
 - Reactions, edits and redactions are folded by the SDK and never get rows of
   their own.
 - §8 holds: hidden events inside threads are not shown anywhere, in either
@@ -2758,6 +2762,10 @@ for all rooms), the visible source (indexed or server) and the filter map in
 and 64 KiB. Applying a view restores that scope; a room that is no longer
 available keeps its exact room id, so an empty result can never become an
 all-rooms one, and a file belonging to another signed-in user is refused. The
+index keeps a departed room's rows, so indexed hits (saved view or global)
+whose room is no longer joined are not shown, and a result list on screen loses
+them when membership is lost; rows that are shown fall back to the room id when
+the room has no name yet. The
 index's newest-first order and the server's own result order are kept, so a
 view has no separate sort choice.
 

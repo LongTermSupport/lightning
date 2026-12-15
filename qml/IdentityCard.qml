@@ -17,6 +17,9 @@ Item {
     property int mentionCount: 0
     property bool activityDot: false
     property bool mentionsLowerBound: false
+    property int retainedMentionCount: 0
+    property bool retainedHasUnread: false
+    property bool retainedMentionsLowerBound: false
     property int liveState: 0
     property bool needsSignIn: false
     property bool healthWarning: false
@@ -57,7 +60,7 @@ Item {
         const base = root.active ? qsTr("This is the active account")
             : (root.needsSignIn ? qsTr("Needs sign-in")
                : (root.healthWarning ? qsTr("Encryption needs attention") : ""))
-        if (root.active || root.liveState === 0)
+        if (root.active)
             return base
         const parts = []
         if (base.length > 0) parts.push(base)
@@ -211,7 +214,10 @@ Item {
             mentionCount: root.mentionCount
             mentionsLowerBound: root.mentionsLowerBound
             hasUnread: root.activityDot
-            visible: root.liveState !== 0 && activityBadge.shown
+            retainedMentionCount: root.retainedMentionCount
+            retainedHasUnread: root.retainedHasUnread
+            retainedMentionsLowerBound: root.retainedMentionsLowerBound
+            visible: activityBadge.shown
             opacity: root.pointerWithin ? 0 : 1
             Accessible.ignored: true
         }

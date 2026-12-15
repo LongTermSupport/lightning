@@ -437,6 +437,9 @@ Popup {
                 mentionCount: card.activity.mentionCount
                 mentionsLowerBound: card.activity.mentionsLowerBound
                 activityDot: card.activity.hasUnread
+                retainedMentionCount: card.activity.retainedMentionCount
+                retainedHasUnread: card.activity.retainedHasUnread
+                retainedMentionsLowerBound: card.activity.retainedMentionsLowerBound
 
                 onFocusWithinChanged: if (card.focusWithin)
                     cardList.positionViewAtIndex(card.index, ListView.Contain)

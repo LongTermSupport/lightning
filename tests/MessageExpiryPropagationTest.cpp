@@ -157,6 +157,7 @@ private Q_SLOTS:
         TimelineModel threadTimeline;
         threadTimeline.setClient(&client);
         threadTimeline.setRoomId(threadId);
+        client.addRoomForTest(room);
         client.resetTimelineForTest(room, { own, survivor }, 0);
         client.resetTimelineForTest(threadId, { own }, 0);
         QCOMPARE(mainTimeline.rowCount(), 2);

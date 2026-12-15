@@ -940,6 +940,17 @@ Item {
                         onClicked: app.auth.cancelLogin()
                     }
                     AppButton {
+                        objectName: "browserLoginRetryButton"
+                        kind: "secondary"
+                        visible: app.auth.browserLoginRetryable
+                                 && !app.auth.browserLoginInProgress
+                        text: qsTr("Retry")
+                        Accessible.name: qsTr("Retry browser sign-in")
+                        enabled: !app.auth.isLoggingIn && !discoverDebounce.running
+                        Layout.fillWidth: true
+                        onClicked: app.auth.retryBrowserLogin()
+                    }
+                    AppButton {
                         objectName: "browserInsteadButton"
                         kind: "ghost"
                         size: "sm"
@@ -1091,6 +1102,18 @@ Item {
                     lineHeightMode: Text.ProportionalHeight
                     Accessible.role: Accessible.AlertMessage
                     Accessible.name: text
+                }
+                AppButton {
+                    objectName: "browserLoginRetryButtonNoForm"
+                    kind: "secondary"
+                    visible: app.auth.browserLoginRetryable
+                             && !passwordForm.visible
+                             && !app.auth.browserLoginInProgress
+                    text: qsTr("Retry")
+                    Accessible.name: qsTr("Retry browser sign-in")
+                    enabled: !app.auth.isLoggingIn && !discoverDebounce.running
+                    Layout.fillWidth: true
+                    onClicked: app.auth.retryBrowserLogin()
                 }
 
                 ColumnLayout {

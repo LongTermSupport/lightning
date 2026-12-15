@@ -124,12 +124,12 @@ pub(crate) fn send_policy_refusal(err: &matrix_sdk::Error) -> Option<SendPolicyR
         matrix_sdk::Error::OlmError(error) => match &**error {
             OlmError::SessionRecipientCollectionError(error) => Some(match error {
                 SessionRecipientCollectionError::CrossSigningNotSetup => {
-                    ("cross_signing_missing", Vec::new())
+                    Some(("cross_signing_missing", Vec::new()))
                 }
                 SessionRecipientCollectionError::SendingFromUnverifiedDevice => {
-                    ("own_session_unverified", Vec::new())
+                    Some(("own_session_unverified", Vec::new()))
                 }
-                SessionRecipientCollectionError::VerifiedUserChangedIdentity(users) => (
+                SessionRecipientCollectionError::VerifiedUserChangedIdentity(users) => Some((
                     "verified_identity_changed",
                     refusal_users(users.iter().cloned()),
                 ),
@@ -169,23 +169,37 @@ pub(crate) fn send_policy_refusal(err: &matrix_sdk::Error) -> Option<SendPolicyR
 /// the typed refusals above arrive as their pinned Display strings; only the
 /// fixed category leaves here.
 fn rebuilt_refusal_category(text: &str) -> Option<&'static str> {
-    if text.contains("Own verification is required") {
-        Some("cross_verification_required")
-    } else if text.contains("cross-signing is not set up") {
-        Some("cross_signing_missing")
-    } else if text.contains("your device is not verified") {
-        Some("own_session_unverified")
-    } else if text.contains("insecure devices in the room")
-        || text.contains("verified users have unsigned devices")
-    {
-        Some("verified_user_unsigned_device")
-    } else if text.contains("previously verified are not anymore")
-        || text.contains("verified have changed their identity")
-    {
-        Some("verified_identity_changed")
-    } else {
-        None
+    let mut text = text;
+    for _ in 0..3 {
+        let stripped = text
+            .strip_prefix("Other unrecoverable error: ")
+            .or_else(|| {
+                text.strip_prefix(
+                    "encryption failed due to an error collecting the recipient devices: ",
+                )
+            })
+            .unwrap_or(text);
+        if stripped == text {
+            break;
+        }
+        text = stripped;
     }
+    Some(match text {
+        "Own verification is required" => "cross_verification_required",
+        "There are insecure devices in the room" => "verified_user_unsigned_device",
+        "Some users that were previously verified are not anymore" => {
+            "verified_identity_changed"
+        }
+        "Encryption failed because cross-signing is not set up on your account" => {
+            "cross_signing_missing"
+        }
+        "Encryption failed because your device is not verified" => "own_session_unverified",
+        "one or more verified users have unsigned devices" => "verified_user_unsigned_device",
+        "one or more users that were verified have changed their identity" => {
+            "verified_identity_changed"
+        }
+        _ => return None,
+    })
 }
 
 /// A room send's failure: "network" / "rate_limited" only when the request may

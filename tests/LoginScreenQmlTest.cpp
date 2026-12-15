@@ -549,6 +549,110 @@ private slots:
         QTRY_VERIFY(user->hasActiveFocus());
     }
 
+    void aPasswordOnlyServerShowsNoBrowserSignIn()
+    {
+        m_client->answer(kServer, true, false, false, true,
+                         QStringLiteral("https://example.org/"));
+        QTRY_VERIFY(shown(QStringLiteral("passwordForm")));
+        QCOMPARE(text(QStringLiteral("serverStatusLabel")), QStringLiteral("Found"));
+        QVERIFY(!shown(QStringLiteral("browserLoginButton")));
+        QVERIFY(!shown(QStringLiteral("ssoLoginButton")));
+        QVERIFY(!shown(QStringLiteral("ssoProviderGrid")));
+        QVERIFY(!shown(QStringLiteral("browserLoginRetryButton")));
+        QVERIFY(!shown(QStringLiteral("browserLoginRetryButtonNoForm")));
+    }
+
+    void aFailedBrowserSignInBeforeThePageOffersRetry()
+    {
+        m_client->answer(kServer, true, true, false, true,
+                         QStringLiteral("https://example.org/"));
+        QTRY_VERIFY(shown(QStringLiteral("browserLoginButton")));
+        click(QStringLiteral("browserLoginButton"));
+        QCOMPARE(m_client->oauthStarts, QStringList{ kServer });
+        QVERIFY(m_auth->browserLoginInProgress());
+
+        Q_EMIT m_client->loginFailed(QStringLiteral(
+            "Lightning couldn't reach the server to start sign-in in your "
+            "browser. Check your connection and the server address, then try again."));
+        QTRY_VERIFY(!m_auth->browserLoginInProgress());
+        QVERIFY(m_auth->browserLoginRetryable());
+        QTRY_VERIFY(shown(QStringLiteral("browserLoginRetryButtonNoForm")));
+        QVERIFY(!shown(QStringLiteral("passwordForm")));
+        QVERIFY(!shown(QStringLiteral("browserLoginRetryButton")));
+        QVERIFY(text(QStringLiteral("loginErrorLabelNoForm"))
+                    .contains(QStringLiteral("couldn't reach")));
+
+        click(QStringLiteral("browserLoginRetryButtonNoForm"));
+        QCOMPARE(m_client->oauthStarts.size(), 2);
+        QVERIFY(m_auth->browserLoginInProgress());
+        QVERIFY(!m_auth->browserLoginRetryable());
+    }
+
+    void aForcedRediscoveryWithdrawsTheBrowserRetry()
+    {
+        m_client->answer(kServer, true, true, false, true,
+                         QStringLiteral("https://example.org/"));
+        QTRY_VERIFY(shown(QStringLiteral("browserLoginButton")));
+        click(QStringLiteral("browserLoginButton"));
+        QCOMPARE(m_client->oauthStarts, QStringList{ kServer });
+
+        Q_EMIT m_client->loginFailed(QStringLiteral(
+            "Lightning couldn't reach the server to start sign-in in your "
+            "browser. Check your connection and the server address, then try again."));
+        QTRY_VERIFY(!m_auth->browserLoginInProgress());
+        QVERIFY(m_auth->browserLoginRetryable());
+        QTRY_VERIFY(shown(QStringLiteral("browserLoginRetryButtonNoForm")));
+
+        m_auth->discoverAuthMethods(kServer, true);
+        QCoreApplication::processEvents();
+        QCOMPARE(m_auth->discoveryState(), QStringLiteral("probing"));
+        QVERIFY(!m_auth->browserLoginRetryable());
+        QVERIFY(!shown(QStringLiteral("browserLoginRetryButtonNoForm")));
+    }
+
+    void aFailedSsoSignInBeforeThePageOffersRetry()
+    {
+        m_client->answer(kServer, false, false, true, true,
+                         QStringLiteral("https://example.org/"));
+        QTRY_VERIFY(shown(QStringLiteral("ssoLoginButton")));
+        QVERIFY(!shown(QStringLiteral("passwordForm")));
+        QVERIFY(!shown(QStringLiteral("browserLoginButton")));
+        click(QStringLiteral("ssoLoginButton"));
+        QCOMPARE(m_client->ssoStarts, QStringList{ kServer + QStringLiteral("|") });
+        QVERIFY(m_auth->browserLoginInProgress());
+
+        Q_EMIT m_client->loginFailed(QStringLiteral(
+            "Lightning couldn't reach the server to start sign-in in your "
+            "browser. Check your connection and the server address, then try again."));
+        QTRY_VERIFY(!m_auth->browserLoginInProgress());
+        QVERIFY(m_auth->browserLoginRetryable());
+        QTRY_VERIFY(shown(QStringLiteral("browserLoginRetryButtonNoForm")));
+        QVERIFY(text(QStringLiteral("loginErrorLabelNoForm"))
+                    .contains(QStringLiteral("couldn't reach")));
+
+        click(QStringLiteral("browserLoginRetryButtonNoForm"));
+        QCOMPARE(m_client->ssoStarts.size(), 2);
+        QVERIFY(m_auth->browserLoginInProgress());
+    }
+
+    void aBrowserThatWillNotOpenOffersRetryFromThePasswordForm()
+    {
+        m_client->answer(kServer, true, true, false, true,
+                         QStringLiteral("https://example.org/"));
+        QTRY_VERIFY(shown(QStringLiteral("browserLoginButton")));
+        click(QStringLiteral("browserLoginButton"));
+        m_client->launchFails();
+        QTRY_VERIFY(!m_auth->browserLoginInProgress());
+        QTRY_VERIFY(shown(QStringLiteral("passwordForm")));
+        QTRY_VERIFY(shown(QStringLiteral("browserLoginRetryButton")));
+        QVERIFY(!shown(QStringLiteral("browserLoginRetryButtonNoForm")));
+        QVERIFY(text(QStringLiteral("loginErrorLabel")).contains(QStringLiteral("browser")));
+
+        click(QStringLiteral("browserLoginRetryButton"));
+        QCOMPARE(m_client->oauthStarts.size(), 2);
+        QVERIFY(m_auth->browserLoginInProgress());
+    }
+
     void editingTheServerWipesATypedPassword()
     {
         m_client->answer(kServer, true, false, false);
